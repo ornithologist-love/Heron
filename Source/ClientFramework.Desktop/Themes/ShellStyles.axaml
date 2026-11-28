@@ -35,11 +35,14 @@
         <Setter Property="Foreground" Value="{DynamicResource NavSelectedFgBrush}" />
         <Setter Property="FontWeight" Value="{DynamicResource NavActiveItemWeight}" />
     </Style>
+    <!-- Outline glyphs at rest; the selected entry switches to the filled glyph. -->
     <Style Selector="ListBox.sidebar fi|FluentIcon.nav-icon">
         <Setter Property="Foreground" Value="{DynamicResource NavIconBrush}" />
+        <Setter Property="IconVariant" Value="Regular" />
     </Style>
     <Style Selector="ListBox.sidebar ListBoxItem:selected fi|FluentIcon.nav-icon">
         <Setter Property="Foreground" Value="{DynamicResource NavSelectedIconBrush}" />
+        <Setter Property="IconVariant" Value="Filled" />
     </Style>
     <Style Selector="ListBox.sidebar Border.nav-indicator">
         <Setter Property="Opacity" Value="0" />

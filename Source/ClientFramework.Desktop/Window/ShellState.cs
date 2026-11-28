@@ -46,7 +46,8 @@ public sealed partial class ShellState : ObservableObject, IDisposable
         ? SidebarWidth
         : IsSidebarPinnedExpanded ? ExpandedSidebarWidth : CollapsedSidebarWidth, 0, 0, 0);
 
-    public Icon SidebarPinIcon => IsSidebarPinnedExpanded ? Icon.PanelLeftContract : Icon.Pin;
+    /// <summary>One panel glyph family: contract while pinned open, expand while the rail is collapsed.</summary>
+    public Icon SidebarPinIcon => IsSidebarPinnedExpanded ? Icon.PanelLeftContract : Icon.PanelLeftExpand;
     public string SidebarPinToolTip => IsSidebarPinnedExpanded ? Text.UnpinSidebar : Text.PinSidebar;
 
     /// <summary>The user's choice: <c>system</c>, <c>light</c> or <c>dark</c>.</summary>

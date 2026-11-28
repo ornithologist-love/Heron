@@ -18,7 +18,7 @@
                                        ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.SidebarPinToolTip}"
                                        Foreground="{DynamicResource FgDefaultBrush}">
                     <fi:FluentIcon Icon="{Binding $parent[shell:ShellWindow].State.SidebarPinIcon}"
-                                   IconVariant="Regular" IconSize="Size20" FontSize="20" Width="20" Height="20" />
+                                   IconVariant="Regular" IconSize="Size16" FontSize="16" Width="16" Height="16" />
                 </chrome:TitleBarButton>
                 <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
                     <Image Grid.Column="0"
@@ -125,10 +125,10 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="shell:NavigationItemViewModel">
                                     <Grid ColumnDefinitions="36,*" ColumnSpacing="7" VerticalAlignment="Center">
-                                        <Border Classes="nav-indicator" Width="4" Height="22" CornerRadius="2"
+                                        <Border Classes="nav-indicator" Width="3" Height="16" CornerRadius="1.5"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-3,0,0,0"
                                                 IsHitTestVisible="False" Background="{DynamicResource NavIndicatorBrush}" />
-                                        <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}" IconVariant="Filled"
+                                        <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}"
                                                        IconSize="Size20" FontSize="22" Width="22" Height="22"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Classes="sidebar-label"
