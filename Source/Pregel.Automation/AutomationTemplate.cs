@@ -37,7 +37,6 @@ public abstract class AutomationTemplate<TInput> : IAutomationTemplate, IAutomat
     }
 
     public virtual IEnumerable<AutomationRuleViolation> CheckRules(AutomationTask task, IReadOnlyList<AutomationTask> siblings) => [];
-    public virtual IReadOnlyList<string> ResourceKeys(AutomationTask task) => [];
     public virtual IReadOnlyList<AutomationTask> ImportLegacyTasks() => [];
     public virtual void OnTaskDeleted(AutomationTask task) { }
     public IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task) => PlanSteps(task, BindInput(task));

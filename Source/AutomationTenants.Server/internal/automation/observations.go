@@ -9,6 +9,10 @@ import (
 )
 
 func (s *service) observe(request ObservationRequest) (ObservationReceipt, error) {
+	return s.observeInTenant(request, "")
+}
+
+func (s *service) observeInTenant(request ObservationRequest, tenantID string) (ObservationReceipt, error) {
 	name, err := machineName(request.MachineName)
 	if err != nil {
 		return ObservationReceipt{}, err
@@ -34,7 +38,7 @@ func (s *service) observe(request ObservationRequest) (ObservationReceipt, error
 	}
 
 	s.store.mu.Lock()
-	assigned, err := s.assignLocalRun(name, header.RemoteRequestID, header.RunID, request.TaskID)
+	assigned, err := s.assignChildParent(name, tenantID, header.RemoteRequestID, header.RunID, request.TaskID)
 	if err != nil {
 		s.store.mu.Unlock()
 		return ObservationReceipt{}, err

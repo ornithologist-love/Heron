@@ -15,8 +15,10 @@ public sealed class TenantRuntimeCollection { }
 [Anchor("Docs/automation-tenants.md")]
 public sealed class WorkerReconnectTests
 {
-    [Fact]
-    public async Task A_lost_log_acknowledgement_survives_worker_restart_without_duplicates_or_gaps()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_lost_log_acknowledgement_survives_worker_restart_without_duplicates_or_gaps(bool dispatched)
     {
         using var temporary = new TempDirectory();
         var evidence = Path.Combine(temporary.Path, "evidence");
@@ -28,7 +30,7 @@ public sealed class WorkerReconnectTests
         using var registration = host.RegisterTemplate(new MockTemplate());
         var task = new AutomationTask { Id = "mock-task", TemplateId = "mock-template", Name = "Mock" };
         host.Save(task);
-        await using var peer = new WorkerPeer(task, store, evidence);
+        await using var peer = new WorkerPeer(task, store, evidence, dispatched);
         var previous = RemoteAutomationEnvironment.CurrentOrNull;
         RemoteAutomationEnvironment.Configure(new()
         {
@@ -37,7 +39,7 @@ public sealed class WorkerReconnectTests
             AgentConfig = () => new(true, peer.Address), DefaultServerUrl = () => peer.Address,
             ResourceServerUrl = () => null, ResourceDomainDirectory = () => Path.Combine(temporary.Path, "resource-domain"),
             ResourceQueueTimeout = () => null, OfficialSourceUrl = peer.Address + "source/",
-            StartProcess = (_, _, _) => throw new InvalidOperationException("An observed run must not start another process"),
+            StartProcess = (_, _, _) => throw new InvalidOperationException("An existing run must not start another process"),
             QueryPublishedSource = (_, _, _) => Task.FromResult(new RemoteAutomationPublishedSource("", null))
         });
         try
@@ -60,6 +62,8 @@ public sealed class WorkerReconnectTests
             peer.ReportedFingerprint.Should().Be("mock-revision");
             peer.UploadOffsets.Count.Should().BeGreaterThanOrEqualTo(2);
             peer.UploadOffsets.Take(2).Should().OnlyContain(offset => offset == 0, "the first acknowledgement was lost before persistence");
+            peer.SnapshotReports.Should().Be(dispatched ? 2 : 1,
+                "a dispatched run sends its initial snapshot once and both paths send one final log confirmation");
         }
         finally { RemoteAutomationEnvironment.Restore(previous); }
     }
@@ -81,17 +85,20 @@ public sealed class WorkerReconnectTests
         private readonly AutomationTask _task;
         private readonly AutomationStore _store;
         private readonly string _evidence;
+        private readonly bool _dispatched;
+        private const string RemoteId = "mock-remote-run";
         private bool _created;
         public string Address { get; } = LocalEndpoint.Address();
         public MemoryStream Received { get; } = new();
         public List<long> UploadOffsets { get; } = [];
         public string? ReportedFingerprint { get; private set; }
+        public int SnapshotReports { get; private set; }
         public TaskCompletionSource LostAcknowledgement { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public WorkerPeer(AutomationTask task, AutomationStore store, string evidence)
+        public WorkerPeer(AutomationTask task, AutomationStore store, string evidence, bool dispatched)
         {
-            _task = task; _store = store; _evidence = evidence;
+            _task = task; _store = store; _evidence = evidence; _dispatched = dispatched;
             _listener.Prefixes.Add(Address); _listener.Start();
             _loop = Listen();
         }
@@ -128,17 +135,23 @@ public sealed class WorkerReconnectTests
                         _store.Upsert(new()
                         {
                             TaskId = _task.Id, RunId = "mock-local-run", TaskSnapshot = _task,
+                            RemoteRequestId = _dispatched ? RemoteId : null,
                             QueuedAt = DateTimeOffset.UtcNow, Status = AutomationRunStatus.Succeeded,
                             Revision = 1, EvidenceDirectories = [_evidence],
                             EnvironmentFingerprint = new Dictionary<string, string> { ["config_revision"] = "mock-revision" }
                         });
                     }
-                    response = new { task_catalog = new[] { new { id = _task.Id, name = "Mock", definition_ids = new[] { _task.TemplateId } } } };
+                    response = new
+                    {
+                        task_catalog = new[] { new { id = _task.Id, name = "Mock", definition_ids = new[] { _task.TemplateId } } },
+                        requests = _dispatched && !Completed.Task.IsCompleted
+                            ? new object[] { new { id = RemoteId, task_id = _task.Id, state = "accepted" } } : []
+                    };
                 }
                 else
                 {
                     using var body = await JsonDocument.ParseAsync(context.Request.InputStream);
-                    if (path.EndsWith("/observations", StringComparison.Ordinal)) response = new { id = "mock-remote-run" };
+                    if (path.EndsWith("/observations", StringComparison.Ordinal)) response = new { id = RemoteId };
                     else if (path.EndsWith("/logs", StringComparison.Ordinal))
                     {
                         var offset = body.RootElement.GetProperty("offset").GetInt64();
@@ -156,6 +169,7 @@ public sealed class WorkerReconnectTests
                     }
                     else
                     {
+                        if (body.RootElement.TryGetProperty("snapshot", out _)) SnapshotReports++;
                         if (body.RootElement.TryGetProperty("logs_complete", out var complete) && complete.GetBoolean())
                         {
                             ReportedFingerprint = body.RootElement.GetProperty("snapshot").GetProperty("environment_fingerprint")

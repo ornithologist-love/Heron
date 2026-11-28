@@ -109,6 +109,7 @@ public sealed record RemoteAutomationTaskDefinition
 
 public sealed record RemoteAutomationControl
 {
+    public string? TenantId { get; init; }
     public string Id { get; init; } = "";
     public string RunId { get; init; } = "";
     public string TaskId { get; init; } = "";

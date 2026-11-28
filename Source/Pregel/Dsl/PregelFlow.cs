@@ -133,10 +133,8 @@ public sealed partial class PregelFlow<TInput, TCurrent>
         var node = LastStep(nameof(ReturnIf));
         if (_earlyReturns is null)
             throw new InvalidOperationException("ReturnIf cannot end a graph from a fixed parallel branch or Finally.");
-        _builder.Route(node, PregelRoutePhase.AfterNode,
-            context => predicate(_writesValue ? _current.ReadResult(context) : _current.Read(context))
-                ? PregelRoute.End : PregelRoute.Continue,
-            PregelRoute.End, PregelRoute.Continue);
+        _builder.ConfigureReturnIf(node,
+            context => predicate(_writesValue ? _current.ReadResult(context) : _current.Read(context)));
         _earlyReturns.Add(node.Id, _current.Id);
         return this;
     }

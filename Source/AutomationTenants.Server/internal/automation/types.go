@@ -153,6 +153,7 @@ type RunRequest struct {
 
 type ChildRequest struct {
 	MachineName       string               `json:"machine_name"`
+	TenantID          string               `json:"tenant_id,omitempty"`
 	ParentLocalRunID  string               `json:"parent_local_run_id"`
 	ParentSnapshot    json.RawMessage      `json:"parent_snapshot,omitempty"`
 	TargetMachineName string               `json:"target_machine_name"`
@@ -165,10 +166,10 @@ type ChildRequest struct {
 
 type ChildAccessRequest struct {
 	MachineName      string               `json:"machine_name"`
+	TenantID         string               `json:"tenant_id,omitempty"`
 	ParentLocalRunID string               `json:"parent_local_run_id"`
 	After            int64                `json:"after"`
 	Limit            int                  `json:"limit"`
-	ArchiveSHA256    string               `json:"archive_sha256,omitempty"`
 	Failure          *CancellationFailure `json:"failure,omitempty"`
 }
 
@@ -207,6 +208,7 @@ type RunControl struct {
 
 type ControlRequest struct {
 	RunControl
+	TenantID   string `json:"tenant_id,omitempty"`
 	RunID      string `json:"run_id"`
 	TaskID     string `json:"task_id"`
 	LocalRunID string `json:"local_run_id"`

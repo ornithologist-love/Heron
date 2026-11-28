@@ -12,32 +12,30 @@ internal sealed class AutomationSubgraphScript : IAutomationReviewTemplate, IAut
     private readonly string _path;
     private readonly string _root;
     private readonly CompiledPregelGraph _graph;
-    private readonly PregelSubgraphExecutionRequest _request;
-    private readonly PregelSubgraphDefinition _definition;
+    private readonly PregelMutationExecutionRequest _request;
+    private readonly PregelMutationTarget _definition;
     private readonly PregelEngine _engine;
 
     internal AutomationSubgraphScript(string id, string path, string root, CompiledPregelGraph graph,
-        PregelSubgraphExecutionRequest request)
+        PregelMutationExecutionRequest request)
     {
         Id = id; _path = path; _root = root; _graph = graph; _request = request;
-        _definition = PregelSubgraphs.Resolve(graph, request);
+        _definition = PregelMutations.Resolve(graph, request);
         _engine = new PregelEngine(new FilePregelCheckpointStore(Path.Combine(root, "checkpoints")));
     }
 
     public string Id { get; }
     public string Title => _definition.Definition.GraphId;
     public IReadOnlyList<AutomationField> Fields => [];
-    public string? Validate(AutomationTask task) => !string.IsNullOrWhiteSpace(_request.Target)
-        && !string.Equals(_request.Target, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
-        ? "子图目标机器与当前执行机器不一致" : null;
+    public string? Validate(AutomationTask task) => TargetProblem(_request.Target);
+    internal static bool IsCurrentMachine(string target) =>
+        string.Equals(target, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+    private static string? TargetProblem(string target) => !string.IsNullOrWhiteSpace(target) && !IsCurrentMachine(target)
+        ? $"子图目标“{target}”与当前执行机器不一致" : null;
     public IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task) => AutomationStepTopology.FromGraph(_definition.Definition);
 
-    public async Task<AutomationRunResult> RunAsync(AutomationRunContext context, CancellationToken token)
-    {
-        var state = new RunState(_request, 1, _definition.Definition.Finally != null);
-        await WriteStateAsync(context.RunId, state).ConfigureAwait(false);
-        return await ExecuteAsync(context, state, _request, token).ConfigureAwait(false);
-    }
+    public Task<AutomationRunResult> RunAsync(AutomationRunContext context, CancellationToken token) =>
+        ExecuteAsync(context, new RunState(_request, 1), _request, token);
 
     public async Task<AutomationRunResult> ReviewAsync(AutomationRunContext context, AutomationReview review,
         AutomationReviewDecision decision, CancellationToken token)
@@ -51,94 +49,79 @@ internal sealed class AutomationSubgraphScript : IAutomationReviewTemplate, IAut
         var request = _request with { ResumeInterruptId = null, ResumeValue = null };
         var executeToken = token;
         var abandoning = state.AbandonRequested || decision.Action == AutomationReviewAction.Abandon;
-        if (abandoning)
-        {
-            // A pending Finally is retried with a live token; cancelling a suspended body enters its Finally.
-            if (checkpoint.Finalization == null) executeToken = new CancellationToken(true);
-        }
+        // Cancelling an interrupted child enters its Finally without executing ordinary nodes.
+        if (abandoning) executeToken = new CancellationToken(true);
         else if (checkpoint.Interrupt is { } interrupt)
         {
-            if (review.Id.StartsWith("subgraph-recovery-", StringComparison.Ordinal))
-            {
-                var pending = FromCheckpoint(_request.ChildRunId, checkpoint);
-                await WriteStateAsync(context.RunId, state with { Revision = state.Revision + 1, Result = pending }).ConfigureAwait(false);
-                return Describe(pending, state.Revision + 1);
-            }
             if (review.Id != interrupt.InterruptId || decision.ContentHash != Hash(InterruptContent(interrupt.Reason, interrupt.Payload)))
                 throw new InvalidOperationException("子图中断已变化，请重新载入后再确认");
             request = request with { ResumeInterruptId = interrupt.InterruptId, ResumeValue = interrupt.Payload?.Copy() };
         }
-        else if (checkpoint.Status == PregelRunStatus.Running && checkpoint.Finalization == null)
-        {
-            if (!state.HasFinally) throw new InvalidOperationException("子图未发现待收尾状态，未重新执行正文");
-            executeToken = new CancellationToken(true);
-        }
+        else throw new InvalidOperationException("子图不在人工确认节点，未重新执行流程");
         state = state with { Revision = state.Revision + 1, AbandonRequested = abandoning };
-        await WriteStateAsync(context.RunId, state).ConfigureAwait(false);
         return await ExecuteAsync(context, state, request, executeToken).ConfigureAwait(false);
     }
 
     public async Task<AutomationRunResult?> ReadCompletedResultAsync(AutomationRunRecord record, CancellationToken token)
     {
+        if (TargetProblem(_request.Target) is { } problem)
+            throw new PregelException("subgraph_target_mismatch", problem);
         var checkpoint = await _engine.GetStateAsync(new(_request.ChildRunId), token).ConfigureAwait(false);
         if (checkpoint?.Status != PregelRunStatus.Completed) return null;
         // Core only reads the committed output for a terminal child. It never executes its body again.
-        var result = await _engine.RunSubgraphAsync(_graph, _request with { ResumeInterruptId = null, ResumeValue = null },
-            new PregelRunOptions { ExecutionMachine = Environment.MachineName }, token).ConfigureAwait(false);
+        var result = await _engine.RunMutationAsync(_graph, _request with { ResumeInterruptId = null, ResumeValue = null },
+            cancellationToken: token).ConfigureAwait(false);
         var state = await ReadStateAsync(record.RunId, token).ConfigureAwait(false);
         EnsureSameRequest(state.Request);
         return await PersistResultAsync(record.RunId, state, result).ConfigureAwait(false);
     }
 
     private async Task<AutomationRunResult> ExecuteAsync(AutomationRunContext context, RunState state,
-        PregelSubgraphExecutionRequest request, CancellationToken token)
+        PregelMutationExecutionRequest request, CancellationToken token)
     {
+        if (TargetProblem(request.Target) is { } problem)
+            throw new PregelException("subgraph_target_mismatch", problem);
+        await WriteStateAsync(context.RunId, state).ConfigureAwait(false);
+        // Remote invocations keep their original parent lease across this execution segment.
+        var rejectNodeInterruptsWith = new PregelError("subgraph_remote_review_unsupported",
+            "跨机器子图暂不支持人工审核恢复，请将审核放在服务器父图或本地执行。");
         var options = new PregelRunOptions(Observer: context.Observer,
             FinalizationCancellationToken: context.FinalizationCancellationToken)
         {
-            ExecutionMachine = Environment.MachineName, SubgraphExecutor = context.SubgraphExecutor,
-            SubgraphScope = new(request.RootGraphFingerprint, request.MutationPath.ToArray()),
-            // Remote invocations cannot replace a suspended child's inherited parent lease.
-            // Fail while this segment still owns its resources so normal cleanup can finish.
-            RejectNodeInterruptsWith = new("subgraph_remote_review_unsupported",
-                "跨机器子图暂不支持人工审核恢复，请将审核放在服务器父图或本地执行。")
+            MutationRunner = new HostMutationRunner(_engine, _graph, context.MutationRunner, rejectNodeInterruptsWith),
+            RejectNodeInterruptsWith = rejectNodeInterruptsWith
         };
         var directory = Path.IsPathFullyQualified(_path) ? Path.GetDirectoryName(_path)! : RunDirectory(_root, context.RunId);
         using var aiScope = AutomationRuntime.EnterScriptScope(context.Task.Id, directory);
-        PregelSubgraphExecutionResult result;
+        PregelMutationExecutionResult result;
         try
         {
-            result = await _engine.RunSubgraphAsync(_graph, request, options, token).ConfigureAwait(false);
+            result = await _engine.RunMutationAsync(_graph, request, options, token).ConfigureAwait(false);
         }
         catch (Exception error)
         {
-            PregelCheckpoint? checkpoint;
-            try
+            // Node failures already went through the child's Finally inside the engine. An exception here is an
+            // infrastructure error: publish the child as failed; the parent can continue from the failure.
+            var reason = new PregelError(error is PregelException pregel ? pregel.Code : "subgraph_execution_failed", error.Message);
+            PregelRunResult? closed = null;
+            try { closed = await _engine.CloseStoppedRunAsync(new(request.ChildRunId), reason, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception closeError) { Serilog.Log.Warning(closeError, "[Automation] could not close child run {RunId}", request.ChildRunId); }
+            if (closed is { Status: PregelRunStatus.Completed })
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                checkpoint = await _engine.GetStateAsync(new(request.ChildRunId), timeout.Token).ConfigureAwait(false);
+                // The child committed its result before the error; read it without executing the body again.
+                result = await _engine.RunMutationAsync(_graph, request with { ResumeInterruptId = null, ResumeValue = null },
+                    options, CancellationToken.None).ConfigureAwait(false);
+                return await PersistResultAsync(context.RunId, state, result).ConfigureAwait(false);
             }
-            catch (Exception readError)
-            {
-                return Pending(request.ChildRunId, state.Revision, "子图状态待读取", error.Message + "\n" + readError.Message);
-            }
-            if (checkpoint?.Status == PregelRunStatus.Completed)
-                return Pending(request.ChildRunId, state.Revision, "子图结果待恢复", error.Message,
-                    new(request.ChildRunId, PregelRunStatus.Completed));
-            if (checkpoint != null)
-            {
-                var pending = FromCheckpoint(request.ChildRunId, checkpoint);
-                await WriteStateAsync(context.RunId, state with { Result = pending }).ConfigureAwait(false);
-                return Describe(pending, state.Revision, "子图执行被中断：" + error.Message);
-            }
-            var failed = new PregelSubgraphExecutionResult(request.ChildRunId, PregelRunStatus.Failed,
-                Error: new(error is PregelException pregel ? pregel.Code : "subgraph_execution_failed", error.Message));
+            var failed = new PregelMutationExecutionResult(request.ChildRunId, closed?.Status ?? PregelRunStatus.Failed,
+                Error: closed?.Error ?? reason,
+                Interrupt: closed?.Interrupt is { } interrupt ? new(interrupt.InterruptId, interrupt.Reason, interrupt.Payload?.Copy()) : null);
             return await PersistResultAsync(context.RunId, state, failed).ConfigureAwait(false);
         }
         return await PersistResultAsync(context.RunId, state, result).ConfigureAwait(false);
     }
 
-    private async Task<AutomationRunResult> PersistResultAsync(string runId, RunState state, PregelSubgraphExecutionResult result)
+    private async Task<AutomationRunResult> PersistResultAsync(string runId, RunState state, PregelMutationExecutionResult result)
     {
         if (result.Status == PregelRunStatus.Completed)
         {
@@ -153,15 +136,15 @@ internal sealed class AutomationSubgraphScript : IAutomationReviewTemplate, IAut
             ? finished with { ArtifactPath = Path.Combine(RunDirectory(_root, runId), "result.json") } : finished;
     }
 
-    private static AutomationRunResult Describe(PregelSubgraphExecutionResult result, int revision, string? detail = null)
+    private static AutomationRunResult Describe(PregelMutationExecutionResult result, int revision, string? detail = null)
     {
         AutomationRunResult value;
         if (result.Status == PregelRunStatus.Completed)
+            // A completed child whose encoded output was not published yet is read back by RecoverSubgraphOutputAsync.
             value = result.Output == null
-                ? Pending(result.ChildRunId, revision, "子图结果待恢复", "检查点已完成，编码结果尚未恢复", result)
+                ? AutomationRunResult.Failed("子图已完成，结果尚未读取")
                 : AutomationRunResult.Succeeded("子图执行完成") with { EncodedOutput = result.Output.Copy() };
         else if (result.Status == PregelRunStatus.Cancelled) value = AutomationRunResult.Cancelled(result.Error?.Message ?? "子图已取消");
-        else if (result.Status == PregelRunStatus.Failed) value = AutomationRunResult.Failed(result.Error?.Message ?? "子图执行失败");
         else if (result.Status == PregelRunStatus.Interrupted && result.Interrupt is { } interrupt)
         {
             var content = InterruptContent(interrupt.Reason, interrupt.Payload);
@@ -169,53 +152,42 @@ internal sealed class AutomationSubgraphScript : IAutomationReviewTemplate, IAut
                 content, Hash(content), DateTimeOffset.UtcNow, detail ?? "")
                 { CanRevise = false, ApproveLabel = "确认并继续" }, "子图等待人工确认");
         }
-        else value = Pending(result.ChildRunId, revision,
-            result.Status == PregelRunStatus.FinalizationPending ? "子图待收尾" : "子图状态待确认",
-            detail ?? result.Error?.Message ?? "原运行已保留，请读取检查点后继续处理", result);
+        else value = AutomationRunResult.Failed(result.Error?.Message ?? detail ?? "子图执行失败");
         return value with { SubgraphResult = result };
     }
 
-    private static AutomationRunResult Pending(string id, int revision, string title, string content,
-        PregelSubgraphExecutionResult? result = null) => AutomationRunResult.AwaitingReview(new("subgraph-recovery-" + id,
-            revision, title, content, Hash(content), DateTimeOffset.UtcNow)
-        { CanRevise = false, ApproveLabel = "恢复原运行", Hint = "读取原运行的检查点，继续必要收尾或恢复已完成的结果。" }, title)
-        with { SubgraphResult = result };
-
-    private static PregelSubgraphExecutionResult FromCheckpoint(string id, PregelCheckpoint checkpoint) => new(id,
-        checkpoint.Finalization != null ? PregelRunStatus.FinalizationPending : checkpoint.Status, null, checkpoint.Error,
+    private static PregelMutationExecutionResult FromCheckpoint(string id, PregelCheckpoint checkpoint) => new(id,
+        checkpoint.Status, null, checkpoint.Error,
         checkpoint.Interrupt is { } interrupt ? new(interrupt.InterruptId, interrupt.Reason, interrupt.Payload?.Copy()) : null);
 
     internal static AutomationRunResult? RecoverInterrupted(string stateRoot, string templateId, AutomationRunRecord record)
     {
         if (record.Subgraph is not { } request) return null;
         var root = Path.Combine(stateRoot, "script-runs", SafeSegment(templateId));
-        RunState? state = null;
         try
         {
             var file = StateFile(root, record.RunId);
             if (!File.Exists(file)) return AutomationRunResult.Failed("子图进程在创建持久运行前退出");
-            state = JsonSerializer.Deserialize<RunState>(File.ReadAllText(file), Json)
+            var state = JsonSerializer.Deserialize<RunState>(File.ReadAllText(file), Json)
                 ?? throw new InvalidDataException("子图运行记录损坏");
             if (state.Request.ChildRunId != request.ChildRunId || state.Request.GraphFingerprint != request.GraphFingerprint)
                 throw new InvalidDataException("子图记录身份与请求不一致");
             if (state.Result is { Status: PregelRunStatus.Completed, Output: not null } saved)
                 return Describe(saved, state.Revision) with { ArtifactPath = Path.Combine(RunDirectory(root, record.RunId), "result.json") };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var checkpoint = new FilePregelCheckpointStore(Path.Combine(root, "checkpoints"))
-                .LoadLatestAsync(new(request.ChildRunId), timeout.Token).AsTask().GetAwaiter().GetResult();
-            if (checkpoint == null) return AutomationRunResult.Failed("子图进程退出且未发现检查点");
-            var result = FromCheckpoint(request.ChildRunId, checkpoint);
-            if (checkpoint.Status == PregelRunStatus.Running && checkpoint.Finalization == null && !state.HasFinally)
-                return AutomationRunResult.Cancelled("执行进程退出，子图运行中断") with { SubgraphResult = result };
-            return Describe(result, state.Revision, "执行进程退出，原子图检查点已保留");
+            var closed = new PregelEngine(new FilePregelCheckpointStore(Path.Combine(root, "checkpoints")))
+                .CloseStoppedRunAsync(new(request.ChildRunId), new("owner_exited", "执行进程退出，子图运行中断"), timeout.Token)
+                .AsTask().GetAwaiter().GetResult();
+            if (closed == null) return AutomationRunResult.Failed("子图进程退出且未发现检查点");
+            return Describe(FromCheckpoint(request.ChildRunId, closed.Checkpoint), state.Revision);
         }
         catch (Exception error)
         {
-            return Pending(request.ChildRunId, state?.Revision ?? 1, "子图状态待读取", error.Message);
+            return AutomationRunResult.Failed("无法读取子图的持久状态：" + error.Message);
         }
     }
 
-    private void EnsureSameRequest(PregelSubgraphExecutionRequest request)
+    private void EnsureSameRequest(PregelMutationExecutionRequest request)
     {
         if (request.ChildRunId != _request.ChildRunId || request.GraphFingerprint != _request.GraphFingerprint
             || request.RootGraphFingerprint != _request.RootGraphFingerprint || !request.MutationPath.SequenceEqual(_request.MutationPath))
@@ -240,6 +212,5 @@ internal sealed class AutomationSubgraphScript : IAutomationReviewTemplate, IAut
     private static string SafeSegment(string id) => !string.IsNullOrWhiteSpace(id) && id is not ("." or "..")
         && id.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !id.Contains('/') && !id.Contains('\\')
         ? id : throw new InvalidDataException("无效子图存储标识");
-    private sealed record RunState(PregelSubgraphExecutionRequest Request, int Revision, bool HasFinally,
-        bool AbandonRequested = false, PregelSubgraphExecutionResult? Result = null);
+    private sealed record RunState(PregelMutationExecutionRequest Request, int Revision, bool AbandonRequested = false, PregelMutationExecutionResult? Result = null);
 }

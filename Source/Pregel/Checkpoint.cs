@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Heron.Pregel;
 
 public enum PregelRunStatus
@@ -7,7 +10,6 @@ public enum PregelRunStatus
     Failed,
     Interrupted,
     Cancelled,
-    FinalizationPending,
 }
 
 public sealed record PregelSendPacket(
@@ -42,14 +44,11 @@ public sealed record PregelResumeState(
     PregelInvocationId InvocationId,
     PregelEncodedValue Value);
 
-/// <summary>A stopped execution whose Finally stage must finish before its terminal status is published.</summary>
+/// <summary>A stopped body whose single Finally pass is running; the terminal status is published when it ends.</summary>
 public sealed record PregelRunFinalization(
     PregelRunStatus Status,
-    PregelError? Error,
-    PregelError? RecoveryError = null)
+    PregelError? Error)
 {
-    // Once best-effort cleanup has drained, explicitly retry its failed steps in declaration order.
-    public IReadOnlyList<NodeId>? RetryNodes { get; init; }
     public IReadOnlyDictionary<NodeId, PregelError> Errors { get; init; } = new Dictionary<NodeId, PregelError>();
 }
 
@@ -69,15 +68,20 @@ public sealed record PregelCheckpoint(
     IReadOnlyList<PregelSendPacket> PendingSends,
     IReadOnlyList<PregelInterruptMarker> InterruptMarkers,
     PregelInterruptState? Interrupt = null,
-    PregelResumeState? Resume = null)
+    PregelResumeState? Resume = null) : IJsonOnDeserializing
 {
+    private bool _executionStarted;
+
     public IReadOnlyList<string> MutexKeys { get; init; } = [];
     public IReadOnlyDictionary<string, int> MutexLimits { get; init; } = new Dictionary<string, int>();
-    /// <summary>One resource-admission attempt; retries retain its identity and absolute queue deadline.</summary>
-    public PregelResourceAdmission? ResourceAdmission { get; init; }
     public string WorkingDirectory { get; init; } = "";
-    // False proves no execution has begun. Older checkpoints omit this fact and require recovery conservatively.
-    public bool? ExecutionStarted { get; init; }
+    /// <summary>False until the run first holds its resources.</summary>
+    [JsonConverter(typeof(NullAsStartedConverter))]
+    public bool ExecutionStarted { get => _executionStarted; init => _executionStarted = value; }
+
+    // Legacy checkpoints without this field may already have executed.
+    void IJsonOnDeserializing.OnDeserializing() => _executionStarted = true;
+
     public PregelError? Error { get; init; }
     public PregelRunFinalization? Finalization { get; init; }
     public PregelBodyResult? BodyResult { get; init; }
@@ -252,99 +256,16 @@ public sealed class InMemoryPregelCheckpointStore : IPregelCheckpointStore
     }
 }
 
+/// <summary>Detached copies with the same JSON shape the durable store writes, so in-memory runs share nothing mutable.</summary>
 internal static class PregelSnapshotCopy
 {
-    public static PregelCheckpoint Checkpoint(PregelCheckpoint source) => new(
-        source.RunId,
-        source.CheckpointId,
-        source.ParentCheckpointId,
-        source.GraphFingerprint,
-        source.Superstep,
-        source.Status,
-        source.ChannelValues.ToDictionary(pair => pair.Key, pair => pair.Value.Copy()),
-        source.ChannelVersions.ToDictionary(pair => pair.Key, pair => pair.Value),
-        source.VersionsSeen.ToDictionary(
-            pair => pair.Key,
-            pair => (IReadOnlyDictionary<ChannelId, long>)pair.Value.ToDictionary(item => item.Key, item => item.Value)),
-        source.UpdatedChannels.ToArray(),
-        source.PendingSends.Select(packet => packet with
-        {
-            Payload = packet.Payload.Copy(),
-            ParentPath = packet.ParentPath.ToArray(),
-        }).ToArray(),
-        source.InterruptMarkers.ToArray(),
-        source.Interrupt is null
-            ? null
-            : source.Interrupt with { Payload = source.Interrupt.Payload?.Copy() },
-        source.Resume is null
-            ? null
-            : source.Resume with { Value = source.Resume.Value.Copy() })
-        {
-            MutexKeys = source.MutexKeys.ToArray(),
-            MutexLimits = source.MutexLimits.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
-            ResourceAdmission = source.ResourceAdmission,
-            WorkingDirectory = source.WorkingDirectory,
-            ExecutionStarted = source.ExecutionStarted,
-            Error = CopyError(source.Error),
-            BodyResult = source.BodyResult is { } body ? body with { Error = CopyError(body.Error) } : null,
-            ContinuedErrors = source.ContinuedErrors.ToDictionary(pair => pair.Key, pair => CopyError(pair.Value)!),
-            RunGraphRevision = source.RunGraphRevision,
-            Mutations = source.Mutations.Select(x => x.Copy()).ToArray(),
-            CommittedOutcomes = source.CommittedOutcomes.Select(PendingOutcome).ToArray(),
-            ReplayOutcomes = source.ReplayOutcomes.Select(PendingOutcome).ToArray(),
-            Reexecution = source.Reexecution is { } origin ? origin with
-            { NodePath = origin.NodePath.ToArray(), InheritedNodes = origin.InheritedNodes.Select(x => x with { Error = CopyError(x.Error) }).ToArray() } : null,
-            Finalization = source.Finalization is { } finalization
-                ? finalization with { Error = CopyError(finalization.Error), RecoveryError = CopyError(finalization.RecoveryError),
-                    RetryNodes = finalization.RetryNodes?.ToArray(),
-                    Errors = finalization.Errors.ToDictionary(pair => pair.Key, pair => CopyError(pair.Value)!) }
-                : null
-        };
-
-    private static PregelError? CopyError(PregelError? error) => error is null ? null
-        : error with { Details = error.Details?.ToDictionary(pair => pair.Key, pair => pair.Value) };
-
-    public static PregelPendingOutcome PendingOutcome(PregelPendingOutcome source) => source with
+    private static readonly JsonSerializerOptions JsonOptions = new(FilePregelCheckpointStore.JsonOptions)
     {
-        Invocation = source.Invocation with
-        {
-            Path = source.Invocation.Path.ToArray(),
-            Triggers = source.Invocation.Triggers.ToArray(),
-            Input = source.Invocation.Input.Copy(),
-        },
-        Outcome = CopyOutcome(source.Outcome),
+        WriteIndented = false
     };
 
-    private static PregelInvocationOutcome CopyOutcome(PregelInvocationOutcome source) => source switch
-    {
-        PregelInvocationOutcome.Succeeded succeeded => new PregelInvocationOutcome.Succeeded(
-            succeeded.Writes.Select(write => write with { Value = write.Value.Copy() }).ToArray(),
-            succeeded.Commands.Select(CopyCommand).ToArray()),
-        PregelInvocationOutcome.Skipped skipped => new PregelInvocationOutcome.Skipped(skipped.Reason,
-            skipped.Writes.Select(write => write with { Value = write.Value.Copy() }).ToArray())
-            { Commands = skipped.Commands.Select(CopyCommand).ToArray() },
-        PregelInvocationOutcome.Failed failed => new PregelInvocationOutcome.Failed(
-            failed.Error with
-            {
-                Details = failed.Error.Details?.ToDictionary(pair => pair.Key, pair => pair.Value),
-            }),
-        PregelInvocationOutcome.Interrupted interrupted => new PregelInvocationOutcome.Interrupted(
-            interrupted.Reason,
-            interrupted.Payload?.Copy(),
-            interrupted.Position),
-        PregelInvocationOutcome.Cancelled cancelled => new PregelInvocationOutcome.Cancelled(cancelled.Reason),
-        _ => throw new PregelException("unknown_outcome", $"Unsupported outcome type '{source.GetType().Name}'."),
-    };
-
-    private static PregelCommand CopyCommand(PregelCommand source) => source switch
-    {
-        PregelCommand.Send send => send with { Payload = send.Payload.Copy() },
-        PregelCommand.Mutate mutation => new PregelCommand.Mutate(mutation.Plan.Copy()),
-        PregelCommand.MutationResult result => result with { Result = result.Result.Copy() },
-        PregelCommand.CompleteMutation complete => complete,
-        PregelCommand.Goto goTo => goTo,
-        PregelCommand.End end => end,
-        PregelCommand.Interrupt interrupt => interrupt with { Payload = interrupt.Payload?.Copy() },
-        _ => throw new PregelException("unknown_command", $"Unsupported command type '{source.GetType().Name}'."),
-    };
+    public static PregelCheckpoint Checkpoint(PregelCheckpoint source) => RoundTrip(source);
+    public static PregelPendingOutcome PendingOutcome(PregelPendingOutcome source) => RoundTrip(source);
+    private static T RoundTrip<T>(T value) => JsonSerializer.Deserialize<T>(
+        JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions), JsonOptions)!;
 }

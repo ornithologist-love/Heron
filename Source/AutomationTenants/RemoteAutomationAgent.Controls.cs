@@ -136,6 +136,8 @@ public sealed partial class RemoteAutomationAgent
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory
         };
+        if (request.TenantId is { Length: > 0 } tenant)
+            start.Environment[RemotePregelResourceCoordinator.TenantVariable] = tenant;
         foreach (var argument in settings.CliArguments) start.ArgumentList.Add(argument);
         foreach (var argument in new[] { "graph", "review", "--task", request.TaskId, "--run", request.LocalRunId,
                      "--review-file", path, "--remote-output-file", Path.Combine(directory, "launch.log"),

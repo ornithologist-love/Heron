@@ -103,9 +103,6 @@ internal sealed class PregelMutationRuntime<TItem, TResult>(PregelMutationDefini
     private readonly ICheckpointCodec<TResult> _result = CheckpointCodecs.Json<TResult>(allowNull: true);
     private Func<TResult, string?>? _skipReason = skipReason;
     public override CompiledPregelGraph Template => template;
-    internal PregelVariable<TItem> InputVariable => inputVariable;
-    internal Func<PregelRunResult, TResult> ReadResult => readResult;
-    internal Func<TResult, string?>? ResultSkip => _skipReason;
 
     public void SkipIf(Func<TResult, string?> reason)
     {
@@ -123,7 +120,8 @@ internal sealed class PregelMutationRuntime<TItem, TResult>(PregelMutationDefini
     public override string? SkipReason(PregelEncodedValue result)
     {
         var reason = _skipReason?.Invoke(_result.Decode(result.Data));
-        if (reason is not null && string.IsNullOrWhiteSpace(reason))
+        if (string.IsNullOrEmpty(reason)) return null;
+        if (string.IsNullOrWhiteSpace(reason))
             throw new PregelException("invalid_mutation_skip_reason", "A skipped mutation result requires a nonempty reason.");
         return reason;
     }
@@ -239,7 +237,7 @@ internal static class PregelMutationGraph
             outgoing.ToFrozenDictionary(x => x.Key, x => (IReadOnlyList<EdgeRuntime>)x.Value.ToArray()), source.StartChannel, source.Variables)
             { StageConditions = source.StageConditions, StageGuards = source.StageGuards,
               BarrierControls = source.BarrierControls, Mutations = source.Mutations, MutationBase = source,
-                BeforeRoutes = source.BeforeRoutes, AfterRoutes = source.AfterRoutes, RouteScopes = source.RouteScopes };
+              NodeConditions = source.NodeConditions, ReturnConditions = source.ReturnConditions, RouteScopes = source.RouteScopes };
 
         void AddEdge(NodeId from, NodeId to)
         {

@@ -315,12 +315,7 @@ public sealed class AutomationRunRecorder : IPregelRunObserver
                 ? current with { Children = source.Children.Select(ReusedSnapshot).ToArray() }
                 : current with { Children = current.Children.Select(Restore).ToArray() };
         }
-        var message = value.Message == "Checkpoint" ? source?.State switch
-        {
-            AutomationStepState.Failed => nameof(PregelInvocationOutcome.Failed),
-            AutomationStepState.Skipped => nameof(PregelInvocationOutcome.Skipped),
-            _ => nameof(PregelInvocationOutcome.Succeeded)
-        } : value.Message;
+        var message = value.Message;
         return value with { Kind = "node.finished", Message = message,
             Data = JsonSerializer.SerializeToElement(new { Reused = true, Reason = source?.Detail }),
             Error = value.Error ?? (message == nameof(PregelInvocationOutcome.Failed) && source?.Error is { } error

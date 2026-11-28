@@ -43,7 +43,7 @@ public sealed partial class AutomationHost
                 throw new InvalidOperationException("请填写继续处理的要求或问题");
             if (decision.Feedback.Length > 12000) throw new InvalidOperationException("反馈不能超过 12000 字符");
             var snapshot = record.TaskSnapshot ?? throw new InvalidOperationException("缺少本次运行配置，无法恢复审核");
-            if (!_templates.TryGetValue(snapshot.TemplateId, out var template) || template is not IAutomationReviewTemplate)
+            if (!_templates.TryGetValue(snapshot.TemplateId, out var template) || template is not IAutomationReviewTemplate { SupportsReview: true })
                 throw new InvalidOperationException("所属模板未加载，请加载后继续处理");
             if (record.Subgraph != null) template = BindSubgraph(template, record.Subgraph);
             if (decision.Action == AutomationReviewAction.TransferToChat && (_openChat == null ||
@@ -59,7 +59,6 @@ public sealed partial class AutomationHost
                 Summary = decision.Action == AutomationReviewAction.TransferToChat ? "正在转到 AI Chat" : "等待处理审核意见" };
             var recorder = new AutomationRunRecorder(queued, template, snapshot, _evidenceRoot, OnProgress);
             var run = new ActiveRun(snapshot, template, recorder,
-                decision.Action == AutomationReviewAction.TransferToChat ? [] : template.ResourceKeys(snapshot).ToArray(),
                 CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token), decision, review) { Lease = leaseGuard.Lease };
             _store.Upsert(recorder.Record);
             _active[runId] = run;

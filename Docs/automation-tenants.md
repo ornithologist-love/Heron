@@ -5,7 +5,7 @@ covers: [Source/AutomationTenants/**, Tests/Heron.AutomationTenants.Tests/**]
 
 # AutomationTenants
 
-`Heron.AutomationTenants` layers remote dispatch over `Heron.Pregel.Automation`. It owns the worker protocol, task catalog and calendar projection, remote native subgraphs, resource transport and the local resource listener. It depends on the automation runtime and its transitive framework dependencies; it has no desktop or product-host dependency.
+`Heron.AutomationTenants` layers remote dispatch over `Heron.Pregel.Automation`. It owns the worker protocol, task catalog and calendar projection, remote native subgraphs and resource transport. It depends on the automation runtime and its transitive framework dependencies; it has no desktop or product-host dependency.
 
 ## Host boundary
 
@@ -35,12 +35,18 @@ An embedding host can attach an environment fingerprint at run admission. It is 
 
 Log acknowledgements count original UTF-8 bytes, including the source line terminator. A CRLF source therefore retains the carriage return in its transmitted raw line. Only complete lines are acknowledged; a partial final line is held until completed. An acknowledgement received after a lost response advances the durable cursor without replaying an already acknowledged prefix. A terminal execution continues uploading until its complete log receipt is persisted.
 
+The Worker remembers the acknowledged snapshot for each delivery. It sends changed snapshots, including recovered outputs and terminal status, and uploads log increments independently. The final receipt confirms that the log tail has been delivered.
+
 ## Resources and recovery
 
-The resource listener uses the Pregel resource authority and its persistent ledger. It restores existing grants before accepting new acquisitions after restart. Connection loss neither frees a grant nor permits another worker to run the same work. Parent and child scopes inherit the original resource context; a granted child keeps its identity until the execution side confirms release.
+The Worker sends resource requests to the [Go control service](automation-tenants-server.md#tenant-resource-pools). Its native tenant pools replace the retired C# sidecar and its `resource_server_url` setting. The coordinator sends the execution's explicit tenant and available run identities with the lease request. Detached CLI processes can also inherit `HERON_AUTOMATION_TENANT_ID` from the Worker.
+
+The control service owns the child queue deadline and returns the committed outcome to the parent. The parent reconnects to the original child to read its result and logs. Cancelling the parent still sends a normal stop request to the child.
+
+Cancellation writes a withdrawal to the local outbox and gives the server a bounded window to confirm it. If the service stays unavailable, cancellation returns and the Agent retries the original withdrawal from the outbox. The server also reclaims the execution's leases when its Run reaches a terminal state or is force-ended.
 
 The local resource domain can be shared by several automation data instances. The embedding host chooses that domain and the store-lock identity, so an update can coordinate with already running processes without rewriting their persisted data. Moving to a different resource service requires resolving the previous grants first.
 
 ## Wire and storage stability
 
-The existing snake_case protocol fields, route paths and persisted task, run, delivery and resource records remain stable when code moves between hosts. Authentication and product-specific identity upgrades are supplied by the embedding host. Changing CLR names requires the host to register its script and persisted identity mappings; it does not justify replacing an existing checkpoint or changing its fingerprint.
+The existing snake_case protocol fields, route paths and persisted task, run and delivery records retain their names. Authentication and product-specific identity upgrades are supplied by the embedding host. Changing CLR names requires the host to register its script and persisted identity mappings; it does not justify replacing an existing checkpoint or changing its fingerprint.

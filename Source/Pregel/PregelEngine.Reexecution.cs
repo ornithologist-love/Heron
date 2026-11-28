@@ -4,14 +4,7 @@ public enum PregelReexecutionMode { Continue, FromNode }
 
 /// <summary>Mutation instance ids followed by a node id. Empty path means continue the stopped body.</summary>
 public sealed record PregelReexecutionRequest(PregelReexecutionMode Mode, IReadOnlyList<NodeId> NodePath);
-public sealed record PregelReusedNode(NodeId NodeId, string Outcome, PregelError? Error = null)
-{
-    /// <summary>
-    /// Outcome of a node committed by an older store that did not retain consumed outcomes: the barrier proves the
-    /// dependency completed, not whether it succeeded or was skipped. Hosts may project their own step record.
-    /// </summary>
-    public const string CommittedWithoutOutcome = "Checkpoint";
-}
+public sealed record PregelReusedNode(NodeId NodeId, string Outcome, PregelError? Error = null);
 
 /// <summary>A validated restore point. Building it reads history only; nothing is created or changed.</summary>
 /// <param name="InheritedNodes">Nodes committed by earlier barriers; their state comes from the checkpoint.</param>
@@ -88,13 +81,12 @@ public sealed partial class PregelEngine
             if (history.Count == 0) throw new PregelException("reexecution_history_missing", "原运行没有检查点历史。");
             var source = history[^1];
             EnsureGraphMatches(graph, source);
-            await EnsureLocalReexecutionTreeAsync(source, options.ExecutionMachine, [], token).ConfigureAwait(false);
-            if ((source.Status is not (PregelRunStatus.Completed or PregelRunStatus.Failed or PregelRunStatus.Cancelled)
-                    && !(allowStoppedChild && source.Status == PregelRunStatus.Running))
-                || source.Finalization != null)
+            var stoppedChild = allowStoppedChild && source.Status == PregelRunStatus.Running;
+            if (!stoppedChild && (source.Status is not (PregelRunStatus.Completed or PregelRunStatus.Failed or PregelRunStatus.Cancelled)
+                    || source.Finalization != null))
                 throw new PregelException("reexecution_source_active", "请先等待原运行及收尾结束；待审核运行请使用原审核入口。");
             if (request.Mode == PregelReexecutionMode.Continue && source.Status is not (PregelRunStatus.Failed or PregelRunStatus.Cancelled)
-                && !(allowStoppedChild && source.Status == PregelRunStatus.Running))
+                && !stoppedChild)
                 throw new PregelException("reexecution_not_stopped", "只有失败或取消的运行可以继续。");
             var body = history.Where(x => x.Status == PregelRunStatus.Running && x.Finalization == null && x.BodyResult == null).ToArray();
             if (body.Length == 0) throw new PregelException("reexecution_history_missing", "未找到正文检查点。");
@@ -112,11 +104,8 @@ public sealed partial class PregelEngine
                 point = candidates[0].Checkpoint;
             }
             else point = body[^1];
-            // Finally and recovery may have disposed resources referenced by frozen channel state.
-            // Only restarting at the graph entry is generally sound without an explicit resource restoration contract.
-            if (graph.Definition.Finally != null
-                && point.Superstep != 0)
-                throw new PregelException("reexecution_resources_released", "此图已执行收尾，无法保证原资源仍有效。请从图入口重新运行。");
+            // A graph with Finally may continue from its body checkpoints: the derived run gets its own Finally, and
+            // nodes after the restore point follow the durable-input contract (re-acquire what cleanup released).
             var expanded = PregelMutationGraph.Restore(graph, point);
             var prepared = _planner.PrepareNext(expanded, point, []);
             var invocations = prepared.ToExecute.Concat(prepared.Replayed).ToArray();
@@ -139,6 +128,9 @@ public sealed partial class PregelEngine
                     { instances.Add(instance); continue; }
                     var childId = new PregelRunId("reexecution-" + PregelHash.Sha256(newRunId.Value, instance.ChildRunId.Value));
                     var childSource = await _store.LoadLatestAsync(instance.ChildRunId, token).ConfigureAwait(false);
+                    if (childSource == null && target == instance.NodeId && request.NodePath.Count > 1
+                        && !string.IsNullOrWhiteSpace(instance.Target))
+                        throw new PregelException("reexecution_subgraph_unsupported", "远端子图不能定位其内部节点，只能整体重跑。");
                     if (childSource != null)
                     {
                         var selectedChild = target == instance.NodeId;
@@ -170,33 +162,19 @@ public sealed partial class PregelEngine
                 var before = history[i];
                 var after = history[i + 1];
                 if (before.Finalization != null || before.BodyResult != null || after.Superstep != before.Superstep + 1) continue;
-                var outcomes = after.CommittedOutcomes.Where(x => x.BaseCheckpointId == before.CheckpointId).ToArray();
-                if (outcomes.Length > 0)
-                    inherited.AddRange(outcomes.Select(x => new PregelReusedNode(x.Invocation.NodeId, x.Outcome.GetType().Name,
-                        (x.Outcome as PregelInvocationOutcome.Failed)?.Error)));
-                else
-                {
-                    // Older stores did not retain consumed outcomes. A committed barrier proves dependency completion,
-                    // not whether it was a success or a conditional skip. The host can project its original step record.
-                    var previous = _planner.PrepareNext(PregelMutationGraph.Restore(graph, before), before, []);
-                    inherited.AddRange(previous.ToExecute.Select(x => new PregelReusedNode(x.NodeId, PregelReusedNode.CommittedWithoutOutcome,
-                        after.ContinuedErrors.GetValueOrDefault(x.NodeId))));
-                }
+                var outcomes = after.CommittedOutcomes.Where(x => x.BaseCheckpointId == before.CheckpointId);
+                inherited.AddRange(outcomes.Select(x => new PregelReusedNode(x.Invocation.NodeId, x.Outcome.GetType().Name,
+                    (x.Outcome as PregelInvocationOutcome.Failed)?.Error)));
             }
             var origin = new PregelReexecutionOrigin(sourceRunId, point.CheckpointId, request.Mode, request.NodePath.ToArray(),
                 (point.Reexecution?.InheritedNodes ?? []).Concat(inherited).GroupBy(x => x.NodeId).Select(x => x.Last()).ToArray(),
                 source.Reexecution?.WorkspaceRunId ?? sourceRunId, point.Superstep);
-            var mutexKey = "Pregel.Reexecution:" + origin.WorkspaceRunId.Value;
             var fork = PregelSnapshotCopy.Checkpoint(point) with
             {
                 RunId = newRunId, CheckpointId = new("reexecution-start"), ParentCheckpointId = null,
                 Status = PregelRunStatus.Running, Error = null, BodyResult = null, Finalization = null,
                 Interrupt = null, Resume = null, InterruptMarkers = [], ExecutionStarted = false,
-                ResourceAdmission = null,
-                WorkingDirectory = workingDirectory, Mutations = plans, Reexecution = origin, CommittedOutcomes = [], ReplayOutcomes = [],
-                MutexKeys = point.MutexKeys.Append(mutexKey).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                MutexLimits = point.MutexLimits.Where(x => x.Key != mutexKey).Append(new(mutexKey, 1))
-                    .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase)
+                WorkingDirectory = workingDirectory, Mutations = plans, Reexecution = origin, CommittedOutcomes = [], ReplayOutcomes = []
             };
             var newInvocations = _planner.PrepareNext(PregelMutationGraph.Restore(graph, fork), fork, []).ToExecute;
             var seeds = new List<PregelPendingOutcome>();
@@ -216,20 +194,6 @@ public sealed partial class PregelEngine
             planned.Add(fork with { ReplayOutcomes = seeds });
         }
         finally { visiting.Remove(sourceRunId); }
-    }
-
-    private async ValueTask EnsureLocalReexecutionTreeAsync(PregelCheckpoint checkpoint, string machine,
-        HashSet<PregelRunId> visited, CancellationToken token)
-    {
-        if (!visited.Add(checkpoint.RunId)) return;
-        foreach (var instance in checkpoint.Mutations.SelectMany(plan => plan.Instances))
-        {
-            if (!PregelSubgraphs.IsLocal(instance.Target, machine))
-                throw new PregelException("remote_subgraph_reexecution_unsupported",
-                    "此运行包含远端子图；当前不支持从节点重新运行或派生继续，请使用原运行的恢复入口。");
-            if (await _store.LoadLatestAsync(instance.ChildRunId, token).ConfigureAwait(false) is { } child)
-                await EnsureLocalReexecutionTreeAsync(child, machine, visited, token).ConfigureAwait(false);
-        }
     }
 
     private static IReadOnlyList<PregelWrite> Remap(IReadOnlyList<PregelWrite> writes, PregelInvocation invocation) =>

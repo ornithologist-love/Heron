@@ -15,18 +15,20 @@ const subgraphCapability = "pregel.subgraph.v1"
 const maxSubgraphPayload = 4 * 1024 * 1024
 
 type subgraphHeader struct {
-	ParentRunID          string          `json:"parent_run_id"`
-	NodeID               string          `json:"node_id"`
-	InvocationID         string          `json:"invocation_id"`
-	ChildRunID           string          `json:"child_run_id"`
-	RootGraphFingerprint string          `json:"root_graph_fingerprint"`
-	GraphFingerprint     string          `json:"graph_fingerprint"`
-	MutationPath         []string        `json:"mutation_path"`
-	Input                json.RawMessage `json:"input"`
-	ResumeValue          json.RawMessage `json:"resume_value"`
-	ResumeInterruptID    string          `json:"resume_interrupt_id"`
-	Target               string          `json:"target"`
-	ResourceAdmission    *struct {
+	ParentRunID           string           `json:"parent_run_id"`
+	NodeID                string           `json:"node_id"`
+	InvocationID          string           `json:"invocation_id"`
+	ChildRunID            string           `json:"child_run_id"`
+	RootGraphFingerprint  string           `json:"root_graph_fingerprint"`
+	GraphFingerprint      string           `json:"graph_fingerprint"`
+	MutationPath          []string         `json:"mutation_path"`
+	Input                 json.RawMessage  `json:"input"`
+	ResumeValue           json.RawMessage  `json:"resume_value"`
+	ResumeInterruptID     string           `json:"resume_interrupt_id"`
+	Target                string           `json:"target"`
+	ParentResourceContext *resourceContext `json:"parent_resource_context"`
+	ResourceAdmission     *struct {
+		RequestID        string     `json:"request_id"`
 		QueueDeadlineUTC *time.Time `json:"queue_deadline_utc"`
 	} `json:"resource_admission"`
 }
@@ -107,7 +109,7 @@ func findParent(state *tenantState, assigned assignment, name, localID string) (
 	return RemoteRun{}, fault(404, "父运行尚未上报，请附带当前 parent_snapshot 后重试。")
 }
 
-func (s *service) observeParent(name, localID string, raw json.RawMessage) error {
+func (s *service) observeParent(name, tenantID, localID string, raw json.RawMessage) error {
 	header, present, err := snapshotInfo(raw)
 	if err != nil || !present || header.RunID != localID {
 		if err != nil {
@@ -117,7 +119,7 @@ func (s *service) observeParent(name, localID string, raw json.RawMessage) error
 	}
 	title, revision := header.TaskID, ""
 	s.store.mu.Lock()
-	assigned, err := s.assignLocalRun(name, header.RemoteRequestID, localID, header.TaskID)
+	assigned, err := s.assignChildParent(name, tenantID, header.RemoteRequestID, localID, header.TaskID)
 	if err != nil {
 		s.store.mu.Unlock()
 		return err
@@ -134,9 +136,17 @@ func (s *service) observeParent(name, localID string, raw json.RawMessage) error
 		}
 	}
 	s.store.mu.Unlock()
-	_, err = s.observe(ObservationRequest{MachineName: name, TaskID: header.TaskID, TaskName: title,
-		ScriptRevision: revision, Snapshot: raw})
+	_, err = s.observeInTenant(ObservationRequest{MachineName: name, TaskID: header.TaskID, TaskName: title,
+		ScriptRevision: revision, Snapshot: raw}, assigned.TenantID)
 	return err
+}
+
+// The caller holds store.mu. Explicit tenant identity is carried by new workers.
+func (s *service) assignChildParent(name, tenantID, remoteID, localID, taskID string) (assignment, error) {
+	if tenantID != "" {
+		return s.assignMachine(name, tenantID)
+	}
+	return s.assignLocalRun(name, remoteID, localID, taskID)
 }
 
 func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
@@ -187,18 +197,19 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 	digest := sha256.Sum256(requestBytes)
 	requestHash := hex.EncodeToString(digest[:])
 	if len(request.ParentSnapshot) > 0 && !bytes.Equal(bytes.TrimSpace(request.ParentSnapshot), []byte("null")) {
-		if err := s.observeParent(name, request.ParentLocalRunID, request.ParentSnapshot); err != nil {
+		if err := s.observeParent(name, request.TenantID, request.ParentLocalRunID, request.ParentSnapshot); err != nil {
 			return RemoteRun{}, err
 		}
 	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	assigned, err := s.assignLocalRun(name, "", request.ParentLocalRunID, "")
+	assigned, err := s.assignChildParent(name, request.TenantID, "", request.ParentLocalRunID, "")
 	if err != nil {
 		return RemoteRun{}, err
 	}
 	var result RemoteRun
 	err = s.store.change(assigned.TenantID, func(state *tenantState) error {
+		now := time.Now().UTC()
 		parent, err := findParent(state, assigned, name, request.ParentLocalRunID)
 		if err != nil {
 			return err
@@ -221,6 +232,9 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 					}
 				}
 				result = state.Runs[run.ID]
+				if header := state.expiredChildQueue(result, now); header != nil {
+					result = state.expireChildQueue(result, header, now)
+				}
 				return nil
 			}
 		}
@@ -263,9 +277,6 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 			task.ID, task.Name, task.ConfigurationID = parent.TaskID, parent.TaskName, request.TaskID
 		}
 		if !cancelRequested {
-			if tenant.ResourceServerURL == "" {
-				return fault(409, "跨机器子图需要统一 Pregel 资源协调，请配置 resource_server_url。")
-			}
 			caller, exists := state.Machines[strings.ToLower(name)]
 			if !exists || !slices.Contains(caller.Capabilities, mutexCapability) {
 				return fault(409, "父运行所在机器尚不支持统一 Pregel 资源协调，请先升级 Agent。")
@@ -301,7 +312,6 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 		if _, err := rand.Read(key); err != nil {
 			return err
 		}
-		now := time.Now().UTC()
 		result = RemoteRun{ID: hex.EncodeToString(key), TenantID: assigned.TenantID, PoolID: targetPool, PullFromPool: pull,
 			MachineName: targetName, TaskID: task.ID, TaskName: task.Name, Parameters: parameters(request.Parameters),
 			ConfigurationID: taskConfiguration(*task),
@@ -327,6 +337,9 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 			}
 		}
 		state.Runs[result.ID] = result
+		if header := state.expiredChildQueue(result, now); header != nil {
+			result = state.expireChildQueue(result, header, now)
+		}
 		return nil
 	})
 	return result, err
@@ -339,7 +352,7 @@ func (s *service) childForParent(id string, request ChildAccessRequest) (assignm
 	if err != nil {
 		return assignment{}, RemoteRun{}, err
 	}
-	assigned, err := s.assignLocalRun(name, "", request.ParentLocalRunID, "")
+	assigned, err := s.assignChildParent(name, request.TenantID, "", request.ParentLocalRunID, "")
 	if err != nil {
 		return assigned, RemoteRun{}, err
 	}
@@ -362,15 +375,16 @@ func (s *service) getChild(id string, request ChildAccessRequest) (RemoteRun, er
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	assigned, child, err := s.childForParent(id, request)
-	if err != nil || !poolChildExpired(child, time.Now().UTC()) {
+	if err != nil {
 		return child, err
 	}
+	now := time.Now().UTC()
+	header := s.store.states[assigned.TenantID].expiredChildQueue(child, now)
+	if header == nil {
+		return child, nil
+	}
 	err = s.store.change(assigned.TenantID, func(state *tenantState) error {
-		failure := CancellationFailure{Code: "mutex_queue_timeout", Message: "等待空闲机器超时，未开始执行。"}
-		if err := requestChildStop(state, id, &failure); err != nil {
-			return err
-		}
-		child = state.Runs[id]
+		child = state.expireChildQueue(state.Runs[id], header, now)
 		return nil
 	})
 	return child, err
@@ -452,7 +466,7 @@ func (s *service) childLogs(id string, request ChildAccessRequest) (LogsPage, er
 
 // Keep cancellation in the existing request/confirmation protocol. Ancestors
 // may be terminal while accepted descendants finish their own Finally cleanup.
-func cancelTree(state *tenantState, id string, includeSelf bool) {
+func runTree(state *tenantState, id string) map[string]bool {
 	selected := map[string]bool{id: true}
 	for changed := true; changed; {
 		changed = false
@@ -463,10 +477,16 @@ func cancelTree(state *tenantState, id string, includeSelf bool) {
 			}
 		}
 	}
+	return selected
+}
+
+func cancelTree(state *tenantState, id string, includeSelf bool) bool {
+	selected := runTree(state, id)
 	if !includeSelf {
 		delete(selected, id)
 	}
 	now := time.Now().UTC()
+	changed := false
 	for childID := range selected {
 		run, exists := state.Runs[childID]
 		if !exists || terminal(run.State) || run.CancelRequested {
@@ -483,5 +503,7 @@ func cancelTree(state *tenantState, id string, includeSelf bool) {
 			run.Detail = "已请求停止，等待机器确认"
 		}
 		state.Runs[childID] = run
+		changed = true
 	}
+	return changed
 }

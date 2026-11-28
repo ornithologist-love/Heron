@@ -162,6 +162,6 @@ public sealed partial class AutomationPageViewModel
         SelectedRun = state == "derived" ? Runs[0] : Runs[1];
         OnPropertyChanged(nameof(HasRuns));
         Reexecution.SetLayoutPreview(SelectedRun, Runs, state == "blocked"
-            ? "此图已执行收尾，无法保证原资源仍有效。请从图入口重新运行。" : null);
+            ? "远端子图不能定位其内部节点，只能整体重跑。" : null);
     }
 }

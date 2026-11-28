@@ -10,7 +10,8 @@ using Heron.Pregel;
 namespace Heron.AutomationTenants;
 
 /// <summary>Transport for the same Pregel resource contract used by local execution.</summary>
-public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelResourceCoordinator
+public sealed class RemotePregelResourceCoordinator(string serverUrl, string? tenantId = null,
+    string? remoteRunId = null, string? localRunId = null, string? taskId = null) : IPregelResourceCoordinator
 {
     internal const string TenantVariable = "HERON_AUTOMATION_TENANT_ID";
     internal static readonly JsonSerializerOptions Json = new()
@@ -22,19 +23,21 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(15) };
     private readonly string _server = RemoteSubgraphExecutor.ResolveServer(serverUrl);
+    internal string TenantId { get; } = tenantId ?? Environment.GetEnvironmentVariable(TenantVariable) ?? "";
     internal static string ResourceDomainDirectory => Path.GetFullPath(RemoteAutomationEnvironment.Current.ResourceDomainDirectory());
     private static string ModePath => Path.Combine(ResourceDomainDirectory, PregelLocalResourceCoordinator.ExternalBindingFileName);
 
-    public static RemotePregelResourceCoordinator? ForInstance(string? server = null)
+    public static RemotePregelResourceCoordinator? ForInstance(string? server = null, string? tenantId = null,
+        string? remoteRunId = null, string? localRunId = null, string? taskId = null)
     {
         var explicitServer = RemoteAutomationEnvironment.Current.ResourceServerUrl();
-        if (!string.IsNullOrWhiteSpace(explicitServer)) return new(explicitServer);
+        if (!string.IsNullOrWhiteSpace(explicitServer)) return new(explicitServer, tenantId, remoteRunId, localRunId, taskId);
         if (!File.Exists(ModePath)) return null;
         var mode = JsonSerializer.Deserialize<ResourceMode>(File.ReadAllText(ModePath), Json)
             ?? throw new InvalidDataException("Pregel 资源协调配置损坏，未退回独立本地锁。");
         if (server != null && RemoteSubgraphExecutor.ResolveServer(server) != mode.Server)
             throw new InvalidOperationException("实例已绑定另一资源协调服务，请先完成原运行再迁移。");
-        return new(mode.Server);
+        return new(mode.Server, tenantId, remoteRunId, localRunId, taskId);
     }
 
     internal static bool IsEnabled(string server) => File.Exists(ModePath)
@@ -66,7 +69,8 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
             MachineName = string.IsNullOrWhiteSpace(machineName) ? Environment.MachineName : machineName,
             RequestId = requestId
         }, token);
-        if (response.Error is { } error) throw new PregelException(error.Code, error.Message);
+        if (response.State != "cancelled" && response.Error is { } error)
+            throw new PregelException(error.Code, error.Message);
     }
 
     public static TimeSpan? ConfiguredQueueTimeout() => RemoteAutomationEnvironment.Current.ResourceQueueTimeout();
@@ -94,7 +98,7 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
                     if (response.State == "granted" && response.Context != null)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        return new RemoteLease(this, request.RequestId, response.Context, request.ParentContext);
+                        return new RemoteLease(this, request, response.Context);
                     }
                     ThrowIfFailed(response);
                     waiting(response.Waiting);
@@ -107,28 +111,26 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
                 await Task.Delay(750, cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not PregelException)
         {
-            await ReleaseDurablyAsync(request.RequestId, null, request.ParentContext,
+            await ReleaseDurablyAsync(request, null,
                 confirmWithdrawal: error is OperationCanceledException).ConfigureAwait(false);
             throw;
         }
     }
 
-    internal Task<PregelResourceReply> ExpireAsync(string requestId, string runId, DateTimeOffset deadline,
-        string ownerMachine, PregelResourceContext? parentContext, CancellationToken token) => SendAsync("expire",
-        new PregelResourceMessage
-        {
-            MachineName = Environment.MachineName, OwnerMachineName = ownerMachine,
-            RequestId = requestId, RunId = runId, QueueDeadlineUtc = deadline, ParentContext = parentContext
-        }, token);
+    private PregelResourceMessage WithIdentity(PregelResourceMessage message) => message with
+    {
+        TenantId = message.TenantId.Length == 0 ? TenantId : message.TenantId,
+        RemoteRunId = message.RemoteRunId ?? remoteRunId,
+        LocalRunId = message.LocalRunId ?? localRunId,
+        TaskId = message.TaskId ?? taskId
+    };
 
     internal async Task<PregelResourceReply> SendAsync(string action, PregelResourceMessage message, CancellationToken token)
     {
-        if (message.TenantId.Length == 0 && Environment.GetEnvironmentVariable(TenantVariable) is { Length: > 0 } tenant)
-            message = message with { TenantId = tenant };
         using var response = await Http.PostAsJsonAsync(_server.TrimEnd('/') + "/api/agent/automation/resources/" + action,
-            message, Json, token).ConfigureAwait(false);
+            WithIdentity(message), Json, token).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
@@ -155,42 +157,45 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
             throw new PregelException("mutex_request_cancelled", "资源申请已撤销，不能再次执行。");
     }
 
-    private async ValueTask ReleaseDurablyAsync(string requestId, PregelResourceContext? context,
-        PregelResourceContext? parentContext, bool confirmWithdrawal = false)
+    private async ValueTask ReleaseDurablyAsync(PregelResourceRequest request, PregelResourceContext? context,
+        bool confirmWithdrawal = false)
     {
-        var message = new PregelResourceMessage
+        var message = WithIdentity(new PregelResourceMessage
         {
-            MachineName = Environment.MachineName, RequestId = requestId,
-            Context = context, ParentContext = parentContext,
-            TenantId = Environment.GetEnvironmentVariable(TenantVariable) ?? ""
-        };
-        var path = ReleasePath(_server, requestId);
+            MachineName = Environment.MachineName, RequestId = request.RequestId, RunId = request.RunId,
+            Context = context, ParentContext = request.ParentContext
+        });
+        var path = Path.Combine(ReleaseDirectory(_server), Hash((message.TenantId.Length == 0
+            ? message.RemoteRunId : message.TenantId) + "\n" + request.RequestId) + ".json");
         WriteJson(path, message);
-        do
+        // Three four-second attempts and two one-second delays bound an offline withdrawal.
+        for (var attempts = confirmWithdrawal ? 3 : 1; attempts > 0; attempts--)
         {
             try
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
                 await SendAsync("release", message, timeout.Token).ConfigureAwait(false);
                 File.Delete(path);
                 return;
             }
             catch (Exception error)
             {
-                // A pending acquisition must be confirmed withdrawn before its caller can
-                // publish cancellation. Completed-body releases can be retried by the Agent.
-                Serilog.Log.Warning("Pregel resource release pending: {RequestId} {ErrorType}", requestId, error.GetType().Name);
-                if (confirmWithdrawal && !Transient(error)) throw;
+                if (attempts == 1 || !Transient(error))
+                {
+                    Serilog.Log.Warning("Pregel resource release pending: {RequestId} {ErrorType}",
+                        request.RequestId, error.GetType().Name);
+                    return;
+                }
             }
-            if (confirmWithdrawal) await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        } while (confirmWithdrawal);
+            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        }
     }
 
     internal static async Task FlushReleasesAsync(string server, CancellationToken token)
     {
-        var directory = Path.GetDirectoryName(ReleasePath(server, "directory"))!;
+        var directory = ReleaseDirectory(server);
         if (!Directory.Exists(directory)) return;
-        var coordinator = new RemotePregelResourceCoordinator(server);
+        var coordinator = new RemotePregelResourceCoordinator(server, tenantId: "");
         foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
         {
             token.ThrowIfCancellationRequested();
@@ -198,13 +203,24 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
             try { message = JsonSerializer.Deserialize<PregelResourceMessage>(await File.ReadAllTextAsync(path, token), Json); }
             catch (FileNotFoundException) { continue; }
             if (message == null) throw new InvalidDataException("待释放资源记录损坏。");
-            await coordinator.SendAsync("release", message, token).ConfigureAwait(false);
-            File.Delete(path);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                await coordinator.SendAsync("release", message, timeout.Token).ConfigureAwait(false);
+                File.Delete(path);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested && (Transient(error) || error is PregelException))
+            {
+                Serilog.Log.Warning("Pregel resource release pending: {RequestId} {ErrorType}",
+                    message.RequestId, error.GetType().Name);
+                if (Transient(error)) return;
+            }
         }
     }
 
-    private static string ReleasePath(string server, string requestId) => Path.Combine(RemoteAutomationEnvironment.Current.LocalRoot(),
-        "remote-automation", Hash(RemoteSubgraphExecutor.ResolveServer(server)), "resource-releases", Hash(requestId) + ".json");
+    private static string ReleaseDirectory(string server) => Path.Combine(RemoteAutomationEnvironment.Current.LocalRoot(),
+        "remote-automation", Hash(RemoteSubgraphExecutor.ResolveServer(server)), "resource-releases");
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     internal static bool Transient(Exception error) => error is HttpRequestException or TaskCanceledException;
     internal static void WriteJson<T>(string path, T value)
@@ -224,13 +240,13 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl) : IPregelR
     }
 
     private sealed record ResourceMode(string Server);
-    private sealed class RemoteLease(RemotePregelResourceCoordinator owner, string requestId,
-        PregelResourceContext context, PregelResourceContext? parentContext) : IPregelResourceLease
+    private sealed class RemoteLease(RemotePregelResourceCoordinator owner, PregelResourceRequest request,
+        PregelResourceContext context) : IPregelResourceLease
     {
         private int _released;
         public PregelResourceContext Context => context;
         public ValueTask DisposeAsync() => Interlocked.Exchange(ref _released, 1) == 0
-            ? owner.ReleaseDurablyAsync(requestId, context, parentContext) : ValueTask.CompletedTask;
+            ? owner.ReleaseDurablyAsync(request, context) : ValueTask.CompletedTask;
     }
 }
 
@@ -239,8 +255,9 @@ internal sealed record PregelResourceMessage
     public string MachineName { get; init; } = "";
     public string TenantId { get; init; } = "";
     public string OwnerMachineName { get; init; } = "";
-    public string DelegatedParentRunId { get; init; } = "";
-    public string DelegatedParentMachineName { get; init; } = "";
+    public string? RemoteRunId { get; init; }
+    public string? LocalRunId { get; init; }
+    public string? TaskId { get; init; }
     public PregelResourceRequest? Request { get; init; }
     public string RequestId { get; init; } = "";
     public string RunId { get; init; } = "";

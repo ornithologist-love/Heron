@@ -30,7 +30,6 @@ export function remoteAutomationState(state?: string): { label: string; theme: '
     case 'accepted': return { label: 'Accepted', theme: 'primary' }
     case 'running': return { label: 'Running', theme: 'primary' }
     case 'awaiting_review': return { label: 'Awaiting review', theme: 'warning' }
-    case 'finalization_pending': return { label: 'Finalizing', theme: 'warning' }
     case 'succeeded': return { label: 'Succeeded', theme: 'success' }
     case 'failed': return { label: 'Failed', theme: 'danger' }
     case 'cancelled': return { label: 'Cancelled', theme: 'default' }
@@ -46,7 +45,7 @@ export function remoteStepProgress(step: RemoteAutomationStep): number | null {
 }
 
 export function remoteRunStage(run: RemoteAutomationRun): string {
-  const active = new Set(['running', 'queued', 'awaiting_review', 'finalization_pending'])
+  const active = new Set(['running', 'queued', 'awaiting_review'])
   function find(steps: RemoteAutomationStep[]): string[] | undefined {
     for (const step of steps) {
       const child = find(step.children ?? [])

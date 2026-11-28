@@ -151,10 +151,10 @@ public sealed class CompiledPregelGraph
     internal bool MatchesFingerprint(string fingerprint) =>
         StringComparer.Ordinal.Equals(Definition.Fingerprint, fingerprint);
     internal IReadOnlyDictionary<NodeId, INodeRuntime> Nodes { get; }
-    internal IReadOnlyDictionary<NodeId, PregelRouteRuntime> BeforeRoutes { get; init; } =
-        FrozenDictionary<NodeId, PregelRouteRuntime>.Empty;
-    internal IReadOnlyDictionary<NodeId, PregelRouteRuntime> AfterRoutes { get; init; } =
-        FrozenDictionary<NodeId, PregelRouteRuntime>.Empty;
+    internal IReadOnlyDictionary<NodeId, PregelNodeCondition> NodeConditions { get; init; } =
+        FrozenDictionary<NodeId, PregelNodeCondition>.Empty;
+    internal IReadOnlyDictionary<NodeId, Func<PregelNodeContext, bool>> ReturnConditions { get; init; } =
+        FrozenDictionary<NodeId, Func<PregelNodeContext, bool>>.Empty;
     internal IReadOnlyDictionary<NodeId, IReadOnlyList<PregelRouteScope>> RouteScopes { get; init; } =
         FrozenDictionary<NodeId, IReadOnlyList<PregelRouteScope>>.Empty;
     internal IReadOnlyDictionary<NodeId, PregelNodeCondition> StageConditions { get; init; } =
@@ -186,6 +186,7 @@ public sealed class CompiledPregelGraph
 
 public sealed partial class PregelGraphBuilder
 {
+    internal string GraphId => _graphId;
     internal PregelFinallyDefinition? Finally { get; private set; }
     private readonly HashSet<NodeId> _continueOnError = [];
     internal void ContinueOnError(NodeId node) => _continueOnError.Add(node);
@@ -447,9 +448,8 @@ public sealed partial class PregelGraphBuilder
         EnsureOwned(node);
         ArgumentNullException.ThrowIfNull(predicate);
         if (string.IsNullOrWhiteSpace(skipReason)) throw new ArgumentException("A skip reason is required.", nameof(skipReason));
-        ConfigureRoute(node, new(PregelRoutePhase.BeforeNode,
-            context => predicate(context) ? PregelRoute.Continue : PregelRoute.Skip(skipReason),
-            [PregelRoute.Continue, PregelRoute.Skip(skipReason)], "invalid_node_condition"));
+        if (!_nodeConditions.TryAdd(node.Id, new(predicate, skipReason)))
+            throw new InvalidOperationException($"Node '{node.Id}' already has a When condition.");
     }
 
     internal void ConfigureRetry(NodeRef<PregelUnit> node, PregelRetryPolicy policy)
@@ -480,7 +480,6 @@ public sealed partial class PregelGraphBuilder
             throw new PregelException("missing_entry_node", "Graph requires an entry node.");
         }
 
-        ValidateRoutes();
         ValidateReachability(entryNode);
 
         var channels = new Dictionary<ChannelId, IChannelRuntime>(_channels);
@@ -521,10 +520,8 @@ public sealed partial class PregelGraphBuilder
                     _retryPolicies.GetValueOrDefault(node.Id, node.RetryPolicy))
                 {
                     Metadata = _metadata.GetValueOrDefault(node.Id),
-                    SkipReason = _beforeRoutes.GetValueOrDefault(node.Id)?.Definition.Destinations
-                        .Select(destination => destination.SkipReason).FirstOrDefault(reason => reason is not null),
-                    Routes = Array.AsReadOnly(new[] { _beforeRoutes.GetValueOrDefault(node.Id), _afterRoutes.GetValueOrDefault(node.Id) }
-                        .Where(route => route is not null).Select(route => route!.Definition).ToArray()),
+                    SkipReason = _nodeConditions.GetValueOrDefault(node.Id)?.SkipReason,
+                    Routes = DescribeConditions(node.Id),
                     RouteScopes = _routeScopes.TryGetValue(node.Id, out var scopes)
                         ? Array.AsReadOnly(scopes.Select(scope => scope.Definition).ToArray()) : [],
                     ContinueOnError = _continueOnError.Contains(node.Id)
@@ -592,7 +589,7 @@ public sealed partial class PregelGraphBuilder
         {
             StageConditions = _stageConditions.ToFrozenDictionary(), StageGuards = _stageGuards.ToFrozenDictionary(),
             BarrierControls = BarrierControlNodes.ToFrozenSet(), Mutations = _mutations.ToFrozenDictionary(),
-            BeforeRoutes = _beforeRoutes.ToFrozenDictionary(), AfterRoutes = _afterRoutes.ToFrozenDictionary(),
+            NodeConditions = _nodeConditions.ToFrozenDictionary(), ReturnConditions = _returnConditions.ToFrozenDictionary(),
             RouteScopes = CompileRouteScopes()
         };
     }

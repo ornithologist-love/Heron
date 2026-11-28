@@ -145,7 +145,10 @@ public sealed partial class AutomationReexecutionViewModel : ObservableObject
             var result = await _host.CheckReexecutionAsync(taskId, run.RunId, request, check.Token);
             if (check.IsCancellationRequested) return;
             if (result.Problem is { } problem) ConfirmProblem = problem;
-            else ConfirmSummary = Summary(run, request, result);
+            else ConfirmSummary = Summary(run, request, result) + (DerivedRuns.Count > 0
+                // A second derivation is a separate branch, and its side effects run again. Say so before confirming.
+                ? $"\n此记录已派生过 {DerivedRuns.Count} 次运行，确认后会再开一条分支，副作用会再执行一次；接着上次处理请打开下方的派生记录。"
+                : "");
         }
         catch (OperationCanceledException) when (check.IsCancellationRequested) { }
         finally

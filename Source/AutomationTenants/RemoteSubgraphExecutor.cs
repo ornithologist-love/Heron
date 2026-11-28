@@ -11,7 +11,7 @@ namespace Heron.AutomationTenants;
 
 /// <summary>Dispatches complete installed subgraphs; the parent engine still owns dependencies and typed results.</summary>
 public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunContext context, string? serverUrl)
-    : IPregelSubgraphExecutor
+    : IPregelMutationRunner
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -23,10 +23,11 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         { Timeout = TimeSpan.FromSeconds(20) };
     private readonly Lazy<string> _server = new(() => ResolveServer(serverUrl));
 
-    public static void Configure(AutomationHost host, string? serverUrl = null)
+    public static void Configure(AutomationHost host, string? serverUrl = null, string? tenantId = null)
     {
-        host.SubgraphExecutorFactory = context => new RemoteSubgraphExecutor(host, context, serverUrl);
-        host.ResourceCoordinatorFactory = _ => RemotePregelResourceCoordinator.ForInstance(serverUrl);
+        host.MutationRunnerFactory = context => new RemoteSubgraphExecutor(host, context, serverUrl);
+        host.ResourceCoordinatorFactory = context => RemotePregelResourceCoordinator.ForInstance(
+            serverUrl, tenantId, context.RemoteRequestId, context.RunId, taskId: context.Task.Id);
     }
 
     public static string ResolveServer(string? explicitUrl = null)
@@ -39,7 +40,7 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         return uri.AbsoluteUri.TrimEnd('/');
     }
 
-    public async ValueTask<PregelSubgraphExecutionResult> ExecuteAsync(PregelSubgraphExecutionRequest request,
+    public async ValueTask<PregelMutationExecutionResult> ExecuteAsync(PregelMutationExecutionRequest request,
         IPregelRunObserver observer, CancellationToken cancellationToken, CancellationToken finalizationCancellationToken)
     {
         var server = _server.Value;
@@ -100,26 +101,11 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
 
             try
             {
-                if (targetMachine != null && journal.QueueFailure == null && !journal.QueueGranted
-                    && invocation.ResourceAdmission is { QueueDeadlineUtc: { } deadline } admission
-                    && DateTimeOffset.UtcNow >= deadline)
-                {
-                    var resource = await resources.ExpireAsync(admission.RequestId, request.ChildRunId, deadline,
-                        targetMachine, invocation.ParentResourceContext, stopLifetime.Token);
-                    if (resource.State is "granted" or "releasing" or "released") journal.QueueGranted = true;
-                    else if (resource.State is "timed_out" or "failed")
-                        journal.QueueFailure = resource.Error ?? new("mutex_queue_timeout", "子图等待资源超时，未开始执行。");
-                    Save(path, journal);
-                }
-                if (journal.QueueFailure is { } queueFailure)
-                {
-                    await SaveAndRequestFailedStopAsync(request, invocation, journal, queueFailure, server);
-                    Notify(observer, request, "subgraph.queue_timeout", queueFailure.Message, journal.RemoteId);
-                    return new(request.ChildRunId, PregelRunStatus.Failed, Error: queueFailure);
-                }
+                ChildRun? run = journal.RemoteId.Length == 0 ? null
+                    : await PostAsync<ChildRun>("children/" + journal.RemoteId, Owner(), stopLifetime.Token);
+                if (!string.IsNullOrEmpty(run?.MachineName)) targetMachine = run.MachineName;
                 // Never abandon an uncertain POST. Repeating this immutable invocation resolves to its original child id.
-                ChildRun run;
-                if (journal.RemoteId.Length == 0)
+                if (run is null)
                 {
                     var snapshot = context.ReadSnapshot?.Invoke()
                         ?? throw new InvalidOperationException("父图尚无持久执行记录，不能派发子图。");
@@ -128,6 +114,7 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
                     run = await PostAsync<ChildRun>("children", new
                     {
                         machine_name = Environment.MachineName,
+                        tenant_id = resources.TenantId,
                         parent_local_run_id = context.RunId,
                         parent_snapshot = snapshot,
                         target_machine_name = request.Target,
@@ -139,10 +126,8 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
                     journal.RemoteId = run.Id;
                     Save(path, journal);
                     Notify(observer, request, "subgraph.dispatched", $"子图目标：{request.Target}", run.Id);
+                    if (!string.IsNullOrEmpty(run.MachineName)) targetMachine = run.MachineName;
                 }
-                else run = await PostAsync<ChildRun>("children/" + journal.RemoteId, Owner(), stopLifetime.Token);
-
-                if (!string.IsNullOrEmpty(run.MachineName)) targetMachine = run.MachineName;
 
                 if (stopping && !journal.StopSent)
                 {
@@ -177,15 +162,13 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
                         : new(request.ChildRunId, PregelRunStatus.Failed,
                             Error: run.CancellationFailure ?? new("remote_subgraph_failed", run.Detail.Length > 0 ? run.Detail : "远端子图执行失败。"));
                 if (run.State == "unknown")
-                    return new(request.ChildRunId, PregelRunStatus.Interrupted,
-                        Error: new("remote_subgraph_unknown", "远端已无法确认子图结果；保留原调用，未重新派发。"));
+                    return new(request.ChildRunId, PregelRunStatus.Failed,
+                        Error: new("remote_subgraph_unknown", "远端已无法确认子图结果；可从失败处重试。"));
                 if (run.State == "awaiting_review" && !stopping)
                 {
-                    var reason = $"子图在 {targetMachine ?? request.Target} 等待处理。请在目标机器完成审核或收尾，再继续父图。";
-                    return childResult is { Status: PregelRunStatus.FinalizationPending }
-                        ? childResult
-                        : new(request.ChildRunId, PregelRunStatus.Interrupted,
-                            Interrupt: new(childResult?.Interrupt?.InterruptId ?? journal.RemoteId, reason, null));
+                    var reason = $"子图在 {targetMachine ?? request.Target} 等待人工确认。请在目标机器完成审核，再继续父图。";
+                    return new(request.ChildRunId, PregelRunStatus.Interrupted,
+                        Interrupt: new(childResult?.Interrupt?.InterruptId ?? journal.RemoteId, reason, null));
                 }
                 if (moreLogs) continue;
             }
@@ -200,7 +183,7 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
             }
             catch (RemoteCallException error) when (journal.RemoteId.Length > 0)
             {
-                return new(request.ChildRunId, PregelRunStatus.Interrupted,
+                return new(request.ChildRunId, PregelRunStatus.Failed,
                     Error: new("remote_subgraph_unavailable", error.Message));
             }
             try { await Task.Delay(TimeSpan.FromSeconds(2), stopLifetime.Token); }
@@ -208,73 +191,10 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         }
     }
 
-    private object Owner() => new { machine_name = Environment.MachineName, parent_local_run_id = context.RunId };
+    private string TenantId => (context.ResourceCoordinator as RemotePregelResourceCoordinator)?.TenantId ?? "";
 
-    private async Task SaveAndRequestFailedStopAsync(PregelSubgraphExecutionRequest request,
-        PregelSubgraphExecutionRequest invocation, Journal journal, PregelError failure, string server)
-    {
-        var snapshot = context.ReadSnapshot?.Invoke()
-            ?? throw new InvalidOperationException("父图运行记录已不存在，无法关联子图超时。");
-        var stop = new FailedChildStop(server, journal.RemoteId,
-            JsonSerializer.SerializeToElement(new
-            {
-                machine_name = Environment.MachineName, parent_local_run_id = context.RunId,
-                parent_snapshot = snapshot, target_machine_name = request.Target,
-                cancel_requested = true, failure, task_id = DispatchTaskId(),
-                parameters = context.Task.Parameters, subgraph = invocation
-            }, Json), JsonSerializer.SerializeToElement(new
-            {
-                machine_name = Environment.MachineName, parent_local_run_id = context.RunId, failure
-            }, Json));
-        var stopPath = FailedStopPath(server, request.ChildRunId);
-        RemotePregelResourceCoordinator.WriteJson(stopPath, stop);
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await DeliverFailedStopAsync(stop, timeout.Token);
-            File.Delete(stopPath);
-        }
-        catch (Exception error)
-        {
-            // The authoritative resource request is already expired. Business execution is
-            // impossible; reporting the failure can continue from this durable outbox.
-            Serilog.Log.Warning("Remote child failure notification pending: {ErrorType}", error.GetType().Name);
-        }
-    }
-
-    internal static async Task FlushFailedStopsAsync(string server, CancellationToken token)
-    {
-        var directory = Path.GetDirectoryName(FailedStopPath(server, "directory"))!;
-        if (!Directory.Exists(directory)) return;
-        foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
-        {
-            FailedChildStop? stop;
-            try { stop = JsonSerializer.Deserialize<FailedChildStop>(await File.ReadAllTextAsync(file, token), Json); }
-            catch (FileNotFoundException) { continue; }
-            if (stop == null || stop.Server != ResolveServer(server)) throw new InvalidDataException("子图超时通知记录损坏。");
-            await DeliverFailedStopAsync(stop, token);
-            File.Delete(file);
-        }
-    }
-
-    private static string FailedStopPath(string server, string childId) => Path.Combine(RemoteAutomationEnvironment.Current.LocalRoot(),
-        "remote-automation", Hash(ResolveServer(server)), "subgraph-stops", Hash(childId) + ".json");
-
-    private static async Task DeliverFailedStopAsync(FailedChildStop stop, CancellationToken token)
-    {
-        var remoteId = stop.RemoteId;
-        if (remoteId.Length == 0)
-        {
-            using var created = await Http.PostAsJsonAsync(stop.Server.TrimEnd('/') + "/api/agent/automation/children", stop.Create, Json, token);
-            created.EnsureSuccessStatusCode();
-            var run = await created.Content.ReadFromJsonAsync<ChildRun>(Json, token)
-                ?? throw new InvalidDataException("子图超时通知没有返回运行身份。");
-            remoteId = run.Id;
-        }
-        using var response = await Http.PostAsJsonAsync(stop.Server.TrimEnd('/') + "/api/agent/automation/children/" + remoteId + "/stop",
-            stop.Stop, Json, token);
-        response.EnsureSuccessStatusCode();
-    }
+    private object Owner() => new
+        { machine_name = Environment.MachineName, tenant_id = TenantId, parent_local_run_id = context.RunId };
 
     private string DispatchTaskId()
     {
@@ -287,12 +207,12 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
             ? RemoteAutomationOfficialScripts.TaskId(parts[0]) : context.Task.Id;
     }
 
-    private async Task<bool> ForwardLogsAsync(PregelSubgraphExecutionRequest request, Journal journal, string journalPath,
+    private async Task<bool> ForwardLogsAsync(PregelMutationExecutionRequest request, Journal journal, string journalPath,
         IPregelRunObserver observer, CancellationToken token)
     {
         var page = await PostAsync<LogPage>("children/" + journal.RemoteId + "/logs", new
         {
-            machine_name = Environment.MachineName, parent_local_run_id = context.RunId,
+            machine_name = Environment.MachineName, tenant_id = TenantId, parent_local_run_id = context.RunId,
             after = journal.Cursor, limit = 500
         }, token);
         foreach (var line in page.Lines)
@@ -315,11 +235,11 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         return page.HasMore;
     }
 
-    private static PregelSubgraphExecutionResult? ReadResult(ChildRun run)
+    private static PregelMutationExecutionResult? ReadResult(ChildRun run)
     {
         if (run.Snapshot is not { ValueKind: JsonValueKind.Object } snapshot
             || !snapshot.TryGetProperty("subgraph_result", out var result) || result.ValueKind == JsonValueKind.Null) return null;
-        return result.Deserialize<PregelSubgraphExecutionResult>(Json);
+        return result.Deserialize<PregelMutationExecutionResult>(Json);
     }
 
     private async Task<T> PostAsync<T>(string path, object payload, CancellationToken token)
@@ -345,10 +265,10 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
 
     private static bool IsTransient(Exception error) => error is HttpRequestException or TaskCanceledException
         || error is OperationCanceledException;
-    private static PregelSubgraphExecutionResult PendingStop(PregelSubgraphExecutionRequest request, string remoteId) =>
-        new(request.ChildRunId, PregelRunStatus.FinalizationPending,
-            Error: new("remote_subgraph_stop_pending", "已请求停止远端子图，尚未确认收尾完成。请恢复连接后继续跟踪原调用 " + remoteId));
-    private static void Notify(IPregelRunObserver observer, PregelSubgraphExecutionRequest request, string kind, string text, string remoteId) =>
+    private static PregelMutationExecutionResult PendingStop(PregelMutationExecutionRequest request, string remoteId) =>
+        new(request.ChildRunId, PregelRunStatus.Failed,
+            Error: new("remote_subgraph_stop_pending", "已请求停止远端子图，尚未确认其收尾结束；远端调用 " + remoteId));
+    private static void Notify(IPregelRunObserver observer, PregelMutationExecutionRequest request, string kind, string text, string remoteId) =>
         observer.OnEvent(new(new(request.ChildRunId), kind, text, Source: "remote",
             Data: JsonSerializer.SerializeToElement(new { machine_name = request.Target, remote_run_id = remoteId })));
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
@@ -367,11 +287,8 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         public string RemoteId { get; set; } = "";
         public long Cursor { get; set; }
         public bool StopSent { get; set; }
-        public PregelSubgraphExecutionRequest? Invocation { get; set; }
-        public bool QueueGranted { get; set; }
-        public PregelError? QueueFailure { get; set; }
+        public PregelMutationExecutionRequest? Invocation { get; set; }
     }
-    private sealed record FailedChildStop(string Server, string RemoteId, JsonElement Create, JsonElement Stop);
     private sealed record ChildRun(string Id, string State, string Detail, bool LogsComplete,
         PregelEncodedValue? Output, JsonElement? Snapshot, string? MachineName, PregelError? CancellationFailure);
     private sealed record LogLine(long Sequence, string Raw, string Text);

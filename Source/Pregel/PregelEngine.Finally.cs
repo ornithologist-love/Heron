@@ -1,58 +1,57 @@
-using System.Collections.Concurrent;
-
 namespace Heron.Pregel;
 
 public sealed partial class PregelEngine
 {
-    private static readonly ConcurrentDictionary<PregelRunId, Task> UnresponsiveRuns = new();
-    private sealed class UnresponsiveFinallyException(Task execution) : Exception
+    /// <summary>
+    /// Publishes a terminal failure for a run its owner stopped driving (process exit, store or scheduling error).
+    /// Finally is not executed: the owner is gone. A run already in cleanup keeps its body result and cleanup errors
+    /// in the message. Terminal and interrupted runs are returned unchanged; any other stored status is closed as Failed.
+    /// The result can be continued with <see cref="CreateReexecutionAsync"/>.
+    /// </summary>
+    public async ValueTask<PregelRunResult?> CloseStoppedRunAsync(PregelRunId runId, PregelError reason,
+        CancellationToken cancellationToken = default)
     {
-        public Task Execution { get; } = execution;
+        ArgumentNullException.ThrowIfNull(reason);
+        var latest = await _store.LoadLatestAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (latest is null) return null;
+        if (latest.Status is PregelRunStatus.Completed or PregelRunStatus.Failed or PregelRunStatus.Cancelled
+            or PregelRunStatus.Interrupted)
+            return new(latest.Status, latest.RunId, latest.CheckpointId, latest, latest.Error, latest.Interrupt);
+        return latest.Finalization is null
+            ? await CommitTerminalAsync(latest, PregelRunStatus.Failed, reason, CancellationToken.None).ConfigureAwait(false)
+            : await EndFinallyAsync(latest, reason).ConfigureAwait(false);
     }
 
-    private async ValueTask<PregelRunResult> RunFinallyAsync(CompiledPregelGraph graph, PregelCheckpoint checkpoint,
-        PregelRunOptions options, CancellationToken token)
+    /// <summary>
+    /// Publishes the terminal status after the single best-effort Finally pass. Without cleanup errors the run keeps
+    /// its body status. A cleanup failure makes the run Failed. Stopping cleanup without a node failure preserves a
+    /// cancelled body status. The message keeps the body cause first and then lists the cleanup errors.
+    /// </summary>
+    private async ValueTask<PregelRunResult> EndFinallyAsync(PregelCheckpoint checkpoint, PregelError? stop)
     {
-        if (checkpoint.Status == PregelRunStatus.FinalizationPending)
+        var finalization = checkpoint.Finalization!;
+        var cleanup = finalization.Errors.Select(pair => $"{pair.Key}: {pair.Value.Message}").ToList();
+        var extraStop = stop != null && !finalization.Errors.Values.Contains(stop);
+        if (extraStop) cleanup.Add(stop!.Message);
+        if (cleanup.Count == 0)
+            return await CommitTerminalAsync(checkpoint, finalization.Status, finalization.Error, CancellationToken.None).ConfigureAwait(false);
+        var status = finalization.Status == PregelRunStatus.Cancelled && stop?.Code == "finalization_cancelled"
+            && finalization.Errors.Count == 0
+            ? PregelRunStatus.Cancelled : PregelRunStatus.Failed;
+        var body = finalization.Status switch
         {
-            var next = checkpoint with { Status = PregelRunStatus.Running,
-                Finalization = checkpoint.Finalization! with { RecoveryError = null } };
-            var prepared = _planner.PrepareNext(graph, checkpoint, []);
-            if (prepared.ToExecute.Count == 0 && next.Finalization.Errors.Count > 0)
-            {
-                var retries = graph.Definition.Finally!.NodeIds.Where(next.Finalization.Errors.ContainsKey).ToArray();
-                next = next with
-                {
-                    Finalization = next.Finalization with { RetryNodes = retries },
-                    UpdatedChannels = [],
-                    PendingSends = [new(retries[0], graph.Nodes[retries[0]].PullInput.Copy(), [], 0)]
-                };
-            }
-            checkpoint = await SaveFinallyProgressAsync(checkpoint, next, "finally-resume").ConfigureAwait(false);
-        }
-        return await RunToStopCoreAsync(graph, checkpoint,
-            options with { MaxSupersteps = (int)Math.Min(int.MaxValue, checkpoint.Superstep + options.MaxSupersteps) }, token)
-            .ConfigureAwait(false);
-    }
-
-    private async ValueTask<PregelRunResult> SuspendFinallyAsync(PregelCheckpoint checkpoint, PregelError error)
-    {
-        var next = checkpoint with { Status = PregelRunStatus.FinalizationPending,
-            Finalization = checkpoint.Finalization! with { RecoveryError = error } };
-        next = await SaveFinallyProgressAsync(checkpoint, next, "finally-stopped").ConfigureAwait(false);
-        return new(next.Status, next.RunId, next.CheckpointId, next, error);
-    }
-
-    private async ValueTask<PregelCheckpoint> SaveFinallyProgressAsync(PregelCheckpoint previous,
-        PregelCheckpoint next, string phase)
-    {
-        next = next with { CheckpointId = new($"{phase}-{Guid.NewGuid():N}"), ParentCheckpointId = previous.CheckpointId };
-        // Keep durable successes from an unfinished batch, so an explicit retry does not repeat them.
-        var outcomes = await _store.LoadOutcomesAsync(previous.RunId, previous.CheckpointId, CancellationToken.None).ConfigureAwait(false);
-        foreach (var outcome in outcomes)
-            await _store.PutOutcomeAsync(previous.RunId, outcome with { BaseCheckpointId = next.CheckpointId }, CancellationToken.None).ConfigureAwait(false);
-        await _store.CommitBarrierAsync(previous.RunId, new(previous.CheckpointId, next, []), CancellationToken.None).ConfigureAwait(false);
-        return next;
+            PregelRunStatus.Failed => finalization.Error?.Message ?? "正文执行失败",
+            PregelRunStatus.Cancelled => finalization.Error?.Message ?? "正文已取消",
+            _ => "正文已完成"
+        };
+        var details = finalization.Error?.Details?.ToDictionary(pair => pair.Key, pair => pair.Value) ?? new Dictionary<string, string>();
+        foreach (var (node, nodeError) in finalization.Errors) details["finalization." + node.Value] = nodeError.Message;
+        if (extraStop) details["finalization.stop"] = stop!.Message;
+        var error = new PregelError(
+            finalization.Status == PregelRunStatus.Failed && finalization.Error != null ? finalization.Error.Code
+                : stop?.Code ?? "finalization_failed",
+            $"{body}；收尾失败：{string.Join("；", cleanup)}", details);
+        return await CommitTerminalAsync(checkpoint, status, error, CancellationToken.None).ConfigureAwait(false);
     }
 
     private static IReadOnlyList<PregelWrite> CompletionWrites(CompiledPregelGraph graph, PregelInvocation invocation) =>

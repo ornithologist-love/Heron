@@ -35,6 +35,7 @@ public sealed record AutomationReviewDecision(string ReviewId, string ContentHas
 /// <summary>Optional capability. The host owns the approval UI; the template owns durable graph state and artifacts.</summary>
 public interface IAutomationReviewTemplate : IAutomationTemplate
 {
+    bool SupportsReview => true;
     /// <summary>Allows templates to resolve session metadata for reviews saved before ChatSession was recorded.</summary>
     bool SupportsChatTransfer => false;
     Task<AutomationChatSession?> GetChatSessionAsync(AutomationReview review, CancellationToken token) =>

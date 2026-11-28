@@ -469,7 +469,7 @@ em { min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--bg
 .status-dot.succeeded { background: var(--color-success); }
 .status-dot.failed { background: var(--color-danger); }
 .status-dot.running, .status-dot.accepted, .status-dot.queued { background: var(--color-link); }
-.status-dot.awaiting_review, .status-dot.finalization_pending, .status-dot.unknown { background: var(--color-accent); }
+.status-dot.awaiting_review, .status-dot.unknown { background: var(--color-accent); }
 .status-text { color: var(--text-secondary); white-space: nowrap; }
 .status-text.succeeded { color: var(--color-success); }
 .status-text.failed { color: var(--color-danger); }

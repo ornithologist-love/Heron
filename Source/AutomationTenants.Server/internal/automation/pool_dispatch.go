@@ -12,29 +12,19 @@ func poolChildHoldsMachine(run RemoteRun) bool {
 		(run.ArchiveSHA256 == "" || !run.LogsComplete || !terminal(run.State) || run.State == "unknown")
 }
 
-func poolChildExpired(run RemoteRun, now time.Time) bool {
-	if !run.PullFromPool || run.AcceptedAt != nil || terminal(run.State) {
-		return false
-	}
-	var header subgraphHeader
-	return json.Unmarshal(run.Subgraph, &header) == nil && header.ResourceAdmission != nil &&
-		header.ResourceAdmission.QueueDeadlineUTC != nil && !now.Before(*header.ResourceAdmission.QueueDeadlineUTC)
-}
-
 // The caller holds store.mu. The poll commits ownership and the delivery in the same state write.
-func (s *service) poolClaim(tenant tenantConfig, pool poolConfig, machine Machine) (RemoteRun, error) {
+func poolClaim(state *tenantState, pool poolConfig, machine Machine, expired map[string]*subgraphHeader) (RemoteRun, error) {
 	if !pool.PullSubgraphs || !slices.ContainsFunc(pool.MachineNames, func(name string) bool {
 		return strings.EqualFold(name, machine.MachineName)
 	}) || !slices.Contains(machine.Capabilities, subgraphCapability) || !slices.Contains(machine.Capabilities, mutexCapability) {
 		return RemoteRun{}, nil
 	}
-	state := s.store.states[tenant.ID]
 	var next RemoteRun
 	for _, run := range state.Runs {
 		if strings.EqualFold(run.MachineName, machine.MachineName) && poolChildHoldsMachine(run) {
 			return RemoteRun{}, nil
 		}
-		if !run.PullFromPool || run.PoolID != pool.ID || run.AcceptedAt != nil || terminal(run.State) {
+		if !run.PullFromPool || run.PoolID != pool.ID || run.AcceptedAt != nil || terminal(run.State) || expired[run.ID] != nil {
 			continue
 		}
 		if next.ID != "" && (run.CreatedAt.After(next.CreatedAt) || run.CreatedAt.Equal(next.CreatedAt) && run.ID > next.ID) {
@@ -43,10 +33,6 @@ func (s *service) poolClaim(tenant tenantConfig, pool poolConfig, machine Machin
 		var header subgraphHeader
 		if err := json.Unmarshal(run.Subgraph, &header); err != nil {
 			return RemoteRun{}, err
-		}
-		if header.ResourceAdmission != nil && header.ResourceAdmission.QueueDeadlineUTC != nil &&
-			!machine.LastSeen.Before(*header.ResourceAdmission.QueueDeadlineUTC) {
-			continue
 		}
 		task := executionTask(machine, runConfiguration(run), true)
 		if task == nil {
@@ -83,19 +69,19 @@ func (s *service) poolClaim(tenant tenantConfig, pool poolConfig, machine Machin
 	return next, nil
 }
 
-// A direct parent submits this receipt after verifying a durable archive and worker cleanup.
-func (s *service) releasePoolChild(id string, request ChildAccessRequest) (RemoteRun, error) {
-	return s.markPoolCleanup(id, request, false)
+type poolCleanupRequest struct {
+	MachineName   string `json:"machine_name"`
+	ArchiveSHA256 string `json:"archive_sha256"`
 }
 
-func (s *service) markPoolCleanup(id string, request ChildAccessRequest, worker bool) (RemoteRun, error) {
+func (s *service) markPoolCleanup(id string, request poolCleanupRequest) (RemoteRun, error) {
 	archive, err := poolArchiveHash(request.ArchiveSHA256)
 	if err != nil {
 		return RemoteRun{}, err
 	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	assigned, run, err := s.poolArchiveRun(id, request, worker)
+	assigned, run, err := s.poolArchiveRun(id, request.MachineName)
 	if err != nil {
 		return RemoteRun{}, err
 	}
@@ -104,9 +90,6 @@ func (s *service) markPoolCleanup(id string, request ChildAccessRequest, worker 
 			return RemoteRun{}, fault(409, "运行已经收到另一份归档回执。")
 		}
 		return run, nil
-	}
-	if !poolChildHoldsMachine(run) || (!worker && (!terminal(run.State) || run.State == "unknown" || !run.LogsComplete)) {
-		return RemoteRun{}, fault(409, "运行尚未领单，或父图尝试在收到终态日志前释放机器。")
 	}
 	if run.ReceivedArchive == nil || run.ReceivedArchive.SHA256 != archive {
 		return RemoteRun{}, fault(409, "服务器尚未校验并持久化这份归档。")

@@ -37,8 +37,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     private readonly Func<Action<bool>, IDisposable>? _acquireBackgroundExecution;
     private readonly Dictionary<string, IAutomationTemplate> _templates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ActiveRun> _active = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _busyResources = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, AutomationRunRecord> _lastRuns = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<Task> _running = [];
     private AutomationDocument _document;
@@ -83,17 +81,14 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         _scheduledTaskIds = scheduledTaskIds?.ToHashSet(StringComparer.Ordinal);
         _document = isActive ? store.Load() : new AutomationDocument();
         Scripts = new AutomationScriptCatalog(this, store.Root);
-        using (store.BeginUpdate())
-            foreach (var task in _document.Tasks)
-                foreach (var record in store.HistorySummaries(task.Id).OrderBy(r => r.QueuedAt))
-                    _lastRuns[task.Id] = RecoverInterrupted(record, task);
+        if (isActive) RefreshExternalRunsLocked();
         _externalMonitor = isActive ? Task.Run(MonitorExternalRunsAsync) : Task.CompletedTask;
     }
 
     public bool IsActive { get; }
     public bool IsSchedulingEnabled { get; }
     public AutomationScriptCatalog Scripts { get; }
-    public Func<AutomationRunContext, IPregelSubgraphExecutor?>? SubgraphExecutorFactory { get; set; }
+    public Func<AutomationRunContext, IPregelMutationRunner?>? MutationRunnerFactory { get; set; }
     public Func<AutomationRunContext, IPregelResourceCoordinator?>? ResourceCoordinatorFactory { get; set; }
     public Func<string, DateTimeOffset, bool>? ScheduleClaimed { get; set; }
     public DateTime CurrentTime => _now();
@@ -390,7 +385,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             };
             _store.Save(document);
             _document = document;
-            _lastRuns.Remove(taskId);
             _observedHistory.Remove(taskId);
             try { Cancel(taskId); }
             catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation] cancellation failed for deleted task {TaskId}", taskId); }
@@ -421,11 +415,11 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         => StartRunCore(taskId, trigger, parameters, null, null, remoteRequestId, environmentFingerprint: environmentFingerprint);
 
     public string? StartSubgraphRun(string taskId, string trigger, IReadOnlyDictionary<string, string>? rootParameters,
-        string remoteRequestId, PregelSubgraphExecutionRequest subgraph)
+        string remoteRequestId, PregelMutationExecutionRequest subgraph)
         => StartSubgraphRun(taskId, trigger, rootParameters, remoteRequestId, subgraph, null);
 
     public string? StartSubgraphRun(string taskId, string trigger, IReadOnlyDictionary<string, string>? rootParameters,
-        string remoteRequestId, PregelSubgraphExecutionRequest subgraph, IReadOnlyDictionary<string, string>? environmentFingerprint)
+        string remoteRequestId, PregelMutationExecutionRequest subgraph, IReadOnlyDictionary<string, string>? environmentFingerprint)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(remoteRequestId);
         ArgumentNullException.ThrowIfNull(subgraph);
@@ -435,7 +429,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
 
     private string? StartRunCore(string taskId, string trigger, IReadOnlyDictionary<string, string>? parameters,
         string? sourceRunId, Heron.Pregel.PregelReexecutionRequest? reexecution, string? remoteRequestId = null,
-        PregelSubgraphExecutionRequest? subgraph = null, Heron.Pregel.PregelManualSkip? manualSkip = null,
+        PregelMutationExecutionRequest? subgraph = null, IReadOnlySet<string>? selectedSteps = null,
         DateTimeOffset? scheduledFor = null, IReadOnlyDictionary<string, string>? environmentFingerprint = null)
     {
         EnsureActive();
@@ -463,7 +457,15 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                     throw new InvalidOperationException(refusal);
                 task = source!.TaskSnapshot;
             }
-            if (task == null || !_templates.TryGetValue(task.TemplateId, out var template)) return null;
+            var template = task == null ? null : _templates.GetValueOrDefault(task.TemplateId);
+            PregelManualSkip? manualSkip = null;
+            if (selectedSteps != null)
+            {
+                if (task == null || template is not IAutomationGraphTemplate { SupportsGraph: true })
+                    throw new InvalidOperationException("只有 Graph 流程支持只运行所选步骤");
+                manualSkip = AutomationManualSelection.ToSkip(template.PlanSteps(task), selectedSteps);
+            }
+            if (task == null || template == null) return null;
             if (subgraph == null && source == null && (!task.AllowsTrigger(trigger) || (trigger == "schedule" && task.ValidateSchedules() != null))) return null;
             if (subgraph == null && !task.AllowParallel && (IsRunning(taskId) || HasPendingReview(taskId))) return null;
             if (parameters != null) task = task with { Parameters = subgraph != null
@@ -492,7 +494,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 var record = new AutomationRunRecord
                 {
                     RunId = $"{_now():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..28], TaskId = task.Id, Trigger = trigger,
-                    QueuedAt = DateTimeOffset.Now, Status = AutomationRunStatus.Queued, Summary = "等待资源空闲",
+                    QueuedAt = DateTimeOffset.Now, Status = AutomationRunStatus.Queued, Summary = "等待启动",
                     TaskSnapshot = task,
                     Launch = subgraph == null ? AutomationLaunchSnapshot.Capture(template, task, Scripts.SavedScriptRevision(task.TemplateId), AutomationRuntime.PublishedTask?.Invoke(this, task)) : null,
                     OwnerProcessId = Environment.ProcessId,
@@ -506,7 +508,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                     ReexecutionNodePath = reexecution?.NodePath.Select(x => x.Value).ToArray() ?? []
                 };
                 var recorder = new AutomationRunRecorder(record, template, task, _evidenceRoot, OnProgress, source);
-                var run = new ActiveRun(task, template, recorder, template.ResourceKeys(task).ToArray(),
+                var run = new ActiveRun(task, template, recorder,
                     CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token)) { Lease = lease, Reexecution = reexecution, ManualSkip = manualSkip };
                 _store.Upsert(recorder.Record);
                 runId = record.RunId;
@@ -582,40 +584,32 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         AutomationRunResult result;
         try
         {
-            await AcquireResourcesAsync(run, token).ConfigureAwait(false);
-            try
-            {
-                Publish(run, r => r with { Status = AutomationRunStatus.Running, StartedAt = r.StartedAt ?? DateTimeOffset.Now,
-                    Summary = run.Decision?.Action == AutomationReviewAction.TransferToChat ? "正在转到 AI Chat" : "运行中" }, true);
-                var context = new AutomationRunContext(run.Task, run.Recorder.Record.RunId, trigger, run.Recorder,
-                    line => Serilog.Log.Information("[Automation:{Task}] {Line}", run.Task.DisplayName, line))
-                { PermissionRequest = (permission, ct) => RequestPermissionAsync(run, permission, ct),
-                    StateRoot = _store.Root, FinalizationCancellationToken = run.FinalizationCancellation.Token,
-                    ReexecutionSourceRunId = run.Record.SourceRunId, Reexecution = run.Reexecution, ManualSkip = run.ManualSkip,
-                    RemoteRequestId = run.Record.RemoteRequestId, Subgraph = run.Record.Subgraph,
-                    ReadSnapshot = () => FindRun(run.Task.Id, run.Record.RunId) };
-                context.SubgraphExecutor = SubgraphExecutorFactory?.Invoke(context);
-                context.ResourceCoordinator = ResourceCoordinatorFactory?.Invoke(context)
-                    ?? AutomationRuntime.ResourceCoordinator?.Invoke();
-                context.ResourceQueueTimeout = AutomationRuntime.ResourceQueueTimeout?.Invoke()
-                    ?? (context.ResourceCoordinator == null ? null : TimeSpan.FromMinutes(30));
-                using (AutomationRuntime.RunScope?.Invoke())
-                using (PregelResourceScope.Enter(context.ResourceCoordinator, context.ResourceQueueTimeout))
-                    result = await Task.Run(() => run.Decision is { } decision && run.PreviousReview is { } review
-                        ? RunReviewAsync(run, context, review, decision, token)
-                        : run.Template.RunAsync(context, token), CancellationToken.None).ConfigureAwait(false);
-                if (result.Status == AutomationRunStatus.AwaitingReview && result.Review is null)
-                    throw new InvalidOperationException("待审核结果缺少草稿");
-                // Graph finalization already decided its terminal status and original reason.
-                if (token.IsCancellationRequested
-                    && result.Status is not (AutomationRunStatus.Succeeded or AutomationRunStatus.Failed or AutomationRunStatus.Cancelled)
-                    && result.Review is null)
-                    result = InterruptedReview(run, "操作已取消，原草稿仍待审核") ?? AutomationRunResult.Cancelled();
-            }
-            finally
-            {
-                ReleaseResources(run);
-            }
+            Publish(run, r => r with { Status = AutomationRunStatus.Running, StartedAt = r.StartedAt ?? DateTimeOffset.Now,
+                Summary = run.Decision?.Action == AutomationReviewAction.TransferToChat ? "正在转到 AI Chat" : "运行中" }, true);
+            var context = new AutomationRunContext(run.Task, run.Recorder.Record.RunId, trigger, run.Recorder,
+                line => Serilog.Log.Information("[Automation:{Task}] {Line}", run.Task.DisplayName, line))
+            { PermissionRequest = (permission, ct) => RequestPermissionAsync(run, permission, ct),
+                StateRoot = _store.Root, FinalizationCancellationToken = run.FinalizationCancellation.Token,
+                ReexecutionSourceRunId = run.Record.SourceRunId, Reexecution = run.Reexecution, ManualSkip = run.ManualSkip,
+                RemoteRequestId = run.Record.RemoteRequestId, Subgraph = run.Record.Subgraph,
+                ReadSnapshot = () => FindRun(run.Task.Id, run.Record.RunId) };
+            context.MutationRunner = MutationRunnerFactory?.Invoke(context);
+            context.ResourceCoordinator = ResourceCoordinatorFactory?.Invoke(context)
+                ?? AutomationRuntime.ResourceCoordinator?.Invoke();
+            context.ResourceQueueTimeout = AutomationRuntime.ResourceQueueTimeout?.Invoke()
+                ?? (context.ResourceCoordinator == null ? null : TimeSpan.FromMinutes(30));
+            using (AutomationRuntime.RunScope?.Invoke())
+            using (PregelResourceScope.Enter(context.ResourceCoordinator, context.ResourceQueueTimeout))
+                result = await Task.Run(() => run.Decision is { } decision && run.PreviousReview is { } review
+                    ? RunReviewAsync(run, context, review, decision, token)
+                    : run.Template.RunAsync(context, token), CancellationToken.None).ConfigureAwait(false);
+            if (result.Status == AutomationRunStatus.AwaitingReview && result.Review is null)
+                throw new InvalidOperationException("待审核结果缺少草稿");
+            // Graph finalization already decided its terminal status and original reason.
+            if (token.IsCancellationRequested
+                && result.Status is not (AutomationRunStatus.Succeeded or AutomationRunStatus.Failed or AutomationRunStatus.Cancelled)
+                && result.Review is null)
+                result = InterruptedReview(run, "操作已取消，原草稿仍待审核") ?? AutomationRunResult.Cancelled();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -635,9 +629,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             UpdateBackgroundExecutionLocked();
             try { taskExists = _store.UpsertIfTaskExists(final); }
             catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation] history write failed"); }
-            if (!taskExists) _lastRuns.Remove(run.Task.Id);
-            else if (!_lastRuns.TryGetValue(run.Task.Id, out var last) || final.QueuedAt >= last.QueuedAt)
-                _lastRuns[run.Task.Id] = final;
         }
         run.Cancellation.Dispose();
         run.FinalizationCancellation.Dispose();
@@ -663,29 +654,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 _notify($"{title} 完成", final.Summary, true);
                 break;
         }
-    }
-
-    private async Task AcquireResourcesAsync(ActiveRun run, CancellationToken token)
-    {
-        while (true)
-        {
-            lock (_gate)
-            {
-                if (!run.Resources.Any(_busyResources.Contains))
-                {
-                    foreach (var key in run.Resources) _busyResources.Add(key);
-                    return;
-                }
-            }
-            await Task.Delay(TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
-        }
-    }
-
-    private void ReleaseResources(ActiveRun run)
-    {
-        lock (_gate)
-            foreach (var key in run.Resources)
-                _busyResources.Remove(key);
     }
 
     private void OnProgress(AutomationRunRecord record, bool persist)
@@ -795,7 +763,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                                     ScheduleOccurrenceKey = "local:" + task.Id + ":" + occurrence.ToUniversalTime().ToString("O")
                                 };
                                 _store.Upsert(failed);
-                                _lastRuns[task.Id] = failed;
                             }
                         }
                         Changed?.Invoke();
@@ -882,7 +849,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                     try
                     {
                         _store.Upsert(record);
-                        _lastRuns[task.Id] = record;
                         Serilog.Log.Information("[Automation:{Task}] {Summary}", task.DisplayName, record.Summary);
                     }
                     catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation] missed schedule history write failed"); }
@@ -978,7 +944,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     }
 
     private AutomationRunRecord RecordRejected(AutomationTask task, string trigger, string problem, string? remoteRequestId,
-        PregelSubgraphExecutionRequest? subgraph, IReadOnlyDictionary<string, string>? environmentFingerprint)
+        PregelMutationExecutionRequest? subgraph, IReadOnlyDictionary<string, string>? environmentFingerprint)
     {
         var now = DateTimeOffset.Now;
         var record = new AutomationRunRecord
@@ -991,7 +957,6 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             Launch = task.ParametersResolved && _templates.TryGetValue(task.TemplateId, out var template)
                 ? AutomationLaunchSnapshot.Capture(template, task, Scripts.SavedScriptRevision(task.TemplateId), AutomationRuntime.PublishedTask?.Invoke(this, task)) : null
         };
-        _lastRuns[task.Id] = record;
         _store.Upsert(record);
         return record;
     }
@@ -1092,7 +1057,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     }
 
     private sealed record ActiveRun(AutomationTask Task, IAutomationTemplate Template, AutomationRunRecorder Recorder,
-        string[] Resources, CancellationTokenSource Cancellation,
+        CancellationTokenSource Cancellation,
         AutomationReviewDecision? Decision = null, AutomationReview? PreviousReview = null)
     {
         public AutomationRunRecord Record => Recorder.Record;

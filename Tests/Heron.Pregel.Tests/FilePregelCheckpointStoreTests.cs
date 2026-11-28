@@ -5,6 +5,25 @@ namespace Heron.Pregel.Tests;
 [Anchor("Docs/pregel-engine.md")]
 public sealed class FilePregelCheckpointStoreTests
 {
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("null", true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("\"false\"", null)]
+    [InlineData("0", null)]
+    public void ExecutionStarted_DecodesLegacyValuesAndRejectsInvalidTypes(string? value, bool? expected)
+    {
+        var field = value is null ? "" : $"\"ExecutionStarted\":{value},";
+        var json = "{" + field + "\"RunId\":\"mock-run\",\"CheckpointId\":\"mock-checkpoint\"}";
+        var deserialize = () => JsonSerializer.Deserialize<PregelCheckpoint>(json, FilePregelCheckpointStore.JsonOptions);
+
+        if (expected is { } started)
+            deserialize()!.ExecutionStarted.Should().Be(started);
+        else
+            deserialize.Should().Throw<JsonException>();
+    }
+
     [Fact]
     public async Task InterruptedRun_ResumesAfterStoreAndEngineAreRecreated()
     {

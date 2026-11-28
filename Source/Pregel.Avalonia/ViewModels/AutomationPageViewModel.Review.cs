@@ -78,7 +78,7 @@ public sealed partial class AutomationPageViewModel
     public bool CanReviewSelected => !IsSelectedTaskInvalid && SavedTask is { } task
         && SelectedRun is { Status: AutomationRunStatus.AwaitingReview, Review: not null } run
         && (task.AllowParallel || !task.IsActive)
-        && _host.Tasks.FirstOrDefault(t => t.Task.Id == task.Id)?.Template is IAutomationReviewTemplate;
+        && _host.Tasks.FirstOrDefault(t => t.Task.Id == task.Id)?.Template is IAutomationReviewTemplate { SupportsReview: true };
 
     [RelayCommand] private void ApproveDraft() => SubmitReview(AutomationReviewAction.Approve);
     [RelayCommand] private void ReviseDraft() => SubmitReview(AutomationReviewAction.Revise);

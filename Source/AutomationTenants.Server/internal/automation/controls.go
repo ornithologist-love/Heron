@@ -41,8 +41,8 @@ func queueControl(state *tenantState, run RemoteRun, actor string, request Revie
 
 const discardCapability = "pregel.discard.v1"
 
-// A server-side decision is not proof that the execution stopped. Native runs
-// remain nonterminal until their owner reports the result of the control.
+// Force-ending abandons the run tree and its resource claims. Any native
+// record that can still be reached receives a best-effort control.
 func (s *service) discard(actor, selected, id string) (RemoteRun, error) {
 	tenant, err := s.config.tenant(actor, selected)
 	if err != nil {
@@ -56,44 +56,50 @@ func (s *service) discard(actor, selected, id string) (RemoteRun, error) {
 		if err != nil {
 			return err
 		}
-		if terminal(run.State) {
+		tree := runTree(state, id)
+		active := false
+		for runID := range tree {
+			if !terminal(state.Runs[runID].State) {
+				active = true
+				break
+			}
+		}
+		if !active {
 			result = run
 			return nil
 		}
-		if run.State != "awaiting_review" && !run.CancelRequested {
+		if !terminal(run.State) && run.State != "awaiting_review" && !run.CancelRequested {
 			return fault(409, "请先停止本次运行；停止无法完成时才能强制结束。")
 		}
-		machine := state.Machines[strings.ToLower(run.MachineName)]
-		if run.LocalRunID != "" || run.AcceptedAt != nil || run.Source == "local" {
+		now := time.Now().UTC()
+		for runID := range tree {
+			run := state.Runs[runID]
+			if terminal(run.State) {
+				continue
+			}
+			machine := state.Machines[strings.ToLower(run.MachineName)]
 			request := ReviewRequest{Action: "stop"}
 			if run.State == "awaiting_review" {
-				if !slices.Contains(machine.Capabilities, discardCapability) {
-					return fault(409, "执行机不支持结束本机待审核记录，未修改运行状态；请在本机处理。")
-				}
 				request.Action = "discard"
 			}
-			if _, err := queueControl(state, run, actor, request); err != nil {
-				return err
+			// Supersede a pending review before making the record terminal.
+			run.Control = nil
+			if run.LocalRunID != "" && slices.Contains(machine.Capabilities, controlCapability) &&
+				(request.Action != "discard" || slices.Contains(machine.Capabilities, discardCapability)) {
+				run, err = queueControl(state, run, actor, request)
+				if err != nil {
+					return err
+				}
 			}
-			cancelTree(state, id, true)
-			run = state.Runs[id]
-			run.Detail = "已请求执行机停止，等待本机终态确认"
-			run.UpdatedAt = time.Now().UTC()
-			state.Runs[id] = run
-			result = run
-			return nil
+			run.State = "cancelled"
+			run.CancelRequested = true
+			run.LogsComplete = run.AcceptedAt == nil && run.LocalRunID == ""
+			run.Detail = "已由 " + actor + " 强制结束"
+			run.UpdatedAt = now
+			run.Revision++
+			state.Runs[runID] = run
 		}
-		// No owner has accepted this request, so no native execution needs stopping.
-		cancelTree(state, id, false)
-		now := time.Now().UTC()
-		run.State = "cancelled"
-		run.CancelRequested = true
-		run.LogsComplete = true
-		run.Detail = "已由 " + actor + " 强制结束，未执行收尾"
-		run.UpdatedAt = now
-		run.Revision++
-		state.Runs[id] = run
-		result = run
+		result = state.Runs[id]
 		return nil
 	})
 	return result, err
@@ -170,7 +176,7 @@ func (s *service) reportControl(id, controlID string, request ControlReport) (ma
 		}
 		now := time.Now().UTC()
 		run.Control.State, run.Control.Detail, run.Control.UpdatedAt = request.State, request.Detail, now
-		if request.State == "failed" && (run.Control.Action == "abandon" || run.Control.Action == "stop") {
+		if !terminal(run.State) && request.State == "failed" && (run.Control.Action == "abandon" || run.Control.Action == "stop") {
 			// Keep the native review actionable when its abandon request could not be applied.
 			run.CancelRequested = false
 		}

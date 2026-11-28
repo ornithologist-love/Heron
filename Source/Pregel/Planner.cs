@@ -22,9 +22,7 @@ internal sealed class PregelPlanner
 
         var invocations = new List<PregelInvocation>();
         bool InPhase(NodeId id) => graph.Definition.Finally is not { } final
-            || (checkpoint.Finalization == null ? !final.NodeIds.Contains(id)
-                : final.NodeIds.Contains(id) && (checkpoint.Finalization.RetryNodes is not { } retries
-                    || retries.Count > 0 && retries[0] == id));
+            || (checkpoint.Finalization == null) != final.NodeIds.Contains(id);
         foreach (var nodeId in candidates.OrderBy(id => id.Value, StringComparer.Ordinal))
         {
             if (!InPhase(nodeId)) continue;
@@ -74,7 +72,6 @@ internal sealed class PregelPlanner
         foreach (var invocation in invocations.OrderBy(invocation => invocation.Path, PregelPathComparer.Instance))
         {
             if (pendingByLogicalId.TryGetValue(invocation.LogicalInvocationId, out var pending)
-                && !(checkpoint.Finalization != null && pending.Outcome is PregelInvocationOutcome.Failed)
                 && ShouldReplay(graph, pending))
             {
                 replayed.Add(pending.Invocation);

@@ -26,7 +26,7 @@ func (s *service) poolPackage(id, machine, question, filename string) (resourceR
 		return resourceResponse{}, fault(400, "题包路径无效。")
 	}
 	s.store.mu.Lock()
-	assigned, _, err := s.poolArchiveRun(id, ChildAccessRequest{MachineName: machine}, true)
+	assigned, _, err := s.poolArchiveRun(id, machine)
 	directory := s.config.tenantByID[assigned.TenantID].PoolPackageDirectory
 	s.store.mu.Unlock()
 	if err != nil {
@@ -84,17 +84,10 @@ func (s *store) checkPoolArchive(run RemoteRun) error {
 	return nil
 }
 
-func (s *service) receivePoolArchive(id string, r *http.Request, worker bool) (poolArchiveReceipt, error) {
-	owner := ChildAccessRequest{MachineName: r.Header.Get("X-Pregel-Parent-Machine"),
-		ParentLocalRunID: r.Header.Get("X-Pregel-Parent-Run")}
-	if worker {
-		owner.MachineName = r.URL.Query().Get("machine_name")
-	}
-	hashValue := r.Header.Get("X-Pregel-Archive-Sha256")
-	if worker {
-		hashValue = r.URL.Query().Get("sha256")
-	}
-	digest, err := poolArchiveHash(hashValue)
+func (s *service) receivePoolArchive(id string, r *http.Request) (poolArchiveReceipt, error) {
+	query := r.URL.Query()
+	machine := query.Get("machine_name")
+	digest, err := poolArchiveHash(query.Get("sha256"))
 	if err != nil {
 		return poolArchiveReceipt{}, err
 	}
@@ -103,9 +96,9 @@ func (s *service) receivePoolArchive(id string, r *http.Request, worker bool) (p
 	}
 	receipt := poolArchiveReceipt{SHA256: digest, Size: r.ContentLength}
 	s.store.mu.Lock()
-	_, run, err := s.poolArchiveRun(id, owner, worker)
+	_, run, err := s.poolArchiveRun(id, machine)
 	if err == nil {
-		err = s.checkArchiveAdmission(run, receipt, worker)
+		err = checkArchiveAdmission(run, receipt)
 	}
 	s.store.mu.Unlock()
 	if err != nil {
@@ -146,11 +139,11 @@ func (s *service) receivePoolArchive(id string, r *http.Request, worker bool) (p
 
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	assigned, run, err := s.poolArchiveRun(id, owner, worker)
+	assigned, run, err := s.poolArchiveRun(id, machine)
 	if err != nil {
 		return poolArchiveReceipt{}, err
 	}
-	if err := s.checkArchiveAdmission(run, receipt, worker); err != nil {
+	if err := checkArchiveAdmission(run, receipt); err != nil {
 		return poolArchiveReceipt{}, err
 	}
 	if run.ReceivedArchive != nil && s.store.checkPoolArchive(run) == nil {
@@ -170,11 +163,8 @@ func (s *service) receivePoolArchive(id string, r *http.Request, worker bool) (p
 }
 
 // The caller holds store.mu. Workers use the same ownership check as status and log receipts.
-func (s *service) poolArchiveRun(id string, owner ChildAccessRequest, worker bool) (assignment, RemoteRun, error) {
-	if !worker {
-		return s.childForParent(id, owner)
-	}
-	assigned, err := s.agentRun(owner.MachineName, id)
+func (s *service) poolArchiveRun(id, machine string) (assignment, RemoteRun, error) {
+	assigned, err := s.agentRun(machine, id)
 	if err != nil {
 		return assigned, RemoteRun{}, err
 	}
@@ -186,15 +176,15 @@ func (s *service) poolArchiveRun(id string, owner ChildAccessRequest, worker boo
 }
 
 // The caller holds store.mu, both before transferring bytes and at commit.
-func (s *service) checkArchiveAdmission(run RemoteRun, receipt poolArchiveReceipt, worker bool) error {
+func checkArchiveAdmission(run RemoteRun, receipt poolArchiveReceipt) error {
 	if run.ReceivedArchive != nil {
 		if *run.ReceivedArchive != receipt {
 			return fault(409, "运行已经保存另一份归档。")
 		}
 		return nil
 	}
-	if !poolChildHoldsMachine(run) || (!worker && (!terminal(run.State) || run.State == "unknown" || !run.LogsComplete)) {
-		return fault(409, "归档前需确认该运行已结束并完成日志回传。")
+	if !poolChildHoldsMachine(run) {
+		return fault(409, "只有仍占用机器的运行可以提交新归档。")
 	}
 	return nil
 }

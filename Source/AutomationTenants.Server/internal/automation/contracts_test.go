@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,6 +97,47 @@ func seedRun(t *testing.T, s *service, tenant string) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// Anchor: Docs/automation-tenants-server.md#durability
+func TestReportReplayPersistsOnlyWhenRunOrDescendantsChange(t *testing.T) {
+	s := mockService(t)
+	id := seedRun(t, s, "orchard")
+	request := ReportRequest{MachineName: "orchard-box", LogsComplete: true,
+		Snapshot: json.RawMessage(`{"run_id":"mock-local","task_id":"job","status":"succeeded","revision":2}`)}
+	first, err := s.report(id, request)
+	if err != nil || first.State != "succeeded" || !first.LogsComplete {
+		t.Fatalf("initial report = %+v, %v", first, err)
+	}
+	path := s.store.stateFile("orchard")
+	mark := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, mark, mark); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := s.report(id, request)
+	if err != nil || !reflect.DeepEqual(first, replayed) {
+		t.Fatalf("report replay changed the receipt: %+v, %v; original: %+v", replayed, err, first)
+	}
+	stat, err := os.Stat(path)
+	if err != nil || !stat.ModTime().Equal(mark) {
+		t.Fatalf("report replay rewrote state.json: %v, %v", stat, err)
+	}
+
+	// Even an identical parent report must close an existing descendant that still needs cancellation.
+	childID := strings.Repeat("b", 32)
+	if err := s.store.change("orchard", func(state *tenantState) error {
+		state.Runs[childID] = RemoteRun{ID: childID, ParentRunID: id, State: "queued"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err = s.report(id, request)
+	if err != nil || !reflect.DeepEqual(first, replayed) {
+		t.Fatalf("retry with descendant changed the parent receipt: %+v, %v", replayed, err)
+	}
+	if child := readResourceState(t, s, "orchard").Runs[childID]; child.State != "cancelled" || !child.CancelRequested {
+		t.Fatalf("report replay did not persist descendant cancellation: %+v", child)
+	}
 }
 
 // Anchor: Docs/automation-tenants-server.md#tenant-boundary

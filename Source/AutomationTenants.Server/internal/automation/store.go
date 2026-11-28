@@ -21,6 +21,7 @@ type tenantState struct {
 	Outbox        []outboxEntry           `json:"outbox,omitempty"`
 	Schedules     map[string]TeamSchedule `json:"schedules,omitempty"`
 	Deployments   map[string]Deployment   `json:"deployments,omitempty"`
+	Resources     *resourceLedger         `json:"resources,omitempty"`
 }
 
 type store struct {
@@ -93,6 +94,8 @@ func (s *store) stateFile(tenant string) string {
 	return filepath.Join(s.directory, "tenants", tenant, "state.json")
 }
 
+var errNoStoreChange = errors.New("tenant state unchanged")
+
 // The caller holds mu. Publish the new memory snapshot only after atomic persistence.
 func (s *store) change(tenant string, apply func(*tenantState) error) error {
 	data, err := json.Marshal(s.states[tenant])
@@ -104,8 +107,12 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 		return err
 	}
 	if err := apply(&next); err != nil {
+		if err == errNoStoreChange {
+			return nil
+		}
 		return err
 	}
+	next.reapEndedResources(s.states[tenant].Runs, time.Now().UTC())
 	s.recordEvents(tenant, s.states[tenant], &next)
 	if err := writeAtomic(s.stateFile(tenant), &next); err != nil {
 		return err

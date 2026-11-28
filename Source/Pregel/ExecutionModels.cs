@@ -174,7 +174,7 @@ public sealed class PregelNodeContext
         return Read(variable.Channel);
     }
 
-    // Result routing alone can inspect this invocation's output before its barrier commits.
+    // ReturnIf can inspect this invocation's output before its barrier commits.
     // Ordinary node reads continue to expose only the committed checkpoint.
     internal T ReadResult<T>(PregelVariable<T> variable)
     {
@@ -210,6 +210,16 @@ public sealed class PregelNodeContext
 
     internal IReadOnlyList<PregelWrite> Writes => _writes;
     internal IReadOnlyList<PregelCommand> Commands => _commands;
+
+    internal bool EvaluateCondition(Func<PregelNodeContext, bool> predicate, string errorCode)
+    {
+        var writes = _writes.Count;
+        var commands = _commands.Count;
+        var matches = predicate(this);
+        if (_writes.Count != writes || _commands.Count != commands)
+            throw new PregelException(errorCode, "Node conditions must not write state or issue flow commands.");
+        return matches;
+    }
 
     private void EnsureChannelOwned(IChannelRuntime channel)
     {

@@ -5,12 +5,8 @@ namespace Heron.Pregel;
 /// <summary>An opaque reference to a live resource scope. Its coordinator validates all inherited ownership.</summary>
 public sealed record PregelResourceContext(string CoordinatorId, string LeaseId);
 
-/// <summary>Identity and deadline of one resource admission; persisted before the first acquisition attempt.</summary>
-public sealed record PregelResourceAdmission(string RequestId, DateTimeOffset? QueueDeadlineUtc = null)
-{
-    /// <summary>Local durable evidence that admission ended; the coordinator still validates ownership on reconnect.</summary>
-    public bool Granted { get; init; }
-}
+/// <summary>Identity and deadline assigned by the caller for the first resource admission.</summary>
+public sealed record PregelResourceAdmission(string RequestId, DateTimeOffset? QueueDeadlineUtc = null);
 
 /// <summary>Resolved MutexRule declarations for one complete graph scope, never inferred from machine or task names.</summary>
 public sealed record PregelResourceRequest(string RequestId, string RunId,
@@ -27,17 +23,16 @@ public interface IPregelResourceCoordinator
 {
     /// <summary>
     /// Acquires every resource in one scope or waits without partially occupying its new resources.
-    /// Cancellation or mutex_queue_timeout must withdraw the request before returning; a cancelled
-    /// request must never be granted later. Transport uncertainty must preserve its original identity.
+    /// A queue timeout withdraws the request. Cancellation requests withdrawal; a remote coordinator
+    /// retains the request identity for durable retry if transport prevents immediate confirmation.
     /// </summary>
     ValueTask<IPregelResourceLease> AcquireAsync(PregelResourceRequest request,
         Action<IReadOnlyList<PregelResourceWaitState>> waiting, CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// Reuses Pregel's capacity, inheritance and FIFO rules. Each public instance is an independent
-/// resource pool; a server can own one instance per tenant without implementing another scheduler.
-/// Persistence of remote requests and leases belongs to the hosting adapter.
+/// Applies Pregel capacity, inheritance and FIFO rules to local runs. Each public instance is
+/// an independent resource pool.
 /// </summary>
 public sealed class PregelLocalResourceCoordinator : IPregelResourceCoordinator
 {
@@ -77,13 +72,6 @@ public sealed class PregelLocalResourceCoordinator : IPregelResourceCoordinator
         var full = directory is null ? null : Path.GetFullPath(directory);
         return Local.GetOrAdd(full ?? "", _ => new(full, null, SharedLocalPool));
     }
-
-    internal bool HasActiveAdmission(string requestId)
-    {
-        lock (_gate) return _requests.ContainsKey(requestId);
-    }
-
-    internal bool IsDefaultLocal => ReferenceEquals(_pool, SharedLocalPool);
 
     public async ValueTask<IPregelResourceLease> AcquireAsync(PregelResourceRequest request,
         Action<IReadOnlyList<PregelResourceWaitState>> waiting, CancellationToken cancellationToken)

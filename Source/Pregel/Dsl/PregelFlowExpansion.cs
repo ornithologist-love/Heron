@@ -12,20 +12,9 @@ internal sealed record PregelBranchTemplate<TItem, TResult>(
     public Func<TItem, string?>? ItemSkipReason { get; init; }
 }
 
-internal sealed record PregelRootGraphCall(PregelMutationRuntime Runtime, IReadOnlySet<NodeId> Nodes);
-
 internal interface IPregelResultSkip<TResult>
 {
     void SkipIf(Func<TResult, string?> reason);
-}
-
-public sealed partial class PregelGraphBuilder
-{
-    internal string GraphId => _graphId;
-    internal PregelRootGraphCall? RootGraphCall { get; set; }
-
-    internal bool HasControlFlow => _beforeRoutes.Count > 0 || _afterRoutes.Count > 0 || _routeScopes.Count > 0
-        || _stages.Count > 0 || _continueOnError.Count > 0 || Finally is not null || _mutexRules.Length > 0;
 }
 
 public sealed partial class PregelFlow<TInput, TCurrent>
@@ -33,9 +22,19 @@ public sealed partial class PregelFlow<TInput, TCurrent>
     /// <summary>Runs the named expansion once per item and keeps the incoming value.</summary>
     public PregelFlow<TInput, TCurrent> ForEach<TItem>(string id, Func<TCurrent, IEnumerable<TItem>> items,
         Func<TItem, string> key, Func<PregelFlow<TItem, TItem>, PregelFlow<TItem, TItem>> body,
-        PregelMutationMode mode = PregelMutationMode.Sequential)
+        PregelMutationMode mode = PregelMutationMode.Sequential) =>
+        ForEach(id, BuildTemplate(id, body), SelectItems(items, key), mode);
+
+    /// <summary>Runs a compiled graph directly for each item and keeps the incoming value.</summary>
+    public PregelFlow<TInput, TCurrent> ForEach<TItem, TResult>(string id, Func<TCurrent, IEnumerable<TItem>> items,
+        Func<TItem, string> key, PregelGraph<TItem, TResult> graph, PregelMutationMode mode = PregelMutationMode.Sequential,
+        Func<TItem, string>? target = null, Func<TResult, string?>? skipIf = null) =>
+        ForEach(id, BindTemplate(graph, skipIf), SelectItems(items, key, target), mode);
+
+    private PregelFlow<TInput, TCurrent> ForEach<TItem, TResult>(string id, PregelBranchTemplate<TItem, TResult> template,
+        Func<TCurrent, IReadOnlyList<PregelMutationItem<TItem>>> select, PregelMutationMode mode)
     {
-        var (join, _) = Expand(id, BuildTemplate(id, body), SelectItems(items, key), mode, (_, _) => { });
+        var (join, _) = Expand(id, template, select, mode, (_, _) => { });
         return new(_builder, _input, _current, _earlyReturns, join);
     }
 
@@ -43,10 +42,22 @@ public sealed partial class PregelFlow<TInput, TCurrent>
     public PregelFlow<TInput, PregelMapResult<TCurrent, TResult>> Map<TItem, TResult>(string id,
         Func<TCurrent, IEnumerable<TItem>> items, Func<TItem, string> key,
         Func<PregelFlow<TItem, TItem>, PregelFlow<TItem, TResult>> body,
-        PregelMutationMode mode = PregelMutationMode.Sequential)
+        PregelMutationMode mode = PregelMutationMode.Sequential) =>
+        Map(id, BuildTemplate(id, body), SelectItems(items, key), mode);
+
+    /// <summary>Runs a compiled graph directly for each item and collects the results in selection order.</summary>
+    public PregelFlow<TInput, PregelMapResult<TCurrent, TResult>> Map<TItem, TResult>(string id,
+        Func<TCurrent, IEnumerable<TItem>> items, Func<TItem, string> key, PregelGraph<TItem, TResult> graph,
+        PregelMutationMode mode = PregelMutationMode.Sequential, Func<TItem, string>? target = null,
+        Func<TResult, string?>? skipIf = null) =>
+        Map(id, BindTemplate(graph, skipIf), SelectItems(items, key, target), mode);
+
+    private PregelFlow<TInput, PregelMapResult<TCurrent, TResult>> Map<TItem, TResult>(string id,
+        PregelBranchTemplate<TItem, TResult> template, Func<TCurrent, IReadOnlyList<PregelMutationItem<TItem>>> select,
+        PregelMutationMode mode)
     {
         var output = NextSlot<PregelMapResult<TCurrent, TResult>>($"map:{id}");
-        var (join, _) = Expand(id, BuildTemplate(id, body), SelectItems(items, key), mode, (context, results) =>
+        var (join, _) = Expand(id, template, select, mode, (context, results) =>
             output.Write(context, new(_current.Read(context), results)));
         _current.DeclareRead(_builder, join);
         return new(_builder, _input, output, _earlyReturns, join);
@@ -56,16 +67,12 @@ public sealed partial class PregelFlow<TInput, TCurrent>
     public PregelFlow<TInput, TNext> Graph<TNext>(string id, PregelGraph<TCurrent, TNext> graph,
         Func<TCurrent, string>? target = null, string? title = null)
     {
-        ArgumentNullException.ThrowIfNull(graph);
-        var directCall = _builder.DefinedNodeIds.Count == 0 && target is null && title is null;
+        var template = BindTemplate(graph);
         var label = title ?? id;
         var output = NextSlot<TNext>($"graph:{id}");
-        var template = new PregelBranchTemplate<TCurrent, TNext>(graph.Compiled, graph.InputVariable, graph.Read, null);
         var (join, runtime) = Expand(id, template,
             value => [new("child", value, label) { Target = target?.Invoke(value) ?? "" }],
             PregelMutationMode.Sequential, (context, results) => output.Write(context, results.Single()), label);
-        if (directCall)
-            _builder.RootGraphCall = new(runtime, _builder.DefinedNodeIds.ToHashSet());
         return new(_builder, _input, output, _earlyReturns, join, graphCall: runtime);
     }
 
@@ -74,7 +81,7 @@ public sealed partial class PregelFlow<TInput, TCurrent>
     {
         ArgumentNullException.ThrowIfNull(predicate);
         if (_graphCall is null) throw new InvalidOperationException("SkipIf must immediately follow Graph.");
-        _graphCall.SkipIf(value => predicate(value) is { Length: > 0 } reason ? reason : null);
+        _graphCall.SkipIf(predicate);
         return new(_builder, _input, _current, _earlyReturns, _tail);
     }
 
@@ -89,15 +96,18 @@ public sealed partial class PregelFlow<TInput, TCurrent>
         if (end is null || !ReferenceEquals(start._builder, end._builder))
             throw new ArgumentException("The item body must return its final chain.", nameof(body));
         var tests = conditions.ToArray();
-        var compiled = end.Compile();
-        var template = start._builder.RootGraphCall is { Runtime: PregelMutationRuntime<TItem, TResult> call } root
-            && !start._builder.HasControlFlow && start._builder.DefinedNodeIds.Count == root.Nodes.Count
-                ? new PregelBranchTemplate<TItem, TResult>(call.Template, call.InputVariable, call.ReadResult, call.ResultSkip)
-                : new PregelBranchTemplate<TItem, TResult>(compiled.Compiled, compiled.InputVariable, compiled.Read, null);
+        var template = BindTemplate(end.Compile());
         return tests.Length == 0 ? template : template with
         {
             ItemSkipReason = item => tests.Select(test => test(item)).FirstOrDefault(reason => reason is not null)
         };
+    }
+
+    private static PregelBranchTemplate<TItem, TResult> BindTemplate<TItem, TResult>(
+        PregelGraph<TItem, TResult> graph, Func<TResult, string?>? skipIf = null)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        return new(graph.Compiled, graph.InputVariable, graph.Read, skipIf);
     }
 
     private (NodeRef<PregelUnit> Join, PregelMutationRuntime<TItem, TResult> Runtime) Expand<TItem, TResult>(
@@ -139,11 +149,11 @@ public sealed partial class PregelFlow<TInput, TCurrent>
     }
 
     private static Func<TCurrent, IReadOnlyList<PregelMutationItem<TItem>>> SelectItems<TItem>(
-        Func<TCurrent, IEnumerable<TItem>> items, Func<TItem, string> key)
+        Func<TCurrent, IEnumerable<TItem>> items, Func<TItem, string> key, Func<TItem, string>? target = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(key);
         return value => (items(value) ?? throw new PregelException("mutation_items_null", "The item selector returned null."))
-            .Select(item => new PregelMutationItem<TItem>(key(item), item)).ToArray();
+            .Select(item => new PregelMutationItem<TItem>(key(item), item) { Target = target?.Invoke(item) ?? "" }).ToArray();
     }
 }

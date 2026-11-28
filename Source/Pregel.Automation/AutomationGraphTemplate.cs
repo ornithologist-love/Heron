@@ -10,8 +10,9 @@ internal interface IAutomationGraphRuntimeConsumer
 
 internal interface IAutomationGraphTemplate
 {
+    bool SupportsGraph => true;
     CompiledPregelGraph CompiledGraph { get; }
-    IAutomationTemplate BindSubgraph(PregelSubgraphExecutionRequest request);
+    IAutomationTemplate BindSubgraph(PregelMutationExecutionRequest request);
 }
 
 public interface IAutomationReexecutionTemplate
@@ -52,7 +53,7 @@ public abstract class AutomationGraphTemplateBase<TInput> : AutomationTemplate<T
         ?? throw new InvalidOperationException("Graph 模板须由自动化宿主注册后执行");
 
     CompiledPregelGraph IAutomationGraphTemplate.CompiledGraph => CompileGraph();
-    IAutomationTemplate IAutomationGraphTemplate.BindSubgraph(PregelSubgraphExecutionRequest request) => Runtime.BindSubgraph(request);
+    IAutomationTemplate IAutomationGraphTemplate.BindSubgraph(PregelMutationExecutionRequest request) => Runtime.BindSubgraph(request);
 
     protected sealed override IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task, TInput input) =>
         AutomationStepTopology.FromGraph(CompileGraph().Definition);

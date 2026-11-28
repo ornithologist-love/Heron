@@ -179,12 +179,25 @@ func (s *store) applyTaskCatalog(tenant tenantConfig, state *tenantState) error 
 		state.Machines[key] = machine
 	}
 	protected := map[string]bool{}
-	for _, run := range state.Runs {
-		if !run.PullFromPool || terminal(run.State) && !poolChildHoldsMachine(run) {
-			continue
-		}
+	protectRun := func(run RemoteRun) {
 		for ancestor := run; ancestor.ID != "" && !protected[ancestor.ID]; ancestor = state.Runs[ancestor.ParentRunID] {
 			protected[ancestor.ID] = true
+		}
+	}
+	for _, run := range state.Runs {
+		if run.PullFromPool && (!terminal(run.State) || poolChildHoldsMachine(run)) {
+			protectRun(run)
+			continue
+		}
+		if protected[run.ID] || state.Resources == nil {
+			continue
+		}
+		for _, entry := range state.Resources.Entries {
+			if entry.active() && (entry.RemoteRunID == run.ID || strings.EqualFold(run.MachineName, entry.Owner) &&
+				(resourceRunMatches(run, entry.Request.RunID) || resourceRunMatches(run, entry.LocalRunID))) {
+				protectRun(run)
+				break
+			}
 		}
 	}
 	for id, run := range state.Runs {

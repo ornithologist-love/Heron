@@ -48,7 +48,7 @@ public sealed class FilePregelCheckpointStore : IPregelCheckpointStore
         _rootDirectory = Path.GetFullPath(rootDirectory);
         _faultInjector = faultInjector;
         Directory.CreateDirectory(_rootDirectory);
-        _jsonOptions = CreateJsonOptions();
+        _jsonOptions = JsonOptions;
     }
 
     public async ValueTask CreateRunAsync(
@@ -462,6 +462,8 @@ public sealed class FilePregelCheckpointStore : IPregelCheckpointStore
         Path.Combine(OutcomesDirectory(runDirectory), Hash(checkpointId.Value));
     private static string Hash(string value) => PregelHash.Sha256(value);
 
+    internal static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
     private static JsonSerializerOptions CreateJsonOptions()
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.General)
@@ -476,6 +478,22 @@ public sealed class FilePregelCheckpointStore : IPregelCheckpointStore
         options.Converters.Add(new PregelIdJsonConverter<PregelAttemptId>(static value => new PregelAttemptId(value), static id => id.Value));
         return options;
     }
+}
+
+internal sealed class NullAsStartedConverter : JsonConverter<bool>
+{
+    public override bool HandleNull => true;
+
+    public override bool Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType switch
+        {
+            JsonTokenType.True or JsonTokenType.Null => true,
+            JsonTokenType.False => false,
+            _ => throw new JsonException("ExecutionStarted must be a boolean or null.")
+        };
+
+    public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) =>
+        writer.WriteBooleanValue(value);
 }
 
 internal sealed class PregelIdJsonConverter<TId>(Func<string, TId> parse, Func<TId, string> format) : JsonConverter<TId>

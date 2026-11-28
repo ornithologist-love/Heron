@@ -6,12 +6,66 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// Anchor: Docs/automation-tenants-server.md#tenant-resource-pools
+func TestWorkerPollCommitsChildQueueTimeoutBeforeDispatch(t *testing.T) {
+	for _, test := range []struct{ name, state string }{
+		{"named queued", "queued"}, {"pool queued", "queued"}, {"named accepted", "accepted"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := mockService(t)
+			if test.name == "pool queued" {
+				tenant := s.config.tenantByID["orchard"]
+				tenant.Pools[0].PullSubgraphs = true
+				s.config.tenantByID[tenant.ID] = tenant
+			}
+			poll := PollRequest{MachineName: "orchard-box", Capabilities: []string{mutexCapability, subgraphCapability},
+				Tasks: []Task{{ID: "job", Name: "Mock job", CanRun: true}}}
+			if _, err := s.poll(poll); err != nil {
+				t.Fatal(err)
+			}
+			child, _ := seedExpiredChild(t, s, time.Now().Add(-time.Minute), func(run *RemoteRun, state *tenantState) {
+				run.State = test.state
+				if test.name == "pool queued" {
+					run.PullFromPool, run.MachineName = true, ""
+				}
+				if test.state == "accepted" {
+					accepted := run.CreatedAt
+					run.AcceptedAt = &accepted
+					state.Resources = &resourceLedger{}
+					state.Resources.add(resourceEntry{Request: resourceRequest{RequestID: "mock-request", RunID: run.ChildRunID},
+						Owner: run.MachineName, RemoteRunID: run.ID, State: "pending"})
+				}
+			})
+			mail, err := s.poll(poll)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := readResourceState(t, s, child.TenantID)
+			run := state.Runs[child.ID]
+			if !run.CancelRequested || run.CancellationFailure == nil || *run.CancellationFailure != resourceTimedOut ||
+				state.Resources == nil || state.Resources.Entries["mock-request"].State != "timed_out" {
+				t.Fatalf("poll did not persist both timeout states: %+v, %+v", run, state.Resources)
+			}
+			if test.state == "accepted" {
+				if run.State != "accepted" || run.LogsComplete || len(mail.Requests) != 1 ||
+					mail.Requests[0].ID != run.ID || !mail.Requests[0].CancelRequested || mail.Requests[0].CancellationFailure == nil {
+					t.Fatalf("accepted child must be stopped by its worker: %+v, %+v", run, mail.Requests)
+				}
+			} else if run.State != "failed" || !run.LogsComplete || run.AcceptedAt != nil || len(mail.Requests) != 0 {
+				t.Fatalf("queued child must fail without delivery: %+v, %+v", run, mail.Requests)
+			}
+		})
+	}
+}
 
 // Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
 func TestPoolDeploymentRequiresGraphFingerprint(t *testing.T) {
@@ -165,6 +219,10 @@ func TestPoolChildBindingAndReleaseSurviveRetryAndRestart(t *testing.T) {
 	assertPoll(worker, "root", first.ID)
 	assertPoll(swapped, "root", second.ID)
 	third := createQueued(create("third", nil))
+	if _, err := s.report(second.ID, ReportRequest{MachineName: swapped, State: "failed", LogsComplete: true}); err != nil {
+		t.Fatal(err)
+	}
+	assertPoll(swapped, "root", "")
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
 	entry, err := writer.Create("sessions/session.jsonl")
@@ -178,35 +236,53 @@ func TestPoolChildBindingAndReleaseSurviveRetryAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(archive.Bytes())
-	owner.ArchiveSHA256 = hex.EncodeToString(sum[:])
-	if _, err := s.releasePoolChild(first.ID, owner); err == nil {
-		t.Fatal("released a running child")
+	digest := hex.EncodeToString(sum[:])
+	evidence := "/api/agent/automation/pool-evidence/" + first.ID
+	uploadRequest := func(machine string, content []byte) *http.Request {
+		query := url.Values{"machine_name": {machine}, "sha256": {digest}}
+		return httptest.NewRequest(http.MethodPost, evidence+"/archive?"+query.Encode(), bytes.NewReader(content))
 	}
-	if _, err := s.report(first.ID, ReportRequest{MachineName: worker, State: "failed", LogsComplete: true}); err != nil {
-		t.Fatal(err)
-	}
-	assertPoll(worker, "root", "")
-	if _, err := s.releasePoolChild(first.ID, owner); err == nil {
-		t.Fatal("released a terminal child before storing the archive")
-	}
-	upload := func(content []byte) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/internal/automation/children/"+first.ID+"/archive", bytes.NewReader(content))
-		req.Header.Set("X-Pregel-Parent-Machine", owner.MachineName)
-		req.Header.Set("X-Pregel-Parent-Run", owner.ParentLocalRunID)
-		req.Header.Set("X-Pregel-Archive-Sha256", owner.ArchiveSHA256)
+	send := func(req *http.Request) *httptest.ResponseRecorder {
 		reply := httptest.NewRecorder()
 		s.serve(reply, req)
 		return reply
 	}
+	upload := func(content []byte) *httptest.ResponseRecorder {
+		return send(uploadRequest(worker, content))
+	}
+	cleanup := func(machine, hash string) *httptest.ResponseRecorder {
+		t.Helper()
+		content, err := json.Marshal(map[string]string{"machine_name": machine, "archive_sha256": hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return send(httptest.NewRequest(http.MethodPost, evidence+"/cleanup", bytes.NewReader(content)))
+	}
+	if reply := cleanup(worker, digest); reply.Code != http.StatusConflict {
+		t.Fatalf("cleanup before archive: %d %s", reply.Code, reply.Body)
+	}
+	oversized := uploadRequest(worker, archive.Bytes())
+	oversized.ContentLength = maxPoolArchiveSize + 1
+	if reply := send(oversized); reply.Code != http.StatusBadRequest {
+		t.Fatalf("oversized archive: %d %s", reply.Code, reply.Body)
+	}
 	corrupt := bytes.Clone(archive.Bytes())
 	corrupt[0] ^= 1
-	if reply := upload(corrupt); reply.Code != 409 {
+	if reply := upload(corrupt); reply.Code != http.StatusConflict {
 		t.Fatalf("corrupted archive: %d %s", reply.Code, reply.Body)
 	}
-	if reply := upload(archive.Bytes()); reply.Code != 200 {
-		t.Fatalf("archive receive: %d %s", reply.Code, reply.Body)
+	for _, machine := range []string{owner.MachineName, swapped} {
+		if reply := send(uploadRequest(machine, archive.Bytes())); reply.Code != http.StatusForbidden {
+			t.Fatalf("archive from %s: %d %s", machine, reply.Code, reply.Body)
+		}
 	}
-	assertPoll(worker, "root", "")
+	var receipt poolArchiveReceipt
+	reply := upload(archive.Bytes())
+	if err := json.Unmarshal(reply.Body.Bytes(), &receipt); reply.Code != http.StatusOK || err != nil ||
+		receipt != (poolArchiveReceipt{SHA256: digest, Size: int64(archive.Len())}) {
+		t.Fatalf("archive receipt: %d %s (%v)", reply.Code, reply.Body, err)
+	}
+	assertPoll(worker, "root", first.ID)
 
 	if err := s.store.lock.Close(); err != nil {
 		t.Fatal(err)
@@ -216,57 +292,74 @@ func TestPoolChildBindingAndReleaseSurviveRetryAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.store = reopened
-	assertPoll(worker, "root", "")
-	if reply := upload(archive.Bytes()); reply.Code != 200 {
-		t.Fatalf("retry upload: %d %s", reply.Code, reply.Body)
+	assertPoll(worker, "root", first.ID)
+	reply = upload(archive.Bytes())
+	var retriedArchive poolArchiveReceipt
+	if err := json.Unmarshal(reply.Body.Bytes(), &retriedArchive); reply.Code != http.StatusOK || err != nil || retriedArchive != receipt {
+		t.Fatalf("archive retry after restart: %d %s (%v)", reply.Code, reply.Body, err)
 	}
-	if err := os.Remove(s.store.poolArchivePath(first, owner.ArchiveSHA256)); err != nil {
+	if err := os.Remove(s.store.poolArchivePath(first, digest)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.releasePoolChild(first.ID, owner); err == nil {
-		t.Fatal("released an attempt whose received archive is missing")
+	if reply := cleanup(worker, digest); reply.Code != http.StatusConflict {
+		t.Fatalf("cleanup with missing archive: %d %s", reply.Code, reply.Body)
 	}
-	if reply := upload(archive.Bytes()); reply.Code != 200 {
+	if reply := upload(archive.Bytes()); reply.Code != http.StatusOK {
 		t.Fatalf("recover missing archive: %d %s", reply.Code, reply.Body)
 	}
-	wrongOwner := owner
-	wrongOwner.MachineName = swapped
-	if _, err := s.releasePoolChild(first.ID, wrongOwner); err == nil {
-		t.Fatal("released another parent's child")
+	for _, machine := range []string{owner.MachineName, swapped} {
+		if reply := cleanup(machine, digest); reply.Code != http.StatusForbidden {
+			t.Fatalf("cleanup from %s: %d %s", machine, reply.Code, reply.Body)
+		}
 	}
-	body, err := json.Marshal(owner)
+	reply = cleanup(worker, digest)
+	var cleaned RemoteRun
+	if err := json.Unmarshal(reply.Body.Bytes(), &cleaned); reply.Code != http.StatusOK || err != nil ||
+		cleaned.ArchiveSHA256 != digest || terminal(cleaned.State) {
+		t.Fatalf("cleanup receipt before terminal: %d %s (%v)", reply.Code, reply.Body, err)
+	}
+	assertPoll(worker, "root", first.ID)
+	if _, err := s.report(first.ID, ReportRequest{MachineName: worker, State: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	assertPoll(worker, "root", first.ID)
+	released, err := s.report(first.ID, ReportRequest{MachineName: worker, State: "failed", LogsComplete: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := func(prefix string) *httptest.ResponseRecorder {
-		reply := httptest.NewRecorder()
-		s.serve(reply, httptest.NewRequest("POST", prefix+first.ID+"/release", bytes.NewReader(body)))
-		return reply
-	}
-	if reply := release("/api/agent/automation/children/"); reply.Code != 404 {
-		t.Fatalf("release exposed through the agent entrance: %d", reply.Code)
-	}
-	reply := release("/internal/automation/children/")
-	var released RemoteRun
-	if err := json.Unmarshal(reply.Body.Bytes(), &released); reply.Code != 200 || err != nil || released.ArchiveSHA256 != owner.ArchiveSHA256 {
-		t.Fatalf("release = %d, %+v, %v", reply.Code, released, err)
-	}
-	repeated, err := s.releasePoolChild(first.ID, owner)
-	if err != nil || repeated.Revision != released.Revision {
-		t.Fatalf("duplicate release = %+v, %v", repeated, err)
-	}
-	conflicting := owner
-	conflicting.ArchiveSHA256 = strings.Repeat("e", 64)
-	if _, err := s.releasePoolChild(first.ID, conflicting); err == nil {
-		t.Fatal("an existing receipt was overwritten")
-	}
 	assertPoll(worker, "root", third.ID)
+	reply = cleanup(worker, digest)
+	var repeated RemoteRun
+	if err := json.Unmarshal(reply.Body.Bytes(), &repeated); reply.Code != http.StatusOK || err != nil ||
+		repeated.ArchiveSHA256 != digest || repeated.Revision != released.Revision {
+		t.Fatalf("cleanup retry after release: %d %s (%v)", reply.Code, reply.Body, err)
+	}
+	if reply := cleanup(worker, strings.Repeat("e", 64)); reply.Code != http.StatusConflict {
+		t.Fatalf("conflicting cleanup receipt: %d %s", reply.Code, reply.Body)
+	}
 
 	past := time.Now().Add(-time.Minute)
-	expired := createQueued(create("expired", &past))
+	expired, err := s.createChild(create("expired", &past))
+	if err != nil || expired.State != "failed" {
+		t.Fatalf("create expired child = %+v, %v", expired, err)
+	}
 	assertPoll("worker-old", "root", "")
 	result, err := s.getChild(expired.ID, owner)
 	if err != nil || result.State != "failed" || result.MachineName != "" || result.CancellationFailure == nil {
 		t.Fatalf("expired child = %+v, %v", result, err)
+	}
+}
+
+// Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
+func TestParentPoolEvidenceRoutesReturnNotFound(t *testing.T) {
+	s := mockService(t)
+	const prefix = "/internal/automation/children"
+	for _, action := range []string{"archive", "release"} {
+		reply := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, prefix+"/mock-child/"+action, strings.NewReader("{}"))
+		s.serve(reply, request)
+		if reply.Code != http.StatusNotFound {
+			t.Errorf("parent %s endpoint: %d %s", action, reply.Code, reply.Body)
+		}
 	}
 }

@@ -16,7 +16,7 @@ public sealed partial class AutomationHost
         {
             var task = _document.Tasks.FirstOrDefault(item => item.Id == taskId);
             if (task == null || !_templates.TryGetValue(task.TemplateId, out var template)
-                || template is not IAutomationGraphTemplate graph) return null;
+                || template is not IAutomationGraphTemplate { SupportsGraph: true } graph) return null;
             try { return graph.CompiledGraph.Definition; }
             catch (Exception error)
             {
@@ -38,7 +38,9 @@ public sealed partial class AutomationHost
             record = FindRun(taskId, runId);
             if (record?.Subgraph == null || record.EncodedOutput != null || record.OwnerIsAlive
                 || record.TaskSnapshot is not { } task || !_templates.TryGetValue(task.TemplateId, out var template)) return record;
-            if (record.Status is AutomationRunStatus.Failed or AutomationRunStatus.Cancelled or AutomationRunStatus.Skipped)
+            // Only a child whose checkpoint completed before its owner exited still has an output to publish.
+            if (record.Status is AutomationRunStatus.Cancelled or AutomationRunStatus.Skipped
+                || record.Status == AutomationRunStatus.Failed && record.SubgraphResult?.Status != PregelRunStatus.Completed)
                 return record;
             try { reader = BindSubgraph(template, record.Subgraph) as IAutomationSubgraphResultReader; }
             catch (Exception error)
@@ -67,22 +69,21 @@ public sealed partial class AutomationHost
             if (current == null || current.OwnerIsAlive || current.EncodedOutput != null || current.Revision != record.Revision) return current;
             var completed = AutomationRunRecorder.Finish(current, result);
             if (!_store.UpsertIfTaskExists(completed)) return null;
-            if (!_lastRuns.TryGetValue(taskId, out var last) || completed.QueuedAt >= last.QueuedAt) _lastRuns[taskId] = completed;
             record = completed;
         }
         Changed?.Invoke();
         return record;
     }
 
-    private static IAutomationTemplate BindSubgraph(IAutomationTemplate template, PregelSubgraphExecutionRequest request) =>
-        template is IAutomationGraphTemplate graph ? graph.BindSubgraph(request)
+    private static IAutomationTemplate BindSubgraph(IAutomationTemplate template, PregelMutationExecutionRequest request) =>
+        template is IAutomationGraphTemplate { SupportsGraph: true } graph ? graph.BindSubgraph(request)
             : throw new InvalidOperationException("此模板不支持完整子图执行");
 
-    private static string ExecutionLeaseKey(string taskId, string? remoteRequestId, PregelSubgraphExecutionRequest? subgraph) =>
+    private static string ExecutionLeaseKey(string taskId, string? remoteRequestId, PregelMutationExecutionRequest? subgraph) =>
         subgraph == null ? taskId : "remote-child-" + Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(remoteRequestId ?? throw new InvalidOperationException("远程子图缺少请求标识"))));
 
-    private static PregelSubgraphExecutionRequest CopySubgraph(PregelSubgraphExecutionRequest request) => request with
+    private static PregelMutationExecutionRequest CopySubgraph(PregelMutationExecutionRequest request) => request with
     {
         MutationPath = request.MutationPath.ToArray(), Input = request.Input.Copy(), ResumeValue = request.ResumeValue?.Copy()
     };

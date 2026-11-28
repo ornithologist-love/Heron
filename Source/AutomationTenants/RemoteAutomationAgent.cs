@@ -214,7 +214,6 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             return;
         }
         await RemotePregelResourceCoordinator.FlushReleasesAsync(_server, token);
-        await RemoteSubgraphExecutor.FlushFailedStopsAsync(_server, token);
         ConnectionNotice(_taskCatalog == null ? "服务器未提供任务登记目录，本地记录暂不上报。"
             : "已接入图调度：" + Environment.MachineName);
         if ((_inspection == null || _inspection.IsCompleted) && mailbox.Inspections.FirstOrDefault() is { } inspection)
@@ -244,7 +243,14 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                     delivery.StopSent = true;
                     Save();
                 }
-                await ReportAsync(request.Id, delivery, ApplyCancellationFailure(record, request.CancellationFailure), token);
+                if (request.CancellationFailure == null && record is
+                    {
+                        Subgraph: not null, Status: AutomationRunStatus.Failed,
+                        SubgraphResult.Status: PregelRunStatus.Completed, EncodedOutput: null
+                    })
+                    await ReportStateAsync(request.Id, "running", "子图已完成，等待读取编码输出", false, token);
+                else
+                    await ReportAsync(request.Id, delivery, record, token, cancellationFailure: request.CancellationFailure);
                 continue;
             }
             if (Alive(delivery))
@@ -387,7 +393,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 retained.Add(record.RunId);
                 if (_observations.Runs.TryGetValue(record.RunId, out var known))
                 {
-                    if (known.LogsComplete && known.LastReportedRevision != record.Revision)
+                    if (known.LogsComplete && known.LastSnapshot?.Revision != record.Revision)
                     {
                         known.LogsComplete = false;
                         changed = true;
@@ -452,7 +458,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 }, token);
                 observation.RemoteId = receipt.Id;
                 observation.CloudTaskId = registered.Id;
-                observation.LastReportedRevision = record.Revision;
+                observation.LastSnapshot = new(record.RunId, record.Revision, false, null);
                 SaveObservations();
             }
             if (observation.RemoteId.StartsWith("ignored.", StringComparison.Ordinal))
@@ -694,17 +700,23 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         };
     }
 
-    private async Task ReportAsync(string requestId, Delivery delivery, AutomationRunRecord record, CancellationToken token, bool observed = false)
+    private async Task ReportAsync(string requestId, Delivery delivery, AutomationRunRecord record, CancellationToken token,
+        bool observed = false, RemoteAutomationFailure? cancellationFailure = null)
     {
+        var effectiveFailure = record.Status is AutomationRunStatus.Cancelled or AutomationRunStatus.Failed
+            ? cancellationFailure : null;
+        record = ApplyCancellationFailure(record, effectiveFailure);
+        var snapshot = new SnapshotReceipt(record.RunId, record.Revision, record.EncodedOutput != null, effectiveFailure);
+        var snapshotChanged = delivery.LastSnapshot != snapshot;
         // Send status before draining a backlog, so a long reconnect cannot hide task completion.
-        if (!observed || delivery.LastReportedRevision != record.Revision)
+        if (snapshotChanged)
         {
             await PostAsync<JsonElement>($"runs/{requestId}/report", new
             {
                 machine_name = Environment.MachineName, local_run_id = record.RunId,
                 snapshot = record, output = record.EncodedOutput, logs_complete = false
             }, token);
-            delivery.LastReportedRevision = record.Revision;
+            delivery.LastSnapshot = snapshot;
             PersistDelivery(observed);
         }
         var drained = true;
@@ -748,15 +760,18 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         }
         if (ended && drained && (!persistentOwner || stableTail))
         {
-            await PostAsync<JsonElement>($"runs/{requestId}/report", new
+            if (!delivery.LogsComplete || snapshotChanged)
             {
-                machine_name = Environment.MachineName, local_run_id = record.RunId,
-                snapshot = record, output = record.EncodedOutput, logs_complete = true,
-                detail = incompleteTail ? record.Summary + "（日志末尾有未写完的事件，完整日志已同步）" : ""
-            }, token);
-            delivery.LogsComplete = true;
-            PersistDelivery(observed);
-            if (!observed) automation.MarkRemoteReported(record.TaskId, record.RunId);
+                await PostAsync<JsonElement>($"runs/{requestId}/report", new
+                {
+                    machine_name = Environment.MachineName, local_run_id = record.RunId,
+                    snapshot = record, output = record.EncodedOutput, logs_complete = true,
+                    detail = incompleteTail ? record.Summary + "（日志末尾有未写完的事件，完整日志已同步）" : ""
+                }, token);
+                delivery.LogsComplete = true;
+                PersistDelivery(observed);
+            }
+            if (!observed && !record.RemoteReportComplete) automation.MarkRemoteReported(record.TaskId, record.RunId);
         }
     }
 
@@ -883,6 +898,8 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         catch (ArgumentException) { return false; }
         catch (InvalidOperationException) { return false; }
     }
+    private sealed record SnapshotReceipt(string RunId, long Revision, bool HasEncodedOutput, RemoteAutomationFailure? CancellationFailure);
+
     private class Delivery
     {
         public string TaskId { get; set; } = "";
@@ -891,7 +908,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         public bool StopSent { get; set; }
         public string Failure { get; set; } = "";
         public Dictionary<string, long> Offsets { get; set; } = [];
-        public long LastReportedRevision { get; set; } = -1;
+        public SnapshotReceipt? LastSnapshot { get; set; }
         public bool LogsComplete { get; set; }
         public long TerminalRevision { get; set; } = -1;
         public Dictionary<string, long> TerminalLengths { get; set; } = [];

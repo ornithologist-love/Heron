@@ -108,21 +108,31 @@ public sealed class FlowCompositionTests
             .Should().Contain(outcome => outcome.Reason == "empty report");
     }
 
-    [Fact]
-    public async Task Map_UsesTheChildGraphDirectlyAndOmitsItemsGatedBeforeExecution()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Format value")]
+    public async Task Map_WithLambda_KeepsTheTemplateLayerAndOmitsItemsGatedBeforeExecution(string? title)
     {
         var child = Pregel.Define<int>("item-child").Then(Format).Compile();
         var graph = Pregel.Define<int[]>("items-caller")
             .Map("items", items => items, item => item.ToString(), item => item
                 .When(value => value > 1, "too small")
-                .Graph("format", child))
+                .Graph("format", child, title: title))
             .Compile();
+        var store = new InMemoryPregelCheckpointStore();
 
-        var result = await graph.RunAsync([3, 1, 2]);
+        var result = await graph.RunAsync([3, 1, 2], new() { Engine = new PregelEngine(store) });
 
         result.Status.Should().Be(PregelRunStatus.Completed);
         graph.Read(result).Items.Should().Equal("3", "2");
-        graph.Compiled.Definition.Mutations.Single().Template.Fingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
+        var template = graph.Compiled.Definition.Mutations.Single().Template;
+        template.GraphId.Should().Be("items-caller/items");
+        template.Mutations.Should().ContainSingle().Which.Template.Fingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
+        var first = result.Checkpoint.Mutations.Single().Instances[0];
+        var templateRun = await store.LoadLatestAsync(first.ChildRunId);
+        templateRun!.GraphFingerprint.Should().Be(template.Fingerprint);
+        var childRun = await store.LoadLatestAsync(templateRun.Mutations.Single().Instances.Single().ChildRunId);
+        childRun!.GraphFingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
     }
 
     [Fact]

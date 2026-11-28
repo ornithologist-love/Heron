@@ -240,7 +240,7 @@ func (s *service) createRunAdmitted(tenant tenantConfig, actor string, request C
 		if strings.EqualFold(name, tenant.ServerMachine) && !slices.Contains(machine.Capabilities, serverCapability) {
 			return fault(409, "配置的服务器尚未上报 Pregel 父图宿主能力，请启动服务器执行进程。")
 		}
-		if tenant.ResourceServerURL != "" && !slices.Contains(machine.Capabilities, mutexCapability) {
+		if strings.EqualFold(name, tenant.ServerMachine) && !slices.Contains(machine.Capabilities, mutexCapability) {
 			return fault(409, "当前租户使用统一 Pregel 资源协调；目标机器尚不支持，请先升级 Agent。")
 		}
 		assignment, err := s.assignMachine(machine.MachineName, tenant.ID)
@@ -451,16 +451,28 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 	}
 	reply := PollReply{TenantID: assignment.TenantID, PoolID: assignment.PoolID,
 		TaskCatalog:                 tenant.registeredTasks(),
-		ResourceCoordinationEnabled: tenant.ResourceServerURL != "", Requests: []RunRequest{}, Inspections: []InspectionRequest{}, Controls: []ControlRequest{}, ServerSchedules: []ServerSchedule{}}
+		ResourceCoordinationEnabled: true, Requests: []RunRequest{}, Inspections: []InspectionRequest{}, Controls: []ControlRequest{}, ServerSchedules: []ServerSchedule{}}
 	now := time.Now().UTC()
 	request.Tasks = tenant.normalizeTasks(request.Tasks)
 	machine := Machine{tenant.ID, pool.ID, name, request.HostVersion, request.Capabilities, request.Tasks, now}
-	claim, err := s.poolClaim(tenant, pool, machine)
+	state := s.store.states[tenant.ID]
+	expired := make(map[string]*subgraphHeader)
+	for _, run := range state.Runs {
+		if run.PoolID == pool.ID && (strings.EqualFold(run.MachineName, name) || run.PullFromPool && run.MachineName == "") {
+			if header := state.expiredChildQueue(run, now); header != nil {
+				expired[run.ID] = header
+			}
+		}
+	}
+	claim, err := poolClaim(state, pool, machine, expired)
 	if err != nil {
 		return PollReply{}, err
 	}
 	apply := func(state *tenantState) error {
 		state.Machines[strings.ToLower(name)] = machine
+		for id, header := range expired {
+			state.expireChildQueue(state.Runs[id], header, now)
+		}
 		adoptSchedules(state, machine, now)
 		reply.ServerSchedules = serverSchedules(tenant, state, machine, request.Capabilities)
 		runs := slices.Collect(maps.Values(state.Runs))
@@ -480,7 +492,7 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 			}
 			if run.Control != nil && run.Control.State == "pending" && slices.Contains(request.Capabilities, controlCapability) {
 				reply.Controls = append(reply.Controls, ControlRequest{RunControl: *run.Control,
-					RunID: run.ID, TaskID: runConfiguration(run), LocalRunID: run.LocalRunID})
+					TenantID: tenant.ID, RunID: run.ID, TaskID: runConfiguration(run), LocalRunID: run.LocalRunID})
 			}
 			if run.Source == "local" {
 				continue
@@ -492,7 +504,8 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 				if !advanceDeployment(state, &run, now) {
 					continue
 				}
-				if tenant.ResourceServerURL != "" && !slices.Contains(request.Capabilities, mutexCapability) {
+				if (len(run.Subgraph) > 0 || strings.EqualFold(name, tenant.ServerMachine)) &&
+					!slices.Contains(request.Capabilities, mutexCapability) {
 					continue
 				}
 				canRun := run.DeploymentID != "" && agentCatalogPath(tenant, request.Capabilities) != ""
@@ -508,8 +521,7 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 				if _, exists := state.Runs[rootRunID(run)]; !exists {
 					return errors.New("子图根运行记录不存在")
 				}
-				// Resource admission belongs to Pregel Mutex. Go only delivers the
-				// immutable invocation to its selected execution host.
+				// The worker requests resource admission separately from delivery.
 				run.State = "accepted"
 				run.AcceptedAt = &now
 				run.UpdatedAt = now
@@ -527,7 +539,7 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 				}
 				reply.Requests = append(reply.Requests, RunRequest{ID: run.ID, TaskID: runConfiguration(run), Parameters: run.Parameters,
 					PullFromPool: run.PullFromPool,
-					TenantID:     tenant.ID, DeploymentCatalogPath: catalogPath, ResourceCoordinationEnabled: tenant.ResourceServerURL != "",
+					TenantID:     tenant.ID, DeploymentCatalogPath: catalogPath, ResourceCoordinationEnabled: true,
 					DeploymentSource: source, CancelRequested: run.CancelRequested, State: run.State, Subgraph: run.Subgraph, CancellationFailure: run.CancellationFailure, ScheduledFor: run.ScheduledFor})
 			}
 		}
@@ -536,8 +548,8 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 	// Most polls only prove the machine is still there. Those update memory alone: rewriting the
 	// whole tenant state for every machine every two seconds is what saturates the server.
 	seen := tenant.ID + "/" + strings.ToLower(name)
-	if claim.ID == "" && heartbeatOnly(s.store.states[tenant.ID], machine) && now.Sub(s.store.seenOnDisk[seen]) <= heartbeatPersist {
-		err = apply(s.store.states[tenant.ID])
+	if claim.ID == "" && len(expired) == 0 && heartbeatOnly(state, machine) && now.Sub(s.store.seenOnDisk[seen]) <= heartbeatPersist {
+		err = apply(state)
 	} else if err = s.store.change(tenant.ID, apply); err == nil {
 		s.store.seenOnDisk[seen] = now
 	}
@@ -742,15 +754,18 @@ func (s *service) report(id string, request ReportRequest) (RemoteRun, error) {
 		old := state.Runs[id]
 		left, _ := json.Marshal(old)
 		right, _ := json.Marshal(run)
-		if !bytes.Equal(left, right) {
+		changed := !bytes.Equal(left, right)
+		if changed {
 			run.Revision++
 			run.UpdatedAt = time.Now().UTC()
 			state.Runs[id] = run
 		}
-		if terminal(run.State) {
-			cancelTree(state, run.ID, false)
-		}
+		descendantsChanged := terminal(run.State) && cancelTree(state, run.ID, false)
 		result = run
+		// Resource reaping is driven by run transitions, including descendant cancellations.
+		if !changed && !descendantsChanged {
+			return errNoStoreChange
+		}
 		return nil
 	})
 	return result, err

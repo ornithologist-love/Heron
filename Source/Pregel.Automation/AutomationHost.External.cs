@@ -55,23 +55,13 @@ public sealed partial class AutomationHost
             foreach (var run in history)
                 if (!_active.ContainsKey(run.RunId) && !ReferenceEquals(RecoverInterrupted(run, task), run)) recovered = true;
             if (recovered) history = _store.HistorySummaries(task.Id);
-            if (previousHistory == null || previousHistory.Count != history.Count ||
+            if (recovered || previousHistory == null || previousHistory.Count != history.Count ||
                 !previousHistory.Zip(history).All(pair => pair.First.RunId == pair.Second.RunId &&
                     pair.First.Revision == pair.Second.Revision && pair.First.Status == pair.Second.Status))
             {
                 changed = true;
             }
             _observedHistory[task.Id] = history;
-            AutomationRunRecord? record = null;
-            foreach (var run in history)
-                if (record == null || run.QueuedAt >= record.QueuedAt) record = run;
-            if (record == null) continue;
-            if (!_lastRuns.TryGetValue(task.Id, out var previous) || previous.RunId != record.RunId ||
-                previous.Revision != record.Revision || previous.Status != record.Status)
-            {
-                changed = true;
-            }
-            _lastRuns[task.Id] = record;
         }
         return changed;
     }

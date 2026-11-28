@@ -145,25 +145,27 @@ public sealed class AutomationScriptTemplate(string id, string path, IAutomation
     string? frozenPath = null, AutomationExecutionVersion? executionVersion = null) : IAutomationReviewTemplate, IAutomationReexecutionTemplate, IAutomationGraphTemplate, IAutomationSubgraphResultReader
 {
     internal string? WorkflowContentRevision { get; init; }
+
     public async Task<AutomationRunResult?> ReadCompletedResultAsync(AutomationRunRecord record, CancellationToken token)
     {
         using var sourceLease = AcquireSourceLease();
         return inner is IAutomationSubgraphResultReader reader
             ? await reader.ReadCompletedResultAsync(record, token).ConfigureAwait(false) : null;
     }
-    public CompiledPregelGraph CompiledGraph => inner is IAutomationGraphTemplate graph ? graph.CompiledGraph
+    public bool SupportsGraph => inner is IAutomationGraphTemplate { SupportsGraph: true };
+    public CompiledPregelGraph CompiledGraph => inner is IAutomationGraphTemplate { SupportsGraph: true } graph ? graph.CompiledGraph
         : throw new InvalidOperationException("此模板不提供持久化 Pregel 图");
-    public IAutomationTemplate BindSubgraph(PregelSubgraphExecutionRequest request)
+    public IAutomationTemplate BindSubgraph(PregelMutationExecutionRequest request)
     {
         using var sourceLease = AcquireSourceLease();
-        return inner is IAutomationGraphTemplate graph
+        return inner is IAutomationGraphTemplate { SupportsGraph: true } graph
             ? new AutomationScriptTemplate(id, path, graph.BindSubgraph(request), frozenPath, executionVersion)
                 { WorkflowContentRevision = WorkflowContentRevision }
             : throw new InvalidOperationException("此模板不支持完整子图执行");
     }
     public bool SupportsReexecution => inner is IAutomationReexecutionTemplate { SupportsReexecution: true };
     public Task<PregelReexecutionPreview> PreviewReexecutionAsync(string sourceRunId, PregelReexecutionRequest request,
-        CancellationToken token) => inner is IAutomationReexecutionTemplate reexecution
+        CancellationToken token) => inner is IAutomationReexecutionTemplate { SupportsReexecution: true } reexecution
         ? reexecution.PreviewReexecutionAsync(sourceRunId, request, token)
         : throw new InvalidOperationException("此模板不支持从检查点派生运行");
     internal const string SourceChangedMessage = "脚本源已更新，请重新加载脚本及 Shared";
@@ -187,7 +189,6 @@ public sealed class AutomationScriptTemplate(string id, string path, IAutomation
         ? SourceChangedMessage
         : File.Exists(path) ? inner.Validate(task) : "脚本文件已不存在，请恢复文件或选择新的脚本";
     public IEnumerable<AutomationRuleViolation> CheckRules(AutomationTask task, IReadOnlyList<AutomationTask> siblings) => inner.CheckRules(task, siblings);
-    public IReadOnlyList<string> ResourceKeys(AutomationTask task) => inner.ResourceKeys(task);
     public IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task) => inner.PlanSteps(task);
     public string? RenderParameters(AutomationTask task) => inner.RenderParameters(task);
     public async Task<AutomationRunResult> RunAsync(AutomationRunContext context, CancellationToken token)
@@ -196,15 +197,16 @@ public sealed class AutomationScriptTemplate(string id, string path, IAutomation
         using var aiScope = AutomationRuntime.EnterScriptScope(context.Task.Id, Path.GetDirectoryName(Path.GetFullPath(frozenPath ?? path))!);
         return await inner.RunAsync(context, token);
     }
-    public bool SupportsChatTransfer => inner is IAutomationReviewTemplate { SupportsChatTransfer: true };
+    public bool SupportsReview => inner is IAutomationReviewTemplate { SupportsReview: true };
+    public bool SupportsChatTransfer => inner is IAutomationReviewTemplate { SupportsReview: true, SupportsChatTransfer: true };
     public Task<AutomationChatSession?> GetChatSessionAsync(AutomationReview review, CancellationToken token) =>
-        inner is IAutomationReviewTemplate reviewer ? reviewer.GetChatSessionAsync(review, token) : Task.FromResult(review.ChatSession);
+        inner is IAutomationReviewTemplate { SupportsReview: true } reviewer ? reviewer.GetChatSessionAsync(review, token) : Task.FromResult(review.ChatSession);
     public async Task<AutomationRunResult> ReviewAsync(AutomationRunContext context, AutomationReview review, AutomationReviewDecision decision,
         CancellationToken token)
     {
         using var sourceLease = AcquireSourceLease();
         using var aiScope = AutomationRuntime.EnterScriptScope(context.Task.Id, Path.GetDirectoryName(Path.GetFullPath(frozenPath ?? path))!);
-        return inner is IAutomationReviewTemplate reviewer ? await reviewer.ReviewAsync(context, review, decision, token)
+        return inner is IAutomationReviewTemplate { SupportsReview: true } reviewer ? await reviewer.ReviewAsync(context, review, decision, token)
             : throw new InvalidOperationException("此脚本不支持审核恢复");
     }
     private IDisposable? AcquireSourceLease()

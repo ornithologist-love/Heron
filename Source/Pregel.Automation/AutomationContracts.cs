@@ -79,9 +79,6 @@ public interface IAutomationTemplate
     /// <param name="siblings">Other saved tasks of this template (never includes <paramref name="task"/>).</param>
     IEnumerable<AutomationRuleViolation> CheckRules(AutomationTask task, IReadOnlyList<AutomationTask> siblings) => [];
 
-    /// <summary>Legacy host queue hints. Graph-instance mutex rules are enforced by the Pregel kernel.</summary>
-    IReadOnlyList<string> ResourceKeys(AutomationTask task) => [];
-
     /// <summary>User-level steps in execution order; shown as 「未执行」 before and during a run.</summary>
     IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task);
 
@@ -281,9 +278,9 @@ public sealed class AutomationRunContext(AutomationTask task, string runId, stri
     public AutomationTask Task { get; } = task;
     public string RunId { get; } = runId;
     public string? RemoteRequestId { get; init; }
-    public PregelSubgraphExecutionRequest? Subgraph { get; init; }
+    public PregelMutationExecutionRequest? Subgraph { get; init; }
     public Func<AutomationRunRecord?>? ReadSnapshot { get; init; }
-    public IPregelSubgraphExecutor? SubgraphExecutor { get; internal set; }
+    public IPregelMutationRunner? MutationRunner { get; internal set; }
     public IPregelResourceCoordinator? ResourceCoordinator { get; internal set; }
     public TimeSpan? ResourceQueueTimeout { get; internal set; }
 
@@ -312,7 +309,7 @@ public sealed record AutomationRunResult(AutomationRunStatus Status, string Summ
     public AutomationReview? Review { get; init; }
     public string? ArtifactPath { get; init; }
     public PregelEncodedValue? EncodedOutput { get; init; }
-    public PregelSubgraphExecutionResult? SubgraphResult { get; init; }
+    public PregelMutationExecutionResult? SubgraphResult { get; init; }
     public static AutomationRunResult AwaitingReview(AutomationReview review, string summary = "草稿已生成，等待人工审核") =>
         new(AutomationRunStatus.AwaitingReview, summary) { Review = review };
     public static AutomationRunResult Succeeded(string summary) => new(AutomationRunStatus.Succeeded, summary);

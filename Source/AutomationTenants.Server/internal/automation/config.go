@@ -29,7 +29,7 @@ type tenantConfig struct {
 	LegacyMaxParallel     int      `json:"max_parallel"`
 	DefaultPool           string   `json:"default_pool"`
 	ServerMachine         string   `json:"server_machine"`
-	ResourceServerURL     string   `json:"resource_server_url"`
+	ResourceServerURL     string   `json:"resource_server_url,omitempty"` // Ignored legacy configuration.
 	PoolPackageDirectory  string   `json:"pool_package_directory,omitempty"`
 	// ScriptSourceURL selects this tenant's published catalog (for example an eval question bank);
 	// empty means the global script_source_url.
@@ -157,19 +157,6 @@ func loadConfig(filename string) (config, error) {
 				return c, errors.New("server_machine 配置无效")
 			}
 		}
-		if tenant.ResourceServerURL != "" {
-			address, parseErr := url.Parse(tenant.ResourceServerURL)
-			if parseErr != nil || address.Host == "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" || address.RawPath != "" ||
-				(address.Scheme != "http" && address.Scheme != "https") || (address.Path != "" && address.Path != "/") {
-				return c, errors.New("resource_server_url 必须是 loopback HTTP(S) 服务基址，不含路径、凭据、查询或片段")
-			}
-			host := strings.ToLower(address.Hostname())
-			ip := net.ParseIP(host)
-			if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-				return c, errors.New("resource_server_url 只允许 loopback 地址")
-			}
-			tenant.ResourceServerURL = strings.TrimRight(address.String(), "/")
-		}
 		if tenant.PoolPackageDirectory != "" && !filepath.IsAbs(tenant.PoolPackageDirectory) {
 			tenant.PoolPackageDirectory = filepath.Join(filepath.Dir(filename), tenant.PoolPackageDirectory)
 		}
@@ -192,8 +179,8 @@ func loadConfig(filename string) (config, error) {
 			if pool.LegacyMaxParallel != 0 {
 				return c, fmt.Errorf("租户 %s 机器池 %s 的 max_parallel 已停用；请将容量约束迁入 Pregel MutexRule，并移除该字段或设为 0", tenant.ID, pool.ID)
 			}
-			if pool.PullSubgraphs && (len(pool.MachineNames) == 0 || tenant.ServerMachine == "" || tenant.ResourceServerURL == "") {
-				return c, fmt.Errorf("租户 %s 机器池 %s 启用领单需要显式评测机、服务器宿主和资源服务", tenant.ID, pool.ID)
+			if pool.PullSubgraphs && (len(pool.MachineNames) == 0 || tenant.ServerMachine == "") {
+				return c, fmt.Errorf("租户 %s 机器池 %s 启用领单需要显式评测机和服务器宿主", tenant.ID, pool.ID)
 			}
 			pools[pool.ID] = true
 			if pool.Name == "" {
@@ -290,9 +277,6 @@ func (t tenantConfig) executionMachine(requested string) (string, error) {
 	name, err := t.inspectionMachine(requested)
 	if err != nil {
 		return "", err
-	}
-	if strings.EqualFold(name, t.ServerMachine) && t.ResourceServerURL == "" {
-		return "", fault(409, "服务器父图执行需要配置 Pregel 资源服务 resource_server_url。")
 	}
 	return name, nil
 }

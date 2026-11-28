@@ -39,9 +39,9 @@ public sealed record PregelRunOptions(
     /// <summary>The engine used when preparing or running a compiled typed graph.</summary>
     public PregelEngine? Engine { get; init; }
     public int MaxMutationInstances { get; init; } = 10_000;
-    public string ExecutionMachine { get; init; } = "";
-    public IPregelSubgraphExecutor? SubgraphExecutor { get; init; }
-    public PregelSubgraphScope? SubgraphScope { get; init; }
+    /// <summary>Executes mutation instances with a nonblank target.</summary>
+    public IPregelMutationRunner? MutationRunner { get; init; }
+    public PregelMutationScope? MutationScope { get; init; }
     public IPregelResourceCoordinator? ResourceCoordinator { get; init; }
     public PregelResourceContext? InheritedResourceContext { get; init; }
     public TimeSpan? ResourceQueueTimeout { get; init; }
@@ -148,7 +148,7 @@ public sealed partial class PregelEngine
         EnsureGraphMatches(graph, checkpoint);
         graph = PregelMutationGraph.Restore(graph, checkpoint);
         ValidateOptions(graph, options);
-        if (checkpoint.Status != PregelRunStatus.Running && checkpoint.Status != PregelRunStatus.FinalizationPending)
+        if (checkpoint.Status != PregelRunStatus.Running)
         {
             return new PregelRunResult(
                 checkpoint.Status,
@@ -269,304 +269,215 @@ public sealed partial class PregelEngine
             observer = observer == null ? files : new CompositePregelRunObserver(files, observer);
         }
         var events = new PregelRunEventStream(observer, checkpoint.WorkingDirectory, graph.Definition);
-        // Resuming cleanup has one bounded budget, including admission to its mutex resources.
-        if (UnresponsiveRuns.TryGetValue(checkpoint.RunId, out var outstanding) && !outstanding.IsCompleted)
-            throw new PregelException("finalization_still_running", "收尾代码尚未响应停止；原资源仍被保留，不能并发恢复。");
-        using var finalizationTimeout = checkpoint.Finalization is null ? null
+        // A run resumed inside its cleanup has one bounded budget, including admission to its resources.
+        using var cleanupStop = checkpoint.Finalization is null ? null
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, options.FinalizationCancellationToken);
-        finalizationTimeout?.CancelAfter(graph.Definition.Finally!.Timeout);
+        using var cleanupBudget = cleanupStop is null ? null : FinallyBudget(graph, cleanupStop.Token);
         var parent = PregelResourceScope.Current;
         var coordinator = options.ResourceCoordinator ?? PregelLocalResourceCoordinator.ForDirectory(options.ResourceLockDirectory);
-        IPregelResourceLease? lease = null;
-        PregelRunResult? result = null;
+        IPregelResourceLease lease;
         try
         {
-            try
-            {
-                (checkpoint, lease) = await AcquireGraphResourcesAsync(checkpoint, options, coordinator,
-                    parent?.Lease.Context ?? options.InheritedResourceContext, events,
-                    finalizationTimeout?.Token ?? cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && checkpoint.Finalization is null)
-            {
-                var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-                var cancelled = await BeginFinalizationAsync(graph, latest, PregelRunStatus.Cancelled,
-                    new PregelError("cancelled", "Run was cancelled while waiting for mutex resources."), CancellationToken.None)
-                    .ConfigureAwait(false);
-                if (cancelled.Checkpoint.Finalization is not null)
-                {
-                    var cleanup = await ClearResourceAdmissionAsync(cancelled.Checkpoint.RunId, null).ConfigureAwait(false)
-                        ?? cancelled.Checkpoint;
-                    result = await RunToStopAsync(graph, cleanup, options with { ResourceAdmission = null }, CancellationToken.None).ConfigureAwait(false);
-                }
-                else
-                {
-                    events.OnEvent(new(checkpoint.RunId, "run.finished", cancelled.Status.ToString(), Error: cancelled.Error));
-                    result = cancelled;
-                }
-            }
-            catch (PregelException ex) when (ex.Code == "mutex_queue_timeout" && checkpoint.Finalization is null)
-            {
-                // A graph that never acquired its resources has no body side effects to clean up.
-                // Retain the precise failure so a successful sibling cannot turn the parent green.
-                var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-                var error = new PregelError(ex.Code, ex.Message);
-                if (latest.ExecutionStarted == false)
-                    result = await CommitTerminalAsync(latest, PregelRunStatus.Failed, error, CancellationToken.None).ConfigureAwait(false);
-                else
-                {
-                    result = await BeginFinalizationAsync(graph, latest, PregelRunStatus.Failed, error, CancellationToken.None).ConfigureAwait(false);
-                    if (result.Checkpoint.Finalization is not null)
-                    {
-                        var cleanup = await ClearResourceAdmissionAsync(result.RunId, null).ConfigureAwait(false) ?? result.Checkpoint;
-                        result = await RunToStopAsync(graph, cleanup, options with { ResourceAdmission = null }, CancellationToken.None).ConfigureAwait(false);
-                    }
-                }
-                events.OnEvent(new(checkpoint.RunId, "run.finished", result.Status.ToString(), Error: result.Error));
-            }
-            catch (PregelException ex) when (checkpoint.Finalization is null
-                && (ex.Code is "mutex_limit_conflict" or "mutex_limit_invalid"))
-            {
-                var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-                result = await CommitTerminalAsync(latest, PregelRunStatus.Failed,
-                    new PregelError(ex.Code, ex.Message), CancellationToken.None).ConfigureAwait(false);
-                events.OnEvent(new(checkpoint.RunId, "run.finished", result.Status.ToString(), Error: result.Error));
-            }
-            catch (OperationCanceledException) when (checkpoint.Finalization != null)
-            {
-                var cancelled = cancellationToken.IsCancellationRequested || options.FinalizationCancellationToken.IsCancellationRequested;
-                var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-                result = await SuspendFinallyAsync(latest, new PregelError(cancelled ? "finalization_cancelled" : "finalization_timeout",
-                    cancelled ? "收尾等待资源时被取消。" : "收尾等待资源超过时限。" )).ConfigureAwait(false);
-            }
-            catch (PregelException ex) when (ex.Code == "mutex_queue_timeout" && checkpoint.Finalization != null)
-            {
-                var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-                result = await SuspendFinallyAsync(latest,
-                    new PregelError("finalization_timeout", "收尾等待 Mutex 资源超过排队时限。")).ConfigureAwait(false);
-            }
-            if (result is null)
-            {
-                PregelResourceScope.Current = new(coordinator, lease!, options.ResourceQueueTimeout);
-                result = await RunWithMutexAsync(graph, checkpoint, options, events, cancellationToken,
-                    finalizationTimeout?.Token ?? CancellationToken.None).ConfigureAwait(false);
-            }
+            lease = await AcquireGraphResourcesAsync(checkpoint, options, coordinator,
+                parent?.Lease.Context ?? options.InheritedResourceContext, events,
+                cleanupBudget?.Token ?? cancellationToken).ConfigureAwait(false);
         }
-        catch (UnresponsiveFinallyException ex)
+        catch (Exception ex) when (ex is OperationCanceledException && (cleanupBudget?.IsCancellationRequested ?? cancellationToken.IsCancellationRequested)
+            || ex is PregelException { Code: "mutex_queue_timeout" or "mutex_limit_conflict" or "mutex_limit_invalid" })
         {
-            var retainedLease = lease;
-            lease = null;
-            UnresponsiveRuns[checkpoint.RunId] = ex.Execution;
-            _ = ex.Execution.ContinueWith(async task =>
-            {
-                _ = task.Exception;
-                try
-                {
-                    if (retainedLease != null)
-                    {
-                        await retainedLease.DisposeAsync().ConfigureAwait(false);
-                        if (checkpoint.ResourceAdmission is { } retainedAdmission)
-                            await ClearResourceAdmissionAsync(checkpoint.RunId, retainedAdmission.RequestId).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception error)
-                {
-                    System.Diagnostics.Trace.TraceError("Pregel resource release remains unconfirmed: {0}", error.Message);
-                }
-                finally { UnresponsiveRuns.TryRemove(checkpoint.RunId, out _); }
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
-            var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
-            result = await SuspendFinallyAsync(latest, new PregelError("finalization_unresponsive",
-                "收尾代码未响应超时或取消；已停止等待，资源保留到该代码退出后才能恢复。")).ConfigureAwait(false);
+            return await AdmissionFailedAsync(graph, checkpoint, ex, options, events, cleanupStop?.Token ?? default).ConfigureAwait(false);
+        }
+        try
+        {
+            PregelResourceScope.Current = new(coordinator, lease, options.ResourceQueueTimeout);
+            return await RunWithResourcesAsync(graph, checkpoint, options, events, cancellationToken,
+                cleanupStop?.Token ?? default, cleanupBudget).ConfigureAwait(false);
         }
         finally
         {
             PregelResourceScope.Current = parent;
-            if (lease != null)
-            {
-                await lease.DisposeAsync().ConfigureAwait(false);
-                var released = checkpoint.ResourceAdmission is { } releasedAdmission
-                    ? await ClearResourceAdmissionAsync(checkpoint.RunId, releasedAdmission.RequestId).ConfigureAwait(false) : null;
-                if (result != null && released != null)
-                    result = new(released.Status, released.RunId, released.CheckpointId, released, released.Error, released.Interrupt);
-            }
-        }
-        return result!;
-    }
-
-    private async ValueTask<(PregelCheckpoint Checkpoint, IPregelResourceLease Lease)> AcquireGraphResourcesAsync(
-        PregelCheckpoint checkpoint, PregelRunOptions options, IPregelResourceCoordinator coordinator,
-        PregelResourceContext? inherited, PregelRunEventStream events, CancellationToken cancellationToken)
-    {
-        if (checkpoint.ResourceAdmission is null && options.ResourceAdmission is null && options.ResourceQueueTimeout is null
-            && coordinator is PregelLocalResourceCoordinator { IsDefaultLocal: true })
-        {
-            // Ordinary local graphs keep their existing checkpoint lifecycle. Their process/file
-            // leases need no durable remote-request identity unless a queue deadline is configured.
-            var request = new PregelResourceRequest("resource-" + Guid.NewGuid().ToString("N"), checkpoint.RunId.Value,
-                PregelMutexRules.Restore(checkpoint), inherited, null);
-            var localLease = await coordinator.AcquireAsync(request,
-                resources => events.OnEvent(new(checkpoint.RunId, "run.waiting", "Waiting for mutex resource capacity.",
-                    Data: System.Text.Json.JsonSerializer.SerializeToElement(resources))), cancellationToken).ConfigureAwait(false);
-            return (checkpoint, localLease);
-        }
-        for (var attempt = 0; ; attempt++)
-        {
-            var admission = checkpoint.ResourceAdmission;
-            if (admission is { Granted: true } && coordinator is PregelLocalResourceCoordinator local
-                && !local.HasActiveAdmission(admission.RequestId))
-            {
-                // Process-owned local leases disappear when their process exits. The queue
-                // deadline of an already granted segment must not time out a later recovery.
-                checkpoint = await ClearResourceAdmissionAsync(checkpoint.RunId, admission.RequestId).ConfigureAwait(false) ?? checkpoint;
-                admission = null;
-                options = options with { ResourceAdmission = null };
-            }
-            if (admission is null)
-            {
-                admission = checkpoint.ExecutionStarted == false ? options.ResourceAdmission : null;
-                admission ??= new("resource-" + Guid.NewGuid().ToString("N"), options.ResourceQueueTimeout is { } timeout
-                    ? _timeProvider.GetUtcNow() + timeout : null);
-                checkpoint = await CommitResourceProgressAsync(checkpoint,
-                    checkpoint with { ResourceAdmission = admission }, "resource-admission").ConfigureAwait(false);
-            }
-            var request = new PregelResourceRequest(admission.RequestId, checkpoint.RunId.Value,
-                PregelMutexRules.Restore(checkpoint), inherited, admission.QueueDeadlineUtc);
-            IPregelResourceLease lease;
-            try
-            {
-                // The coordinator owns timeout withdrawal. A local WaitAsync deadline could
-                // otherwise publish failure while a remote request is still able to start.
-                lease = await coordinator.AcquireAsync(request,
-                    resources => events.OnEvent(new(checkpoint.RunId, "run.waiting", "Waiting for mutex resource capacity.",
-                        Data: System.Text.Json.JsonSerializer.SerializeToElement(resources))), cancellationToken).ConfigureAwait(false);
-            }
-            catch (PregelException ex) when (ex.Code == "mutex_lease_released" && attempt == 0
-                && (checkpoint.ExecutionStarted != false || admission.Granted))
-            {
-                // A confirmed release may precede the checkpoint clearing it during a crash.
-                checkpoint = await ClearResourceAdmissionAsync(checkpoint.RunId, admission.RequestId).ConfigureAwait(false) ?? checkpoint;
-                options = options with { ResourceAdmission = null };
-                continue;
-            }
-            try
-            {
-                if (!admission.Granted)
-                    checkpoint = await CommitResourceProgressAsync(checkpoint,
-                        checkpoint with { ResourceAdmission = admission with { Granted = true } }, "resource-granted").ConfigureAwait(false);
-                return (checkpoint, lease);
-            }
-            catch
-            {
-                await lease.DisposeAsync().ConfigureAwait(false);
-                throw;
-            }
+            await lease.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private async ValueTask<PregelCheckpoint?> ClearResourceAdmissionAsync(PregelRunId runId, string? requestId)
+    /// <summary>The run did not get its resources in this call, so no node ran here.</summary>
+    private async ValueTask<PregelRunResult> AdmissionFailedAsync(CompiledPregelGraph graph, PregelCheckpoint checkpoint,
+        Exception failure, PregelRunOptions options, PregelRunEventStream events, CancellationToken cleanupStop)
     {
-        var latest = await _store.LoadLatestAsync(runId, CancellationToken.None).ConfigureAwait(false);
-        if (latest?.ResourceAdmission is not { } admission || requestId != null && admission.RequestId != requestId) return null;
-        return await CommitResourceProgressAsync(latest, latest with { ResourceAdmission = null }, "resource-released").ConfigureAwait(false);
-    }
-
-    private async ValueTask<PregelCheckpoint> CommitResourceProgressAsync(
-        PregelCheckpoint previous, PregelCheckpoint next, string phase)
-    {
-        next = next with
+        var latest = await _store.LoadLatestAsync(checkpoint.RunId, CancellationToken.None).ConfigureAwait(false) ?? checkpoint;
+        var cancelled = failure is OperationCanceledException;
+        PregelRunResult result;
+        if (latest.Finalization is not null)
         {
-            CheckpointId = new PregelCheckpointId($"{phase}-{Guid.NewGuid():N}"),
-            ParentCheckpointId = previous.CheckpointId
-        };
-        // Admission metadata must not discard a node outcome durably written before a
-        // process crash. The runnable frontier is unchanged by acquiring/releasing a lease.
-        var outcomes = await _store.LoadOutcomesAsync(previous.RunId, previous.CheckpointId, CancellationToken.None).ConfigureAwait(false);
-        foreach (var outcome in outcomes)
-            await _store.PutOutcomeAsync(previous.RunId, outcome with { BaseCheckpointId = next.CheckpointId }, CancellationToken.None).ConfigureAwait(false);
-        await _store.CommitBarrierAsync(previous.RunId,
-            new PregelBarrierCommit(previous.CheckpointId, next, Array.Empty<PregelInvocationId>()), CancellationToken.None).ConfigureAwait(false);
-        return next;
-    }
-
-    private async ValueTask<PregelRunResult> RunWithMutexAsync(
-        CompiledPregelGraph graph, PregelCheckpoint checkpoint, PregelRunOptions options,
-        PregelRunEventStream events, CancellationToken cancellationToken, CancellationToken finalizationToken)
-    {
-        if (checkpoint.ExecutionStarted == false && checkpoint.Finalization is null && !cancellationToken.IsCancellationRequested)
-            checkpoint = await CommitLifecycleProgressAsync(checkpoint,
-                checkpoint with { ExecutionStarted = true }, "execution-started").ConfigureAwait(false);
-        events.OnEvent(new(checkpoint.RunId, "run.started", graph.Definition.GraphId));
-        // Only invocation/channel failures become execution failures. Store and scheduling
-        // exceptions propagate, leaving the last durable checkpoint available to Resume.
-        var result = checkpoint.Finalization is null
-            ? await RunToStopCoreAsync(graph, checkpoint, options with { Observer = events }, cancellationToken).ConfigureAwait(false)
-            : new PregelRunResult(checkpoint.Status, checkpoint.RunId, checkpoint.CheckpointId, checkpoint, checkpoint.Error);
-        if (result.Checkpoint.Finalization is not null)
+            var stopped = cancelled && cleanupStop.IsCancellationRequested;
+            var error = failure is PregelException { Code: "mutex_limit_conflict" or "mutex_limit_invalid" } limit
+                ? new PregelError(limit.Code, limit.Message)
+                : stopped ? new("finalization_cancelled", "收尾等待资源时被停止")
+                : new("finalization_timeout", "收尾等待资源超过时限");
+            result = await EndFinallyAsync(latest, error).ConfigureAwait(false);
+        }
+        else
         {
-            graph = PregelMutationGraph.Restore(graph, result.Checkpoint);
-            events.OnEvent(new(checkpoint.RunId, "run.finalizing", "正在收尾"));
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(finalizationToken, options.FinalizationCancellationToken);
-            if (finalizationToken == CancellationToken.None) budget.CancelAfter(graph.Definition.Finally!.Timeout);
-            result = await RunFinallyAsync(graph, result.Checkpoint, options with { Observer = events }, budget.Token)
-                .ConfigureAwait(false);
-            if (result.Checkpoint.Finalization != null && result.Error?.Code == "cancelled")
+            var status = cancelled ? PregelRunStatus.Cancelled : PregelRunStatus.Failed;
+            var error = failure is PregelException pregel ? new PregelError(pregel.Code, pregel.Message)
+                : new PregelError("cancelled", "Run was cancelled while waiting for mutex resources.");
+            // Body side effects need cleanup only if the body ran before; a limit conflict can never hold the resources.
+            if (graph.Definition.Finally is not null && latest.ExecutionStarted
+                && failure is not PregelException { Code: "mutex_limit_conflict" or "mutex_limit_invalid" })
             {
-                var cancelled = options.FinalizationCancellationToken.IsCancellationRequested
-                    || checkpoint.Finalization != null && cancellationToken.IsCancellationRequested;
-                result = await SuspendFinallyAsync(result.Checkpoint, new PregelError(
-                    cancelled ? "finalization_cancelled" : "finalization_timeout",
-                    cancelled ? "用户已停止收尾，可从停点恢复。" : "收尾超过执行时限，可从停点恢复。" )).ConfigureAwait(false);
+                var pending = await EnterFinallyAsync(graph, latest, status, error).ConfigureAwait(false);
+                return await RunToStopAsync(graph, pending, options with { ResourceAdmission = null }, CancellationToken.None)
+                    .ConfigureAwait(false);
             }
+            result = await CommitTerminalAsync(latest, status, error, CancellationToken.None).ConfigureAwait(false);
         }
         events.OnEvent(new(result.RunId, "run.finished", result.Status.ToString(), Error: result.Error));
         return result;
     }
 
-    private async ValueTask<PregelRunResult> RunToStopCoreAsync(
+    private ValueTask<IPregelResourceLease> AcquireGraphResourcesAsync(
+        PregelCheckpoint checkpoint, PregelRunOptions options, IPregelResourceCoordinator coordinator,
+        PregelResourceContext? inherited, PregelRunEventStream events, CancellationToken cancellationToken)
+    {
+        var admission = (checkpoint.ExecutionStarted ? null : options.ResourceAdmission)
+            ?? new PregelResourceAdmission("resource-" + Guid.NewGuid().ToString("N"),
+                options.ResourceQueueTimeout is { } limit ? _timeProvider.GetUtcNow() + limit : null);
+        var request = new PregelResourceRequest(admission.RequestId, checkpoint.RunId.Value,
+            PregelMutexRules.Restore(checkpoint), inherited, admission.QueueDeadlineUtc);
+        return coordinator.AcquireAsync(request,
+            resources => events.OnEvent(new(checkpoint.RunId, "run.waiting", "Waiting for mutex resource capacity.",
+                Data: System.Text.Json.JsonSerializer.SerializeToElement(resources))), cancellationToken);
+    }
+
+    private async ValueTask<PregelRunResult> RunWithResourcesAsync(CompiledPregelGraph graph, PregelCheckpoint checkpoint,
+        PregelRunOptions options, PregelRunEventStream events, CancellationToken cancellationToken,
+        CancellationToken cleanupStop, CancellationTokenSource? cleanupBudget)
+    {
+        if (!checkpoint.ExecutionStarted && checkpoint.Finalization is null && !cancellationToken.IsCancellationRequested)
+            checkpoint = await CommitLifecycleProgressAsync(checkpoint,
+                checkpoint with { ExecutionStarted = true }, "execution-started").ConfigureAwait(false);
+        events.OnEvent(new(checkpoint.RunId, "run.started", graph.Definition.GraphId));
+        options = options with { Observer = events };
+        // Only invocation/channel failures end a phase. Store and scheduling exceptions propagate,
+        // leaving the last durable checkpoint for the host to close or continue.
+        PregelRunResult result;
+        if (checkpoint.Finalization is not null)
+            result = await RunFinallyAsync(graph, checkpoint, options, cleanupStop, cleanupBudget).ConfigureAwait(false);
+        else
+        {
+            var body = await RunSuperstepsAsync(graph, checkpoint, options, cancellationToken).ConfigureAwait(false);
+            if (body.Interrupted is { } interrupted) result = interrupted;
+            else if (graph.Definition.Finally is null)
+                result = await CommitTerminalAsync(body.Checkpoint, body.Status, body.Error, CancellationToken.None).ConfigureAwait(false);
+            else
+                result = await RunFinallyAsync(graph, await EnterFinallyAsync(graph, body.Checkpoint, body.Status, body.Error)
+                    .ConfigureAwait(false), options, options.FinalizationCancellationToken, null).ConfigureAwait(false);
+        }
+        events.OnEvent(new(result.RunId, "run.finished", result.Status.ToString(), Error: result.Error));
+        return result;
+    }
+
+    /// <summary>Records the body result and schedules the Finally entry; nothing executes yet.</summary>
+    private async ValueTask<PregelCheckpoint> EnterFinallyAsync(CompiledPregelGraph graph, PregelCheckpoint checkpoint,
+        PregelRunStatus status, PregelError? error)
+    {
+        graph = PregelMutationGraph.Restore(graph.MutationBase ?? graph, checkpoint);
+        var final = graph.Definition.Finally!;
+        if (status == PregelRunStatus.Cancelled)
+        {
+            // Stopping a body after a failed commit must not erase its already durable failure.
+            var outcomes = await _store.LoadOutcomesAsync(checkpoint.RunId, checkpoint.CheckpointId, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (outcomes.FirstOrDefault(outcome => outcome.Outcome is PregelInvocationOutcome.Failed
+                && !graph.Definition.Nodes[outcome.Invocation.NodeId].ContinueOnError)?.Outcome
+                is PregelInvocationOutcome.Failed originalFailure)
+            {
+                status = PregelRunStatus.Failed;
+                error = originalFailure.Error;
+            }
+        }
+        var pending = checkpoint with
+        {
+            Status = PregelRunStatus.Running, Error = error, BodyResult = new(status, error),
+            Finalization = new(status, error), UpdatedChannels = [],
+            PendingSends = [new(final.EntryNode, graph.Nodes[final.EntryNode].PullInput.Copy(), [], 0)],
+            Interrupt = null, Resume = null, ReplayOutcomes = []
+        };
+        return await CommitLifecycleProgressAsync(checkpoint, pending, "finally-pending").ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the single Finally pass, then publishes the terminal status. <paramref name="stop"/> is a user stop.</summary>
+    private async ValueTask<PregelRunResult> RunFinallyAsync(CompiledPregelGraph graph, PregelCheckpoint pending,
+        PregelRunOptions options, CancellationToken stop, CancellationTokenSource? budget)
+    {
+        using var own = budget is null ? FinallyBudget(graph, stop) : null;
+        budget ??= own!;
+        options.Observer?.OnEvent(new(pending.RunId, "run.finalizing", "正在收尾"));
+        var end = await RunSuperstepsAsync(graph, pending, options with
+        {
+            MaxSupersteps = (int)Math.Min(int.MaxValue, pending.Superstep + options.MaxSupersteps)
+        }, budget.Token).ConfigureAwait(false);
+        if (end.Interrupted is { } interrupted) return interrupted;
+        PregelError? reason = end.Status switch
+        {
+            PregelRunStatus.Completed => null,
+            PregelRunStatus.Cancelled when budget.IsCancellationRequested => stop.IsCancellationRequested
+                ? new("finalization_cancelled", "收尾已被停止") : new("finalization_timeout", "收尾超过执行时限"),
+            _ => end.Error
+        };
+        return await EndFinallyAsync(end.Checkpoint, reason).ConfigureAwait(false);
+    }
+
+    private static CancellationTokenSource FinallyBudget(CompiledPregelGraph graph, CancellationToken stop)
+    {
+        var budget = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        budget.CancelAfter(graph.Definition.Finally!.Timeout);
+        return budget;
+    }
+
+    /// <summary>How one phase of supersteps ended. An interrupt is already committed.</summary>
+    private sealed record PhaseEnd(PregelCheckpoint Checkpoint, PregelRunStatus Status, PregelError? Error)
+    {
+        public PregelRunResult? Interrupted { get; init; }
+        public static PhaseEnd Interrupt(PregelRunResult result) => new(result.Checkpoint, result.Status, result.Error) { Interrupted = result };
+    }
+
+    private async ValueTask<PhaseEnd> RunSuperstepsAsync(
         CompiledPregelGraph graph,
         PregelCheckpoint checkpoint,
         PregelRunOptions options,
         CancellationToken cancellationToken)
     {
-        var compiled = graph.MutationBase ?? graph;
-        PublishMutationGraph(compiled, checkpoint, options.Observer);
-        if (checkpoint.ReplayOutcomes.Count > 0)
+        graph = RestoreRunGraph(graph, checkpoint);
+        EnsureGraphMatches(graph, checkpoint);
+        PublishMutationGraph(graph, checkpoint, options.Observer);
+        if (checkpoint.Finalization is null)
+        {
             foreach (var replay in checkpoint.ReplayOutcomes)
                 await _store.PutOutcomeAsync(checkpoint.RunId, replay with { BaseCheckpointId = checkpoint.CheckpointId }, CancellationToken.None)
                     .ConfigureAwait(false);
-        if (checkpoint.Reexecution is { } origin && checkpoint.Superstep == origin.Superstep)
-            foreach (var inherited in origin.InheritedNodes)
-                options.Observer?.OnEvent(new(checkpoint.RunId, "node.reused", inherited.Outcome, inherited.NodeId,
-                    Error: inherited.Error));
+            if (checkpoint.Reexecution is { } origin && checkpoint.Superstep == origin.Superstep)
+                foreach (var inherited in origin.InheritedNodes)
+                    options.Observer?.OnEvent(new(checkpoint.RunId, "node.reused", inherited.Outcome, inherited.NodeId,
+                        Error: inherited.Error));
+        }
         while (true)
         {
-            graph = PregelMutationGraph.Restore(compiled, checkpoint);
-            EnsureGraphMatches(graph, checkpoint);
             var existing = await _store
                 .LoadOutcomesAsync(checkpoint.RunId, checkpoint.CheckpointId, CancellationToken.None)
                 .ConfigureAwait(false);
             var prepared = _planner.PrepareNext(graph, checkpoint, existing);
             if (prepared.ToExecute.Count == 0 && prepared.Replayed.Count == 0)
             {
-                return await BeginFinalizationAsync(graph,
-                    checkpoint,
-                    PregelRunStatus.Completed,
-                    null,
-                    CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Completed, null);
             }
 
             if (cancellationToken.IsCancellationRequested)
-                return await BeginFinalizationAsync(graph, checkpoint, PregelRunStatus.Cancelled,
-                    new PregelError("cancelled", "Run was cancelled."), CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Cancelled, new PregelError("cancelled", "Run was cancelled."));
 
             if (checkpoint.Superstep >= options.MaxSupersteps)
             {
-                return await BeginFinalizationAsync(graph,
-                    checkpoint,
-                    PregelRunStatus.Failed,
-                    new PregelError("recursion_limit", $"Run exceeded {options.MaxSupersteps} supersteps."),
-                    CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Failed, new PregelError("recursion_limit", $"Run exceeded {options.MaxSupersteps} supersteps."));
             }
 
             var beforeInvocation = FindInterruptInvocation(
@@ -576,7 +487,7 @@ public sealed partial class PregelEngine
                 PregelInterruptPosition.Before);
             if (beforeInvocation is not null)
             {
-                return await InterruptBeforeAsync(checkpoint, beforeInvocation, CancellationToken.None).ConfigureAwait(false);
+                return PhaseEnd.Interrupt(await InterruptBeforeAsync(checkpoint, beforeInvocation, CancellationToken.None).ConfigureAwait(false));
             }
 
             await ExecutePreparedAsync(graph, checkpoint, prepared, options, cancellationToken).ConfigureAwait(false);
@@ -605,8 +516,8 @@ public sealed partial class PregelEngine
             if (requiredOutcomes.Count != requiredIds.Count)
             {
                 if (cancellationToken.IsCancellationRequested)
-                    return await BeginFinalizationAsync(graph, checkpoint, PregelRunStatus.Cancelled,
-                        new PregelError("cancelled", "Run was cancelled before all invocations finished."), CancellationToken.None).ConfigureAwait(false);
+                    return new PhaseEnd(MergeFinalizationErrors(graph, checkpoint, requiredOutcomes.Values),
+                        PregelRunStatus.Cancelled, new PregelError("cancelled", "Run was cancelled before all invocations finished."));
                 throw new PregelException("missing_outcome", "Not all prepared invocations produced a durable outcome.");
             }
 
@@ -615,8 +526,7 @@ public sealed partial class PregelEngine
             {
                 if (options.RejectNodeInterruptsWith is { } interruptFailure
                     && graph.Nodes[interrupted.Invocation.NodeId] is not PregelMutationInstanceRuntime)
-                    return await BeginFinalizationAsync(graph, checkpoint, PregelRunStatus.Failed,
-                        interruptFailure, CancellationToken.None).ConfigureAwait(false);
+                    return new PhaseEnd(checkpoint, PregelRunStatus.Failed, interruptFailure);
                 var outcome = (PregelInvocationOutcome.Interrupted)interrupted.Outcome;
                 var interrupt = new PregelInterruptState(
                     PregelHash.Sha256(interrupted.Invocation.LogicalInvocationId.Value, "interrupt"),
@@ -626,7 +536,7 @@ public sealed partial class PregelEngine
                     PregelInterruptPosition.Within,
                     outcome.Reason,
                     outcome.Payload);
-                return await CommitInterruptedAsync(checkpoint, interrupt, CancellationToken.None).ConfigureAwait(false);
+                return PhaseEnd.Interrupt(await CommitInterruptedAsync(checkpoint, interrupt, CancellationToken.None).ConfigureAwait(false));
             }
 
             if (checkpoint.Finalization == null)
@@ -638,59 +548,41 @@ public sealed partial class PregelEngine
                         errors[outcome.Invocation.NodeId] = failure.Error;
                 checkpoint = checkpoint with { ContinuedErrors = errors };
             }
-            if (checkpoint.Finalization != null && graph.Definition.Finally != null)
-            {
-                var errors = checkpoint.Finalization.Errors.ToDictionary(pair => pair.Key, pair => pair.Value);
-                foreach (var outcome in requiredOutcomes.Values)
-                    if (outcome.Outcome is PregelInvocationOutcome.Failed failure) errors[outcome.Invocation.NodeId] = failure.Error;
-                    else if (outcome.Outcome is PregelInvocationOutcome.Succeeded or PregelInvocationOutcome.Skipped)
-                        errors.Remove(outcome.Invocation.NodeId);
-                checkpoint = checkpoint with { Finalization = checkpoint.Finalization with { Errors = errors } };
-            }
+            checkpoint = MergeFinalizationErrors(graph, checkpoint, requiredOutcomes.Values);
             var failed = requiredOutcomes.Values.FirstOrDefault(outcome => outcome.Outcome is PregelInvocationOutcome.Failed
                 && !graph.Definition.Nodes[outcome.Invocation.NodeId].ContinueOnError);
             if (failed is not null)
             {
                 var error = ((PregelInvocationOutcome.Failed)failed.Outcome).Error;
-                return await BeginFinalizationAsync(graph, checkpoint, PregelRunStatus.Failed, error, CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Failed, error);
             }
 
             var cancelled = requiredOutcomes.Values.FirstOrDefault(outcome => outcome.Outcome is PregelInvocationOutcome.Cancelled);
             if (cancelled is not null)
             {
-                return await BeginFinalizationAsync(graph,
-                    checkpoint,
-                    PregelRunStatus.Cancelled,
-                    new PregelError("cancelled", ((PregelInvocationOutcome.Cancelled)cancelled.Outcome).Reason),
-                    CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Cancelled, new PregelError("cancelled", ((PregelInvocationOutcome.Cancelled)cancelled.Outcome).Reason));
             }
 
             PregelCheckpoint next;
+            CompiledPregelGraph nextGraph;
             try
             {
-                next = ApplyMutationBarrier(graph, ApplyBarrier(graph, checkpoint, prepared, requiredOutcomes), requiredOutcomes, options.MaxMutationInstances);
+                (next, nextGraph) = ApplyMutationBarrier(graph, ApplyBarrier(graph, checkpoint, prepared, requiredOutcomes),
+                    requiredOutcomes, options.MaxMutationInstances);
             }
             catch (PregelException exception)
             {
-                return await BeginFinalizationAsync(graph,
-                    checkpoint,
-                    PregelRunStatus.Failed,
-                    new PregelError(exception.Code, exception.Message),
-                    CancellationToken.None).ConfigureAwait(false);
+                return new PhaseEnd(checkpoint, PregelRunStatus.Failed, new PregelError(exception.Code, exception.Message));
             }
             catch (Exception exception)
             {
-                return await BeginFinalizationAsync(graph,
-                    checkpoint,
-                    PregelRunStatus.Failed,
-                    new PregelError(
+                return new PhaseEnd(checkpoint, PregelRunStatus.Failed, new PregelError(
                         "channel_update_exception",
                         exception.Message,
                         new Dictionary<string, string>
                         {
                             ["exception_type"] = exception.GetType().FullName ?? exception.GetType().Name,
-                        }),
-                    CancellationToken.None).ConfigureAwait(false);
+                        }));
             }
 
             var commit = new PregelBarrierCommit(
@@ -727,19 +619,32 @@ public sealed partial class PregelEngine
                     commit with { NextCheckpoint = interruptedCheckpoint },
                     CancellationToken.None).ConfigureAwait(false);
                 if (interruptedCheckpoint.RunGraphRevision != checkpoint.RunGraphRevision)
-                    PublishMutationGraph(compiled, interruptedCheckpoint, options.Observer);
-                return new PregelRunResult(
+                    PublishMutationGraph(nextGraph, interruptedCheckpoint, options.Observer);
+                return PhaseEnd.Interrupt(new PregelRunResult(
                     PregelRunStatus.Interrupted,
                     interruptedCheckpoint.RunId,
                     interruptedCheckpoint.CheckpointId,
                     interruptedCheckpoint,
-                    Interrupt: interrupt);
+                    Interrupt: interrupt));
             }
 
             await _store.CommitBarrierAsync(checkpoint.RunId, commit, CancellationToken.None).ConfigureAwait(false);
-            if (next.RunGraphRevision != checkpoint.RunGraphRevision) PublishMutationGraph(compiled, next, options.Observer);
+            if (next.RunGraphRevision != checkpoint.RunGraphRevision) PublishMutationGraph(nextGraph, next, options.Observer);
             checkpoint = next;
+            graph = nextGraph;
         }
+    }
+
+    private static PregelCheckpoint MergeFinalizationErrors(CompiledPregelGraph graph, PregelCheckpoint checkpoint,
+        IEnumerable<PregelPendingOutcome> outcomes)
+    {
+        if (checkpoint.Finalization is null || graph.Definition.Finally is null) return checkpoint;
+        var errors = checkpoint.Finalization.Errors.ToDictionary(pair => pair.Key, pair => pair.Value);
+        foreach (var outcome in outcomes)
+            if (outcome.Outcome is PregelInvocationOutcome.Failed failure) errors[outcome.Invocation.NodeId] = failure.Error;
+            else if (outcome.Outcome is PregelInvocationOutcome.Succeeded or PregelInvocationOutcome.Skipped)
+                errors.Remove(outcome.Invocation.NodeId);
+        return checkpoint with { Finalization = checkpoint.Finalization with { Errors = errors } };
     }
 
     private async ValueTask ExecutePreparedAsync(
@@ -785,8 +690,9 @@ public sealed partial class PregelEngine
         try { await execution.WaitAsync(cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Cleanup is best effort: give stopped code a short grace period, then publish the run without waiting.
             try { await execution.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
-            catch (TimeoutException) { throw new UnresponsiveFinallyException(execution); }
+            catch (TimeoutException) { _ = execution.ContinueWith(task => _ = task.Exception, TaskScheduler.Default); }
         }
     }
 
@@ -953,7 +859,6 @@ public sealed partial class PregelEngine
                 invocation.NodeId, invocation.LogicalInvocationId, invocation.AttemptId, invocation.AttemptNumber));
             var node = graph.Nodes[invocation.NodeId];
             string? skipReason = null;
-            var beforeRoute = PregelRoute.Continue;
             if (graph.StageConditions.TryGetValue(invocation.NodeId, out var stageCondition)
                 && !stageCondition.Predicate(context))
                 skipReason = stageCondition.SkipReason;
@@ -964,11 +869,9 @@ public sealed partial class PregelEngine
                 foreach (var scope in scopes)
                     if ((skipReason = scope.SkipReason(context)) is not null) break;
             }
-            if (skipReason is null && graph.BeforeRoutes.TryGetValue(invocation.NodeId, out var route))
-            {
-                beforeRoute = route.Select(context);
-                if (beforeRoute is PregelRoute.SkipRoute skippedRoute) skipReason = skippedRoute.Reason;
-            }
+            if (skipReason is null && graph.NodeConditions.TryGetValue(invocation.NodeId, out var condition)
+                && !context.EvaluateCondition(condition.Predicate, "invalid_node_condition"))
+                skipReason = condition.SkipReason;
             if (skipReason is null)
             {
                 if (node is PregelMutationInstanceRuntime instance)
@@ -977,19 +880,14 @@ public sealed partial class PregelEngine
             }
             if (checkpoint.Finalization != null) cancellationToken.ThrowIfCancellationRequested();
             skipReason ??= context.MutationSkipReason;
-            if (skipReason is null && !context.Commands.Any(command => command is PregelCommand.Interrupt))
-            {
-                var afterRoute = graph.AfterRoutes.TryGetValue(invocation.NodeId, out var resultRoute)
-                    ? resultRoute.Select(context) : PregelRoute.Continue;
-                if (beforeRoute is not PregelRoute.ContinueRoute && afterRoute is not PregelRoute.ContinueRoute)
-                    throw new PregelException("conflicting_routes", $"Node '{invocation.NodeId}' selected destinations both before and after execution.");
-                PregelRouteRuntime.Apply(beforeRoute is PregelRoute.ContinueRoute ? afterRoute : beforeRoute, context);
-            }
             var interrupt = context.Commands.OfType<PregelCommand.Interrupt>().FirstOrDefault();
             if (interrupt is not null)
             {
                 return new PregelInvocationOutcome.Interrupted(interrupt.Reason, interrupt.Payload);
             }
+            if (skipReason is null && graph.ReturnConditions.TryGetValue(invocation.NodeId, out var returnIf)
+                && context.EvaluateCondition(returnIf, "invalid_route_selector"))
+                context.End();
 
             var writes = context.Writes.ToList();
             var gotos = context.Commands.OfType<PregelCommand.Goto>().ToArray();
@@ -1056,7 +954,7 @@ public sealed partial class PregelEngine
                 context.Commands.Where(command => command is PregelCommand.Send or PregelCommand.Mutate
                     or PregelCommand.MutationResult or PregelCommand.CompleteMutation).ToArray());
         }
-        catch (SubgraphCancelledException exception)
+        catch (MutationCancelledException exception)
         {
             return new PregelInvocationOutcome.Cancelled(exception.Message);
         }
@@ -1156,16 +1054,6 @@ public sealed partial class PregelEngine
                     index))
                 : [])
             .ToArray();
-        var finalization = checkpoint.Finalization;
-        if (finalization?.RetryNodes is { } retries)
-        {
-            var completed = allInvocations.Select(invocation => invocation.NodeId).ToHashSet();
-            var remaining = retries.Where(id => !completed.Contains(id)).ToArray();
-            finalization = finalization with { RetryNodes = remaining };
-            // Retry only failed cleanup steps; already completed successors retain their durable results.
-            sends = remaining.Length == 0 ? [] : [new(remaining[0], graph.Nodes[remaining[0]].PullInput.Copy(), [], 0)];
-            updated.Clear();
-        }
         var nextSuperstep = checkpoint.Superstep + 1;
         return new PregelCheckpoint(
             checkpoint.RunId,
@@ -1183,7 +1071,6 @@ public sealed partial class PregelEngine
             {
                 MutexKeys = checkpoint.MutexKeys.ToArray(),
                 MutexLimits = checkpoint.MutexLimits.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
-                ResourceAdmission = checkpoint.ResourceAdmission,
                 WorkingDirectory = checkpoint.WorkingDirectory,
                 ExecutionStarted = checkpoint.ExecutionStarted,
                 BodyResult = checkpoint.BodyResult,
@@ -1191,9 +1078,9 @@ public sealed partial class PregelEngine
                 Mutations = checkpoint.Mutations,
                 RunGraphRevision = checkpoint.RunGraphRevision,
                 Error = checkpoint.Error,
-                Finalization = finalization,
+                Finalization = checkpoint.Finalization,
                 Reexecution = checkpoint.Reexecution,
-                CommittedOutcomes = outcomes.Values.Select(PregelSnapshotCopy.PendingOutcome).ToArray()
+                CommittedOutcomes = outcomes.Values.ToArray()
             };
     }
 
@@ -1238,50 +1125,7 @@ public sealed partial class PregelEngine
             new Dictionary<NodeId, IReadOnlyDictionary<ChannelId, long>>(),
             [startId],
             Array.Empty<PregelSendPacket>(),
-            Array.Empty<PregelInterruptMarker>()) { ExecutionStarted = false };
-    }
-
-    private async ValueTask<PregelRunResult> BeginFinalizationAsync(
-        CompiledPregelGraph graph,
-        PregelCheckpoint checkpoint,
-        PregelRunStatus status,
-        PregelError? error,
-        CancellationToken cancellationToken)
-    {
-        if (graph.Definition.Finally is { } final)
-        {
-            if (checkpoint.Finalization != null)
-            {
-                if (status == PregelRunStatus.Completed && checkpoint.Finalization.Errors.Count == 0)
-                    return await CommitTerminalAsync(checkpoint, checkpoint.Finalization.Status,
-                        checkpoint.Finalization.Error, CancellationToken.None).ConfigureAwait(false);
-                return await SuspendFinallyAsync(checkpoint, error ?? new PregelError("finalization_failed", "部分收尾步骤失败，请重试收尾。"))
-                    .ConfigureAwait(false);
-            }
-            if (status == PregelRunStatus.Cancelled)
-            {
-                // Stopping a body after a failed commit must not erase its already durable failure.
-                var outcomes = await _store.LoadOutcomesAsync(checkpoint.RunId, checkpoint.CheckpointId, CancellationToken.None)
-                    .ConfigureAwait(false);
-                if (outcomes.FirstOrDefault(outcome => outcome.Outcome is PregelInvocationOutcome.Failed
-                    && !graph.Definition.Nodes[outcome.Invocation.NodeId].ContinueOnError)?.Outcome
-                    is PregelInvocationOutcome.Failed originalFailure)
-                {
-                    status = PregelRunStatus.Failed;
-                    error = originalFailure.Error;
-                }
-            }
-            var pendingFinally = checkpoint with
-            {
-                Status = PregelRunStatus.Running, Error = error, BodyResult = new(status, error),
-                Finalization = new(status, error), UpdatedChannels = [],
-                PendingSends = [new(final.EntryNode, graph.Nodes[final.EntryNode].PullInput.Copy(), [], 0)],
-                Interrupt = null, Resume = null
-            };
-            pendingFinally = await CommitLifecycleProgressAsync(checkpoint, pendingFinally, "finally-pending").ConfigureAwait(false);
-            return new(pendingFinally.Status, pendingFinally.RunId, pendingFinally.CheckpointId, pendingFinally, error);
-        }
-        return await CommitTerminalAsync(checkpoint, status, error, cancellationToken).ConfigureAwait(false);
+            Array.Empty<PregelInterruptMarker>());
     }
 
     private async ValueTask<PregelCheckpoint> CommitLifecycleProgressAsync(

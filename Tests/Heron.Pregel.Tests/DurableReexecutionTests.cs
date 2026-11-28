@@ -72,6 +72,84 @@ public sealed class DurableReexecutionTests : IDisposable
         (await Engine().GetStateAsync(source.RunId))!.Status.Should().Be(PregelRunStatus.Cancelled);
     }
 
+    [Fact]
+    public async Task LocalMutexWithQueueTimeout_DoesNotPersistAdmissionOrAddADerivedLock()
+    {
+        var builder = new PregelGraphBuilder("local-mutex-checkpoints").MutexRules(typeof(LocalMutex));
+        var node = builder.Node("node", static (_, _) => ValueTask.CompletedTask);
+        var graph = builder.SetEntry(node).Compile();
+        var store = new FilePregelCheckpointStore(_root);
+        var engine = new PregelEngine(store);
+        var options = new PregelRunOptions
+        {
+            ResourceCoordinator = new PregelLocalResourceCoordinator(),
+            ResourceQueueTimeout = TimeSpan.FromSeconds(10)
+        };
+        var source = await engine.StartAsync(graph, options);
+        source.Status.Should().Be(PregelRunStatus.Completed);
+        var derived = new PregelRunId("derived-local-mutex");
+        var fork = await engine.CreateReexecutionAsync(graph, source.RunId, derived,
+            new(PregelReexecutionMode.FromNode, [node.Id]), options);
+        fork.MutexKeys.Should().Equal("mock:exclusive");
+        (await engine.ResumeAsync(graph, derived, options)).Status.Should().Be(PregelRunStatus.Completed);
+
+        foreach (var runId in new[] { source.RunId, derived })
+        {
+            var history = await store.LoadHistoryAsync(runId);
+            history.Should().NotContain(checkpoint =>
+                checkpoint.CheckpointId.Value.StartsWith("resource-admission-", StringComparison.Ordinal)
+                || checkpoint.CheckpointId.Value.StartsWith("resource-granted-", StringComparison.Ordinal)
+                || checkpoint.CheckpointId.Value.StartsWith("resource-released-", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task RemoteMutex_UsesSuppliedFirstAdmission_WithoutResourceCheckpoints()
+    {
+        var builder = new PregelGraphBuilder("remote-mutex-checkpoints").MutexRules(typeof(LocalMutex));
+        var node = builder.Node("node", static (_, _) => ValueTask.CompletedTask);
+        var graph = builder.SetEntry(node).Compile();
+        var store = new FilePregelCheckpointStore(_root);
+        var coordinator = new RecordingCoordinator();
+        var admission = new PregelResourceAdmission("mock-dispatch-admission", DateTimeOffset.UtcNow.AddMinutes(1));
+        var result = await new PregelEngine(store).StartAsync(graph, new PregelRunOptions
+        {
+            ResourceCoordinator = coordinator,
+            ResourceQueueTimeout = TimeSpan.FromSeconds(5),
+            ResourceAdmission = admission
+        });
+
+        result.Status.Should().Be(PregelRunStatus.Completed);
+        coordinator.Requests.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new PregelResourceRequest(admission.RequestId, result.RunId.Value,
+                [new("mock:exclusive", 1)], null, admission.QueueDeadlineUtc));
+        var history = await store.LoadHistoryAsync(result.RunId);
+        history.Should().NotContain(checkpoint =>
+            checkpoint.CheckpointId.Value.StartsWith("resource-admission-", StringComparison.Ordinal)
+            || checkpoint.CheckpointId.Value.StartsWith("resource-granted-", StringComparison.Ordinal)
+            || checkpoint.CheckpointId.Value.StartsWith("resource-released-", StringComparison.Ordinal));
+    }
+
+    private sealed class RecordingCoordinator : IPregelResourceCoordinator
+    {
+        public List<PregelResourceRequest> Requests { get; } = [];
+
+        public ValueTask<IPregelResourceLease> AcquireAsync(PregelResourceRequest request,
+            Action<IReadOnlyList<PregelResourceWaitState>> waiting, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return ValueTask.FromResult<IPregelResourceLease>(new Lease(new("mock-remote", request.RequestId)));
+        }
+
+        private sealed record Lease(PregelResourceContext Context) : IPregelResourceLease
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [MutexRule("mock:exclusive")]
+    private sealed class LocalMutex;
+
     [Theory]
     [InlineData(PregelMutationMode.Sequential)]
     [InlineData(PregelMutationMode.Parallel)]
@@ -80,7 +158,7 @@ public sealed class DurableReexecutionTests : IDisposable
         var flow = new MutationFlow();
         var child = Pregel.Define<int>("child").Then(flow.Prepare).Then(flow.Finish).Compile();
         var graph = Pregel.Define<int>("parent").Then(MutationFlow.Input)
-            .Map("items", MutationFlow.Select, value => value.ToString(), item => item.Graph("child", child), mode)
+            .Map("items", MutationFlow.Select, value => value.ToString(), child, mode)
             .Compile();
         var source = await graph.Prepare(0, new() { Engine = Engine() }).RunAsync();
         source.Status.Should().Be(PregelRunStatus.Failed);
@@ -97,6 +175,134 @@ public sealed class DurableReexecutionTests : IDisposable
         flow.Finished[1].Should().Be(1, "the completed child is reused");
         flow.Finished[2].Should().Be(2);
         (await Engine().GetStateAsync(source.RunId))!.Status.Should().Be(PregelRunStatus.Failed);
+    }
+
+    [Fact]
+    public async Task TargetedMutationRoutedBackToEngine_CanRerunFromAnInternalNode()
+    {
+        var flow = new MutationFlow { Fail = false };
+        var child = Pregel.Define<int>("local-child").Then(flow.Prepare).Then(flow.Finish).Compile();
+        var graph = Pregel.Define<int>("local-parent").Graph("child", child, target: _ => Environment.MachineName).Compile();
+        var engine = Engine();
+        var options = new PregelRunOptions(Observer: new FilePregelRunObserver(Path.Combine(_root, "logs")))
+        {
+            Engine = engine,
+            MutationRunner = new LocalMutationRunner(engine, graph.Compiled)
+        };
+        var source = await graph.RunAsync(1, options);
+        source.Status.Should().Be(PregelRunStatus.Completed, source.Error?.Message);
+        var instance = source.Checkpoint.Mutations.Single().Instances.Single();
+        (await Engine().GetStateAsync(instance.ChildRunId))!.Status.Should().Be(PregelRunStatus.Completed);
+
+        var internalNode = Pregel.NodeId(flow.Finish);
+        var request = new PregelReexecutionRequest(PregelReexecutionMode.FromNode, [instance.NodeId, internalNode]);
+        var derived = new PregelRunId("derived-local-target");
+        var restoredEngine = Engine();
+        var restoredOptions = options with { MutationRunner = new LocalMutationRunner(restoredEngine, graph.Compiled) };
+        await restoredEngine.PreviewReexecutionAsync(graph.Compiled, source.RunId, request, restoredOptions);
+        var fork = await restoredEngine.CreateReexecutionAsync(graph.Compiled, source.RunId, derived, request, restoredOptions);
+        var derivedChildId = fork.Mutations.Single().Instances.Single().ChildRunId;
+        derivedChildId.Should().NotBe(instance.ChildRunId);
+        var derivedChild = await restoredEngine.GetStateAsync(derivedChildId);
+        derivedChild!.Reexecution!.NodePath.Should().Equal(internalNode);
+
+        var completed = await restoredEngine.ResumeAsync(graph.Compiled, derived, restoredOptions);
+        completed.Status.Should().Be(PregelRunStatus.Completed, completed.Error?.Message);
+        graph.Read(completed).Should().Be(1);
+        flow.Prepared[1].Should().Be(1);
+        flow.Finished[1].Should().Be(2);
+
+        var expandedAgain = new PregelRunId("derived-local-expansion");
+        await restoredEngine.CreateReexecutionAsync(graph.Compiled, source.RunId, expandedAgain,
+            new(PregelReexecutionMode.FromNode, [graph.Compiled.Definition.EntryNode]), restoredOptions);
+        var expanded = await restoredEngine.ResumeAsync(graph.Compiled, expandedAgain, restoredOptions);
+        expanded.Status.Should().Be(PregelRunStatus.Completed, expanded.Error?.Message);
+        var expandedChild = await restoredEngine.GetStateAsync(expanded.Checkpoint.Mutations.Single().Instances.Single().ChildRunId);
+        expandedChild!.Reexecution!.WorkspaceRunId.Should().Be(source.RunId);
+    }
+
+    private sealed class LocalMutationRunner(PregelEngine engine, CompiledPregelGraph root) : IPregelMutationRunner
+    {
+        public ValueTask<PregelMutationExecutionResult> ExecuteAsync(PregelMutationExecutionRequest request,
+            IPregelRunObserver observer, CancellationToken cancellationToken, CancellationToken finalizationCancellationToken) =>
+            engine.RunMutationAsync(root, request, new(Observer: observer, FinalizationCancellationToken: finalizationCancellationToken)
+            {
+                MutationRunner = this
+            }, cancellationToken);
+    }
+
+    [Fact]
+    public async Task RemoteMutationContinue_ReusesCommittedChildResult_AndRedispatchesOnlyUnfinished()
+    {
+        var child = Pregel.Define<int>("remote-child").Then(MutationFlow.Input).Compile();
+        var graph = Pregel.Define<int>("remote-parent").Then(MutationFlow.Input)
+            .Map("items", MutationFlow.Select, value => value.ToString(), child, target: _ => "remote-machine")
+            .Compile();
+        var executor = new FakeRemote(graph.Compiled) { FailItem = 2 };
+        var options = new PregelRunOptions { Engine = Engine(), MutationRunner = executor };
+        var source = await graph.Prepare(0, options).RunAsync();
+        source.Status.Should().Be(PregelRunStatus.Failed);
+
+        var derived = new PregelRunId("derived-remote");
+        await Engine().CreateReexecutionAsync(graph.Compiled, source.RunId, derived, new(PregelReexecutionMode.Continue, []), options);
+        executor.FailItem = null;
+        var completed = await Engine().ResumeAsync(graph.Compiled, derived, options);
+
+        completed.Status.Should().Be(PregelRunStatus.Completed, completed.Error?.Message);
+        graph.Read(completed).Items.Should().Equal(1, 2);
+        executor.Calls.Should().Equal(new[] { 1, 2, 2 }, "the completed remote child is reused; only the unfinished one runs again");
+        executor.ChildRunIds.Distinct().Should().HaveCount(3, "a redispatched remote child gets a new identity");
+    }
+
+    [Fact]
+    public async Task RemoteMutationFromInternalNode_IsRejectedByPreviewAndCreate()
+    {
+        var child = Pregel.Define<int>("remote-child").Then(MutationFlow.Input).Compile();
+        var graph = Pregel.Define<int>("remote-internal-node")
+            .Graph("child", child, target: _ => "remote-machine")
+            .Compile();
+        var engine = Engine();
+        var runner = new FakeRemote(graph.Compiled);
+        var options = new PregelRunOptions { Engine = engine, MutationRunner = runner };
+        var source = await graph.Prepare(1, options).RunAsync();
+        source.Status.Should().Be(PregelRunStatus.Completed);
+        var instance = source.Checkpoint.Mutations.Single().Instances.Single();
+        (await engine.GetStateAsync(instance.ChildRunId)).Should().BeNull();
+        var request = new PregelReexecutionRequest(PregelReexecutionMode.FromNode,
+            [instance.NodeId, child.Compiled.Definition.EntryNode]);
+        var derived = new PregelRunId("remote-internal-node-derived");
+
+        var preview = () => engine.PreviewReexecutionAsync(graph.Compiled, source.RunId, request, options).AsTask();
+        (await preview.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("reexecution_subgraph_unsupported");
+        var create = () => engine.CreateReexecutionAsync(graph.Compiled, source.RunId, derived, request, options).AsTask();
+        (await create.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("reexecution_subgraph_unsupported");
+        (await engine.GetStateAsync(derived)).Should().BeNull();
+
+        var fork = await engine.CreateReexecutionAsync(graph.Compiled, source.RunId, derived,
+            new(PregelReexecutionMode.FromNode, [instance.NodeId]), options);
+        var childRunId = fork.Mutations.Single().Instances.Single().ChildRunId;
+        childRunId.Should().NotBe(instance.ChildRunId);
+        var completed = await engine.ResumeAsync(graph.Compiled, derived, options);
+        completed.Status.Should().Be(PregelRunStatus.Completed, completed.Error?.Message);
+        runner.ChildRunIds.Should().Equal(instance.ChildRunId.Value, childRunId.Value);
+    }
+
+    private sealed class FakeRemote(CompiledPregelGraph root) : IPregelMutationRunner
+    {
+        public int? FailItem;
+        public readonly List<int> Calls = [];
+        public readonly List<string> ChildRunIds = [];
+        public ValueTask<PregelMutationExecutionResult> ExecuteAsync(PregelMutationExecutionRequest request,
+            IPregelRunObserver observer, CancellationToken cancellationToken, CancellationToken finalizationCancellationToken)
+        {
+            var item = System.Text.Json.JsonSerializer.Deserialize<int>(request.Input.Data);
+            Calls.Add(item);
+            ChildRunIds.Add(request.ChildRunId);
+            return ValueTask.FromResult(item == FailItem
+                ? new PregelMutationExecutionResult(request.ChildRunId, PregelRunStatus.Failed, Error: new("remote_failed", "remote child failed"))
+                : new PregelMutationExecutionResult(request.ChildRunId, PregelRunStatus.Completed,
+                    request.Input with { CodecId = PregelMutations.Resolve(root, request).OutputCodecId }));
+        }
     }
 
     private sealed class MutationFlow

@@ -48,21 +48,29 @@ public sealed class CollectionBranchTests
     [Theory]
     [InlineData(PregelMutationMode.Parallel)]
     [InlineData(PregelMutationMode.Sequential)]
-    public async Task CollectionBranch_OfOneGraphCall_UsesThatGraph_AndExpandsOnlySelectedItems(PregelMutationMode mode)
+    public async Task Map_WithCompiledGraph_ExpandsSelectedItemsDirectly(PregelMutationMode mode)
     {
         var child = Pregel.Define<Unit>("report").Then(Report).Compile();
         var planned = Pregel.Define<Run>("daily").Then(Plan);
         Func<Run, IEnumerable<Unit>> epic = run => run.Units.Where(unit => unit.Tier == "epic");
         Func<Unit, string> key = unit => $"{unit.Scene}/{unit.Tier}";
-        var graph = planned.Map("reports", epic, key, unit => unit.Graph("report", child), mode).Compile();
+        var graph = planned.Map("reports", epic, key, child, mode).Compile();
+        var store = new InMemoryPregelCheckpointStore();
 
-        var result = await graph.RunAsync(new Run([new("city", "epic"), new("city", "high"), new("forest", "epic")]));
+        var result = await graph.RunAsync(new Run([new("city", "epic"), new("city", "high"), new("forest", "epic")]),
+            new() { Engine = new PregelEngine(store) });
 
         var rule = graph.Compiled.Definition.Mutations.Should().ContainSingle().Which;
         rule.Template.Fingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
         rule.Mode.Should().Be(mode);
         result.Status.Should().Be(PregelRunStatus.Completed);
         graph.Read(result).Items.Should().Equal("city/epic", "forest/epic");
+        foreach (var instance in result.Checkpoint.Mutations.Single().Instances)
+        {
+            var childCheckpoint = await store.LoadLatestAsync(instance.ChildRunId);
+            childCheckpoint!.GraphFingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
+            childCheckpoint.Mutations.Should().BeEmpty();
+        }
     }
 
     [Fact]
@@ -122,14 +130,13 @@ public sealed class CollectionBranchTests
     }
 
     [Fact]
-    public async Task SkipIf_OnTheGraphCall_MarksThatItemSkipped_AndKeepsItsResult()
+    public async Task Map_WithCompiledGraph_MarksMatchingResultsSkipped_AndRetainsThem()
     {
         var store = new InMemoryPregelCheckpointStore();
         var child = Pregel.Define<Unit>("report").Then(Report).Compile();
         Func<string, string?> skip = report => report.StartsWith("forest", StringComparison.Ordinal) ? "no data" : null;
         var graph = Pregel.Define<Run>("daily").Then(Plan)
-            .Map("reports", run => run.Units, unit => unit.Scene,
-                unit => unit.Graph("report", child).SkipIf(skip), PregelMutationMode.Parallel)
+            .Map("reports", run => run.Units, unit => unit.Scene, child, PregelMutationMode.Parallel, skipIf: skip)
             .Compile();
 
         var result = await graph.Prepare(new Run([new("city", "epic"), new("forest", "epic")]), new() { Engine = new PregelEngine(store) }).RunAsync();
@@ -137,8 +144,40 @@ public sealed class CollectionBranchTests
 
         result.Status.Should().Be(PregelRunStatus.Completed);
         graph.Read(result).Items.Should().Equal("city/epic", "forest/epic");
-        outcomes.Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
+        var skipped = result.Checkpoint.Mutations.Single().Instances.Single(instance => instance.Key == "forest");
+        outcomes.Where(outcome => outcome.Invocation.NodeId == skipped.NodeId)
+            .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
             .Should().Contain(outcome => outcome.Reason == "no data");
+    }
+
+    [Theory]
+    [InlineData(PregelMutationMode.Sequential)]
+    [InlineData(PregelMutationMode.Parallel)]
+    public async Task ForEach_WithCompiledGraph_PreservesInputAndAppliesResultSkip(PregelMutationMode mode)
+    {
+        var child = Pregel.Define<Unit>("report").Then(Report).Compile();
+        var graph = Pregel.Define<Run>("each-report")
+            .ForEach("reports", run => run.Units, unit => unit.Scene, child, mode,
+                skipIf: report => report == "forest/low" ? "no data" : null)
+            .Compile();
+        var store = new InMemoryPregelCheckpointStore();
+
+        var result = await graph.RunAsync(new([new("forest", "low")]), new()
+        {
+            Engine = new PregelEngine(store)
+        });
+
+        result.Status.Should().Be(PregelRunStatus.Completed);
+        graph.Read(result).Units.Should().Equal(new Unit("forest", "low"));
+        var instance = result.Checkpoint.Mutations.Single().Instances.Single();
+        instance.Target.Should().BeNullOrWhiteSpace();
+        (await store.LoadLatestAsync(instance.ChildRunId))!.GraphFingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
+        var join = graph.Compiled.Definition.Mutations.Single().Join;
+        (await store.LoadHistoryAsync(result.RunId)).SelectMany(checkpoint => checkpoint.CommittedOutcomes)
+            .Where(outcome => outcome.Invocation.NodeId == join)
+            .DistinctBy(outcome => outcome.Invocation.LogicalInvocationId)
+            .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
+            .Should().ContainSingle().Which.Reason.Should().Be("no data");
     }
 
     [Fact]

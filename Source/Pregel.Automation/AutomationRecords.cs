@@ -54,11 +54,11 @@ public sealed record AutomationRunRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RemoteRequestId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public PregelSubgraphExecutionRequest? Subgraph { get; init; }
+    public PregelMutationExecutionRequest? Subgraph { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PregelEncodedValue? EncodedOutput { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public PregelSubgraphExecutionResult? SubgraphResult { get; init; }
+    public PregelMutationExecutionResult? SubgraphResult { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RemoteReportComplete { get; init; }
     public DateTimeOffset QueuedAt { get; init; }
