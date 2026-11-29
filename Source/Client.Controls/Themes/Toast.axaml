@@ -23,6 +23,7 @@
   <ControlTheme x:Key="{x:Type toast:ToastCard}" TargetType="toast:ToastCard">
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding Title, RelativeSource={RelativeSource Self}}" />
     <Setter Property="Template">
       <ControlTemplate>
         <Border x:Name="PART_Card"
@@ -78,7 +79,8 @@
                       CornerRadius="6"
                       Cursor="Hand"
                       IsVisible="{TemplateBinding ShowCloseButton}"
-                      ToolTip.Tip="关闭通知">
+                      ToolTip.Tip="关闭通知"
+                      AutomationProperties.Name="关闭通知">
                 <fi:FluentIcon HorizontalAlignment="Center"
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource FgMetaBrush}"

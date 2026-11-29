@@ -64,31 +64,25 @@
     </Style>
 
     <!-- Content typography: use these semantic roles instead of page-local font values. -->
-    <Style Selector="TextBlock.textPageTitle">
+    <Style Selector="TextBlock.textPageTitle, SelectableTextBlock.textPageTitle">
         <Setter Property="FontSize" Value="20" />
         <Setter Property="LineHeight" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <Style Selector="TextBlock.textSectionTitle">
+    <Style Selector="TextBlock.textSectionTitle, SelectableTextBlock.textSectionTitle">
         <Setter Property="FontSize" Value="16" />
         <Setter Property="LineHeight" Value="24" />
         <Setter Property="FontWeight" Value="{DynamicResource SectionTitleFontWeight}" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <Style Selector="TextBlock.textBody">
+    <Style Selector="TextBlock.textBody, SelectableTextBlock.textBody">
         <Setter Property="FontSize" Value="14" />
         <Setter Property="LineHeight" Value="22" />
         <Setter Property="FontWeight" Value="Regular" />
         <Setter Property="Foreground" Value="{DynamicResource TextDefaultBrush}" />
     </Style>
-    <Style Selector="SelectableTextBlock.textBody">
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="LineHeight" Value="22" />
-        <Setter Property="FontWeight" Value="Regular" />
-        <Setter Property="Foreground" Value="{DynamicResource TextDefaultBrush}" />
-    </Style>
-    <Style Selector="TextBlock.textFieldLabel">
+    <Style Selector="TextBlock.textFieldLabel, SelectableTextBlock.textFieldLabel">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="LineHeight" Value="18" />
         <Setter Property="FontWeight" Value="Medium" />
@@ -100,38 +94,19 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="10,6" />
     </Style>
-    <Style Selector="TextBlock.textSecondary">
+    <Style Selector="TextBlock.textSecondary, SelectableTextBlock.textSecondary">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="LineHeight" Value="18" />
         <Setter Property="FontWeight" Value="Regular" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <Style Selector="SelectableTextBlock.textSecondary">
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="LineHeight" Value="18" />
-        <Setter Property="FontWeight" Value="Regular" />
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="TextBlock.textMeta">
+    <Style Selector="TextBlock.textMeta, SelectableTextBlock.textMeta">
         <Setter Property="FontSize" Value="11" />
         <Setter Property="LineHeight" Value="16" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
-    <Style Selector="SelectableTextBlock.textMeta">
-        <Setter Property="FontSize" Value="11" />
-        <Setter Property="LineHeight" Value="16" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-    </Style>
-    <Style Selector="TextBlock.textCode">
-        <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,monospace" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="LineHeight" Value="18" />
-        <Setter Property="FontWeight" Value="Regular" />
-        <Setter Property="Foreground" Value="{DynamicResource TextDefaultBrush}" />
-    </Style>
-    <Style Selector="SelectableTextBlock.textCode">
+    <Style Selector="TextBlock.textCode, SelectableTextBlock.textCode">
         <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,monospace" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="LineHeight" Value="18" />
@@ -500,6 +475,17 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+    </Style>
+
+    <Style Selector="Button.contentButton.isLoading">
+        <Setter Property="IsEnabled" Value="False" />
+        <Setter Property="Cursor" Value="Arrow" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,2" />
+    </Style>
+    <Style Selector="Button.contentButton.isLoading /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,2" />
     </Style>
 
     <!-- Global DataGrid styles: consistent row height, cell padding, letter spacing.

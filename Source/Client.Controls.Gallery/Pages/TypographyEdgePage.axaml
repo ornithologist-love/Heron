@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:text="using:Heron.ClientControls.Text"
+             x:Class="Heron.ClientControls.Gallery.Pages.TypographyEdgePage">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24,20" Spacing="12" MaxWidth="1120">
+      <StackPanel Spacing="2">
+        <TextBlock x:Name="PageTitleSample" Classes="textPageTitle" Text="文本与长路径" />
+        <TextBlock x:Name="PageTitleMetrics" Classes="textMeta" />
+      </StackPanel>
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="语义层级" />
+          <TextBlock Classes="textSecondary" TextWrapping="Wrap"
+                     Text="每页一个最高标题。11 px 只用于短状态和元数据。正文用 Regular，标签用 Medium，禁用 Light 字重。" />
+          <Grid ColumnDefinitions="150,*,Auto" ColumnSpacing="10" Margin="0,2">
+            <TextBlock Classes="textFieldLabel" Text="样式" />
+            <TextBlock Grid.Column="1" Classes="textFieldLabel" Text="示例" />
+            <TextBlock Grid.Column="2" Classes="textFieldLabel" Text="字号 / 行高 · 字重" />
+          </Grid>
+          <StackPanel x:Name="Levels" Spacing="4" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="单行截断与完整值" />
+          <TextBlock Classes="textSecondary" TextWrapping="Wrap" Text="悬停查看完整值，在可复制对照中选择原文。" />
+          <Grid x:Name="TruncationGrid" ColumnDefinitions="240,360,*" RowDefinitions="Auto,Auto,Auto"
+                ColumnSpacing="16" SizeChanged="ReflowSamples">
+            <StackPanel x:Name="NarrowValues" Width="240" Spacing="3" HorizontalAlignment="Left">
+              <TextBlock Classes="textFieldLabel" Text="240 px" />
+            </StackPanel>
+            <StackPanel x:Name="WideValues" Grid.Column="1" Width="360" Spacing="3" HorizontalAlignment="Left">
+              <TextBlock Classes="textFieldLabel" Text="360 px" />
+            </StackPanel>
+            <StackPanel x:Name="FluidValues" Grid.Column="2" Spacing="3">
+              <TextBlock Classes="textFieldLabel" Text="自适应列" />
+            </StackPanel>
+          </Grid>
+          <StackPanel x:Name="CopyableValues" Spacing="3" Margin="0,4,0,0">
+            <TextBlock Classes="textFieldLabel" Text="可复制对照" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="说明与 Markdown 折行" />
+          <WrapPanel>
+            <StackPanel Width="240" Spacing="4" Margin="0,0,16,8">
+              <TextBlock Classes="textFieldLabel" Text="说明 · 最多两行" />
+              <TextBlock x:Name="MixedDescription" Classes="textSecondary" TextWrapping="Wrap"
+                         MaxLines="2" TextTrimming="CharacterEllipsis"
+                         Text="构建 Build 2026.11.29 已完成，生成 1,024 个文件。QA review notes 仍在同步，请查看 Artifact 预览与构建日志。" />
+            </StackPanel>
+            <StackPanel Width="360" Spacing="4">
+              <TextBlock Classes="textFieldLabel" Text="Markdown · 360 px" />
+              <text:SelectableMarkdownTextBlock x:Name="MarkdownSample" TextWrapping="Wrap"
+                                                Foreground="{DynamicResource FgDefaultBrush}" />
+            </StackPanel>
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

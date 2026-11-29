@@ -24,6 +24,7 @@ public class StatusBadge : Button
     public StatusBadge()
     {
         Classes.AddRange(["contentButton", "buttonQuiet", "buttonSmall", "statusBadge"]);
+        AutomationNameFallback.Bind(this, TextProperty, ToolTip.TipProperty);
         var glow = new Ellipse
         {
             Classes = { "statusGlow" }, Width = 22, Height = 22, IsHitTestVisible = false,

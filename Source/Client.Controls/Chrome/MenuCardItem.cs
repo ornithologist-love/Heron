@@ -36,6 +36,7 @@ public class MenuCardItem : Button
     public MenuCardItem()
     {
         Classes.Add("menuCardItem");
+        AutomationNameFallback.Bind(this, TextProperty, ToolTip.TipProperty);
         var icon = new FluentIcon
         {
             Classes = { "menuCardIcon" }, IconSize = IconSize.Size16, FontSize = 15,
@@ -67,7 +68,6 @@ public class MenuCardItem : Button
             _trailing.Content = Trailing;
             _trailing.IsVisible = Trailing != null;
         }
-        else if (change.Property == TextProperty) Avalonia.Automation.AutomationProperties.SetName(this, Text);
     }
 
     public Icon Icon

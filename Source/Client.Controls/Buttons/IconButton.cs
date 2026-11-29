@@ -15,19 +15,26 @@ namespace Heron.ClientControls.Buttons;
 /// semantics are inherited from <see cref="Button"/>.
 /// </summary>
 /// <remarks>
-/// Layout structure (three-slot template, scale feedback) adapted from the SukiUI Button
+/// Layout structure (three-slot template) adapted from the SukiUI Button
 /// theme at tag 6.1.1 (MIT). See THIRD-PARTY-NOTICES.md.
 /// </remarks>
 public class IconButton : Button
 {
     private const string IconOnlyPseudoClass = ":icononly";
     private const string BorderDotPseudoClass = ":borderdot";
+    private const string LoadingPseudoClass = ":loading";
 
     public static readonly StyledProperty<object?> IconProperty =
         AvaloniaProperty.Register<IconButton, object?>(nameof(Icon));
 
     public static readonly StyledProperty<string?> TextProperty =
         AvaloniaProperty.Register<IconButton, string?>(nameof(Text));
+
+    public static readonly StyledProperty<bool> IsLoadingProperty =
+        AvaloniaProperty.Register<IconButton, bool>(nameof(IsLoading));
+
+    public static readonly StyledProperty<string?> LoadingTextProperty =
+        AvaloniaProperty.Register<IconButton, string?>(nameof(LoadingText));
 
     public static readonly StyledProperty<IconButtonTextPlacement> TextPlacementProperty =
         AvaloniaProperty.Register<IconButton, IconButtonTextPlacement>(
@@ -64,12 +71,14 @@ public class IconButton : Button
     private ContentPresenter? _textHost;
     private Ellipse? _iconDot;
     private Ellipse? _borderDot;
+    private double _loadingMinWidth;
 
     public IconButton()
     {
         PseudoClasses.Add(IconOnlyPseudoClass);
         PseudoClasses.Add(BorderDotPseudoClass);
         UpdateIconOnlyPseudoClass();
+        AutomationNameFallback.Bind(this, TextProperty, ContentProperty, ToolTip.TipProperty);
     }
 
     /// <summary>Icon content. Any control works; PathIcon/FluentIcon are scaled to <see cref="IconSize"/>.</summary>
@@ -84,6 +93,20 @@ public class IconButton : Button
     {
         get => GetValue(TextProperty);
         set => SetValue(TextProperty, value);
+    }
+
+    /// <summary>Displays progress and disables activation while an operation is running.</summary>
+    public bool IsLoading
+    {
+        get => GetValue(IsLoadingProperty);
+        set => SetValue(IsLoadingProperty, value);
+    }
+
+    /// <summary>Optional replacement for the visible label during loading.</summary>
+    public string? LoadingText
+    {
+        get => GetValue(LoadingTextProperty);
+        set => SetValue(LoadingTextProperty, value);
     }
 
     /// <summary>Where the text sits relative to the icon. Default: right (horizontal).</summary>
@@ -149,6 +172,20 @@ public class IconButton : Button
         set => SetValue(DotSizeProperty, value);
     }
 
+    protected override bool IsEnabledCore => base.IsEnabledCore && !IsLoading;
+
+    protected override void OnClick()
+    {
+        if (!IsLoading)
+            base.OnClick();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var size = base.MeasureOverride(availableSize);
+        return size.WithWidth(Math.Max(size.Width, _loadingMinWidth));
+    }
+
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
     {
         base.OnApplyTemplate(e);
@@ -165,12 +202,18 @@ public class IconButton : Button
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty)
+        if (change.Property == IsLoadingProperty)
         {
+            _loadingMinWidth = IsLoading ? Math.Max(Bounds.Width, DesiredSize.Width - Margin.Left - Margin.Right) : 0;
+            PseudoClasses.Set(LoadingPseudoClass, IsLoading);
+            UpdateIsEffectivelyEnabled();
             UpdateIconOnlyPseudoClass();
             ArrangeContent();
+            InvalidateMeasure();
         }
-        else if (change.Property == TextPlacementProperty ||
+        else if (change.Property == TextProperty ||
+                 change.Property == LoadingTextProperty ||
+                 change.Property == TextPlacementProperty ||
                  change.Property == IconProperty ||
                  change.Property == ContentProperty)
         {
@@ -189,7 +232,9 @@ public class IconButton : Button
     private void UpdateIconOnlyPseudoClass()
         => PseudoClasses.Set(IconOnlyPseudoClass, Icon is not null && TextContent is null);
 
-    private object? TextContent => !string.IsNullOrEmpty(Text) ? Text : Content;
+    private object? TextContent => IsLoading && !string.IsNullOrWhiteSpace(LoadingText)
+        ? LoadingText
+        : !string.IsNullOrEmpty(Text) ? Text : Content;
 
     private void ArrangeContent()
     {

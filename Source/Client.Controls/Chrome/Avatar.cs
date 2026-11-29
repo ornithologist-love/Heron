@@ -29,6 +29,7 @@ public class Avatar : TemplatedControl
 
     public Avatar()
     {
+        AutomationNameFallback.Bind(this, InitialsProperty, ToolTip.TipProperty);
         _circle.Child = new Panel { Children = { _initials, _image } };
         LogicalChildren.Add(_circle);
         VisualChildren.Add(_circle);

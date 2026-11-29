@@ -1,0 +1,164 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Heron.ClientControls.Gallery.Pages.LayoutStressPage">
+  <Grid RowDefinitions="Auto,*" Margin="24,16,24,12" RowSpacing="8">
+    <StackPanel Spacing="6">
+      <TextBlock Classes="textPageTitle" Text="布局与尺寸压力" />
+      <WrapPanel>
+        <ComboBox x:Name="ViewportPicker" Classes="dropdownStretch" Margin="0,0,8,4"
+                  AutomationProperties.Name="模拟视口" ToolTip.Tip="模拟视口"
+                  SelectedIndex="0" SelectionChanged="ChangePreview">
+          <ComboBoxItem Content="自适应全宽" />
+          <ComboBoxItem Content="1024×640 最小窗口边界" />
+          <ComboBoxItem Content="800 px 极限窄屏" />
+        </ComboBox>
+        <ComboBox x:Name="StressScalePicker" Margin="0,0,8,4"
+                  AutomationProperties.Name="模拟 DPI" ToolTip.Tip="模拟 DPI"
+                  SelectedIndex="0" SelectionChanged="ChangePreview">
+          <ComboBoxItem Content="100%" />
+          <ComboBoxItem Content="125%" />
+          <ComboBoxItem Content="150%" />
+        </ComboBox>
+        <ToggleButton x:Name="ThemeContrast" Margin="0,0,8,4" Content="切换对照主题"
+                      ToolTip.Tip="切换当前压力舱的浅色或深色外观" IsCheckedChanged="ChangeTheme" />
+        <TextBlock x:Name="ViewportSize" Classes="textMeta" VerticalAlignment="Center" Margin="0,0,0,4" />
+      </WrapPanel>
+    </StackPanel>
+
+    <ThemeVariantScope Grid.Row="1" x:Name="StressTheme" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <Border Background="{DynamicResource BgSurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}"
+              BorderThickness="1" CornerRadius="8" ClipToBounds="True" Padding="10">
+        <LayoutTransformControl x:Name="StressTransform" ClipToBounds="True">
+          <ScrollViewer x:Name="StressScroll" HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto" SizeChanged="ResizePreview">
+            <StackPanel x:Name="StressContent" Margin="0,0,8,0" Spacing="10" SizeChanged="ReflowCards">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="textSectionTitle" Text="构建工作区" />
+                  <TextBlock Classes="textSecondary" Text="3 个产物 · 已就绪" />
+                </StackPanel>
+                <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                  <ComboBox Classes="dropdownStretch" SelectedIndex="0" HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="选择构建配置">
+                    <ComboBoxItem Content="Windows 预览构建" />
+                    <ComboBoxItem Content="Linux 预览构建" />
+                  </ComboBox>
+                  <Button Grid.Column="1" Classes="contentButton buttonSecondary buttonSmall"
+                          Content="刷新" Click="RefreshWorkspace" />
+                </Grid>
+              </Grid>
+
+              <Grid x:Name="Workspace" ColumnDefinitions="3*,2*" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+                <Border Classes="card">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="textSectionTitle" Text="构建产物" />
+                    <TextBlock Classes="textCode" TextTrimming="CharacterEllipsis"
+                               Text="Artifacts/Windows/Preview/Orchard_2026_11_29.zip"
+                               ToolTip.Tip="Artifacts/Windows/Preview/Orchard_2026_11_29.zip" />
+                  </StackPanel>
+                </Border>
+                <Border x:Name="WorkspaceStatus" Grid.Column="1" Classes="card">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="textSectionTitle" Text="本地状态" />
+                    <TextBlock x:Name="WorkspaceRefresh" Classes="textBody" Text="上次刷新 14:32" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+
+              <Grid x:Name="PressureModules" ColumnDefinitions="2*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10">
+                <Border Classes="card" VerticalAlignment="Top">
+                  <StackPanel Spacing="6">
+                    <TextBlock Classes="textSectionTitle" Text="上下双面板" />
+                    <WrapPanel>
+                      <Button Classes="contentButton buttonSecondary buttonSmall" Margin="0,0,6,4"
+                              Content="模拟向上拖到底" Click="MoveSplitterUp" />
+                      <Button Classes="contentButton buttonSecondary buttonSmall" Margin="0,0,6,4"
+                              Content="模拟向下拖到底" Click="MoveSplitterDown" />
+                      <Button Classes="contentButton buttonQuiet buttonSmall" Margin="0,0,8,4"
+                              Content="恢复默认比例" Click="ResetSplitter" />
+                      <TextBlock x:Name="PaneSizes" Classes="textMeta" VerticalAlignment="Center" Margin="0,0,0,4" />
+                    </WrapPanel>
+                    <Grid x:Name="SplitterGrid" RowDefinitions="2*,8,3*">
+                      <Border x:Name="UpperPane" MinHeight="72" Padding="8"
+                              Background="{DynamicResource BgSurfaceSubtleBrush}" SizeChanged="ReportPaneSizes">
+                        <Grid RowDefinitions="*,Auto" RowSpacing="4">
+                          <Border Background="{DynamicResource BgSurfaceBrush}" Padding="6,4">
+                            <Grid RowDefinitions="Auto,*" RowSpacing="3">
+                              <TextBlock Classes="textFieldLabel" Text="文件名" />
+                              <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Spacing="3">
+                                  <TextBlock Classes="textCode" Text="Orchard_Preview.zip" />
+                                  <TextBlock Classes="textCode" Text="Orchard_Symbols.zip" />
+                                  <TextBlock Classes="textCode" Text="Orchard_Manifest.json" />
+                                </StackPanel>
+                              </ScrollViewer>
+                            </Grid>
+                          </Border>
+                          <TextBlock Grid.Row="1" Classes="textMeta" Text="3 个文件 · 由上方工作区选择" />
+                        </Grid>
+                      </Border>
+                      <GridSplitter Grid.Row="1" x:Name="StressSplitter" Classes="contentHorizontalSplitter"
+                                    ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                                    AutomationProperties.Name="调整上下双面板高度" Focusable="True">
+                        <GridSplitter.Template>
+                          <ControlTemplate>
+                            <Border Background="{TemplateBinding Background}">
+                              <Border Height="1" VerticalAlignment="Center"
+                                      Background="{DynamicResource BorderStrongBrush}" IsHitTestVisible="False" />
+                            </Border>
+                          </ControlTemplate>
+                        </GridSplitter.Template>
+                      </GridSplitter>
+                      <Border Grid.Row="2" x:Name="LowerPane" MinHeight="76" Padding="8"
+                              Background="{DynamicResource BgSurfaceSubtleBrush}" SizeChanged="ReportPaneSizes">
+                        <Grid RowDefinitions="Auto,*" RowSpacing="4">
+                          <TextBlock Classes="textFieldLabel" Text="构建日志" />
+                          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <SelectableTextBlock Classes="textCode" TextWrapping="Wrap"
+                                                 Text="[14:32:06] 正在打包预览文件&#10;[14:32:07] 已生成符号和清单&#10;[14:32:08] 已校验 3 个文件&#10;[14:32:08] Preview build ready" />
+                          </ScrollViewer>
+                        </Grid>
+                      </Border>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+
+                <StackPanel Grid.Column="1" x:Name="EmptySection" Spacing="6">
+                  <TextBlock Classes="textSectionTitle" Text="空状态" />
+                  <Grid x:Name="EmptyCards" ColumnDefinitions="*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+                    <Border Classes="card" Padding="10">
+                      <StackPanel Spacing="4">
+                        <TextBlock Classes="textFieldLabel" Text="无可用设备" />
+                        <TextBlock Classes="textSecondary" TextWrapping="Wrap" Text="尚未连接调试设备。" />
+                        <ComboBox Classes="dropdownStretch emptyState" IsEnabled="False"
+                                  HorizontalAlignment="Stretch" PlaceholderText="暂无可选设备" />
+                        <Button Classes="contentButton buttonSecondary buttonSmall" HorizontalAlignment="Left" Content="查看连接指南"
+                                Tag="连接 USB 设备，开启调试并允许此电脑访问。" Click="ShowGuidance" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="1" Classes="card" Padding="10">
+                      <StackPanel Spacing="4">
+                        <TextBlock Classes="textFieldLabel" Text="无构建产物" />
+                        <TextBlock Classes="textSecondary" TextWrapping="Wrap" Text="所选构建尚未生成可下载的文件。" />
+                        <Button Classes="contentButton buttonSecondary buttonSmall" HorizontalAlignment="Left" Content="查看构建记录"
+                                Tag="在构建记录中选择已完成的构建，即可查看产物。" Click="ShowGuidance" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Row="2" Classes="card" Padding="10">
+                      <StackPanel Spacing="4">
+                        <TextBlock Classes="textFieldLabel" Text="全部功能关闭" />
+                        <TextBlock Classes="textSecondary" TextWrapping="Wrap" Text="当前没有已启用的功能，设置仍可打开。" />
+                        <Button Classes="contentButton buttonSecondary buttonSmall" HorizontalAlignment="Left" Content="查看功能设置"
+                                Tag="在功能设置中启用构建或设备调试，入口会重新出现。" Click="ShowGuidance" />
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </ScrollViewer>
+        </LayoutTransformControl>
+      </Border>
+    </ThemeVariantScope>
+  </Grid>
+</UserControl>

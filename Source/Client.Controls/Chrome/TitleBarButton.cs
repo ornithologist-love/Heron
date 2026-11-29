@@ -14,6 +14,7 @@ public class TitleBarButton : Button
     public TitleBarButton()
     {
         Classes.Add("titleBarButton");
+        AutomationNameFallback.Bind(this, ContentProperty, ToolTip.TipProperty);
         Win32Properties.SetNonClientHitTestResult(this, Win32Properties.Win32HitTestValue.Client);
     }
 }

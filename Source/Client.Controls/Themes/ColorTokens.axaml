@@ -43,6 +43,7 @@
   <FontWeight x:Key="ButtonEmphasisFontWeight">Medium</FontWeight>
   <FontWeight x:Key="ButtonEmphasisLargeFontWeight">SemiBold</FontWeight>
   <x:Boolean x:Key="ButtonEffectsVisible">True</x:Boolean>
+  <BoxShadows x:Key="IconButtonIntroGlowShadow">0 0 8 1 #551769E0</BoxShadows>
   <!-- ===== 1. 原始色阶 ===== -->
 
   <!-- Jade 玉色：Jade600 由 #668760 压暗至 #5D7B57，白底对比 4.73 -->
@@ -259,6 +260,15 @@
   <SolidColorBrush x:Key="CalloutBgBrush">#F4F8FC</SolidColorBrush>
   <SolidColorBrush x:Key="WarningBadgeBgBrush">#FEF3C7</SolidColorBrush>
 
+  <StaticResource x:Key="ButtonDefaultBackground" ResourceKey="ButtonNeutralBrush" />
+  <StaticResource x:Key="ButtonDefaultPointeroverBackground" ResourceKey="ButtonNeutralHoverBrush" />
+  <StaticResource x:Key="ButtonDefaultPressedBackground" ResourceKey="ButtonNeutralPressedBrush" />
+  <StaticResource x:Key="ButtonBorderThickness" ResourceKey="ContentButtonBorderThickness" />
+  <StaticResource x:Key="ButtonDefaultBorderBrush" ResourceKey="BorderStrongBrush" />
+  <StaticResource x:Key="ButtonDefaultPointeroverBorderBrush" ResourceKey="BorderStrongBrush" />
+  <StaticResource x:Key="ButtonDefaultPressedBorderBrush" ResourceKey="BorderStrongBrush" />
+  <StaticResource x:Key="ButtonDefaultDisabledBorderBrush" ResourceKey="BorderDefaultBrush" />
+
   <!-- 输入区底色固定，悬停与焦点通过边框反馈。TextBox 模板状态由 HeronTheme 保留控件自定义底色。 -->
   <StaticResource x:Key="TextBoxDefaultBackground" ResourceKey="InputBgBrush" />
   <StaticResource x:Key="TextBoxDefaultBorderBrush" ResourceKey="BorderDefaultBrush" />
@@ -344,6 +354,7 @@
   <FontWeight x:Key="ButtonEmphasisFontWeight">Medium</FontWeight>
   <FontWeight x:Key="ButtonEmphasisLargeFontWeight">Medium</FontWeight>
   <x:Boolean x:Key="ButtonEffectsVisible">False</x:Boolean>
+  <BoxShadows x:Key="IconButtonIntroGlowShadow">0 0 8 1 #551769E0</BoxShadows>
 
   <!-- Semi 默认按钮也遵循无描边、无阴影的平面样式。 -->
   <Thickness x:Key="ButtonBorderThickness">0</Thickness>

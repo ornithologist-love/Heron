@@ -17,6 +17,7 @@ public class ConfirmDialog : Window
 
     public ConfirmDialog()
     {
+        AutomationNameFallback.Bind(this, TitleProperty, ToolTip.TipProperty);
         Title = "确认";
         Width = 420;
         Height = 180;
@@ -57,8 +58,8 @@ public class ConfirmDialog : Window
             Spacing = 12,
             Margin = new Thickness(0, 16, 0, 0),
         };
-        buttons.Children.Add(_okButton);
         buttons.Children.Add(_cancelButton);
+        buttons.Children.Add(_okButton);
         DockPanel.SetDock(buttons, Dock.Bottom);
 
         _messageText = new SelectableTextBlock

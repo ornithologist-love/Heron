@@ -78,8 +78,8 @@
           <Border Background="{DynamicResource BgSurfaceSubtleBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
                   BorderThickness="0,1,0,0" Height="34" Padding="12,0" Width="360">
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
-              <chrome:StatusBadge LightBrush="#22C55E" Text="已连接" />
-              <chrome:StatusBadge LightBrush="#F59E0B" Text="同步中" />
+              <chrome:StatusBadge LightBrush="{DynamicResource SuccessIconBrush}" Text="已连接" />
+              <chrome:StatusBadge LightBrush="{DynamicResource WarningIconBrush}" Text="同步中" />
             </StackPanel>
           </Border>
         </StackPanel>

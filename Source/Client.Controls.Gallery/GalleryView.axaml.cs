@@ -1,13 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Styling;
 
 namespace Heron.ClientControls.Gallery;
 
 /// <summary>
 ///     The Gallery workbench: grouped scenes, an independent preview window and, when it owns the
-///     application, a light/dark picker. Hosted by the standalone window and by the Gallery plugin page.
+///     application, theme and scale pickers. Hosted by the standalone window and the Gallery plugin page.
 /// </summary>
 public sealed partial class GalleryView : UserControl
 {
@@ -22,6 +23,7 @@ public sealed partial class GalleryView : UserControl
     {
         InitializeComponent();
         ThemePicker.IsVisible = ownsTheme;
+        ScalePicker.IsVisible = ownsTheme;
         Groups.ItemsSource = GalleryCatalog.Scenes.Select(scene => scene.Group).Distinct()
             .Select(group => new TabItem { Header = group }).ToArray();
         Groups.SelectedIndex = 0;
@@ -72,7 +74,13 @@ public sealed partial class GalleryView : UserControl
     {
         if (!_ready || args.Source != ThemePicker) return;
         Application.Current!.RequestedThemeVariant = ThemePicker.SelectedIndex == 1 ? ThemeVariant.Dark : ThemeVariant.Light;
-        LoadScene();
+    }
+
+    private void ChangeScale(object? sender, SelectionChangedEventArgs args)
+    {
+        if (!_ready || args.Source != ScalePicker) return;
+        var scale = ScalePicker.SelectedIndex switch { 1 => 1.25, 2 => 1.5, _ => 1.0 };
+        PreviewTransform.LayoutTransform = new ScaleTransform(scale, scale);
     }
 
     private void LoadScene()

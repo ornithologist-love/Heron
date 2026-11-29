@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Heron.ClientControls.Gallery.Pages.ButtonMatrixPage">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24,20" Spacing="12" MaxWidth="880">
+      <TextBlock Classes="textPageTitle" Text="按钮与状态矩阵" />
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="语义 × 尺寸" />
+          <TextBlock Classes="textSecondary" TextWrapping="Wrap" Text="悬停、按下或按 Tab 键查看反馈。仅图标按钮提供操作提示。" />
+          <Grid x:Name="Matrix" ColumnDefinitions="112,*,*,*,*" ColumnSpacing="8" RowSpacing="4" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="状态对照" />
+          <WrapPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,8">
+              <TextBlock Classes="textFieldLabel" Text="Normal" />
+              <Button Classes="contentButton buttonPrimary buttonMedium" Content="保存" />
+            </StackPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,8">
+              <TextBlock Classes="textFieldLabel" Text="Focused · 2 px" />
+              <Border HorizontalAlignment="Left" CornerRadius="7" BorderThickness="2" Padding="2"
+                      BorderBrush="{DynamicResource BorderFocusBrush}">
+                <Button Classes="contentButton buttonPrimary buttonMedium" Content="保存" />
+              </Border>
+            </StackPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,8">
+              <TextBlock Classes="textFieldLabel" Text="Disabled" />
+              <Button Classes="contentButton buttonPrimary buttonMedium" IsEnabled="False" Content="保存" />
+            </StackPanel>
+            <StackPanel Spacing="4" Margin="0,0,12,8">
+              <TextBlock Classes="textFieldLabel" Text="Loading · 宽度固定" />
+              <Button x:Name="LoadingButton" Classes="contentButton buttonPrimary buttonMedium" Width="116"
+                      Content="保存中..." IsEnabled="False" Click="SaveSample" />
+            </StackPanel>
+          </WrapPanel>
+          <ToggleSwitch x:Name="LoadingSwitch" IsChecked="True" Content="模拟保存中"
+                        OnContent="开启" OffContent="关闭" IsCheckedChanged="ChangeLoading" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="textSectionTitle" Text="操作组排布" />
+          <TextBlock Classes="textFieldLabel" Text="表单底部 · 靠右，主操作在最后" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Classes="contentButton buttonSecondary buttonMedium" Content="取消" />
+            <Button Classes="contentButton buttonPrimary buttonMedium" Content="保存设置" />
+          </StackPanel>
+          <TextBlock Classes="textFieldLabel" Text="表格操作 · 主操作、普通操作、危险操作" />
+          <Border Background="{DynamicResource BgSurfaceSubtleBrush}" Padding="8">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Classes="textBody" VerticalAlignment="Center" Text="构建日志" TextTrimming="CharacterEllipsis" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button Classes="contentButton buttonPrimary buttonSmall" Content="下载" />
+                <Button Classes="contentButton buttonSecondary buttonSmall" Content="详情" />
+                <Button Classes="contentButton buttonDanger buttonSmall" Margin="8,0,0,0"
+                        Content="删除" Click="ConfirmDelete" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <TextBlock Classes="textSecondary" TextWrapping="Wrap" x:Name="DeleteFeedback"
+                     Text="点击浅红色「删除」，在二次确认弹窗查看实心红按钮。" />
+          <TextBlock Classes="textFieldLabel" Text="反例 · 危险操作紧挨主操作" />
+          <StackPanel Orientation="Horizontal">
+            <Button Classes="contentButton buttonDanger buttonSmall" Content="删除" />
+            <Button Classes="contentButton buttonPrimary buttonSmall" Content="下载" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

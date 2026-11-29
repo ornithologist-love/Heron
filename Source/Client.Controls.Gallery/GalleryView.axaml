@@ -2,18 +2,29 @@
              x:Class="Heron.ClientControls.Gallery.GalleryView"
              Background="{DynamicResource BgContentBrush}">
   <Grid RowDefinitions="Auto,Auto,*">
-    <Grid Margin="20,16" ColumnDefinitions="*,Auto,Auto">
+    <Grid Margin="20,16" ColumnDefinitions="*,Auto" ColumnSpacing="12">
       <TextBlock Text="控件 Gallery" Classes="textPageTitle" VerticalAlignment="Center" />
-      <Button Grid.Column="1" Margin="0,0,12,0" Classes="contentButton" Content="独立预览窗口" Click="OpenPreviewWindow" />
-      <ComboBox Grid.Column="2" x:Name="ThemePicker" Width="110" SelectedIndex="0" SelectionChanged="ChangeTheme">
-        <ComboBoxItem Content="浅色" />
-        <ComboBoxItem Content="深色" />
-      </ComboBox>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+        <Button Classes="contentButton buttonSecondary buttonSmall" Content="独立预览窗口" Click="OpenPreviewWindow" />
+        <ComboBox x:Name="ScalePicker" AutomationProperties.Name="预览缩放"
+                  ToolTip.Tip="预览缩放" SelectedIndex="0" SelectionChanged="ChangeScale">
+          <ComboBoxItem Content="100%" />
+          <ComboBoxItem Content="125%" />
+          <ComboBoxItem Content="150%" />
+        </ComboBox>
+        <ComboBox x:Name="ThemePicker" AutomationProperties.Name="预览主题" Width="110"
+                  SelectedIndex="0" SelectionChanged="ChangeTheme">
+          <ComboBoxItem Content="浅色" />
+          <ComboBoxItem Content="深色" />
+        </ComboBox>
+      </StackPanel>
     </Grid>
     <StackPanel Grid.Row="1" Margin="20,0,20,12" Spacing="8">
       <TabControl x:Name="Groups" SelectionChanged="ChangeGroup" />
       <TabControl x:Name="Scenes" SelectionChanged="ChangeScene" />
     </StackPanel>
-    <ContentControl Grid.Row="2" x:Name="PreviewContent" />
+    <LayoutTransformControl Grid.Row="2" x:Name="PreviewTransform" ClipToBounds="True">
+      <ContentControl x:Name="PreviewContent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+    </LayoutTransformControl>
   </Grid>
 </UserControl>
