@@ -87,6 +87,7 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
         Action<IReadOnlyList<PregelResourceWaitState>> waiting, CancellationToken cancellationToken)
     {
         var message = new PregelResourceMessage { MachineName = Environment.MachineName, Request = request };
+        IReadOnlyList<PregelResourceWaitState>? lastWaiting = null;
         try
         {
             while (true)
@@ -101,7 +102,12 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
                         return new RemoteLease(this, request, response.Context);
                     }
                     ThrowIfFailed(response);
-                    waiting(response.Waiting);
+                    var currentWaiting = response.Waiting ?? [];
+                    if (!SameWaiting(lastWaiting, currentWaiting))
+                    {
+                        lastWaiting = currentWaiting;
+                        waiting(currentWaiting);
+                    }
                 }
                 catch (Exception error) when (Transient(error) && !cancellationToken.IsCancellationRequested)
                 {
@@ -117,6 +123,14 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
                 confirmWithdrawal: error is OperationCanceledException).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static bool SameWaiting(IReadOnlyList<PregelResourceWaitState>? left, IReadOnlyList<PregelResourceWaitState> right)
+    {
+        if (left == null || left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+            if (left[i] != right[i]) return false;
+        return true;
     }
 
     private PregelResourceMessage WithIdentity(PregelResourceMessage message) => message with

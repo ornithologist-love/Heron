@@ -392,13 +392,33 @@ public sealed partial class AutomationStore(string root)
         lock (_gate)
         {
             using var update = BeginUpdate();
-            var all = History(record.TaskId).Where(r => r.RunId != record.RunId).Append(record).ToArray();
+            var path = HistoryFile(record.TaskId);
+            var existing = new List<(AutomationRunRecord Summary, string RawLine)>();
+            if (File.Exists(path))
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                while (reader.ReadLine() is { } line)
+                {
+                    if (line.Length == 0) continue;
+                    try
+                    {
+                        if (JsonSerializer.Deserialize<AutomationRunRecord>(line, AutomationJson.Summary) is { } summary
+                            && summary.RunId != record.RunId)
+                            existing.Add((summary, line));
+                    }
+                    catch (JsonException) { /* Match History's handling of torn lines. */ }
+                }
+            }
+            existing.Add((record, JsonSerializer.Serialize(record, AutomationJson.Line)));
             // Retain remote evidence until the server has received the terminal snapshot and all logs.
-            var retained = all.Where(r => !r.IsFinished || r.RemoteRequestId != null && !r.RemoteReportComplete);
-            var runs = retained.Concat(all.Where(r => r.IsFinished && (r.RemoteRequestId == null || r.RemoteReportComplete))
-                .OrderBy(r => r.QueuedAt).TakeLast(HistoryLimit)).OrderBy(r => r.QueuedAt);
-            WriteAtomic(HistoryFile(record.TaskId),
-                string.Join('\n', runs.Select(r => JsonSerializer.Serialize(r, AutomationJson.Line))) + "\n");
+            var retained = existing.Where(item => !item.Summary.IsFinished
+                || item.Summary.RemoteRequestId != null && !item.Summary.RemoteReportComplete);
+            var kept = retained.Concat(existing.Where(item => item.Summary.IsFinished
+                    && (item.Summary.RemoteRequestId == null || item.Summary.RemoteReportComplete))
+                .OrderBy(item => item.Summary.QueuedAt).TakeLast(HistoryLimit))
+                .OrderBy(item => item.Summary.QueuedAt);
+            WriteAtomic(path, string.Join('\n', kept.Select(item => item.RawLine)) + "\n");
             _historyCache.Remove(record.TaskId);
         }
     }

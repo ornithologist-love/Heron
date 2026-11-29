@@ -150,6 +150,42 @@ public sealed class ResourceRecoveryTests
         finally { RemoteAutomationEnvironment.Restore(previous); }
     }
 
+    [Fact]
+    public async Task Acquire_emits_waiting_callback_only_when_wait_state_changes()
+    {
+        using var temporary = new TempDirectory();
+        var polls = 0;
+        var initialWait = new[] { new PregelResourceWaitState("mock-slot", 1, 1, false) };
+        var updatedWait = new[] { new PregelResourceWaitState("mock-slot", 1, 1, true) };
+        await using var peer = new ResourcePeer((action, message) =>
+        {
+            if (action != "acquire") return (200, new("released"));
+            var attempt = Interlocked.Increment(ref polls);
+            return attempt switch
+            {
+                1 or 2 => (200, new("pending") { Waiting = initialWait }),
+                3 => (200, new("pending") { Waiting = updatedWait }),
+                _ => (200, new("granted") { Context = new(message.TenantId, message.Request!.RequestId) })
+            };
+        });
+        var previous = RemoteAutomationEnvironment.CurrentOrNull;
+        try
+        {
+            ConfigureEnvironment(temporary.Path, peer.Address);
+            var coordinator = new RemotePregelResourceCoordinator(peer.Address, "mock-tenant");
+            var request = new PregelResourceRequest("mock-dedup", "mock-graph", [new("mock-slot", 1)], null, null);
+            var observed = new List<IReadOnlyList<PregelResourceWaitState>>();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await using var lease = await coordinator.AcquireAsync(request, state => observed.Add(state), timeout.Token);
+
+            polls.Should().Be(4);
+            observed.Should().HaveCount(2);
+            observed[0].Should().Equal(initialWait);
+            observed[1].Should().Equal(updatedWait);
+        }
+        finally { RemoteAutomationEnvironment.Restore(previous); }
+    }
+
     private static void ConfigureEnvironment(string root, string address) =>
         RemoteAutomationEnvironment.Configure(new()
         {

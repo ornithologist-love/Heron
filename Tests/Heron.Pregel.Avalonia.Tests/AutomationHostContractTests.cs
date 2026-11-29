@@ -96,4 +96,58 @@ public sealed class AutomationHostContractTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void StoreUpsert_PreservesOtherRunLinesVerbatimAndRetainsUnfinishedAndRecentHistory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "heron-upsert-verbatim-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            const string taskId = "mock-task";
+            var store = new AutomationStore(root);
+            var baseTime = new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
+            var richSteps = new[]
+            {
+                new AutomationStepRecord
+                {
+                    Key = "stage:work", Title = "Work", IsStage = true, State = AutomationStepState.Succeeded,
+                    Children = [new AutomationStepRecord { Key = "task:leaf", Title = "Leaf", Detail = "preserved-detail", State = AutomationStepState.Succeeded }]
+                }
+            };
+            var historyFile = Path.Combine(root, "history", taskId + ".jsonl");
+
+            var unfinished = new AutomationRunRecord
+            {
+                TaskId = taskId, RunId = "run-unfinished", QueuedAt = baseTime,
+                Status = AutomationRunStatus.Running, Steps = richSteps
+            };
+            var unconfirmedRemote = new AutomationRunRecord
+            {
+                TaskId = taskId, RunId = "run-remote-pending", QueuedAt = baseTime.AddSeconds(1),
+                Status = AutomationRunStatus.Succeeded, RemoteRequestId = "remote-1", RemoteReportComplete = false, Steps = richSteps
+            };
+            store.Upsert(unfinished);
+            store.Upsert(unconfirmedRemote);
+
+            var expectedUnfinishedLine = File.ReadAllLines(historyFile).Single(line => line.Contains("\"run-unfinished\""));
+            for (var i = 0; i < AutomationStore.HistoryLimit + 3; i++)
+            {
+                store.Upsert(new AutomationRunRecord
+                {
+                    TaskId = taskId, RunId = $"run-done-{i:D2}", QueuedAt = baseTime.AddMinutes(i + 1),
+                    Status = AutomationRunStatus.Succeeded, Steps = i == AutomationStore.HistoryLimit + 2 ? richSteps : []
+                });
+            }
+
+            var lines = File.ReadAllLines(historyFile);
+            Assert.Contains(expectedUnfinishedLine, lines);
+            var all = store.History(taskId);
+            Assert.Equal(AutomationStore.HistoryLimit + 2, all.Count);
+            Assert.Contains(all, r => r.RunId == "run-unfinished" && r.Steps[0].Children[0].Detail == "preserved-detail");
+            Assert.Contains(all, r => r.RunId == "run-remote-pending" && !r.RemoteReportComplete);
+            Assert.DoesNotContain(all, r => r.RunId == "run-done-00");
+            Assert.Contains(all, r => r.RunId == $"run-done-{AutomationStore.HistoryLimit + 2:D2}" && r.Steps[0].Children[0].Detail == "preserved-detail");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }
