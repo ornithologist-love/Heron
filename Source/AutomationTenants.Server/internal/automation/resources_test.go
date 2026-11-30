@@ -276,6 +276,70 @@ func seedResourceChild(t *testing.T, s *service, parentID string, parentResource
 	return child
 }
 
+// Anchor: Docs/automation-tenants-server.md#tenant-resource-pools
+func TestCrossMachineChildCanOnlyInheritTheLeaseInItsDelivery(t *testing.T) {
+	s := mockService(t)
+	s.config.assignments["child-box"] = assignment{"orchard", "pool"}
+	parentID := seedRun(t, s, "orchard")
+	rule := resourceRule{"mock-slot", 2}
+	parentA := resourceAcquire("parent-lease-a", rule)
+	parentB := resourceAcquire("parent-lease-b", rule)
+	parentA.RemoteRunID, parentB.RemoteRunID = parentID, parentID
+	parentB.Request.RunID = parentA.Request.RunID
+	grantA := postResource(t, s, "acquire", parentA, http.StatusOK)
+	grantB := postResource(t, s, "acquire", parentB, http.StatusOK)
+	requireResourceState(t, grantA, "granted")
+	requireResourceState(t, grantB, "granted")
+	if grantA.Context == nil || grantB.Context == nil || *grantA.Context == *grantB.Context {
+		t.Fatalf("expected two distinct parent lease contexts: A=%+v B=%+v", grantA.Context, grantB.Context)
+	}
+
+	child := resourceAcquire("child-lease", rule)
+	child.MachineName = "child-box"
+	parent := postAgentRunReport(t, s, parentID, ReportRequest{
+		MachineName: parentA.MachineName, State: "running", LocalRunID: parentA.Request.RunID,
+	})
+	capabilities := []string{mutexCapability, subgraphCapability}
+	if _, err := s.poll(PollRequest{MachineName: parent.MachineName, Capabilities: capabilities}); err != nil {
+		t.Fatal(err)
+	}
+	worker := PollRequest{MachineName: child.MachineName, Capabilities: capabilities, Tasks: []Task{
+		{ID: parent.TaskID, Name: "Mock job", CanRun: true, GraphFingerprint: "mock-root"},
+	}}
+	if _, err := s.poll(worker); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(subgraphHeader{
+		ParentRunID: parent.LocalRunID, NodeID: "mock-node", InvocationID: "mock-invocation",
+		ChildRunID: child.Request.RunID, RootGraphFingerprint: "mock-root", GraphFingerprint: "mock-child",
+		MutationPath: []string{"mock-child"}, Input: json.RawMessage(`{"value":1}`),
+		Target: child.MachineName, ParentResourceContext: grantA.Context,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := s.createChild(ChildRequest{
+		MachineName: parent.MachineName, ParentLocalRunID: parent.LocalRunID,
+		TargetMachineName: child.MachineName, TaskID: parent.TaskID, Subgraph: payload,
+	})
+	if err != nil || queued.State != "queued" {
+		t.Fatalf("queue child: %+v, %v", queued, err)
+	}
+	child.RemoteRunID = queued.ID
+	child.Request.ParentContext = grantA.Context
+	requireResourceError(t, postResource(t, s, "acquire", child, http.StatusConflict), "mutex_delegation_missing")
+
+	delivery, err := s.poll(worker)
+	if err != nil || len(delivery.Requests) != 1 || delivery.Requests[0].ID != queued.ID {
+		t.Fatalf("poll for queued child: %+v, %v", delivery.Requests, err)
+	}
+	child.Request.ParentContext = grantB.Context
+	requireResourceError(t, postResource(t, s, "acquire", child, http.StatusConflict), "mutex_delegation_missing")
+
+	child.Request.ParentContext = grantA.Context
+	requireResourceState(t, postResource(t, s, "acquire", child, http.StatusOK), "granted")
+}
+
 // Anchor: Docs/automation-tenants-server.md
 func TestResourceChildrenInheritAndKeepParentReleasingUntilLastChild(t *testing.T) {
 	for _, acrossMachines := range []bool{false, true} {

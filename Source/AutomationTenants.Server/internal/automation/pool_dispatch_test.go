@@ -351,6 +351,56 @@ func TestPoolChildBindingAndReleaseSurviveRetryAndRestart(t *testing.T) {
 }
 
 // Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
+func TestPoolArchiveWithInvalidEntryPathHasNoReceipt(t *testing.T) {
+	s := mockService(t)
+	const tenant, machine = "orchard", "orchard-box"
+	id := seedRun(t, s, tenant)
+	if err := s.store.change(tenant, func(state *tenantState) error {
+		run := state.Runs[id]
+		accepted := time.Now().UTC()
+		run.PullFromPool, run.AcceptedAt = true, &accepted
+		state.Runs[id] = run
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var archive bytes.Buffer
+	zipWriter := zip.NewWriter(&archive)
+	entry, err := zipWriter.Create("sessions/../mock.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("{\"type\":\"mock\"}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(archive.Bytes())
+	digest := hex.EncodeToString(sum[:])
+	query := url.Values{"machine_name": {machine}, "sha256": {digest}}
+	request := httptest.NewRequest(http.MethodPost,
+		"/api/agent/automation/pool-evidence/"+id+"/archive?"+query.Encode(), bytes.NewReader(archive.Bytes()))
+	reply := httptest.NewRecorder()
+	s.serve(reply, request)
+	var receipt poolArchiveReceipt
+	if err := json.Unmarshal(reply.Body.Bytes(), &receipt); reply.Code != http.StatusBadRequest || err != nil || receipt != (poolArchiveReceipt{}) {
+		t.Fatalf("invalid archive path must give HTTP 400 without a receipt: HTTP %d %s (%v)", reply.Code, reply.Body, err)
+	}
+	if receipt := s.store.states[tenant].Runs[id].ReceivedArchive; receipt != nil {
+		t.Fatalf("invalid archive path left a live receipt: %+v", receipt)
+	}
+	stored := readResourceState(t, s, tenant).Runs[id]
+	if stored.ReceivedArchive != nil {
+		t.Fatalf("invalid archive path left a persisted receipt: %+v", stored.ReceivedArchive)
+	}
+	if _, err := os.Stat(s.store.poolArchivePath(stored, digest)); !os.IsNotExist(err) {
+		t.Fatalf("invalid archive must not be installed: stat error = %v", err)
+	}
+}
+
+// Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
 func TestParentPoolEvidenceRoutesReturnNotFound(t *testing.T) {
 	s := mockService(t)
 	const prefix = "/internal/automation/children"

@@ -161,6 +161,77 @@ public sealed class PublishedSourceStoreTests
     }
 
     [Fact]
+    [Anchor("Docs/automation-tenants.md#published-sources-and-snapshots")]
+    public async Task Deployment_rejects_a_mismatched_Shared_hash_before_calling_the_installer()
+    {
+        await using var publisher = new MockPublisher();
+        using var scope = new InstalledScope(publisher.Address + "source/");
+        publisher.Publish(("Mock/Mock.csx", "// mock"));
+        var entry = (await new AutomationOfficialScripts().ListAsync()).Single();
+        var request = new RemoteAutomationDeployment
+        {
+            TaskId = RemoteAutomationOfficialScripts.TaskId(entry),
+            Source = new()
+            {
+                SourceId = entry.Id, Revision = entry.Revision, Sha256 = entry.ArchiveSha256,
+                SharedRevision = entry.SharedRevision,
+                SharedSha256 = (entry.SharedArchiveSha256[0] == '0' ? "1" : "0") + entry.SharedArchiveSha256[1..]
+            }
+        };
+        var previous = AutomationRuntime.ScriptSource;
+        var installer = new DeploymentOnlySource();
+        AutomationRuntime.ScriptSource = installer;
+        try
+        {
+            await using var host = new AutomationHost(new AutomationStore(scope.State), scope.Output,
+                true, null, null, null, schedulingEnabled: false);
+            var worker = new RemoteAutomationOfficialScripts(host, RemoteAutomationEnvironment.Current);
+
+            var error = await Record.ExceptionAsync(() =>
+                worker.PrepareDeploymentAsync(request, publisher.Address, CancellationToken.None));
+
+            installer.DeploymentInstallCalls.Should().Be(0);
+            Assert.IsType<InvalidOperationException>(error);
+        }
+        finally { AutomationRuntime.ScriptSource = previous; }
+    }
+
+    [Fact]
+    [Anchor("Docs/automation-tenants.md#published-sources-and-snapshots")]
+    public async Task Repacked_archive_is_rejected_before_replacing_the_suite_and_Shared()
+    {
+        await using var publisher = new MockPublisher();
+        using var scope = new InstalledScope(publisher.Address + "source/");
+        const string oldScript = "// mock suite v1";
+        const string oldShared = "// mock shared v1";
+        publisher.Publish(oldShared, ("Mock/Mock.csx", oldScript));
+        var source = new AutomationRemoteSource();
+        var entry = Path.Combine(scope.Scripts, "Mock", "Mock.csx");
+        var shared = Path.Combine(scope.Scripts, "Shared", "Common.csx");
+        await source.EnsurePathAsync(entry, change => change(), CancellationToken.None);
+        var installedStamp = source.InstalledStamp(entry);
+        installedStamp.Should().Be(source.Stamp(source.Find(entry)));
+
+        var update = publisher.Publish("// mock shared v2", ("Mock/Mock.csx", "// mock suite v2"));
+        var repacked = publisher.RepackArchive(update.Shared.Archive);
+        Convert.ToHexString(SHA256.HashData(repacked)).Should().NotBe(update.Shared.Sha256);
+        using var zip = new ZipArchive(new MemoryStream(repacked), ZipArchiveMode.Read);
+        AutomationScriptRevision.Compute(zip, update.Shared.Id, update.Shared.Entry).Should().Be(update.Shared.Revision);
+
+        var commits = 0;
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.EnsurePathAsync(entry, change =>
+        {
+            commits++;
+            change();
+        }, CancellationToken.None));
+
+        commits.Should().Be(0);
+        File.ReadAllText(entry).Should().Be(oldScript);
+        File.ReadAllText(shared).Should().Be(oldShared);
+        source.InstalledStamp(entry).Should().Be(installedStamp);
+    }
+
+    [Fact]
     public async Task Deployment_only_source_installs_the_requested_version_and_reloads_it_locally()
     {
         await using var publisher = new MockPublisher();
@@ -231,6 +302,7 @@ public sealed class PublishedSourceStoreTests
     private sealed class DeploymentOnlySource : IAutomationScriptSource
     {
         private readonly AutomationRemoteSource _source = new();
+        public int DeploymentInstallCalls { get; private set; }
         public string DirectoryLabel => "Mock source";
         public string Url => _source.Url;
         public string Root => _source.Root;
@@ -243,8 +315,11 @@ public sealed class PublishedSourceStoreTests
         public Task InstallAsync(string path, Action<bool, Action> commit, CancellationToken token) =>
             throw new InvalidOperationException("Interactive downloads are disabled");
         public Task PrepareForLoadAsync(string path, Action<bool, Action> commit, CancellationToken token) => Task.CompletedTask;
-        public Task InstallForDeploymentAsync(string path, Action<bool, Action> commit, CancellationToken token) =>
-            _source.InstallAsync(path, commit, token);
+        public Task InstallForDeploymentAsync(string path, Action<bool, Action> commit, CancellationToken token)
+        {
+            DeploymentInstallCalls++;
+            return _source.InstallAsync(path, commit, token);
+        }
     }
 
     /// <summary>A loopback official source that serves a catalog and archives built from in-memory files.</summary>
@@ -265,11 +340,27 @@ public sealed class PublishedSourceStoreTests
             _loop = Listen();
         }
 
-        public void Publish(params (string Path, string Content)[] files)
+        public void Publish(params (string Path, string Content)[] files) => Publish("// shared", files);
+
+        public AutomationRemoteManifest Publish(string sharedContent, params (string Path, string Content)[] files)
         {
-            var shared = Package("Shared", "", [("Shared/Common.csx", "// shared")]);
+            var shared = Package("Shared", "", [("Shared/Common.csx", sharedContent)]);
             var script = Package("Mock", files[0].Path, files);
-            _catalog = JsonSerializer.SerializeToUtf8Bytes(new AutomationRemoteManifest(shared, [script]), AutomationRemoteSource.Json);
+            var manifest = new AutomationRemoteManifest(shared, [script]);
+            _catalog = JsonSerializer.SerializeToUtf8Bytes(manifest, AutomationRemoteSource.Json);
+            return manifest;
+        }
+
+        public byte[] RepackArchive(string archive)
+        {
+            using var buffer = new MemoryStream();
+            buffer.Write(_files[archive]);
+            using (var zip = new ZipArchive(buffer, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                var entry = zip.Entries.Single();
+                entry.LastWriteTime = entry.LastWriteTime.AddDays(1);
+            }
+            return _files[archive] = buffer.ToArray();
         }
 
         private AutomationRemotePackage Package(string id, string entry, (string Path, string Content)[] files)

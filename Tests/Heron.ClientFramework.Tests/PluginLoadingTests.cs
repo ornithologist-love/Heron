@@ -36,6 +36,43 @@ public sealed class PluginLoadingTests
         foreach (var reference in references) AssertCollected(reference);
     }
 
+    [Fact]
+    [Anchor("Docs/client-framework.md#shared-assembly-compatibility")]
+    public void MissingPrivateDependencyCannotBindToTheDefaultContext()
+    {
+        const string dependency = "Heron.ClientFramework.PluginProbe.Private";
+        var complete = Package("Managed1");
+        using var fixture = new TemporaryFolder();
+        foreach (var file in Directory.EnumerateFiles(complete.Directory))
+        {
+            if (Path.GetFileNameWithoutExtension(file) != dependency)
+                File.Copy(file, Path.Combine(fixture.Path, Path.GetFileName(file)));
+        }
+        var incomplete = PluginPackage.Read(Path.Combine(fixture.Path, "plugin.json"));
+
+        using var dependencyBytes = File.OpenRead(complete.ResolveFile(dependency + ".dll"));
+        var hostCopy = AssemblyLoadContext.Default.LoadFromStream(dependencyBytes);
+        Assert.Same(hostCopy, AssemblyLoadContext.Default.LoadFromAssemblyName(hostCopy.GetName()));
+
+        var (unload, errorType, missingFile) = ReadDependency(incomplete);
+        AssertCollected(unload);
+        Assert.Equal(typeof(FileNotFoundException), errorType);
+        Assert.Contains(dependency, missingFile, StringComparison.Ordinal);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Unload, Type? ErrorType, string? MissingFile) ReadDependency(PluginPackage incomplete)
+    {
+        using var session = new PluginAssemblySession(incomplete, [typeof(IProbe).Assembly]);
+        var probe = session.Create<IProbe>("main");
+        try
+        {
+            var error = Record.Exception(() => { _ = probe.DependencyIdentity; });
+            return (session.UnloadReference, error?.GetType(), (error as FileNotFoundException)?.FileName ?? error?.Message);
+        }
+        finally { probe.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference[] LoadBoth()
     {
@@ -94,12 +131,11 @@ public sealed class PluginLoadingTests
         load.Should().Throw<InvalidDataException>();
     }
 
-    private static void AssertCollected(WeakReference reference)
+    internal static void AssertCollected(WeakReference reference)
     {
         for (var i = 0; reference.IsAlive && i < 20; i++)
         {
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-            Thread.Sleep(20);
         }
         reference.IsAlive.Should().BeFalse("all plugin-owned objects, workers and subscriptions were released");
     }
