@@ -135,6 +135,32 @@ public sealed class LinearMutationTests
         steps.Calls.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true, "mutation_format_mismatch")]
+    [InlineData(false, "mutation_template_mismatch")]
+    [Anchor("Docs/pregel-engine.md#mutation预编译规则与运行拓扑")]
+    public async Task Resume_RejectsIncompatiblePersistedMutationPlan(bool changeFormat, string errorCode)
+    {
+        var child = Pregel.Define<int>("restore-plan-child").Then(Double).Compile();
+        var graph = Pregel.Define<int>("restore-plan-parent").Graph("child", child).Compile();
+        var originalStore = new InMemoryPregelCheckpointStore();
+        var original = await graph.RunAsync(7, new() { Engine = new PregelEngine(originalStore) });
+        original.Status.Should().Be(PregelRunStatus.Completed, original.Error?.Message);
+        var history = await originalStore.LoadHistoryAsync(original.RunId);
+        var expanded = history.First(checkpoint => checkpoint.Mutations.Count > 0);
+        var plan = expanded.Mutations.Single();
+        var incompatible = changeFormat
+            ? plan with { FormatVersion = plan.FormatVersion + 1 }
+            : plan with { TemplateFingerprint = "different-template-fingerprint" };
+        var store = new InMemoryPregelCheckpointStore();
+        await store.CreateRunAsync(expanded with { ParentCheckpointId = null, Mutations = [incompatible] });
+        var engine = new PregelEngine(store);
+
+        var resume = () => engine.ResumeAsync(graph.Compiled, original.RunId).AsTask();
+
+        (await resume.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be(errorCode);
+    }
+
     private sealed class CountingSteps
     {
         public int Calls { get; private set; }

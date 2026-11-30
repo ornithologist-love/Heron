@@ -104,6 +104,41 @@ public sealed class ReexecutionTests
         (await store.LoadLatestAsync(new PregelRunId("reexecution-preview"))).Should().BeNull("a preview never persists a run");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FromNode_PreviewAndCreateRejectAnAddressThatMatchesMultipleRounds(bool preview)
+    {
+        var builder = new PregelGraphBuilder("reexecution-loop");
+        var iteration = builder.LastValueChannel("iteration", 0);
+        var loop = builder.Node("loop", (context, _) =>
+        {
+            if (context.Read(iteration) == 0) context.Write(iteration, 1);
+            return ValueTask.CompletedTask;
+        });
+        var graph = builder.SetEntry(loop).TriggerOn(loop, iteration).Compile();
+        var created = new List<PregelRunId>();
+        var store = new ObservingCheckpointStore(new InMemoryPregelCheckpointStore(),
+            afterCreate: checkpoint => created.Add(checkpoint.RunId));
+        var engine = new PregelEngine(store);
+        var source = await engine.StartAsync(graph);
+        source.Status.Should().Be(PregelRunStatus.Completed, source.Error?.Message);
+        var history = await store.LoadHistoryAsync(source.RunId);
+        history.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
+            .Where(outcome => outcome.Invocation.NodeId == loop.Id)
+            .Select(outcome => outcome.Invocation.LogicalInvocationId).Distinct().Should().HaveCount(2);
+        var request = new PregelReexecutionRequest(PregelReexecutionMode.FromNode, [loop.Id]);
+        var derived = new PregelRunId("ambiguous-derived");
+
+        Func<Task> reexecute = preview
+            ? () => engine.PreviewReexecutionAsync(graph, source.RunId, request).AsTask()
+            : () => engine.CreateReexecutionAsync(graph, source.RunId, derived, request).AsTask();
+
+        (await reexecute.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("reexecution_node_ambiguous");
+        created.Should().Equal(source.RunId);
+        (await store.LoadLatestAsync(source.RunId)).Should().BeEquivalentTo(source.Checkpoint);
+    }
+
     private static int _prepared, _cleaned, _failures;
     private static void Prepare(PregelUnit _, PregelNodeContext context, CancellationToken token) => Interlocked.Increment(ref _prepared);
     private static Task Fail(PregelUnit _, PregelNodeContext context, CancellationToken token) =>
@@ -462,11 +497,15 @@ public sealed class ReexecutionTests
     }
 
     private sealed class ObservingCheckpointStore(IPregelCheckpointStore inner, Action<PregelBarrierCommit>? beforeCommit = null,
-        Action<PregelPendingOutcome>? afterOutcome = null) : IPregelCheckpointStore
+        Action<PregelPendingOutcome>? afterOutcome = null, Action<PregelCheckpoint>? afterCreate = null) : IPregelCheckpointStore
     {
         public ValueTask<IReadOnlyList<PregelCheckpoint>> LoadHistoryAsync(PregelRunId runId, CancellationToken token = default) =>
             inner.LoadHistoryAsync(runId, token);
-        public ValueTask CreateRunAsync(PregelCheckpoint initial, CancellationToken token = default) => inner.CreateRunAsync(initial, token);
+        public async ValueTask CreateRunAsync(PregelCheckpoint initial, CancellationToken token = default)
+        {
+            await inner.CreateRunAsync(initial, token);
+            afterCreate?.Invoke(initial);
+        }
         public ValueTask<PregelCheckpoint?> LoadLatestAsync(PregelRunId runId, CancellationToken token = default) => inner.LoadLatestAsync(runId, token);
         public async ValueTask PutOutcomeAsync(PregelRunId runId, PregelPendingOutcome outcome, CancellationToken token = default)
         {

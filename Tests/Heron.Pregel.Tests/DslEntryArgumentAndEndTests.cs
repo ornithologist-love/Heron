@@ -89,6 +89,32 @@ public sealed class DslEntryArgumentAndEndTests
         }
     }
 
+    [Theory]
+    [InlineData(false, "missing_graph_variable")]
+    [InlineData(true, "unknown_graph_variable")]
+    [Anchor("Docs/pregel-engine.md#实现现状")]
+    public async Task Variable_InvalidSupplyIsRejectedBeforeCreatingRun(bool supplyUnknownVariable, string errorCode)
+    {
+        var builder = new PregelGraphBuilder("variable-validation");
+        var required = builder.Variable<int>("required");
+        var entry = builder.Node("entry", static (_, _) => ValueTask.CompletedTask);
+        var graph = builder.SetEntry(entry).Compile();
+        var variables = new PregelVariables();
+        if (supplyUnknownVariable)
+        {
+            var unknown = new PregelGraphBuilder("other-graph").Variable<int>("unknown");
+            variables.Set(required, 7).Set(unknown, 3);
+        }
+        var store = new InMemoryPregelCheckpointStore();
+        var engine = new PregelEngine(store);
+        var runId = new PregelRunId("invalid-variables");
+
+        var start = () => engine.StartAsync(graph, runId, variables).AsTask();
+
+        (await start.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be(errorCode);
+        (await store.LoadLatestAsync(runId)).Should().BeNull();
+    }
+
     private sealed class ThrowOnceAfterOutcome : IFilePregelStoreFaultInjector
     {
         private int _armed = 1;

@@ -54,6 +54,41 @@ public sealed class ManualSkipTests
         }
     }
 
+    [Fact]
+    public async Task ManualSkip_RootSelectionDoesNotSkipTheSameNodeIdInALocalMutation()
+    {
+        const int input = 7;
+        const string reason = "skip only the root node";
+        var child = Pregel.Define<int>("manual-skip-child").Then(Increment).Compile();
+        var graph = Pregel.Define<int>("manual-skip-root")
+            .Then(Increment)
+            .Graph("child", child)
+            .Compile();
+        var sharedNode = Pregel.NodeId(Increment);
+        var store = new InMemoryPregelCheckpointStore();
+        var options = new PregelRunOptions
+        {
+            Engine = new PregelEngine(store),
+            ManualSkip = new(new HashSet<NodeId> { sharedNode }, new HashSet<string>(), reason)
+        };
+
+        var result = await graph.RunAsync(input, options);
+
+        result.Status.Should().Be(PregelRunStatus.Completed, result.Error?.Message);
+        graph.Read(result).Should().Be(input + 1);
+        var rootHistory = await store.LoadHistoryAsync(result.RunId);
+        rootHistory.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
+            .Where(outcome => outcome.Invocation.NodeId == sharedNode).Select(outcome => outcome.Outcome)
+            .Should().ContainSingle().Which.Should().BeOfType<PregelInvocationOutcome.Skipped>().Which.Reason.Should().Be(reason);
+        var childRun = result.Checkpoint.Mutations.Single().Instances.Single().ChildRunId;
+        var childHistory = await store.LoadHistoryAsync(childRun);
+        childHistory[^1].Status.Should().Be(PregelRunStatus.Completed);
+        childHistory.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
+            .Should().Contain(outcome => outcome.Invocation.NodeId == sharedNode && outcome.Outcome is PregelInvocationOutcome.Succeeded);
+    }
+
+    private static int Increment(int input, PregelNodeContext _, CancellationToken token) => input + 1;
+
     private sealed class Steps
     {
         public System.Collections.Concurrent.ConcurrentBag<string> Ran { get; } = [];

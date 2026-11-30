@@ -1034,8 +1034,14 @@ public sealed partial class PregelEngine
                 throw new PregelException("unknown_channel", $"Write targets unknown channel '{group.Key}'.");
             }
 
-            var current = values.GetValueOrDefault(group.Key) ?? channel.InitialValue;
-            var applied = channel.Apply(current, group.ToArray());
+            var current = values.GetValueOrDefault(group.Key);
+            var applied = channel.Apply(current ?? channel.InitialValue, group.ToArray());
+            // The encoded state includes availability for channels that can become unavailable.
+            if (current is not null && current.Data.AsSpan().SequenceEqual(applied.Value.Data))
+            {
+                continue;
+            }
+
             values[group.Key] = applied.Value;
             versions[group.Key] = versions.GetValueOrDefault(group.Key) + 1;
             if (applied.IsAvailable)
