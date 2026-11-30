@@ -3,68 +3,102 @@ type: architecture
 covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/**, Source/ClientFramework.Desktop/**, Source/Client.Host/**]
 ---
 
-# ClientFramework plugin model
+<a id="clientframework-plugin-model"></a>
 
-ClientFramework separates reusable plugin mechanisms from the product that hosts them. A host chooses its interface version, shared assemblies, edition and presentation. Plugins consume the host's declared contracts; they do not reference its executable or one another's private implementation.
+# ClientFramework 插件模型与桌面宿主
 
-## Boundaries
+`ClientFramework` 将通用的插件装配、隔离加载与桌面外壳机制从具体业务产品中解耦。宿主应用自行声明接口版本（`host_api`）、共享程序集清单、产品版型（Edition）与品牌呈现；各插件仅针对宿主公开的契约编译，严禁直接引用宿主可执行文件或相互引用其他插件的私有实现。
 
-`Heron.ClientFramework.Plugins` uses only the BCL. It owns package manifests, dependency resolution, editions, assembly isolation, version storage, enablement choices, assembly of already-built artifacts, and generic assembly CLI/macOS dev-bundle helpers (`ClientProductAssemblyCli`, `MacDevelopmentBundle`). It does not invoke compilers or know consumer repositories, native libraries or business features.
+<a id="boundaries"></a>
 
-`Heron.ClientFramework.Abstractions` contains the narrow desktop contracts for modules, pages, commands, status and optional host capabilities. It depends on the plugin model, Avalonia, MVVM and DI abstractions. Product copy, application-specific window policy and implementations of host capabilities belong to the consumer.
+## 分层与职责边界
 
-`Heron.ClientFramework.Desktop` delivers the runtime, desktop infrastructure and shell in `Heron.ClientFramework.Infrastructure.dll`. The existing infrastructure assembly identity remains available to plugins that consume shared desktop services. Runtime and shell code retain their C# namespaces. Hosts share the consolidated assembly through their host policies.
+框架按职责拆分为三个核心库：
 
-The runtime creates each plugin's private service provider, manages module lifetime and revocable registrations, resolves optional services through handles, enumerates visible exported capabilities via `ImportVisible<T>()`, and writes the atomic JSON startup receipt for `--smoke-result` harnesses via `ClientSmokeRun`. A host can hide an entry, preserve running operations and restore presentation using the same plugin instance.
+- **`Heron.ClientFramework.Plugins`（纯 BCL 插件与装配内核）**：
+  - 仅依赖 .NET 基础类库，负责解析插件清单（`plugin.json`）、计算依赖拓扑、按版型（Edition）筛选与组装构建产物、管理 `AssemblyLoadContext`（ALC）隔离加载、维护版本库与启停状态，并提供通用组装 CLI 与 macOS 开发包辅助工具（`ClientProductAssemblyCli`、`MacDevelopmentBundle`）。
+  - 内核只操作已编译的产物目录，不调用编译器，也不感知业务仓库路径或原生库含义。
+- **`Heron.ClientFramework.Abstractions`（插件契约层）**：
+  - 定义插件模块（`IClientPluginModule`）、页面、命令、状态栏项与可选宿主能力的精简契约。
+  - 业务文案、窗口关闭策略以及具体宿主能力的实现留在宿主应用。
+- **`Heron.ClientFramework.Desktop`（桌面运行时与外壳层）**：
+  - 编译输出为 `Heron.ClientFramework.Infrastructure.dll`（保留既有程序集名称以兼容消费共享桌面服务的插件），内含插件运行时、桌面基础设施与 `ShellWindow` 主窗口外壳。
+  - **模块生命周期与原子回滚**：运行时为每个插件创建独立的私有 DI 容器，管理模块启停、可撤销的 UI 贡献注册、基于句柄的可选跨插件服务解析（`ImportOptional<T>` / `ImportVisible<T>`），并通过 `ClientSmokeRun` 写出 `--smoke-result` 原子启动回执。若插件在激活过程中（`StartAsync`）抛出异常，运行时会立即逆序停止该插件内已启动的前置模块，并悉数撤销其已注册的命令、页面、状态项与服务导出，确保注册表零残留。声明为 `restart_required` 的插件在停用后进入待重启状态，禁止在同一进程内重新启用。
+  - **桌面基础设施**：涵盖运行日志、诊断窗口、实时日志查看器、原生 WebView 环境与生命周期、字体回退、Velopack 更新与安装目录占用检查、桌面通知、主题切换、开机自启与单实例激活。宿主在使用日志或 WebView 存储前通过 `ClientHostProfile.Configure` 注入显示名称、日志前缀、目录路径及主题持久化回调。包内随附 WebView2 Core 互操作程序集及许可证，确保源码构建与 NuGet 消费获得一致的运行时文件。日志默认级别为 `Information`（`Microsoft` 类别为 `Warning`），可通过环境变量 `HERON_LOG_LEVEL`、`HERON_LOG_OVERRIDES` 或 `ClientLogging.Levels` 覆盖。
+  - **页面承载与隐藏保活**：`PluginPageHost` 将已挂载的页面叠放在同一布局格内；切换导航或隐藏插件时，后台页面与原生 WebView 保持挂载状态与后台任务生命周期，仅当前激活页面可见且可接收命中测试（Hit Test）。
 
-Desktop infrastructure owns run logging, diagnostics, the live log window, native WebView environment and lifetime, font fallback, Velopack updates and install-root holder checks, desktop notifications, theme switching, Windows startup registration, single-instance activation and window presence. The host calls `ClientHostProfile.Configure` before using logging or WebView storage, supplying the display name, log file prefix, log and cache directories, and optional theme persistence callback. Product configuration, localisation and domain-specific controls stay in the consumer.
+<a id="native-webview-page-visibility"></a>
 
-The Desktop package ships the WebView2 Core interop and its license alongside the framework assembly. The manual reference copies the interop when building from source. The package includes it explicitly so NuGet consumers get the same runtime files.
+## 原生 WebView 页面可见性
 
-Logging defaults to Information, with Microsoft categories at Warning. `HERON_LOG_LEVEL` and `HERON_LOG_OVERRIDES` configure the process policy; product and plugin-specific defaults belong to the host through `ClientLogging.Levels`.
+原生 WebView 控件（`NativeWebView`）拥有独立的操作系统子窗口句柄，其可见性由 `NativeWebViewPageVisibility` 严格按 **`IsActive && ContentReady`（所属页面处于激活态，且网页内容已完成初始导航就绪）** 控制：
 
-The shell gives hosts plugin-scoped presentation and navigation, page creation and lifetime, sidebar ordering, desktop branding, diagnostics and settings windows, multi-monitor placement, plugin settings, resource status and a system tray host. Hidden plugins keep their background lifetime and stop receiving page changes. `PluginPageHost` stacks mounted pages in one cell so inactive pages and native web views keep their state while only the active page is visible and hit-testable. Plugin authors consume the presentation contracts in Abstractions.
+- 当 WebView 在后台预热或完成导航（`ContentReady = true` 但 `IsActive = false`）时，原生表面保持隐藏，绝不刺穿当前前台页面（避免画面中央残留白线或抢占渲染层）。
+- 仅当用户切换到该页面且内容已就绪时才显示原生视图；一旦切走页面（`IsActive = false`）或发起新一轮导航重置就绪态，立即恢复隐藏。
 
-## Shell window
+<a id="shell-window"></a>
 
-`ShellWindow` is the whole host window: a self-drawn title bar (sidebar pin, `TitleIcon` slot, `TitleContent` slot, theme button, action slot; the system caption buttons stay), a sidebar with navigation and the user chip, the page area and a status footer. The host fills slots and keeps everything that has product meaning: title and brand, banner, user menu entries, chip accessories, footer items, overlays such as sign-in or update dialogs, and close-to-tray policy. Plugins reach the footer only through `ClientPluginStatus`; menu entries from plugins are not part of the shell. `ShellBranding` defaults the taskbar `WindowIcon`, top-bar `TitleIcon`, `ClientTrayHost` icon, and default `ShellUser.Avatar` to Heron's built-in logo until the host overrides them via `ShellBranding.Configure`.
+## ShellWindow 主窗口外壳
 
-`ShellDiagnosticsManager` tracks non-modal `ShellDiagnosticsWindow` instances keyed by identifier for `IClientDiagnosticsWindow` exports: repeated clicks bring forward the existing window without recreating the plugin panel, closing hides it unless shutting down, and exit closes and returns every panel to its plugin. `ClientTrayHost` owns the `TrayIcon` lifecycle, Open/Exit entries, dynamic plugin command synchronization from `ClientPluginRegistry`, and optional menu customization.
+`ShellWindow` 是完整的宿主主窗口框架，由四部分构成：自绘标题栏（侧栏固定按钮、`TitleIcon` 插槽、`TitleContent` 插槽、主题切换按钮、右侧操作区插槽及系统最小化/最大化/关闭按钮）、可折叠导航侧栏（含底部用户卡片）、中央页面工作区以及底部状态栏。
 
-The sidebar is expanded while it is pinned or the pointer is over it. A hovering drawer floats over ordinary pages, whose edge stays at the pinned width; a page hosted in a native child window cannot be overlapped, so for it the content edge follows the drawer. While pinned, a long press reorders entries; the host moves the item and persists the order.
+- **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
+- **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindow` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
+- **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
+- **侧栏抽屉与原生子窗口避让**：侧栏在固定（Pinned）或鼠标悬停时展开。悬停抽屉直接浮在普通 Avalonia 页面之上，页面左边界保持固定宽度不抖动；但当当前页面承载于原生子窗口（如 WebView 或内嵌 RDP）时，因原生句柄无法被 Avalonia 抽屉半透明遮盖，内容区左边界会跟随抽屉宽度动态内缩。侧栏固定状态下支持长按拖拽调整导航顺序并持久化。
+- **三态主题与插槽 DataContext 继承**：`ThemeService` 维护跟随系统（System）、浅色（Light）、深色（Dark）三态，显式选择优先于系统上报并通过宿主回调落盘。标题栏与底栏插槽的宿主内容直接通过窗口视觉树自然继承 `DataContext`；切勿在承载插槽的 `ContentPresenter` 上显式绑定 `DataContext`（哪怕绑回窗口自身），否则插槽内 XAML 声明的子绑定会在元素填充阶段失源并退回默认可见态。
+- **用户卡片与无漏色菜单**：`IShellUser` 仅负责展示（姓名、账号、部门、首字母、头像），登录态归宿主管理。用户菜单保持宿主声明的顺序，隐藏项保留原坑位以免动态显示时跳位；菜单采用原生 `Popup` 承载自绘圆角卡片，避免 `FlyoutPresenter` 在圆角外漏出底色。
 
-The theme has three states, system, light and dark, held by `ThemeService`: the system state follows the reported system theme, an explicit choice ignores it, and every choice is persisted through the host's callback. Labels are host text with neutral defaults (`ShellText`), so a host can name its themes without changing the shell.
+<a id="desktop-notifications"></a>
 
-Slot content keeps the host's data context by plain inheritance from the window. Binding the data context of the presenters that host the slots, even to the same window value, leaves bindings declared inside XAML slot content without a source: they are applied while the elements are populated and never resolve, so visibility bindings fall back to visible.
+## 桌面通知窗口
 
-The user is display only (`IShellUser`: name, account, organization, initials, picture); signing in and sessions belong to the host. The user menu keeps the host's entry order. The shell's theme entry goes first unless the host places one itself; hidden entries keep their place so a binding that shows them does not move them. The menu is a native popup with a self-drawn card, because a flyout presenter leaks colour around rounded corners.
+`DesktopNotificationWindow` 将窗口高度自适应为内部 `ToastCard` 的实测高度加上外边距（`SizeToContent = Height`），同时受窗口最大高度上限约束。多条通知堆叠时直接依据该实测窗口高度计算屏幕右下角偏移，避免自动尺寸容器被右下对齐撑成全高而在卡片之间留下隐形空白。
 
-## Heron client launcher
+<a id="heron-client-launcher"></a>
 
-`Source/Client.Host` is the minimal host built on these parts: `ShellWindow`, the plugin host core, the user's account name and the per-user theme and pin choices. It has no server, sign-in, product copy or business services, and declares only the framework contracts as shared assemblies. `--plugins <dir>` names package folders or roots searched for `plugin.json`, `--edition <json>` chooses and orders plugins and adds its package paths; both are assembled into the launcher directory before start, and a plugin the edition names without a package fails the start. `--smoke` starts, reports each plugin and page and exits non-zero on any failure; `--capture <dir>` renders the window headless in light and dark. How to write and plug in a plugin: [client plugins](client-plugins.md).
+## Heron 独立启动器（Client.Host）
 
-## Plugin host core
+`Source/Client.Host` 是基于 `ShellWindow` 与插件宿主内核构建的最小独立启动器，不含服务端连接、登录鉴权或业务文案，仅将框架契约声明为共享程序集：
 
-`ClientPluginHostCore` in the runtime is the product-neutral host. It reads the bundled packages, edition and host policy from the product directory, starts the healthy or trial version group when one exists and otherwise the bundled packages, applies enablement choices and starts startup modules in dependency order. An installed group that can no longer be resolved does not block startup: the store resets to the bundled packages and the host reports a recovery message. Two startup rules are product options. A bundled-only platform consumes only the packages shipped with the host, filtered for that platform, and never rewrites the installed group. Following the shipped edition ignores installed plugins outside the edition and raises pinned versions older than the bundled ones. The embedding product supplies the per-plugin service table, user-facing messages and the work that must stop before plugins do.
+- `--plugins <dir>`：指定一个或多个插件包目录（或包含多个包的父目录），启动前自动组装进启动器目录并全部启用。
+- `--edition <json>`：按指定版型 JSON 选择、排序插件并解析相对包路径；版型点名但缺失包时直接启动失败。
+- `--smoke`：无交互启动并输出每个插件与页面的加载状态，任一插件失败即以非零退出码终止。
+- `--capture <dir>`：在 Headless 模式下渲染浅色与深色两套主题截图。插件开发与挂载流程见[客户端插件](client-plugins.md)。
 
-## Host interface identity
+<a id="plugin-host-core"></a>
 
-The host interface version is owned by the embedding product and read from its host policy. It is independent of NuGet package versions and assembly versions. It has a major and minor: a plugin declares the minimum host minor it needs, and a host accepts it only when the majors match and its own minor is at least that minimum. A legacy integer is interpreted as that major with minor zero. Malformed versions, different majors and a newer required minor are rejected before activation with the required and available versions.
+## 插件宿主内核（ClientPluginHostCore）
 
-Additive optional capabilities, additional shared assemblies and interface members with default implementations belong to a minor upgrade. Removing or renaming public members or types, changing signatures, adding required abstract interface members, or changing contract semantics requires a new major. Package-version increments alone do not require recompiling plugins. Assembly identities remain stable; changing a namespace or assembly identity is itself a breaking change.
+`ClientPluginHostCore` 提供与具体产品解耦的插件启动管线：从运行目录读取随包插件、版型配置与 `host-api.json` 策略，优先加载已验证健康或试用中的版本组（若已安装版本组因依赖损坏无法解析，则自动回退至随包版本并给出恢复提示），按依赖拓扑顺序激活各启动模块。
 
-New edition locks write the canonical major.minor form. Existing integer locks remain readable without migration. Assembly-cache inputs include the normalized host API and the resolver implementation, so a host minor upgrade cannot reuse an edition assembled for an older host. Plugin enablement and installed version state are retained.
+宿主可启用两项平台策略：
+1. **仅随包模式（Bundled-only）**：只加载当前平台随宿主分发的插件包，不改写已安装版本记录。
+2. **跟随版型模式（Follow shipped edition）**：忽略版型之外的历史已安装插件，并将低于随包版本的旧固定版本自动抬升至随包版本。
 
-Abstractions and ClientControls are validated against checked-in released packages during packing. The reference launcher's host policy supplies the publishing host API; embedding products remain responsible for declaring the same breaking-contract major before adopting an incompatible framework release. API compatibility suppressions are forbidden within the baseline major. An intentional break needs a new host major and individually reviewed suppressions, followed by a new released baseline; changing a major does not silently turn validation off. Binary and source-surface checks cannot detect arbitrary semantic changes, which still require contract review. The delivery workflow is described in [package workflow](package-workflow.md).
+<a id="host-interface-identity"></a>
 
-## Shared assembly compatibility
+## 宿主接口版本（`host_api`）与二进制兼容
 
-Contracts are shared through the host policy. A plugin cannot load a private copy of a shared contract to hide an identity mismatch. Private dependency versions remain isolated in the plugin's assembly load context. Framework assemblies unify to the host runtime, except that a plugin carrying a newer out-of-band build of a framework library than the runtime provides (for example a 9.0 package on an 8.0 runtime) loads its own copy, so it does not wait for a host upgrade. Explicit reviewed identity mappings and compatible patch ranges belong to the host policy; they do not permit arbitrary substitutions.
+`host_api` 由宿主应用在 `host-api.json` 中声明，采用 `major.minor` 格式（旧版单整数视为 `major.0`），独立于 NuGet 包版本与程序集版本：
 
-## Packaging policy and atomic delivery
+- **主次版本匹配规则**：插件在 `plugin.json` 中声明其所需的最低 `host_api`。仅当**宿主与插件的 `major` 完全相同，且宿主的 `minor` 不低于插件声明的 `minor`** 时才允许加载；格式非法、主版本不同或宿主次版本过低均在激活前被拒绝，并明确报告所需版本与当前版本。
+- **何时升 minor vs 何时升 major**：新增可选能力、新增共享程序集或带默认实现的接口成员属于向后兼容演进，递增 `minor`，已有插件无需重编；删除或重命名公开类型/成员、修改方法签名、新增抽象接口成员或改变契约语义属于破坏性变更，必须递增 `major`。
+- **锁文件与缓存失效**：组装锁文件统一写入规范化的 `major.minor`；组装缓存指纹同时纳入规范化后的 `host_api` 与依赖解析器实现版本，确保宿主升级接口版本后不会误复用旧版组装缓存。
+- **打包期 API 基线校验门禁**：在执行 `Pack.ps1` 打包时，`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 会强制对比 `Source/ClientFramework.Compatibility` 中已提交的发布基线包。**在相同 `host_api` 主版本（major）内严禁使用 `ApiCompatSuppressionFile` 抑制兼容性报错**；确需引入破坏性变更时，必须先提升 `host_api` 主版本并逐条审查抑制项，在该主版本发布后更新基线包。
 
-Native-file selection belongs to the consumer through `IPluginFileFilter`; `PlatformRuntimeFileFilter` provides a built-in filter that drops `runtimes/<rid>/...` native payloads outside the target platform (`Win64`, `Mac`, `Linux`). Copying and cache validation use the same predicate, and its fingerprint participates in assembly reuse. The consumer changes the fingerprint when its rules change. Unfiltered standalone packages retain their complete inputs.
+<a id="shared-assembly-compatibility"></a>
 
-Assembly reads built artifacts, verifies dependencies and the host interface, writes a sibling staging directory, then switches the product or plugin set. The temporary previous directory is part of rollback during the switch and is removed after success. It is not a retained backup. User data and plugin preferences are separate from generated product directories.
+## 共享程序集兼容与私有依赖隔离
 
-The existing mechanism tests and isolated fixture packages live in `Tests/Heron.ClientFramework.Tests` and `Tests/PluginFixtures`. Fixture assembly versions are declared separately from production package identity so compatibility cases retain their intended version differences.
+- **共享契约强制统一**：`host-api.json` 中声明的共享程序集（及共享前缀）必须绑定到宿主上下文中的唯一实例。插件不得在自身包内夹带同名异版本的共享程序集副本企图绕过校验——无论在装配复制阶段还是运行时 ALC 解析阶段，共享程序集身份不匹配都会直接报错拒绝。宿主策略可显式配置经审查的程序集身份映射或同主版本补丁兼容范围。
+- **私有依赖严格隔离**：除共享程序集与平台运行时库外，插件的私有依赖必须在插件自己的 `AssemblyLoadContext` 内从插件包目录解析；若插件包缺失某私有依赖，加载器直接报错（`FileNotFoundException`），**严禁静默回退绑定到宿主默认上下文（`AssemblyLoadContext.Default`）中的同名程序集**。
+- **高版本 BCL 带外携带**：当插件携带了高于当前宿主运行时版本的带外（Out-of-band）框架扩展包（例如在 `.NET 8.0` 运行时上携带 `9.0` 的某扩展库）时，允许从插件包内加载该高版本副本，使插件无需苦等宿主升级运行时。
+
+<a id="packaging-policy-and-atomic-delivery"></a>
+
+## 打包策略与原子交付
+
+- **平台原生文件过滤（`IPluginFileFilter`）**：内置的 `PlatformRuntimeFileFilter` 自动剔除目标平台（`Win64`、`Mac`、`Linux`）之外的 `runtimes/<rid>/...` 原生二进制载荷。文件复制与组装缓存校验共用同一套过滤谓词，过滤器的 `Fingerprint` 参与组装指纹计算。
+- **暂存切换与失败回滚**：`PluginEditionAssembler` 先在目标目录旁建立同级暂存目录（Staging），完成依赖校验、文件过滤复制与锁文件生成后，再执行目录切换。若最终切换中途发生 I/O 冲突或异常，组装器会将已移走的旧插件目录、`edition.json` 与 `plugins.lock.json` 完整回滚恢复到切换前状态，并在成功后清理临时备份目录。
+- **输入与输出内容双指纹复用校验**：`ClientProductAssembler` 仅在**构建输入指纹与已交付输出目录的文件内容 SHA-256 指纹同时匹配**时才跳过组装。即使外部插件包或输出目录中的文件被同字节长度篡改且文件修改时间（mtime）被还原，内容指纹比对仍会精准识别漂移并重新组装修复。

@@ -3,50 +3,48 @@ type: architecture
 covers: [Source/AutomationTenants/**, Tests/Heron.AutomationTenants.Tests/**]
 ---
 
-# AutomationTenants
+# AutomationTenants 远程派发与租户运行时
 
-`Heron.AutomationTenants` layers remote dispatch over `Heron.Pregel.Automation`. It owns the worker protocol, task catalog and calendar projection, remote native subgraphs and resource transport. It depends on the automation runtime and its transitive framework dependencies; it has no desktop or product-host dependency.
+`Heron.AutomationTenants` 在 `Heron.Pregel.Automation` 之上构建跨机远程派发、多租户目录投影、远程原生子图执行与分布式资源协调能力。该库仅依赖本地自动化运行时及基础框架库，不耦合任何桌面 UI 或具体业务宿主。
 
-## Host boundary
+## 宿主接缝与执行安全边界
 
-The embedding host supplies state and script directories, connection settings, process launch and ownership, publication lookup and HTTP authentication. The worker receives this environment rather than discovering product paths or credentials. Calendar ownership and the cached tenant catalog belong to each automation host; they do not create another execution queue. Local task execution, cancellation, review and history remain in the shared automation runtime.
+- **环境由宿主注入**：嵌入方宿主负责提供状态与脚本目录、连接配置、子进程启动与登记、已发布流程查询以及 HTTP 鉴权头；Worker 直接消费该环境抽象，不自行探测产品私有目录或凭据。定时日历归属与租户任务目录缓存在各自动化宿主内独立维护，不额外制造第二套本地执行队列。
+- **拒绝任意源码路径，强制校验已安装根与指纹**：
+  - 远端派发请求只能指定已登记的任务标识（`task_id`）与已安装的脚本根标识，**严禁在派发请求中直接传入可执行源码文件路径**。
+  - 跨机原生子图严格从目标机已安装的同一脚本根中，按预编译的 Mutation 路径解析，并强制校验根图指纹、子图指纹与输入编码器（Codec）身份。
+  - 每次安装与运行准入均重新校验包内路径与内容哈希；一旦发现已安装脚本根被篡改，立即拒绝执行，绝不加载未经验证的本地改动。
 
-Scripts are selected by the registered task identity and installed root. A remote request never supplies an executable source path. Native subgraphs resolve from that same root through its compiled mutation path, with matching root and child fingerprints and an input codec check. Source installation verifies package paths, hashes and the admitted source snapshot before execution. A changed root is rejected instead of evaluating another script.
+<a id="published-sources-and-snapshots"></a>
 
-## Published sources and snapshots
+## 已发布脚本源、内容寻址快照与目录保护
 
-The worker checks the deployment's requested source and Shared fingerprints before using the deployment install path and verifies the installed files before reporting readiness. The catalog exposes distinct operations for deployment, interactive downloads and local loading so an embedding host can restrict downloads to deployments and still load verified local files.
+- **部署前双指纹预检与原子替换**：
+  - Worker 在进入部署安装流程前，同时核对请求声明的**脚本源码指纹与 `Shared` 共享依赖指纹（`SharedSha256`）**；任一指纹与已发布清单不符时直接拒绝，不调用下游安装器。
+  - 拉取远端脚本归档时，**先校验下载 ZIP 归档本身的字节 SHA-256，再校验解包后的内容哈希，全部通过后才原子替换本地任务集（Suite）与 `Shared` 目录**。若归档字节校验失败或已安装目录出现缺失/篡改，原有合法安装保持完好，损坏目录则由经验证的发布包完整重建。
+- **目录级写保护（不随文件复制传播只读属性）**：
+  - 已安装的脚本目录通过目录级权限阻止意外修改（Windows 设置继承的拒绝写入 ACL，类 Unix 移除目录写权限），但**不对单个文件设置只读属性（Read-Only）或缩减文件模式位**。
+  - 原因在于文件属性会随 `File.Copy` 一并传播；只锁目录不锁文件，既能防止在原位篡改脚本包，又能保证脚本从自身包内复制模板或资产文件到工作目录后得到的是普通可写文件。
+- **按内容寻址的快照库（`source-store/blobs`）与 30 天保留策略**：
+  - 每次运行准入使用的脚本快照来自安装根旁的内容寻址存储：相同内容的文件在 `source-store/blobs` 下仅存一份，各版本目录通过硬链接（Hard Link，不支持硬链接的卷退回校验复制）拼装生成并记录所引用的 Blob 清单。Windows 下只在 `blobs` 根目录配置拒绝数据写入的继承规则，防止通过任何硬链接篡改历史快照内容。
+  - **有界存储与锁内回收**：每次启动运行都会登记其引用的快照版本。垃圾回收保留**最近 30 天内使用过的版本**以及**每个脚本最近使用过的 2 个版本**，其余过期版本与无引用的孤立 Blob 在每次新安装完成后、仍持有脚本源独占锁的窗口内自动清理，绝不误删正在装载或运行中的快照。
 
-Consistency of publisher-owned scripts comes from content verification, not from read-only marks. Installation verifies the archive and content hashes before it swaps the suite and `Shared` into place; every admission recomputes the installed content and the snapshot it runs. A changed, extended or partially deleted installation fails verification and is replaced by the verified publication; it never runs and never blocks the next delivery.
+## 跨租户派发与增量日志交割
 
-Protection is a guardrail that does not travel with copies. Installed directories deny changes (an inherited Windows access rule, elsewhere no directory write permission); files carry neither the read-only attribute nor reduced modes, because both are copied with a file. A template or asset a script copies out of its package is therefore an ordinary writable file. Installations protected by earlier releases lose their file marks when they are next protected.
+- **单次轮询聚合多租户任务**：一台构建机（Agent）可同时归属多个租户。Worker 在单次轮询（Poll）中接收所属全部租户的待执行任务，服务端将每次云端运行严格隔离在发起该运行的租户命名空间内，Worker 则按派发服务端授权的该租户目录准备脚本部署。
+- **机器池子图认领与断线重连**：
+  - 对于开启了拉取模式的[机器池子图派发](automation-tenants-server.md#pool-subgraph-delivery)，Worker 认领任务后收到其具体本机机器名作为子图目标，并在下一次轮询前先将派发身份落盘。
+  - Worker 进程重启或网络闪断不会杀死后台独立运行的执行子进程；重连后 Worker 自动找回本地正在运行的实例并继续上报状态，重复的子图调用请求幂等返回同一执行实例。
+- **按原始 UTF-8 字节计数与完整行确认的日志协议**：
+  - 日志上传游标严格按原始 UTF-8 字节数（包含原始换行符 `\n` 或 `\r\n` 中的 `\r`）递增；仅当一行日志完整落盘后才推进确认偏移量，末尾未换行的半行暂存等待补齐。
+  - 即使运行已进入终态，Worker 仍会持续上传剩余日志增量，直至服务端持久化完整的日志收据（`LogsComplete = true`）。
 
-Admitted snapshots come from a content-addressed store beside the install root. Each distinct file is stored once under `source-store/blobs`; a version directory is assembled from hard links, or verified copies where a volume has none, and records the blobs it uses. On Windows the blob directory's inherited rule denies data writes through any link while still permitting the attribute access a new link needs; version directories carry no access rule, since changing one would re-propagate inheritance onto shared files. A damaged version is rebuilt from the verified installation.
+<a id="resources-and-recovery"></a>
 
-Storage stays bounded. A run start records use of its snapshot. Retention keeps versions used within 30 days and the two most recently used versions of each script; other versions and blobs no retained version references are removed. Full-copy snapshots from earlier releases age out after the same window, and only the newest replaced-installation backups are kept. Storage only grows when an installation delivers new content, so collection runs after each installation, still under its exclusive script-source lock; it never removes content a load or run is admitting. A host may also request a best-effort pass, which is skipped while any load or run holds the lock.
+## 分布式资源租约与故障恢复
 
-## Delivery and logs
-
-An Agent can receive work from more than one tenant in the same poll. The server keeps each cloud invocation in its issuing tenant, and the Worker prepares deployments against that invocation's catalog on the dispatch server's authority. This keeps the host's default catalog for normal discovery while letting one machine receive publications from separate tenant libraries.
-
-For an [opt-in pool delivery](automation-tenants-server.md#pool-subgraph-delivery), the Worker receives its concrete machine name as the subgraph target and uses the same native placement check as a named-machine delivery. Delivery identities are persisted before subsequent polls can replay them. Reconnection queries and reports the existing local run, retaining the child invocation and target. A worker or network restart does not cancel the detached execution process. A duplicate child invocation returns the original execution.
-
-An embedding host can attach an environment fingerprint at run admission. It is part of the persisted run record and travels in the existing run snapshot, so a retried report uses the original values. Fingerprints contain version or revision identifiers suitable for reporting.
-
-Log acknowledgements count original UTF-8 bytes, including the source line terminator. A CRLF source therefore retains the carriage return in its transmitted raw line. Only complete lines are acknowledged; a partial final line is held until completed. An acknowledgement received after a lost response advances the durable cursor without replaying an already acknowledged prefix. A terminal execution continues uploading until its complete log receipt is persisted.
-
-The Worker remembers the acknowledged snapshot for each delivery. It sends changed snapshots, including recovered outputs and terminal status, and uploads log increments independently. The final receipt confirms that the log tail has been delivered.
-
-## Resources and recovery
-
-The Worker sends resource requests to the [Go control service](automation-tenants-server.md#tenant-resource-pools). Its native tenant pools replace the retired C# sidecar and its `resource_server_url` setting. The coordinator sends the execution's explicit tenant and available run identities with the lease request. Detached CLI processes can also inherit `HERON_AUTOMATION_TENANT_ID` from the Worker.
-
-The control service owns the child queue deadline and returns the committed outcome to the parent. The parent reconnects to the original child to read its result and logs. Cancelling the parent still sends a normal stop request to the child.
-
-Cancellation writes a withdrawal to the local outbox and gives the server a bounded window to confirm it. If the service stays unavailable, cancellation returns and the Agent retries the original withdrawal from the outbox. The server also reclaims the execution's leases when its Run reaches a terminal state or is force-ended.
-
-The local resource domain can be shared by several automation data instances. The embedding host chooses that domain and the store-lock identity, so an update can coordinate with already running processes without rewriting their persisted data. Moving to a different resource service requires resolving the previous grants first.
-
-## Wire and storage stability
-
-The existing snake_case protocol fields, route paths and persisted task, run and delivery records retain their names. Authentication and product-specific identity upgrades are supplied by the embedding host. Changing CLR names requires the host to register its script and persisted identity mappings; it does not justify replacing an existing checkpoint or changing its fingerprint.
+- **原生 Go 租户资源池接入**：Worker 直接向 [Go 租户控制服务](automation-tenants-server.md#tenant-resource-pools)发起 Pregel `Mutex` 资源申请，请求中携带显式租户 ID 与运行身份（独立 CLI 子进程可通过环境变量 `HERON_AUTOMATION_TENANT_ID` 继承租户上下文）。
+- **排队截止时间与本地 Outbox 退租**：
+  - 子图资源排队的绝对截止时间（`QueueDeadlineUtc`）由 Go 服务端统一裁决并向父运行返回确定性结果。
+  - 当本地运行取消或释放资源时，先向本地持久化 Outbox 写入撤回记录，并在有界超时窗口内通知服务端；若服务端暂时不可达，取消操作立即返回，后续由后台 Agent 从 Outbox 幂等重试撤回。运行到达终态或被管理员强制终止时，服务端也会自动回收其持有的全部租约。
+- **协议与持久化字段稳定**：所有 JSON 协议字段保持 `snake_case` 命名，路由路径与本地持久化任务、运行、派发记录格式保持向后兼容。

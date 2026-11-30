@@ -5,102 +5,105 @@ covers: [Source/Pregel/**]
 
 # Pregel 图执行引擎
 
-> 引擎内部实现的设计与现状。编写范式（怎么用）见 [Pregel 编写范式](pregel-authoring.md)，改图代码前先读那篇。
+> 本篇阐述 `Heron.Pregel` 图执行内核的架构设计、执行语义与恢复不变量。如何定义图与编写节点请先读 [Pregel 编写范式](pregel-authoring.md)。
 
-## 概述与边界
+## 概述与职责边界
 
-`Heron.Pregel` 是可独立构造、执行、测试和恢复的 C# Pregel Core，负责一张 Graph 的一次 Run：根据 Graph 和 Checkpoint 计算可运行的 Invocation，执行节点，持久化 Pending Writes，在同步屏障提交状态并继续，直到完成、失败、中断或取消。
+`Heron.Pregel` 是可独立构造、执行、测试与崩溃恢复的纯 C# 图计算内核，负责驱动一张编译图（`CompiledPregelGraph`）的单次运行（`Run`）：在每个超步（Superstep）中，内核根据图定义与最新已提交检查点（`Checkpoint`）计算待执行的节点调用（`Invocation`），并发或串行执行节点，先持久化待提交写入（`Pending Writes`），再在同步屏障（`Barrier`）处原子合并状态并推进至下一超步，直至整张图完成、失败、中断或取消。
 
-Core 只拥有 Graph、Stage、Node、Edge、Channel、Reducer、Invocation、Attempt、Superstep、Barrier、Trigger、Send、Mutation、ExpansionPlan、Pending Writes、Retry、Interrupt、Resume、Cancellation 和 Checkpoint。进程执行由同程序集内的 `Heron.Pregel.Tooling` 适配层接入，适配层单向使用内核。外部配置文件格式、流程插件、业务对象、Secret 和 Client UI 由宿主负责。
+- **内核范围**：只管理 `Graph`、`Stage`、`Node`、`Edge`、`Channel`、`Reducer`、`Invocation`、`Attempt`、`Superstep`、`Barrier`、`Trigger`、`Send`、`Mutation`（动态子图展开）、`Retry`、`Interrupt`、`Resume`、`Cancellation` 与 `Checkpoint`。
+- **单向外部适配**：子进程执行与文件归档由同程序集内的 `Heron.Pregel.Tooling` 适配层单向调用内核完成；业务配置文件、凭据、远程通信与桌面 UI 均由外层宿主负责，不反向渗入内核。
 
-## 为什么是 Pregel、为什么用 C# 重写
+## 为什么采用 Pregel 模型
 
-长时间运行的自动化通常包含条件分支、并行、重试、动态展开和人工审核。引擎将执行状态与宿主生命周期分开，避免恢复逻辑散落在脚本和服务回调中。
+长周期工程自动化任务普遍包含条件分支、集合并发、局部重试、动态子图展开与人工审核关卡。传统脚本将执行状态隐式留在调用栈与内存变量中，一旦进程重启或局部失败就只能从头重跑。
 
-Pregel 的节点、通道和同步屏障让并发写入有确定的提交边界。强类型 C# 接口在构图与编译阶段检查数据契约；检查点保留执行身份，进程退出后可以继续。业务配置、界面和远程传输由单向依赖内核的适配层负责，不反向进入内核。
+Pregel 模型通过**显式通道（Channel）+ 同步屏障（Superstep Barrier）**将状态演进与宿主进程生命周期彻底解耦：
+1. **编译期强类型契约**：C# 强类型接口在构图与编译阶段直接拦截通道类型不匹配与悬空边引用。
+2. **确定的并发提交边界**：同一超步内的并行节点互不干扰，所有写入在屏障处按确定性顺序统一归约。
+3. **跨进程断点续跑与派生重跑**：每个屏障提交完整的状态快照与调用历史，进程退出或单步失败后可精确从检查点恢复或派生新运行。
 
 ## 核心设计规则
 
-1. **编译定义不可变**：编译时验证 ID 唯一、Edge/Channel/Trigger 引用存在、类型相容，并绑定 mutation 子图模板和展开规则；每次 Run 的拓扑由编译定义加已提交展开计划得到，不修改共享的编译对象。Edge 只表示方向，条件路由由 Trigger、Channel write、`Command.Goto` 或 `Send` 表达。
-2. **Channel 契约驱动**：每个 Channel 定义 `ApplyWrites(current, ordered) -> next`；Kernel 不推断业务含义。为保证恢复与重放一致，按稳定 Invocation path 和 write index 排序；只有值实际变化的 Channel 递增版本；Trigger 读版本，不读墙钟。
-3. **Superstep 屏障语义**：同批 Invocation 读同一份已提交 Checkpoint；只产生局部 Writes；先持久化 Outcome，必需 Invocation 全部成功、跳过或以 ContinueOnError 允许失败后才提交 Barrier；未提交的下一轮观察不到 Pending Writes。允许继续的失败只触发声明的后续边，不提交失败写入和流程命令。
-4. **确定性 identity**：`LogicalInvocationId` 由稳定 path/Node/Send index 的 hash 确定（非随机 GUID），跨 Retry/Resume 稳定；`AttemptId` 每次尝试唯一。成功 Outcome 先持久化才参与 Barrier；`PutOutcome` 幂等，`CommitBarrier` 以基准 Checkpoint version 做 CAS，不出现半提交。
-5. **结构化 Outcome**：节点异常在 Invocation 边界转为 `Succeeded/Failed/Interrupted/Cancelled`，以 LogicalInvocationId 为幂等键持久化；存储自身失败属于基础设施失败，Kernel 停止推进。
-6. **Interrupt/Resume**：在确定位置暂停并持久化 Checkpoint + 未消费 Pending Writes；Resume 强制 fingerprint 一致，已成功持久化的 Invocation 不重复执行。外部信号由宿主提交给公开入口，Core 不轮询外部系统。
-7. **终止状态只有四个**：`Completed / Failed / Interrupted / Cancelled`；收尾不是第五种状态。宿主进程退出后由重启的宿主把遗留运行落为 Failed，再由“继续”从检查点派生。必须有 Superstep/递归上限，超限产生结构化错误。
-8. **错误必须带身份**：GraphValidation/NodeExecution/RetryExhausted/ChannelUpdate/CheckpointConflict/Persistence/Serialization/RecursionLimit 八类，附带 RunId、CheckpointId、Superstep、NodeId、LogicalInvocationId、AttemptId 中当前可用字段。
+1. **编译定义不可变**：
+   - 图在 `Compile()` 时完成全部静态校验（节点/通道/阶段 ID 唯一、边与触发器引用存在、输入输出类型相容）并冻结 `Mutations` 展开模板。
+   - 运行期拓扑由不可变的编译定义加上当前运行已提交的展开计划（`ExpansionPlan`）纯函数投影得出，绝不就地修改共享的编译图对象。
+2. **Channel 契约驱动与确定性归约**：
+   - 每个通道自行定义 `Apply(current, orderedWrites) -> next`，内核不假设业务含义。
+   - **稳定归约顺序**：为保证崩溃重放与并发执行结果完全一致，屏障在合并写入前严格按 **`(Invocation.Path, WriteIndex)`** 排序，不受并行节点实际完成的先后次序影响。
+   - **同值不升版本不变量**：新运行启动时预置各通道初值；在屏障处应用写入后，**若某通道已存在状态值且归约后的持久化编码字节与写入前完全相同，则该通道版本号保持不变，且不记入 `UpdatedChannels`（不误触发下游 Pull 节点）**。对于 `Ephemeral` 通道，其“是否可用（`IsAvailable`）”标记包含在编码字节内，被消费重置后再写入相同载荷仍会产生新的可用信号；从缺键检查点恢复并首次写入初值时，正常建立通道状态并递增版本。触发器（Trigger）严格依据通道版本号演进，不读取系统墙钟。
+3. **Superstep 同步屏障语义**：
+   - 同一超步内的所有 `Invocation` 读取同一份已提交检查点，仅产生局部 `Pending Writes`，在屏障提交前对其他节点和下一超步完全不可见。
+   - 仅当本超步所有必需 `Invocation` 均已持久化 `Succeeded`、`Skipped` 或允许继续的 `Failed`（`ContinueOnError`）结果后，内核才推进屏障提交。配置了 `ContinueOnError` 的失败节点只触发后续控制边，不提交该次失败调用产生的半成品通道写入或流程命令。
+4. **确定性逻辑身份与 CAS 屏障提交**：
+   - `LogicalInvocationId` 由调用路径、节点 ID、超步号及触发/发送索引哈希确定（非随机 GUID），跨重试与崩溃恢复保持不变；`AttemptId` 则标识单次物理尝试。
+   - 节点的成功结果必须先经幂等的 `PutOutcome` 落盘，随后 `CommitBarrierAsync` 以基准检查点 ID 执行 CAS（Compare-And-Swap）原子提交；若基准检查点已过期，存储层立即拒绝提交并抛出 `checkpoint_conflict`，同时完整保留已记录的 `Pending Outcomes` 供恢复诊断，绝不产生半提交状态。
+5. **结构化 Outcome 与基础设施故障隔离**：
+   - 节点业务代码抛出的异常在 `Invocation` 边界被捕获并封装为 `Failed` / `Interrupted` / `Cancelled` 结构化结果落盘；而检查点存储自身的 I/O 失败则直接作为基础设施异常中止内核推进，不伪造业务失败记录。
+6. **中断与恢复（Interrupt / Resume）拓扑指纹保护**：
+   - 遇到人工审核中断时，内核在确定位置暂停并保留检查点与未消费的待决写入。
+   - 调用 `ResumeAsync` 或 `ResumeWithValueAsync` 恢复运行时，内核在入口处强制校验当前图与检查点的 `GraphFingerprint`；若拓扑指纹发生漂移，立即抛出 `graph_fingerprint_mismatch` 拒绝恢复，且存储中的原中断检查点状态、超步号与待审核项保持原封不动。
+7. **四态终态模型与递归上限**：
+   - 运行终态严格只有四种：`Completed`、`Failed`、`Interrupted`、`Cancelled`（`Finally` 收尾不是第五种终态）。
+   - 内核强制执行 `MaxSupersteps` 与展开实例上限保护，防止死循环耗尽资源。
+8. **带完整上下文的结构化异常**：
+   - 所有内核异常均携带明确错误码与当时可用的 `RunId`、`CheckpointId`、`Superstep`、`NodeId`、`LogicalInvocationId`、`AttemptId` 上下文。
 
 ## 实现现状
 
-内核和 Tooling 同属 `Heron.Pregel` 程序集，只依赖 BCL。`Source/Pregel.Automation/` 提供本地任务及其 Roslyn 脚本装载层，`Source/Pregel.Cli/` 复用这两层。它们均独立于图形界面和产品宿主。
-
-关键方案：
-
-- 公开 API 用 C# 强类型（`ChannelRef<TState,TUpdate>`、`NodeRef<TInput>`、`ICheckpointCodec<T>`），不定义统一 JsonElement 值模型；类型错误编译期失败。Kernel 内用非公开 `IChannelRuntime`/`INodeRuntime` 类型擦除。
-- `Fingerprint` 由规范化的编译图结构计算。Resume 要求检查点指纹与当前编译图一致。脚本内容哈希标识运行使用的源码快照，图指纹用于校验检查点。
-- Invocation identity：`PULL = Hash(RunId, Superstep, "pull", NodeId, sorted TriggerIds)`；`PUSH = Hash(RunId, Superstep, "push", SendIndex, TargetNodeId, ParentPath)`。
-- Planner 是纯函数：PULL 由 Channel 版本 > Node 已见版本产生，PUSH 由已提交 Send packet 产生；已有成功 Outcome 的 LogicalInvocation 进 replay 集合不重跑。
-- 文件 Store 用 append-only + commit manifest 协议（`runs/{run-id}/{run.json, checkpoints/, pending/, commits/}`），manifest 是提交完成的唯一事实。
-- 图变量（2026-09-24）：声明后每次 Run 由调用方提供值，存放在保留的 `__var:{name}` LastValue channel 随 Checkpoint 持久化；Fingerprint 只含声明不含 Run 值。缺变量报 `missing_graph_variable`，传未声明变量报 `unknown_graph_variable`。
-- 顺序阶段：GraphDefinition 保存 Stage 身份、成员和入口；入口将阶段条件的结果写入 checkpoint。执行器先检查阶段条件，再检查节点自己的条件，整段跳过仍产生各成员的 `Skipped` outcome 并沿原边推进。阶段不提供事务回滚或额外并发语义。
-- 编译图为节点保存可选的 `When` 和 `ReturnIf` 条件。阶段和分支允许节点运行时才检查 `When`，条件为假则记录带原因的 `Skipped`，沿普通出边推进。`ReturnIf` 在节点成功执行后读取本次结果，命中时将写入和 `End` 一起提交到屏障，跳过和中断都优先于该条件。条件只读，求值期间写入通道或发出命令会使该次执行失败。两个条件沿用原有描述计算图指纹。
-- ContinueOnError：普通节点与 Finally 均可显式允许失败后继续，重试策略先执行完，durable outcome 和事件仍保留 Failed。正文错误随 `Checkpoint.ContinuedErrors` 保存，恢复沿后续边推进；Finally 错误保存在 `Finalization.Errors`，收尾结束后使整次运行记为失败。取消、中断、屏障/存储错误不受此选项豁免。
+- **强类型 API 与内部类型擦除**：公开 DSL 使用强类型引用（`ChannelRef<TState, TUpdate>`、`NodeRef<TInput>`、`ICheckpointCodec<T>`），内部通过非公开的 `IChannelRuntime` / `INodeRuntime` 统一调度。
+- **双轨调度计算（Planner）**：纯函数 Planner 根据“通道当前版本 > 节点已见版本”生成 `PULL` 调用，根据上一轮提交的 `Send` 数据包生成 `PUSH` 调用；已在当前超步拥有成功持久化 Outcome 的 `LogicalInvocationId` 自动进入重放跳过集合，崩溃恢复时不重复执行。
+- **Append-only 文件检查点协议**：`FilePregelCheckpointStore` 采用 `runs/{run-id}/{run.json, checkpoints/, pending/, commits/}` 目录结构，以 `commits/` 下的提交清单（Manifest）作为屏障提交成功的唯一权威事实，读取历史时严格沿父检查点链回溯，自动忽略崩溃残留的孤立文件。
+- **图变量启动前严格预检**：通过 `__var:{name}` 专用通道持久化每次运行的输入变量（图指纹只含变量声明，不含运行期变量值）。在调用 `StartAsync` 创建运行前，内核严格校验所供给的变量表：缺失无默认值的必填变量时抛出 `missing_graph_variable`，传入未声明的额外变量时抛出 `unknown_graph_variable`，且在校验失败时绝不向存储层写入任何脏 Run 记录。
+- **顺序阶段（Stage）与节点条件（`When` / `ReturnIf`）**：
+  - `Stage` 在入口节点评估阶段条件并写入检查点；若阶段条件为假，阶段内所有成员节点均记录带原因的 `Skipped` 结果并沿原出边推进。
+  - 节点的 `When` 在运行前只读评估输入，为假则记 `Skipped`；`ReturnIf` 在节点成功执行后只读评估输出，为真则将该节点的写入与 `End` 提前结束命令一同提交至屏障（中断与跳过优先于 `ReturnIf`）。条件求值期间若违规写入通道或发出控制命令，该次调用直接判为失败。
+- **失败继续（`ContinueOnError`）**：普通节点与 `Finally` 节点均可启用。耗尽重试策略后，错误信息记入 `Checkpoint.ContinuedErrors`（正文阶段）或 `Finalization.Errors`（收尾阶段）并继续推进后续节点；若 `Finally` 中存在任何失败，收尾结束后整次运行仍归结为 `Failed`。
 
 ## Mutation：预编译规则与运行拓扑
 
-图编译时将规则注册到 `CompiledPregelGraph.Mutations`：规则 ID、串行或并行模式、入口、汇合点、输入输出 codec 和已编译子图。父图指纹包含这些结构字段、子图指纹及规则格式版本。
+图的动态集合展开（`ForEach`、`Map`）与子图调用（`Graph`）统一编译为 `CompiledPregelGraph.Mutations` 规则：
 
-集合分支（`ForEach` 和 `Map`）编译成同一种 mutation 规则。`items` 与 `key` 合成带 Key 的条目。直接传入已编译图时，每个实例运行该图，展开规则可指定每项的目标和结果跳过条件。分支 lambda 总是编成独立模板图，图 ID 为父图 ID 加展开 ID，其中的 `Graph` 创建下一级子运行。固定分支的 `Parallel` 由同一图内的命名屏障汇合。
-
-固定分支开头的 `When` 生成一个隐藏的判断节点，把结果写进本次运行的选择通道。分支成员在执行前按外层到内层检查已提交的选择，判断不通过时产生 `Skipped`，屏障到达节点照常推进。分支作用域参与图指纹，并随集合子图投影保留。集合分支在展开时记录跳过原因，该实例直接以 `Skipped` 到达屏障，结果列表只收集实际执行的项。
-
-展开入口从已提交上游状态读取带 Key 的集合，编码每份输入并产生 `Mutate` 命令。Pending Outcome 保存这份计划；屏障检查实例数量、Key 和来源，原子提交 `Checkpoint.Mutations`、`RunGraphRevision`、新增通道初值与首批调度包。提交成功才发布 `mutation.committed`。崩溃恢复从检查点重建相同实例和边，不重新选择条目；不兼容的计划格式或模板指纹明确拒绝恢复。
-
-`PregelMutationGraph` 把计划投影成父运行自己的实例节点和控制边：串行链或并行分叉/汇合。节点有稳定 ID、标题及子图定义，阶段成员随拓扑更新。每次进入 superstep 循环时从当前运行的检查点还原投影，此后仅在新增计划推进 `RunGraphRevision` 时重建。此次重建同时供新通道初始化、屏障提交后的 `mutation.committed` 事件和后续调度使用。子图结果与汇合完成状态从检查点读取，两者的提交沿用当前投影。各运行独立还原，派生运行使用自己检查点中的子运行 ID。完成的计划仍留在该运行中供历史展示，每个规则最多存在一份未完成计划。
-
-Mutation 决定实例与依赖关系。空白 `Target` 由内核直接在当前引擎执行。非空白 `Target` 一律交给 `IPregelMutationRunner`，缺少执行器时报 `mutation_runner_missing`。内核将目标视为不透明标签。Automation 宿主匹配机器名，命中时调用本机引擎的 `RunMutationAsync`，其余目标转交远程执行器。Worker 入口拒绝未绑定的池目标及其他不匹配当前机器的目标，错误码为 `subgraph_target_mismatch`。
-
-`RunMutationAsync` 在调用方完成路由后解析编译模板，校验根指纹、规则路径、子图指纹和输入 codec，并执行或重放子检查点。Automation 在父运行的 `instances` 目录记录本机子运行日志，同时向父运行转发 `subgraph.event`。直接调用保留父执行的资源租约上下文。
-
-本地子运行使用同一检查点 Store 和稳定的 ChildRunId。子图保留自己的 channel、superstep、重试、资源准入和 Finally。子运行已完成、父结果尚未提交时，恢复直接读取子检查点中的结果。普通业务副作用仍需遵守既有幂等约定，mutation 不保证外部操作恰好执行一次。
-
-每份成功结果通过 `MutationResult` 命令随父屏障提交；汇合节点按计划顺序收集并标记完成。并行实例处于同一父 superstep，屏障等待全部结果，不因某个实例先结束而提前执行汇合。每张运行的累计实例数受 `MaxMutationInstances` 限制。
-
-`PregelMutationSnapshot` 序列化运行拓扑，`GetRunGraphAsync` 提供只读查询。Client 的拓扑投影和运行记录器消费快照并合并已有状态；业务模板不管理展开数量和实例身份。
-
-CSX 的 Roslyn 临时程序集名包含随机会话 ID。类型身份与默认 JSON codec 身份会移除这一临时部分（包括泛型参数中的部分），防止同一源码重新加载后图指纹漂移。节点方法签名使用同样的规范化。旧 CSX 检查点不强制迁移。
+- **编译期模板绑定**：每条规则记录规则 ID、串行/并行模式、展开入口、汇合节点、输入输出编码器及已编译子图模板；父图指纹同时涵盖规则结构、子图指纹与规则格式版本。
+- **展开计划原子提交与恢复校验**：
+  - 展开入口节点从上游已提交状态读取集合，生成带稳定业务 `Key` 的 `Mutate` 命令并暂存于 `Pending Outcome`。
+  - 同步屏障校验实例数量与 `Key` 唯一性后，将展开计划原子提交至 `Checkpoint.Mutations` 并递增 `RunGraphRevision`，随后才对外发布 `mutation.committed` 事件。
+  - **崩溃恢复与版本门控**：恢复运行时直接从检查点已提交的展开计划还原实例拓扑，绝不重新执行集合选择逻辑；若持久化展开计划的格式版本或子图模板指纹与当前编译图不兼容，恢复入口立即拒绝并分别抛出 `mutation_format_mismatch` 或 `mutation_template_mismatch`。
+- **按 `RunGraphRevision` 缓存拓扑投影**：
+  - `PregelMutationGraph` 将已提交的展开计划投影为父运行内的实例节点与串行/并行控制边。
+  - 引擎在进入超步循环时从检查点还原一次投影，此后**仅在新增展开计划推进了 `RunGraphRevision` 时才重新构建拓扑投影**，普通节点的结果提交与汇合均直接复用当前投影。
+- **本地与跨机目标路由（`Target`）**：
+  - `Target` 为空时由当前引擎直接作为本地子运行执行，共用同一 `CheckpointStore` 与确定性的 `ChildRunId`。
+  - `Target` 非空时交由 `IPregelMutationRunner` 路由（未配置执行器时报 `mutation_runner_missing`）。本地宿主命中本机机器名时仍走本地 `RunMutationAsync`，其余交由远程执行器派发；Worker 端若收到不匹配当前机器或未绑定机器池的目标，以 `subgraph_target_mismatch` 拒绝。
+- **Roslyn CSX 临时程序集名擦除**：CSX 脚本每次编译会产生带随机后缀的临时程序集名；内核在提取类型身份、方法签名与默认 JSON 编码器标识时自动剥离该随机后缀（含泛型参数内部），保证同一份 CSX 源码重载后图指纹稳定不变。
 
 ## 手动继续与从节点重新运行
 
-`PregelEngine.CreateReexecutionAsync` 从终态运行的已提交检查点创建新运行，不修改来源的终态、日志与结果。`Continue` 只接受失败或取消的正文；`FromNode` 接受已调度节点的地址（逐层 mutation 实例 ID，最后是节点 ID）。输入与状态采用原检查点的编码值，指纹必须一致。新检查点记录来源运行、来源检查点、模式、节点地址及复用节点；普通 `Resume` 的原有终态语义不变。`PreviewReexecutionAsync` 按同一套规则校验并返回恢复点、继承节点和同批复用节点，只读历史、不创建运行；`CreateReexecutionAsync` 拒绝的请求，预检同样拒绝，宿主据此在创建记录前说明原因。
+`PregelEngine.CreateReexecutionAsync` 支持从终态运行的已提交检查点**派生（Derive）**一次全新的运行，原运行的终态、日志与产物保持只读不变：
 
-MVP 的恢复边界是屏障：继续选择最后一个正文检查点；指定节点选择调度该节点之前的检查点。复用之前已提交的状态，并把同批其他成功或跳过的 outcome 重新绑定到新运行的 invocation；选中节点及此后屏障重新执行。后续屏障中的独立工作也可能重新执行，不提供“只执行单点”或任意依赖切片。Reducer、版本、控制通道、Send 与展开计划整体来自同一检查点，不能从最终状态扣掉几笔写入。
-
-文件存储只沿 manifest 的父链读取历史，忽略未提交的孤立文件。每次屏障把所消费的 outcome 随新检查点保留；pending 仍按原规则清理。派生运行的首批复用 outcome 随初始检查点一起持久化，避免创建后崩溃丢失复用依据。`node.reused` 只为继承节点和这批来源种子发布；运行自身已持久化的 outcome 在崩溃恢复中重放属于普通恢复，不报告为复用。继承节点只来自检查点保留的 outcome，引擎不为缺少 outcome 的旧历史猜造结果。派生历史只包含派生点之后的检查点；更早的节点须在来源运行选择。
-
-持久化 mutation 按本地 CheckpointStore 中的子运行历史逐层恢复。已成功的同批实例只读复用结果，失败或取消的子运行另建派生检查点，指定子节点时逐层回退其父调用屏障，后续串行实例重新开始。完整子树校验后才创建检查点，父运行最后发布；创建失败留下的子检查点不执行。本机引擎新展开的子运行继承派生来源。父屏障已提交结果的实例直接复用。其余实例缺少本地子检查点时以新的子运行标识整体重跑，带非空白 `Target` 的实例在这种情况下拒绝定位内部节点，错误码为 `reexecution_subgraph_unsupported`。派生运行与来源一样只按图声明的 Mutex 准入，引擎不另加来源锁；共享同一工作数据的并发派生由调用方避免。
-
-安全边界：待审核的运行保留原处理入口。包含 `Finally` 的图同样可以从正文检查点继续或从节点重跑：派生运行有自己的 Finally，恢复点之后的节点按持久输入契约重新获取被原收尾释放的资源，引擎不假设原资源仍然有效。循环节点涉及多轮时拒绝含糊的节点地址。普通委托自行启动的非原生子图不支持内部定位。检查点不克隆外部文件、进程或远端副作用；节点仍须遵守持久输入与幂等契约，缺失工作文件直接报错。Tooling 的归档节点在派生运行中使用新运行目录，保留原归档。
-
-Finally 只是正文结束后必定执行一次的普通阶段，没有挂起态。引擎先跑正文的 superstep 循环；正文以中断结束时直接返回，否则若声明了 Finally，先提交一个记录正文结果的检查点，再用同一个循环跑收尾，最后一次性提交终态。收尾跑完即发布终态：收尾全部成功时沿用正文状态；任一收尾节点失败、超时或被停止时记 `Failed`，只有正文取消且收尾也被停止时记 `Cancelled`；错误消息先写正文原因再列收尾错误，`Details` 以 `finalization.` 前缀记录各收尾错误。超时或停止后，收尾代码有 5 秒宽限，仍不退出也直接发布终态并释放资源。运行中的进程退出时不补跑收尾：重启的宿主用 `CloseStoppedRunAsync` 把遗留的运行中检查点直接落为 `Failed`，引擎不执行任何图代码；存储或调度异常同理。之后用户从失败处继续，即从最后的正文检查点派生新运行，派生运行带有自己的 Finally。取舍：不再有“重试收尾”或接管死进程补跑 Finally，人工审核只来自图中声明的中断节点；没跑完的收尾留下的残留由下一次运行的 Finally 与节点幂等性兜底，所以 Finally 应能对已释放或不存在的资源安全执行。
-
-资源准入：本机和远端协调器共用同一套引擎准入逻辑，申请、授予和释放均不写入检查点链。首次准入采用调用方提供的申请身份和绝对截止时间，否则由引擎在本次申请时生成。检查点里的 `ExecutionStarted` 只在首次拿到资源时写一次。远端租约由 [Go 租户服务](automation-tenants-server.md#tenant-resource-pools) 按 Run 生命周期托管，收到终态或强制结束时回收。死进程遗留的运行从正文检查点派生新 Run，各自申请资源。
+- **两种派生模式与只读预检**：
+  - `Continue`（从失败处继续）：仅接受 `Failed` 或 `Cancelled` 的运行，从最后一个正文检查点恢复。
+  - `FromNode`（从指定节点重新运行）：接受本次运行实际调度过的节点地址（逐层 mutation 实例 ID + 节点 ID），回退到调度该节点之前的屏障检查点。
+  - `PreviewReexecutionAsync` 使用与创建完全一致的校验逻辑返回恢复基线、可继承节点与同批复用节点，**纯只读、绝不向存储层创建任何临时或派生 Run 记录**；任何会被 `CreateReexecutionAsync` 拒绝的请求，在预检阶段同样被拒绝。
+- **多轮循环节点歧义拦截**：若图中存在循环导致同一节点地址在单次运行中执行了多个轮次（多条历史记录），在不带轮次消歧的节点地址上调用 `PreviewReexecutionAsync` 或 `CreateReexecutionAsync` 时，内核一律拒绝并抛出 **`reexecution_node_ambiguous`**，且不产生任何派生 Run。
+- **屏障级复用与子图递归恢复**：
+  - 恢复边界为同步屏障：恢复点之前的已提交状态与同超步内其他已成功/已跳过节点的 Outcome 作为种子随派生运行的初始检查点一同落盘（仅对这批继承与种子节点发布 `node.reused` 事件），选中节点及其后的超步重新执行。
+  - 本地持久化子图按 `CheckpointStore` 中的子运行历史逐层递归恢复；缺少本地子检查点的远端子图（非空 `Target`）不支持直接定位其内部节点，请求时返回 `reexecution_subgraph_unsupported`。
+- **Finally 收尾的确定性边界**：
+  - `Finally` 是正文超步循环结束后固定执行一次的收尾阶段（若正文因人工审核 `Interrupt` 暂停则不执行 `Finally`）。
+  - 进程崩溃退出的遗留运行由重启后的宿主调用 `CloseStoppedRunAsync` 直接落为 `Failed`，不跨进程补跑旧运行未完成的 `Finally`；当用户随后发起 `Continue` 派生新运行时，新运行拥有自己完整的 `Finally` 阶段。因此业务 `Finally` 逻辑必须具备幂等性，能够安全处理已释放或不存在的资源。
 
 ## 手动跳过节点与 Stage
 
-用户只想跑图的一部分时，宿主在 `PregelRunOptions.ManualSkip` 里列出本次跳过的根图节点 ID 与 Stage ID。被选中的节点不调用正文，以原生 `Skipped` 完成并沿普通出边推进；跳过 Stage 等同其条件为假，覆盖成员与其中的分支判断节点，Stage 入口仍执行。屏障到达与汇合节点不能点名，所以跳过 Parallel 里的业务节点后，屏障照常满足。跳过的节点不写状态，后继读到的是此前已提交的值或初值；是否只跳过彼此独立的部分由使用者判断，内核不推断依赖。
+当用户希望在单次运行中临时跳过部分步骤时，宿主通过 `PregelRunOptions.ManualSkip` 传入要跳过的**根图**节点 ID 或 Stage ID 集合：
 
-这份选择属于一次调用，不进图指纹、不进检查点：恢复同一运行时宿主须传入同一份选择，否则未执行的节点会照常运行。mutation 子运行不继承选择，节点 ID 只在根图里解析；未知节点、未定义的 Stage 或屏障控制节点在启动前以 `invalid_manual_skip` 拒绝。内核不知道“手动”来自界面还是 CLI，跳过原因由调用方给出。
+- **执行语义**：被点名的节点不执行业务委托，直接生成带原因的 `Skipped` 结果并沿出边传递上游已提交值；被点名的 Stage 等同于其阶段条件为假，跳过阶段内全部成员节点（阶段入口仍正常评估推进）。并行分支的内部屏障汇合控制节点不允许被手动点名跳过，未知节点、未知 Stage 或内部控制节点在启动前即以 `invalid_manual_skip` 拒绝。
+- **作用域严格限制在根图**：`ManualSkip` 仅属于单次运行选项，不计入图指纹、也不写入检查点；**本地 Mutation 子运行（如 `.Graph(...)`、`ForEach`、`Map` 展开的子图）绝不继承根图的 `ManualSkip` 选择**——即使子图内部恰好存在与根图被跳过节点同名的局部节点 ID，子图内的节点依然正常执行。
 
-## 核心不变量（评审清单）
+## 核心不变量清单
 
-1. Core 是通用 Graph 执行引擎，不含业务模型。
-2. `Send` 只产生 Invocation，不改 Graph 拓扑。
-3. 当前 Superstep 未提交的 Writes 对下一轮不可见。
-4. 单 Node 失败不丢失其他已成功 Invocation 的 Pending Writes。
-5. 规定崩溃点退出后能恢复，不重复已提交计算。
-6. 相同 Graph、Checkpoint、输入必须产生相同下一步执行计划。
-
-## 延后项
-
-用户工作流语言/YAML Schema、插件发现/版本/部署/权限、定时与资源调度、分布式运行、Secret/凭据、UI/运行历史。只能经公开 Graph、Node Handler、Checkpoint Store、执行入口接入，不能提前改变 Kernel 类型。
+1. **纯粹性**：内核只负责通用图状态机推进，不包含任何业务域模型或 UI 状态。
+2. **拓扑只读**：`Send` 命令仅产生单次 `PUSH` 调用，不改变图拓扑结构。
+3. **屏障隔离**：当前超步尚未通过 `CommitBarrierAsync` 提交的写入，对同超步其他节点及下一超步完全不可见。
+4. **局部故障保留**：单个节点执行失败不会抹除同超步内其他已成功节点的持久化 `Pending Writes`。
+5. **精确恢复**：从任意检查点恢复或重放时，已提交的计算不重复执行，且相同图、相同检查点与输入必然产生完全一致的下一步调度计划。

@@ -3,28 +3,31 @@ type: architecture
 covers: [Source/Pregel.Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron.Pregel.Avalonia.Tests/**]
 ---
 
-# Pregel Avalonia workspace
+# Pregel Avalonia 自动化工作台
 
-`Heron.Pregel.Avalonia` owns the reusable native automation workspace: task and template selection, schema-driven parameters, schedules, graph navigation, run history, logs, artifacts, review and reexecution. It projects `AutomationHost` rather than introducing another execution engine or store.
+`Heron.Pregel.Avalonia` 提供可复用的原生 Avalonia 自动化工作台界面，涵盖任务与模板选择、基于 Schema 的动态参数表单、定时触发器管理、图拓扑导航、运行历史、实时日志、产物浏览、人工审核（Review）以及从断点继续/从节点重跑交互。
 
-The package depends on ClientControls, ClientFramework desktop infrastructure and AutomationTenants presentation models. It has no product host, sign-in provider, publisher address or business settings dependency. Graph and script contracts remain in [Pregel](pregel.md); remote execution contracts remain in [AutomationTenants](automation-tenants.md).
+工作台纯粹作为 `AutomationHost` 的视图投影层运行，自身不引入第二套执行引擎或状态存储。包仅依赖 `Heron.ClientControls`、`Heron.ClientFramework.Desktop` 与 `Heron.AutomationTenants` 的展示模型，不耦合任何具体业务宿主、登录鉴权或内部服务地址。底层图契约见 [Heron Pregel](pregel.md)，远程派发协议见 [AutomationTenants](automation-tenants.md)。
 
-## Host contributions
+## 宿主扩展贡献（Host Contributions）
 
-The embedding host creates one `AutomationPageViewModel` around its existing `AutomationHost`. Optional `AutomationPageExtensions` factories supply global settings and workflow upload panels. The framework owns the modal surface; the host owns each panel's contents, initialization, validation and external effects. A settings panel reports whether saved values changed so the existing editor can refresh its displayed defaults. Without a factory the corresponding entry is hidden.
+嵌入方宿主围绕其持有的 `AutomationHost` 单例创建一个 `AutomationPageViewModel`，并可通过可选的 `AutomationPageExtensions` 工厂注入两类宿主定制面板：
 
-Shared parameter values, script roots and optional script publishers continue to use `AutomationRuntime`. Exported UI logs use `ClientHostProfile.LogsDirectory`. Moving the UI does not change task IDs, run IDs, serialization, checkpoints, source registration or persisted file layout. The host retains its existing data directory and services.
+- **全局参数设置面板与流程上传面板**：框架负责承载模态弹窗外壳，面板内部的内容、初始化、校验与外部副作用由宿主实现；当未提供对应工厂时，界面自动隐藏该入口。设置面板保存关闭后会通知工作台是否发生了配置变更，以便当前参数编辑器立即刷新显示的默认值。
+- **存储与路径复用**：共享参数、脚本根目录与可选的发布器继续由 `AutomationRuntime` 托管；导出的界面诊断日志写入 `ClientHostProfile.LogsDirectory`。挂载或迁移该工作台不会改变既有的任务 ID、运行 ID、检查点格式或本地文件布局。
 
 ## 执行与页面生命周期
 
-The host owns execution and shutdown. The workspace only subscribes to events, coalesces visible UI updates and owns presentation state. Bind its view with `NativePageActivity`: selecting another page, hiding the window or minimizing it stops UI refresh and cancels field discovery and revision inspection. Disposing the workspace releases those subscriptions and readers; it never disposes the automation host or cancels its runs. Returning to the page projects current host state again.
+**后台自动化执行与 UI 页面生命周期严格分离——页面视图绝不拥有后台运行的所有权：**
 
-This separation preserves running work and scheduled triggers independently of navigation. Downloads and remote connections keep their original service owners; the workspace does not acquire or release them.
+- **离页取消前景探测，不断后台运行**：通过 `NativePageActivity` 将工作台视图与宿主页面激活态绑定。当用户切换到其他页面、最小化窗口或隐藏主窗口（触发 `SetPageActive(false)`）时，工作台立即暂停高频 UI 刷新，并自动取消正在挂起的动态表单字段发现（Field Discovery）与脚本版本检查（同时丢弃失活后迟到返回的异步选项结果，防止污染当前编辑器）；但**绝不销毁 `AutomationHost`，也绝不中断正在执行的自动化任务或定时触发器**。
+- **重返页面即时同步**：当页面重新激活（`SetPageActive(true)`）时，工作台重新从 `AutomationHost` 投影最新运行状态与进度。销毁工作台视图模型仅释放事件订阅与日志读取器，后台服务与远端连接仍归原宿主服务管理。
 
-## Standalone host and design previews
+## 独立宿主与设计期预览
 
-The [ClientFramework launcher](client-framework.md) includes the real workspace and owns a local automation runtime. It restores explicitly registered scripts and supplies that runtime to plugins through `IAutomationRegistry`. `--data` selects an independent local data directory; `--script` explicitly opens and loads a CSX entry without starting a task. There is no bundled publisher or product settings/upload panel. A fresh launcher without an assembled plugin edition starts this local workspace on its own.
-
-The controls Gallery remains an in-memory mock. Product previews keep their product fixtures in the product repository; the workspace's design projection helpers consume isolated data and never start the automation runtime themselves.
-
-Debug builds preserve source paths and allow XAML hot reload. Release packages carry no HotAvalonia dependency; normal package use does not require a source checkout.
+- **在 `Client.Host` 中独立运行真实工作台**：
+  [ClientFramework 独立启动器](client-framework.md)内置了真实的 `Heron.Pregel.Avalonia` 工作台与本地自动化运行时，并通过 `IAutomationRegistry` 向插件暴露：
+  - `--data <dir>`：指定独立的本地自动化数据目录。
+  - `--script <path.csx>`：启动后直接打开并装载指定的 CSX 脚本（仅装载预览，不自动触发运行）。
+- **Gallery 内存 Mock 与设计期隔离**：
+  控件库 Gallery 中的自动化页面始终保持为纯内存 Mock，不启动真实 `AutomationHost`。工作台提供的设计期投影辅助方法仅消费隔离的静态样本数据，不会在预览器中拉起后台运行时。`Debug` 构建保留物理源码路径以支持 AXAML 热重载，`Release` 包不包含任何热重载依赖。

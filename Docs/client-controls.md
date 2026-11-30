@@ -3,48 +3,55 @@ type: architecture
 covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Client.Controls.Gallery.Plugin/**]
 ---
 
+<a id="clientcontrols-与控件-gallery"></a>
+
 # ClientControls 与控件 Gallery
 
-`Heron.ClientControls` 拥有通用 Avalonia 控件、颜色 Token、语义样式和自动化界面的通用布局样式。它不引用产品宿主、业务插件、自动化引擎或服务器。品牌标识、第三方应用或业务工具图标、业务激活、持久化、导航和桌面通知服务属于消费方，不进入控件包。
+`Heron.ClientControls` 承载通用 Avalonia 控件、颜色 Token、语义样式以及自动化工作台的通用布局样式。控件库保持严格的单向依赖：不引用任何产品宿主、业务插件、Pregel 自动化引擎或服务端工程；品牌标识、业务图标、登录状态、页面导航与桌面通知服务均由宿主应用提供。
 
-源码沿用 `Source/Client.Controls`，程序集、命名空间和 NuGet 包统一为 `Heron.ClientControls`。主资源入口为 `Themes/Controls.axaml`，语义样式入口为 `Themes/HeronTheme.axaml`。颜色 Token 与样式保留原有语义键，使用动态资源同时支持明暗主题，消费方不复制一套主题正文。
+源码位于 `Source/Client.Controls`，程序集、命名空间与 NuGet 包名统一为 `Heron.ClientControls`。主资源入口为 `Themes/Controls.axaml`，语义样式入口为 `Themes/HeronTheme.axaml`。所有颜色 Token 与组件样式均通过动态资源（`DynamicResource`）同时支持浅色（Light）与深色（Dark）两套主题变体，接入方直接使用语义资源键，无需复制主题定义。
 
 ## 语义样式与控件契约
 
-Light 和 Dark 提供相同的主题资源键，每个语义画刷在两种主题中均可用于动态资源绑定。七种文本语义类同时适用于 `TextBlock` 与 `SelectableTextBlock`，字号至少为 11，且避开 Light 字重。
-
-输入框焦点边框、文本选区背景与 Tab 选中指示使用当前主题的 `AccentBrush`，并随运行时主题切换更新。
-
-`IconButton` 的 `primary`、`success`、`secondary`、`quiet`、`danger`、`pause`、`link` 与对应的完整按钮语义类等价。普通内容按钮与 `IconButton` 的主操作和执行操作共用 `FgOnAccentBrush`。内容按钮、`IconButton` 与窗口外壳按钮禁用时保持不透明。链接和扁平 `IconButton` 禁用时保留透明底色和边框。键盘焦点使用独立描边，普通按钮的样式同时覆盖 Semi 的内容呈现器。
-
-`buttonPrimary` 的内容呈现器在悬停和按下时分别使用 `ButtonPrimaryHoverBrush` 和 `ButtonPrimaryPressedBrush` 作为背景，前景保持 `FgOnAccentBrush`。
-
-`IconButton` 进入 `IsLoading` 后保留进入前的宽度下限，显示进行中指示和可选的 `LoadingText`，暂停 Click 和 Command 激活。普通内容按钮可用 `isLoading` 类显示进行中样式，由调用方提供进行时文案和宽度下限。
-
-按钮从自身标签或文字 Tooltip 取得默认无障碍名称，头像可用首字母，确认窗口和 Toast 使用标题。默认名称随来源更新，调用方指定的 `AutomationProperties.Name` 优先。Toast 与模态框的关闭按钮提供可独立识别的名称。
+- **双主题对称与 Accent 映射**：
+  - `Light` 与 `Dark` 主题字典声明完全一致的资源键集合，每个语义画刷在两套主题下均支持动态资源绑定。
+  - 输入框焦点边框（`TextBoxFocusBorderBrush`）、文本选区背景（`TextBoxSelectionBackground`）与 Tab 选中指示条（`TabItemLinePipeSelectedBackground`）均绑定到当前主题的 `AccentBrush`，在运行时切换明暗主题后自动同步更新。
+- **文本语义分级**：
+  - 7 种文本角色类（`textPageTitle`、`textSectionTitle`、`textBody`、`textFieldLabel`、`textSecondary`、`textMeta`、`textCode`）同时支持 `TextBlock` 与 `SelectableTextBlock`，字号不小于 11，且不使用 `Light` 字重以保证跨屏可读性。
+- **按钮角色与模板呈现层覆盖**：
+  - `IconButton` 的短类名（`primary`、`success`、`secondary`、`quiet`、`danger`、`pause`、`link`）与完整按钮角色类（`buttonPrimary` 等）语义等价；主操作（`primary`）与成功操作（`success`）统一使用 `FgOnAccentBrush` 作为前景色。
+  - Semi.Avalonia 会在按钮模板内部的 `ContentPresenter`（`PART_ContentPresenter`）上覆盖悬停与按下背景，因此 `buttonPrimary` 同时覆盖外层按钮与内层呈现器：悬停时使用 `ButtonPrimaryHoverBrush`，按下时使用 `ButtonPrimaryPressedBrush`，前景始终保持 `FgOnAccentBrush`。
+  - 内容按钮、`IconButton` 与窗口标题栏按钮在禁用态（`IsEnabled = false`）下保持不透明（`Opacity = 1`），通过禁用语义画刷（`ButtonDisabledBrush`、`TextDisabledBrush`）表达状态；`link` 与 `flat` 变体禁用时保持透明背景与透明边框。键盘焦点统一使用 2px 的 `BorderFocusBrush` 描边。
+- **加载态（Loading）防抖与宽度保持**：
+  - `IconButton` 进入 `IsLoading = true` 时保留进入前的最小宽度（防止按钮文案切换引发相邻布局抖动），显示加载指示器与可选的 `LoadingText`，并拦截重复的 `Click` 与 `Command` 触发。
+  - 普通 `Button` 可附加 `isLoading` 样式类禁用交互并高亮加载边框。
+- **无障碍名称（Accessibility）回退链**：
+  - `IconButton`、`TitleBarButton`、`StatusBadge`、`MenuCardItem`、`Avatar` 与 `ConfirmDialog` 自动从自身可见标签、首字母、标题或 `ToolTip` 推导默认的 `AutomationProperties.Name`，并在来源属性变化时自动同步；当调用方显式设置了 `AutomationProperties.Name`（含数据绑定）时，始终以显式值为准。
+  - `ToastCard`（`PART_CloseButton`）与 `ModalDialog`（`PART_Close`）的关闭按钮自带可独立识别的无障碍名称。
 
 ## 窗口外壳控件
 
-`Chrome/` 下是宿主窗口外壳用的通用件：标题栏按钮（胶囊与仅图标两种，标题栏内按下不触发窗口拖动）、三态主题菜单、头像（图片或首字母）、弹出卡片、菜单卡片项和带呼吸光点的状态徽标，样式在 `Themes/Chrome.axaml`，随 `HeronTheme.axaml` 一起生效。它们只负责外观和交互，文案由使用方给：主题菜单默认是"跟随系统 / 浅色 / 深色"，宿主可以改名。菜单用原生弹出层承载自绘卡片，而不是 Flyout，因为 Flyout 的呈现器会在圆角外漏出底色；主题因此把 `PopupRoot` 设为透明。组装这些控件的窗口是框架层的 [`ShellWindow`](client-framework.md#shell-window)。
+`Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
 
-三态主题菜单的选项须在呈现器创建前初始化，每次打开时再更新宿主文案和当前勾选。只在 `Opening` 中首次填充选项，会使 Avalonia 的菜单呈现器绑定到初始空集合，出现菜单已弹出却没有内容的情况。
+- **控件组成**：标题栏按钮（`TitleBarButton`，支持胶囊态与纯图标态 `iconOnly`，在标题栏按下时不触发窗口拖拽）、三态主题切换菜单（`ThemeModeFlyout`）、头像控件（`Avatar`，支持位图或首字母缩写）、弹出卡片（`PopupCard`）、菜单卡片项（`MenuCardItem`）以及带呼吸光点的状态徽标（`StatusBadge`）。
+- **无漏色原生弹出菜单**：菜单采用透明 `PopupRoot` 承载自绘圆角卡片，而不使用标准 `FlyoutPresenter`，避免原生 Flyout 在圆角外缘漏出矩形底色。组装这些外壳件的主窗口为 [`ShellWindow`](client-framework.md#shell-window)。
+- **三态主题菜单初始化时机**：菜单项集合必须在菜单呈现器创建前完成初始化，并在每次打开时刷新宿主自定义文案与当前勾选态；若延迟到 `Opening` 事件才首次填充集合，Avalonia 的菜单呈现器会绑定到初始空集合而弹出空白菜单。
 
 ## Gallery 边界
 
-`Source/Client.Controls.Gallery` 是独立可执行的控件工作台，只引用控件项目和公共 UI 依赖，不引用消费方源码或 SDK。组件按两级 Tab 组织，切换时只创建当前展示页；Toast 示例在页面离开时清理通知。独立窗口各自创建控件实例。
+`Source/Client.Controls.Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
 
-唯一的业务布局示例是自动化 Mock，数据与操作全部留在内存。它不加载流程、参数编辑器、插件、真实业务 View 或自动化引擎。其余页面只展示颜色、输入、表格、按钮、Markdown、Toast、模态框和 Popup。
-
-在本仓启动：
-
-```powershell
-dotnet run --project Source/Client.Controls.Gallery --configuration Debug
-```
-
-Gallery 输出至工作区 `Binaries/Heron/Gallery/`。同一套页面还编译成插件 `heron.gallery`（`Source/Client.Controls.Gallery.Plugin`），输出到 `Binaries/Heron/Plugins/heron.gallery/<版本>/`，宿主在版型里点名即可把 Gallery 作为一个页面挂进来；作为页面时主题跟随宿主，不显示自带的主题切换。插件版本只链接页面源码，不带独立程序的桌面运行时和热更新。写法见[客户端插件](client-plugins.md)。Debug 支持原生 AXAML 热更新，Release 不引用 HotAvalonia 或运行时 XAML Loader。Gallery 只验证控件呈现和交互，消费方业务的成功、取消、下载与远程生命周期仍由消费方验证。
+- **按需实例化与内存隔离**：工作台按两级 Tab 组织，切换分类时仅创建当前展示页；离开 Toast 演示页时自动清理已弹出的通知。唯一的综合布局演示页为纯内存驱动的自动化工作台 Mock，不加载真实脚本、参数编辑器、插件或自动化引擎。
+- **双形态交付（独立应用 + 插件包）**：
+  - 本地直接启动独立 Gallery（输出至 `Binaries/Heron/Gallery/`）：
+    ```powershell
+    dotnet run --project Source/Client.Controls.Gallery --configuration Debug
+    ```
+  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Source/Client.Controls.Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
+- **热重载门控**：`Debug` 构建启用原生 AXAML 热重载；`Release` 构建完全剥离 `HotAvalonia` 与运行时 XAML Loader 依赖。
 
 ## 包与源码联调
 
-打包与交付遵循[包交付流程](package-workflow.md)。控件包携带必要主题、控件和第三方声明，Gallery 不随库打包。使用包的消费者不需要检出 Heron 源码；需要联调时由消费者显式选择源码引用，不根据目录是否存在自动切换。
+控件包遵循统一的[包交付流程](package-workflow.md)，内置主题资源、控件实现与第三方开源声明（`THIRD-PARTY-NOTICES.md`），Gallery 本身不随 NuGet 库发布。接入方默认消费已打包的 NuGet 产物，仅在显式开启源码联调时切换至本地项目引用。
 
-共享控件程序集必须由宿主和插件使用同一份。消费方更换程序集名时同步调整资源 URI、共享名单、SDK 导出和构建输入指纹，不通过宽泛的程序集名称前缀放开所有框架包。程序集版本固定不能替代类型名和程序集名的兼容处理。
+宿主与所有插件必须共享同一份 `Heron.ClientControls` 程序集实例。若宿主迁移或重命名共享程序集，必须同步更新 `avares://` 资源 URI、`host-api.json` 共享程序集名单、SDK 导出列表与构建输入指纹。

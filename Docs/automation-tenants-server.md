@@ -3,70 +3,84 @@ type: architecture
 covers: [Source/AutomationTenants.Server/**, Pack.Server.ps1]
 ---
 
-# AutomationTenants server
+<a id="automationtenants-server"></a>
 
-The Go service owns tenant and machine-pool assignment, dispatch receipts, durable run views, tenant resource pools, schedules, webhook delivery and the automation MCP entrance. The native [Worker](automation-tenants.md) owns execution, review continuation and subgraph definitions and communicates with the service over the existing JSON protocol.
+# AutomationTenants Go 租户控制服务
 
-## Tenant boundary
+`Heron.AutomationTenants.Server` 是由 Go 编写的多租户自动化控制服务，统一负责租户与机器池归属管理、任务派发回执、持久化运行视图、租户级 `Mutex` 资源池、定时计划触发、Webhook 事件投递以及自动化 MCP 接入入口。具体的图与脚本执行、人工审核恢复及子图定义仍由运行在各执行机上的原生 [Worker](automation-tenants.md) 承担，双方通过标准 JSON 协议通信。
 
-The service listens only on loopback. An embedding HTTP host verifies human identity before forwarding an actor; the service applies the configured tenant and task scope. Machine names keep their existing registration contract. The service introduces no device authentication or credential issuance.
+<a id="tenant-boundary"></a>
 
-A machine can belong to multiple tenants and has one pool in each of them. The control service delivers the union of its assigned work in one poll. Every run and receipt stays with the tenant that issued it, so membership in multiple tenants does not merge their catalogs or records. Native snapshots remain opaque execution evidence rather than another server-side step state machine. A remote subgraph request retains its registered root and encoded input; the Worker validates executable identity.
+## 租户边界与机器成员管理
 
-The host's administrator can replace a machine's memberships while the server is running. These assignments are durable and take precedence over the bootstrap machine list. The service prevents removing membership that still owns active execution or unfinished delivery. With one tenant, an unlisted machine can use its default pool. With multiple tenants, unlisted machines require an explicit host opt-in (`allow_default_tenant_fallback`) to use the configured default tenant and its default pool.
+- **仅监听本地回环，前置网关卡口鉴权**：
+  - Go 服务仅监听本机回环地址（Loopback）。外层反向代理或宿主 HTTP 网关在完成人员身份鉴权（如 TOF）后，将可信调用者身份注入转发头；Go 服务据此执行租户隔离与任务权限校验，自身不签发设备凭据或用户会话。
+- **机器跨租户归属与严格目录隔离**：
+  - 一台机器可同时加入多个租户，并在每个租户内归属一个机器池。Worker 单次轮询可同时拉取各所属租户的待办工作，但每条运行记录、派发回执与日志均严格留在发起该任务的租户内，绝不因机器共享而混用不同租户的脚本目录或运行历史。
+- **在线动态调整机器成员与未交割保护**：
+  - 管理员可在服务运行期间通过 `POST /internal/machine-memberships` 动态更新机器的租户与机器池归属（持久化生效，优先级高于初始静态配置）。
+  - **在途运行与未完结日志保护**：当某台机器在目标租户下**仍有未结束的运行，或虽已进入终态但尚未完成最终日志交割（`!run.LogsComplete`）**时，服务端拒绝将其移出该租户并返回 `409 Conflict`；必须等执行与日志全部交割完毕后才允许移除成员资格。
+  - 单租户环境下，未显式列出的机器可自动落入默认池；多租户环境下，未列出的机器必须由宿主显式开启 `allow_default_tenant_fallback` 才允许落入默认租户的默认池。
 
-## Pool subgraph delivery
+<a id="pool-subgraph-delivery"></a>
 
-A tenant can opt a pool into pull-based subgraph delivery with `pull_subgraphs`. The configuration requires a server host and explicit worker names in a pool separate from the server host. Only its configured server host can invoke `Graph` with target `pool:<pool-id>`. Only machines explicitly listed in that pool and currently assigned to it can claim a child. The first eligible worker poll atomically binds the oldest runnable child to that machine. Eligibility requires the worker subgraph and resource capabilities and the exact installed root fingerprint. The worker receives its concrete machine target through the existing subgraph request. The parent retains the original child identity and can reconnect while it queues or runs.
+## 机器池子图派发与证据归档
 
-Each pool worker holds one child at a time. Repeated polls return the existing delivery. The worker that claimed the child submits its evidence ZIP to `/api/agent/automation/pool-evidence/{id}/archive` and confirms cleanup with the same SHA-256 at `/api/agent/automation/pool-evidence/{id}/cleanup`. The server checks the byte count, SHA-256 and ZIP paths before persisting the archive receipt. Repeating either submission with the same receipt is idempotent. The retired parent evidence routes return HTTP 404.
+租户可为指定机器池开启基于拉取的子图派发（`pull_subgraphs`）：
 
-The worker can submit both receipts during finalization. The slot becomes available only after the server has verified the archive, accepted the cleanup confirmation, received a known terminal status and confirmed complete native logs. The server retains the assignment across disconnects and restarts. An attempt cancelled or expired before assignment consumes no slot. An assigned worker can fetch hash-addressed question packages configured by the tenant's `pool_package_directory`.
+- **准入与原子认领**：仅配置的服务端宿主可发起目标为 `pool:<pool-id>` 的子图调用；仅当前显式归属该池、具备子图与资源能力且已安装完全匹配根图指纹的 Worker 可认领任务。首个合格的 Worker 轮询会将最早入队的可运行子图原子绑定到该机器，单台池机器同一时刻最多持有一个池子图。
+- **证据归档安全校验与槽位释放四要素**：
+  - 认领该子图的 Worker 在收尾阶段将证据 ZIP 上传至 `/api/agent/automation/pool-evidence/{id}/archive`，随后携带相同 SHA-256 向 `/api/agent/automation/pool-evidence/{id}/cleanup` 确认本地清理完成（重复提交相同回执保持幂等；已退役的旧父端归档路由直接返回 `404`）。
+  - **先校验路径安全再签发收据**：服务端在接收到归档字节后，必须**先依次校验字节长度、SHA-256 哈希以及 ZIP 内部所有条目的路径安全性（拦截路径穿越 `..`、绝对路径或非法条目），全部合法后才生成并持久化归档收据（Receipt）**；若条目路径违规，立即返回 `400 Bad Request` 且绝不落盘任何收据。
+  - **槽位释放条件**：仅当服务端同时确认**（1）归档校验通过、（2）本地清理确认已收到、（3）运行已达已知终态、（4）原生日志已完整交割（`LogsComplete`）**四项条件后，才释放该机器池槽位供下一任务使用。
 
-## Tenant resource pools
+<a id="tenant-resource-pools"></a>
 
-Each tenant has an independent Pregel Mutex pool served by the existing `/api/agent/automation/resources/` routes. Before switching from the C# `PregelResourceServer` sidecar to the native Go pool, drain all active runs on the old service. The server accepts and ignores the legacy `resource_server_url` field. Workers with multiple memberships resolve resource requests from a tenant ID or an existing run or lease context. A new local run uses the same tenant assignment as its eventual observation, using its local run or task ID before that observation arrives. Named-machine and pool child delivery require the corresponding Worker resource capability.
+## 租户级资源池（Tenant Resource Pools）
 
-Resource keys compare case-insensitively and duplicate rules with the same capacity collapse. Capacity must be at least one and must agree with every active claim on that key, including waiters. Admission grants all new keys together. An earlier blocked request holds its place for every needed key while unrelated requests can proceed. A child inherits its ancestors' keys while using capacity for any additional keys. Cross-machine inheritance requires the context in the child's accepted delivery. A releasing parent retains its slots until its last active child ends.
+每个租户拥有独立的 Pregel `Mutex` 资源池（由 `/api/agent/automation/resources/` 路由承载，原生取代早期独立的 C# `PregelResourceServer` 侧车进程）：
 
-The resource ledger and Run state commit together. The service restores active leases and queue order on restart. Catalog pruning retains runs with active resource requests and their ancestors so terminal reports can release those resources. A disconnect alone keeps existing grants. A terminal Run report withdraws pending requests and releases held leases associated with the Run's remote, local or child identity. Ordinary cancellation lets accepted descendants report their own terminal state after cleanup.
+- **全量成批授予与防饥饿排队**：
+  - 资源键名大小写不敏感，同键名的重复规则在容量一致时自动合并；每次申请的容量必须 `>= 1` 且与该键上所有活跃持有者及排队者的声明容量一致。
+  - 一次申请包含多个资源键时，必须等全部新键均可用时才一次性原子授予；排在前面的阻塞请求会占住其所需各键的排队位置，但不阻塞完全不涉及这些键的其他并发请求。
+- **跨机子图租约继承的精确绑定校验**：
+  - 子运行可继承祖先运行已持有的资源键，仅对新增键消耗容量。
+  - **防跨租约冒领**：当跨机子运行携带父运行上下文申请继承资源时，服务端强制核对**该子运行已认领接受的派发记录（Delivery）中所绑定的指定父租约**；在子运行尚未通过轮询认领派发前，或尝试冒用同一父机器/父运行名下未被该次派发绑定的其他租约时，一律拒绝并返回 `mutex_delegation_missing`。父运行释放资源时，其槽位会保留至最后一个活跃子运行结束。
+- **账本与运行状态同事务提交**：
+  - 资源账本与运行状态在同一次租户状态事务中原子落盘，服务重启后完整恢复已授予租约与排队顺序。
+  - 普通断线不回收已授予租约；运行上报终态时自动撤回待决申请并释放其关联的全部租约。管理员执行 `discard` 强制终止时，会立即将整棵运行树（含已终态根运行的活跃后代）标为取消并回收全部租约。
+- **排队超时单事务裁决**：排队截止时间（`QueueDeadlineUtc`）为绝对时间戳。无论由父端查询、派发重试还是 Worker 轮询触发超时检查，服务端均在同一次事务中原子提交子图排队超时失败与资源申请拒绝（若此时租约已授予或已有执行证据，则执行优先于超时）。
 
-`discard` is the administrator's force-end action when ordinary stopping cannot complete. It immediately marks active runs in the tree as cancelled and revokes their leases, including active descendants of an already terminal root. Reachable Workers receive best-effort stop or discard controls. Before forcing the end of a run on an offline Worker, confirm that the Worker has stopped using the mutex-protected resources. Pool machine slots continue to use the separate archive and cleanup receipt protocol.
+<a id="durability"></a>
 
-Queue deadlines are absolute. Parent queries, dispatch retries and Worker polls commit a child queue timeout and its resource rejection together. This applies to named machines and machine pools. An unaccepted child fails immediately with complete logs. An accepted child receives the timeout on its next poll or resource acquisition and confirms the terminal state. An existing grant, a released lease or evidence of execution takes precedence over the queue deadline.
+## 持久化与单写入者协议
 
-A resource request checks expired waiters before issuing new grants. The ledger keeps all active entries and up to 256 of the most recently ended requests. The legacy `resources/expire` route remains available to older clients. If the resource entry has aged out, the retained child run can confirm its timeout or the release of a started execution.
+- **目录布局与单写入者文件锁**：每个租户在数据根下独立拥有 `tenants/<tenant>/state.json`（状态 Schema 版本固定为 1）与 `tenants/<tenant>/runs/<run>/events.jsonl`。数据根目录由进程级单写入者锁保护，状态更新采用写临时文件后原子替换。
+- **日志追加与崩溃重放**：日志字节在返回确认回执前已完成持久化追加，回执严格按原始 UTF-8 行字节加换行符计数（保留 CRLF 中的 CR）；重复上传已确认前缀时幂等返回当前偏移量而不重复落盘。重启恢复时自动从日志文件重建偏移量，丢弃末尾未写完的残缺记录。
+- **无变化心跳防写放大**：当重复收到的运行状态上报未改变运行本身及其后代的状态与日志元信息时，服务端直接返回当前回执，不递增修订号、也不重写整份 `state.json`。
 
-## Durability
+<a id="webhook-identity"></a>
 
-Each tenant owns `tenants/<tenant>/state.json` and `tenants/<tenant>/runs/<run>/events.jsonl` below the configured data root. State schema version remains 1. Existing run, deployment, schedule, outbox and idempotency fields retain their names and interpretation. Code ownership and executable naming do not require a data migration.
+## Webhook 事件事务与协议身份配置
 
-The data root has one process-level writer lock, including across executable updates. State is atomically replaced. Log bytes are durably appended before acknowledgement. Receipts count the original UTF-8 raw line plus LF; CR from a CRLF source stays in the raw line. Repeated batches acknowledge the committed prefix without adding another copy, and restart reconstructs offsets from the journal. An incomplete final journal record is discarded during recovery; an invalid complete record is an error. `logs_complete` confirms transport, independently of execution success.
+- **同事务持久化 Outbox**：每当运行状态发生流转（如通过 `/api/agent/automation/runs/{id}/report` 上报），**生成的 Webhook 事件与运行状态变更必须在同一次 `store.change` 原子写盘事务中落入持久化 Outbox**，随后再异步按序投递（至少一次投递，接收端按稳定 `event_id` 幂等去重）。若服务在状态落盘后、网络发送前崩溃重启，恢复后的 Store 依然完整保留待投递事件，绝不漏发。
+- **HMAC 签名与零硬编码协议身份**：Webhook 签名对 `<Unix秒时间戳>.<原始JSON请求体>` 的精确 UTF-8 字节计算 `HMAC-SHA256`。Webhook 请求头前缀、MCP 质询域（Realm）、转发身份头名称、MCP 服务显示名称及默认发布者标识全部由宿主配置文件必填提供；缺失任一配置字段时服务在启动期直接报错退出，绝不静默使用硬编码默认值破坏下游接收端契约。
 
-A repeated run report returns the current receipt without advancing its revision or replacing tenant state when the run and its descendants are unchanged. Terminal reports still commit any required descendant cancellation and lease cleanup.
+<a id="publication-ledger"></a>
 
-## Webhook identity
+## 流程发布账本（Publication Ledger）
 
-An event enters the durable outbox in the same state transaction as its run transition. Delivery is at least once and ordered per hook; the receiver deduplicates by event ID. The signature is HMAC-SHA256 over the exact UTF-8 bytes of `<Unix-seconds>.<JSON-body>`. The body is unchanged by header branding. Timestamp represents the delivery attempt, while the event ID and event time remain stable across retries; receivers enforce their own replay window.
+`approved_workflows_path` 是外部只读契约文件，由宿主侧的流程审核与发布服务作为唯一写入者维护，Go 控制服务绝不改写该文件。
 
-Hosts configure the webhook header prefix, MCP challenge realm and legacy publication owner. The protocol configuration also owns the forwarded actor/access header names and MCP server display name. The framework has no built-in identities: every field is required, and a configuration without them stops at startup rather than silently changing the headers, realm or owner that an existing receiver or client relies on. The MCP server's existing protocol implementation version remains independent of the artifact release version.
-
-## Publication ledger
-
-`approved_workflows_path` is an external read-only contract. The publishing/review host is the only writer. The service never writes approval, submission or publication state, even when it creates execution-control approvals of its own.
-
-The reader accepts this schema, with a map key opaque to the service:
+账本 JSON 结构如下（外层映射键对本服务不透明）：
 
 ```json
 {"schema":1,"published":{"opaque-publication":{"tenant_id":"orchard","task_id":"mock-task","title":"Mock task","definition_id":"mock-graph"}}}
 ```
 
-<a id="tenant-script-source"></a>A tenant may bind its own published library: its optional `script_source_url` replaces the global catalog for deployments, and its optional `approved_workflows_path` replaces the global ledger. Unset fields fall back to the global values, so existing tenants are unchanged. A deployment only resolves a task from its own tenant's catalog and only when the package names that tenant as owner, so a parallel library (for example an evaluation question bank) can never deploy into another tenant.
+- <a id="tenant-script-source"></a>**租户级独立脚本源与账本隔离**：每个租户可单独配置 `script_source_url` 与 `approved_workflows_path` 覆盖全局默认源（如评测题库租户使用独立题库源）。部署时严格只从所属租户的目录解析任务，且要求脚本包声明的归属租户与当前租户一致，彻底杜绝跨租户串包部署。
+- **热读容错回退（防损坏清空目录）**：仅 `published` 集合中租户匹配且 `task_id`、`title` 非空的条目会被注册进可用任务目录。发布端通过原子替换更新账本文件；**若服务在运行期间热重读账本时遇到文件损坏、JSON 语法错误或不支持的 Schema 版本，服务端会自动保留上一次已验证接纳的批准目录**，既不清空现有可用任务，也不混入未审核或损坏的条目（首次启动时若账本非法则直接阻止启动）。
 
-Only `published` can register a workflow, and only in its matching tenant with a nonempty task identity and title. Pending submissions and unrelated fields cannot register work. The definition identity belongs to the publisher; the service does not use it to evaluate code. The publisher atomically replaces the ledger. If an already loaded ledger temporarily cannot be read, the service retains its last admitted catalog rather than exposing unreviewed state; an invalid ledger prevents initial startup.
+## 交付边界
 
-## Delivery boundary
-
-The repository packs a versioned, static Linux executable with the common Heron version and exact source commit. The archive contains the executable, MIT license and a manifest with file lengths and SHA-256 hashes. It contains no configuration, private paths, credentials or tenant data. Build and delivery use [the package workflow](package-workflow.md).
-
-The consumer pins the artifact version, validates the manifest and hashes, and owns service units, local executable naming, human identity, proxies and private configuration. Building an artifact does not activate a service. Existing unit names, directories, protocol defaults and persistent state can remain unchanged when a consumer switches binaries.
+本仓库按[框架打包流程](package-workflow.md)构建带版本号与精确源码提交哈希的 Linux 静态可执行文件归档（含可执行文件、`LICENSE`、记录各文件长度与 SHA-256 的 `manifest.json` 及 `.sha256` 校验文件），不含任何私有配置、路径、凭据或租户数据。接入方固定归档版本并校验清单哈希，自行维护 `systemd` 服务单元、反向代理与本机私有配置。
