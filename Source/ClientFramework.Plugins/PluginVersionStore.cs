@@ -50,16 +50,34 @@ public sealed class PluginVersionStore
     public async Task<PluginPackage> InstallArchiveAsync(string archivePath, string expectedSha256, CancellationToken token = default)
     {
         using var updateLock = AcquireUpdateLock();
-        return await InstallArchiveCoreAsync(archivePath, expectedSha256, token);
+        return await InstallArchiveCoreAsync(archivePath, RequireHash(expectedSha256), token);
     }
 
-    private async Task<PluginPackage> InstallArchiveCoreAsync(string archivePath, string expectedSha256, CancellationToken token)
+    /// <summary>Validates a manually selected archive and stages its supplemental group under one update lock.</summary>
+    public async Task<PluginPackage> InstallAndStageLocalAsync(string archivePath,
+        Func<PluginPackage, IReadOnlyList<PluginLockEntry>, PluginLockEntry[]> validate)
+    {
+        using var updateLock = AcquireUpdateLock();
+        var state = ReadState();
+        if (state.Booting || state.Pending != null) throw new InvalidOperationException("A plugin activation is already pending.");
+        PluginLockEntry[] pending = [];
+        var installed = await InstallArchiveCoreAsync(archivePath, null, CancellationToken.None,
+            package => pending = validate(package, state.Active));
+        WriteState(state with { Pending = pending });
+        return installed;
+    }
+
+    private async Task<PluginPackage> InstallArchiveCoreAsync(string archivePath, string? expectedSha256, CancellationToken token,
+        Action<PluginPackage>? validate = null)
     {
         await using var input = File.OpenRead(archivePath);
-        var actual = Convert.ToHexString(await SHA256.HashDataAsync(input, token));
-        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Plugin archive SHA-256 mismatch.");
-        input.Position = 0;
+        if (expectedSha256 != null)
+        {
+            var actual = Convert.ToHexString(await SHA256.HashDataAsync(input, token));
+            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Plugin archive SHA-256 mismatch.");
+            input.Position = 0;
+        }
         var staging = Path.Combine(_root, "staging", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
@@ -89,6 +107,7 @@ public sealed class PluginVersionStore
                 await source.CopyToAsync(destination, token);
             }
             var package = PluginPackage.Read(Path.Combine(staging, "plugin.json"));
+            validate?.Invoke(package);
             var final = Path.Combine(_root, "versions", package.Manifest.Id, package.Manifest.Version);
             if (Directory.Exists(final))
             {
@@ -108,9 +127,21 @@ public sealed class PluginVersionStore
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
     }
 
+    private static string RequireHash(string? hash) => hash ?? throw new InvalidDataException("Plugin archive SHA-256 is missing.");
+
     public IReadOnlyList<PluginPackage> InstalledPackages() => Directory.Exists(Path.Combine(_root, "versions"))
         ? Directory.EnumerateFiles(Path.Combine(_root, "versions"), "plugin.json", SearchOption.AllDirectories).Select(PluginPackage.Read).ToArray()
         : [];
+
+    public PluginPackage ReadInstalledVersion(PluginLockEntry entry)
+    {
+        if (!PluginDependencyGraph.ValidId(entry.Id)) throw new InvalidDataException("Invalid pinned plugin identity.");
+        PluginVersion.Parse(entry.Version);
+        var package = PluginPackage.Read(Path.Combine(_root, "versions", entry.Id, entry.Version, "plugin.json"));
+        if (package.Manifest.Id != entry.Id || package.Manifest.Version != entry.Version)
+            throw new InvalidDataException($"Installed plugin does not match its pin {entry.Id}@{entry.Version}.");
+        return package;
+    }
 
     /// <summary>Stage a complete compatible edition, not a set of independently switched DLLs.</summary>
     public void Stage(PluginEditionLock desired, IEnumerable<PluginPackage> available)
@@ -138,7 +169,7 @@ public sealed class PluginVersionStore
         var replacements = new Dictionary<string, PluginPackage>(StringComparer.OrdinalIgnoreCase);
         foreach (var archive in archives)
         {
-            var installed = await InstallArchiveCoreAsync(archive.Archive, archive.Sha256, token);
+            var installed = await InstallArchiveCoreAsync(archive.Archive, RequireHash(archive.Sha256), token);
             if (current.Any(p => p.Manifest.Id == installed.Manifest.Id && p.Manifest.Version == installed.Manifest.Version))
                 throw new InvalidOperationException("The selected plugin version is already current; publish a new version to update it.");
             if (!replacements.TryAdd(installed.Manifest.Id, installed))

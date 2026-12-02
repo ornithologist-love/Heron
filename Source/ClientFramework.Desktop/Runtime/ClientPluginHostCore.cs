@@ -15,6 +15,10 @@ public sealed record ClientPluginHostText
     public string EmptyUpdateGroup { get; init; } = "The update manifest contains no plugin packages.";
     public string FeaturesNotInitialized { get; init; } = "Features are not initialized yet.";
     public string PluginsNotInitialized { get; init; } = "Plugins are not initialized yet.";
+    public string LocalPluginsUnavailable { get; init; } = "Local plugin import is unavailable.";
+    public string BundledPluginIdPrefix { get; init; } = "This plugin ID is reserved by the bundled plugins: ";
+    public string LocalRecoveryPrefix { get; init; } = "Recovered the local plugin selection: ";
+    public string LocalTrialFailed { get; init; } = "The local plugin trial did not complete. The previous selection was restored.";
 }
 
 public sealed record ClientPluginHostOptions
@@ -33,6 +37,9 @@ public sealed record ClientPluginHostOptions
     ///     overrides, no trial bookkeeping, and an empty edition must be marked for this platform and ship no plugins.
     /// </summary>
     public string? BundledOnlyPlatform { get; init; }
+
+    /// <summary>Allows explicitly imported plugins to supplement the shipped edition using a separate activation journal.</summary>
+    public bool AllowLocalPlugins { get; init; }
 
     /// <summary>
     ///     Evaluated after the edition is read. When true the plugin set follows the shipped edition across host
@@ -65,6 +72,8 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     private PluginEnablementStore? _preferences;
     private PluginResolution? _resolution;
     private PluginVersionStore _store;
+    private PluginVersionStore? _localStore;
+    private ClientLocalPlugins? _localPlugins;
     private PluginPackage[] _selected = [];
     private HashSet<string> _disabledByDefault = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _disabled = new(StringComparer.OrdinalIgnoreCase);
@@ -87,7 +96,8 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     /// <summary>True once plugins were activated and startup finished without an unhandled error.</summary>
     public bool Started { get; private set; }
     public bool IsActivated => _runtime != null;
-    public bool HasPendingUpdate => _store.ReadState().Pending != null;
+    private PluginVersionStore ActivationStore => _localStore ?? _store;
+    public bool HasPendingUpdate => ActivationStore.ReadState().Pending != null;
 
     public IReadOnlyList<PluginStatus> Status => _runtime?.GetStatus().Select(s =>
     {
@@ -124,17 +134,30 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         {
             if (edition.TargetPlatform != platform || builtin.Length != 0)
                 throw new PlatformNotSupportedException(_options.Text.InvalidEmptyPlatformEdition);
-            Edition = edition;
-            Log($"startup edition={edition.Name} plugins=[] base={_options.BaseDirectory}");
-            return; // Do not activate user-installed packages from an earlier edition state.
+            if (!_options.AllowLocalPlugins)
+            {
+                Edition = edition;
+                Log($"startup edition={edition.Name} plugins=[] base={_options.BaseDirectory}");
+                return; // Do not activate user-installed packages from an earlier edition state.
+            }
         }
 
         Edition = edition;
         _store = new PluginVersionStore(Path.Combine(_options.PluginsRoot, edition.Name));
         var policy = PluginHostPolicy.Read(Path.Combine(_options.BaseDirectory, "host-api.json"));
         HostApi = policy.HostApi;
-        var selection = SelectStartup(builtin, edition, _store, policy.HostApi,
-            _options.BundledOnlyPlatform, _options.FollowShippedEdition(), _options.Text);
+        var bundledPlatform = _options.AllowLocalPlugins
+            ? _options.BundledOnlyPlatform ?? edition.TargetPlatform ?? PluginEdition.CurrentPlatform
+            : _options.BundledOnlyPlatform;
+        var selection = SelectStartup(builtin, edition, _store, policy.HostApi, bundledPlatform,
+            !_options.AllowLocalPlugins && _options.FollowShippedEdition(), _options.Text);
+        if (_options.AllowLocalPlugins)
+        {
+            _localStore = new PluginVersionStore(Path.Combine(_options.PluginsRoot, edition.Name, "local"));
+            var bundledIds = builtin.Select(package => package.Manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _localPlugins = new ClientLocalPlugins(_localStore, selection, bundledIds, policy.HostApi, _options.Text);
+            selection = _localPlugins.SelectStartup();
+        }
         var packages = selection.Packages;
         var resolution = selection.Resolution;
         RecoveryMessage = selection.RecoveryMessage;
@@ -155,7 +178,11 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
             try { await _runtime.EnableAsync(manifest.Id); Log("started " + manifest.Id); }
             catch (Exception error) { Error = error.Message; Log("start failed " + manifest.Id + ": " + error); }
         }
-        if (Error == null && _options.BundledOnlyPlatform == null) _store.MarkHealthy();
+        if (Error == null)
+        {
+            if (_localPlugins?.HasTrial == true) ActivationStore.MarkHealthy();
+            if (_localPlugins == null && _options.BundledOnlyPlatform == null) _store.MarkHealthy();
+        }
         Started = true;
         // A failed trial remains marked booting; the next process recovers the previous healthy group.
     }
@@ -209,7 +236,16 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         }
     }
 
-    public IDisposable BeginHostUpdate() => _store.AcquireUpdateLock();
+    public IDisposable BeginHostUpdate() => ActivationStore.AcquireUpdateLock();
+
+    /// <summary>Imports one local archive and stages it for the next startup.</summary>
+    public Task<PluginManifest> ImportLocalPluginAsync(string archivePath)
+    {
+        if (!_options.AllowLocalPlugins) throw new InvalidOperationException(_options.Text.LocalPluginsUnavailable);
+        if (Error != null) throw new InvalidOperationException(_options.Text.StartupErrorPending);
+        if (_localPlugins == null) throw new InvalidOperationException(_options.Text.PluginsNotInitialized);
+        return _localPlugins.ImportAsync(archivePath);
+    }
 
     public async Task InstallUpdateManifestAsync(string path)
     {
@@ -225,14 +261,15 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
 
     public async Task InstallAndStageGroupAsync(IReadOnlyList<ClientPluginArchive> archives)
     {
+        if (_options.AllowLocalPlugins) throw new InvalidOperationException(_options.Text.LocalPluginsUnavailable);
         if (Error != null) throw new InvalidOperationException(_options.Text.StartupErrorPending);
         if (HasPendingUpdate) throw new InvalidOperationException(_options.Text.UpdatePending);
         if (archives.Count == 0) throw new InvalidDataException(_options.Text.EmptyUpdateGroup);
         await _store.InstallAndStageAsync(archives.Select(a => new PluginArchiveSource(a.Archive, a.Sha256)).ToArray(), _selected, HostApi);
     }
 
-    public void CancelPendingUpdate() => _store.RejectPending();
-    public void RestoreBundledPlugins() => _store.ResetToBuiltin();
+    public void CancelPendingUpdate() => ActivationStore.RejectPending();
+    public void RestoreBundledPlugins() => ActivationStore.ResetToBuiltin();
 
     public async Task SetEnabledNextStartAsync(string id, bool enabled)
     {

@@ -1,8 +1,10 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Plugins;
 using Heron.ClientFramework.Runtime;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Heron.ClientFramework.Tests;
@@ -134,5 +136,135 @@ public sealed class PluginHostStartupTests : IDisposable
             bundledOnlyPlatform: "Mac", followShippedEdition: false);
         Assert.Equal(new[] { "sample@1.0.0" }, Selected(selection));
         Assert.True(_store.ReadState().HasActive, "a bundled-only platform never rewrites the installed group");
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#local-plugin-import")]
+    public async Task Local_import_always_keeps_the_shipped_edition_and_reserves_unselected_bundle_ids()
+    {
+        var stock = LocalFixture("sample.stock", "1.0.0");
+        var unselected = LocalFixture("sample.reserved", "1.0.0");
+        var addon = LocalFixture("sample.addon", "1.0.0") with { Dependencies = [new(stock.Id, ">=1.0.0 <2.0.0")] };
+        var independent = LocalFixture("sample.independent", "1.0.0");
+        AssembleFixtures(stock, unselected);
+        var oldStore = new PluginVersionStore(Path.Combine(_root, "user", "full"));
+        var legacyArchive = WriteArchive(stock with { Version = "9.0.0" });
+        await oldStore.InstallAndStageAsync([new(legacyArchive, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(legacyArchive))))], [], HostApi);
+        oldStore.BeginStartup();
+        oldStore.MarkHealthy();
+
+        await using (var first = await StartLocalHost())
+        {
+            Assert.Equal(stock.Version, Assert.Single(first.Status).Version);
+            await Assert.ThrowsAsync<InvalidDataException>(() => first.ImportLocalPluginAsync(WriteArchive(unselected)));
+            Assert.Equal(addon.Id, (await first.ImportLocalPluginAsync(WriteArchive(addon))).Id);
+            Assert.DoesNotContain(first.Status, status => status.Id == addon.Id);
+        }
+
+        var upgraded = stock with { Version = "1.1.0" };
+        AssembleFixtures(upgraded, unselected);
+        await using (var restarted = await StartLocalHost())
+        {
+            Assert.Null(restarted.Error);
+            Assert.Contains(restarted.Status, status => status.Id == stock.Id && status.Version == upgraded.Version);
+            Assert.Contains(restarted.Status, status => status.Id == addon.Id && status.State == PluginState.Running);
+            await restarted.ImportLocalPluginAsync(WriteArchive(independent));
+        }
+        await using (var activated = await StartLocalHost())
+            Assert.Null(activated.Error);
+
+        AssembleFixtures(stock with { Version = "2.0.0" }, unselected);
+        var compatible = addon with { Version = "1.1.0", Dependencies = [new(stock.Id, ">=2.0.0")] };
+        await using (var recovered = await StartLocalHost())
+        {
+            Assert.NotNull(recovered.RecoveryMessage);
+            Assert.Contains(recovered.Status, status => status.Id == independent.Id && status.State == PluginState.Running);
+            Assert.DoesNotContain(recovered.Status, status => status.Id == addon.Id);
+            Assert.Equal(compatible.Version, (await recovered.ImportLocalPluginAsync(WriteArchive(compatible))).Version);
+        }
+        await using var updated = await StartLocalHost();
+        Assert.Null(updated.Error);
+        Assert.Contains(updated.Status, status => status.Id == addon.Id && status.Version == compatible.Version && status.State == PluginState.Running);
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#local-plugin-import")]
+    public async Task A_failed_local_trial_rolls_back_to_the_healthy_group()
+    {
+        var stock = LocalFixture("sample.stock", "1.0.0");
+        var addon = LocalFixture("sample.addon", "1.0.0");
+        var broken = addon with { Version = "1.1.0", Modules = [addon.Modules[0] with { EntryType = "MissingFixtureEntry" }] };
+        AssembleFixtures(stock);
+        await using (var first = await StartLocalHost())
+            await first.ImportLocalPluginAsync(WriteArchive(addon));
+        await using (var healthy = await StartLocalHost())
+        {
+            Assert.Null(healthy.Error);
+            await healthy.ImportLocalPluginAsync(WriteArchive(broken));
+        }
+        await using (var trial = await StartLocalHost())
+        {
+            Assert.NotNull(trial.Error);
+            Assert.Contains(trial.Status, status => status.Id == stock.Id && status.State == PluginState.Running);
+        }
+
+        await using var recovered = await StartLocalHost();
+        Assert.Null(recovered.Error);
+        Assert.NotNull(recovered.RecoveryMessage);
+        Assert.Contains(recovered.Status, status => status.Id == addon.Id && status.Version == addon.Version && status.State == PluginState.Running);
+    }
+
+    private string AppDirectory => Path.Combine(_root, "app");
+    private static string FixtureAssembly => typeof(FixtureModule).Assembly.Location;
+
+    private static PluginManifest LocalFixture(string id, string version) => Manifest(id, version) with
+    {
+        Modules = [new("main", Path.GetFileName(FixtureAssembly), typeof(FixtureModule).FullName!)],
+    };
+
+    private void AssembleFixtures(PluginManifest primary, params PluginManifest[] others)
+    {
+        foreach (var manifest in others.Prepend(primary))
+        {
+            var path = Path.Combine(AppDirectory, "plugins", "builtin", manifest.Id);
+            Directory.CreateDirectory(path);
+            var assembly = Path.Combine(path, Path.GetFileName(FixtureAssembly));
+            if (!File.Exists(assembly)) File.Copy(FixtureAssembly, assembly);
+            File.WriteAllText(Path.Combine(path, "plugin.json"), JsonSerializer.Serialize(manifest, ManifestJson));
+        }
+        var edition = new PluginEdition("full", [primary.Id]) { TargetPlatform = "Win64" };
+        File.WriteAllText(Path.Combine(AppDirectory, "edition.json"), edition.ToJson());
+        var policy = new PluginHostPolicy(HostApi, [], []);
+        File.WriteAllText(Path.Combine(AppDirectory, "host-api.json"), JsonSerializer.Serialize(policy, ManifestJson));
+    }
+
+    private string WriteArchive(PluginManifest manifest)
+    {
+        var path = Path.Combine(_root, $"{Guid.NewGuid():N}.zip");
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        zip.CreateEntryFromFile(FixtureAssembly, manifest.Modules[0].Assembly);
+        using var writer = new StreamWriter(zip.CreateEntry("plugin.json").Open());
+        writer.Write(JsonSerializer.Serialize(manifest, ManifestJson));
+        return path;
+    }
+
+    private async Task<ClientPluginHostCore> StartLocalHost()
+    {
+        var host = new ClientPluginHostCore(new ClientPluginHostOptions
+        {
+            BaseDirectory = AppDirectory,
+            PluginsRoot = Path.Combine(_root, "user"),
+            BundledOnlyPlatform = "Win64",
+            AllowLocalPlugins = true,
+        }, new ClientPluginRegistry(), _ => new Dictionary<Type, object>());
+        await host.InitializeAsync();
+        return host;
+    }
+
+    public sealed class FixtureModule : IClientPluginModule
+    {
+        public void ConfigureServices(IServiceCollection services) { }
+        public Task StartAsync(IClientPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

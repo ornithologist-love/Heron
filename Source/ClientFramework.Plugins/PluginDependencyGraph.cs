@@ -56,7 +56,6 @@ public static class PluginDependencyGraph
 
     public static void Validate(PluginManifest manifest)
     {
-        static bool ValidId(string? id) => id is not null && System.Text.RegularExpressions.Regex.IsMatch(id, @"^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$");
         if (manifest.SchemaVersion != 1 || !ValidId(manifest.Id) || string.IsNullOrWhiteSpace(manifest.HostApi))
             throw new InvalidDataException("Invalid plugin schema, id or host_api.");
         PluginHostApiVersion.Parse(manifest.HostApi);
@@ -72,4 +71,7 @@ public static class PluginDependencyGraph
             throw new InvalidDataException($"Invalid dependencies for '{manifest.Id}'.");
         foreach (var dependency in manifest.Dependencies) PluginVersionRange.Parse(dependency.Version);
     }
+
+    internal static bool ValidId(string? id) => id is not null &&
+        System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z");
 }
