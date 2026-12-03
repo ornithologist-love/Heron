@@ -38,6 +38,7 @@ type tenantConfig struct {
 	Tasks           []TaskDefinition  `json:"tasks,omitempty"`
 	TeamExecution   *teamExecution    `json:"team_execution,omitempty"`
 	EventHooks      []eventHookConfig `json:"event_hooks,omitempty"`
+	WatchHooks      []watchHookConfig `json:"watch_hooks,omitempty"`
 }
 
 type config struct {
@@ -142,7 +143,14 @@ func loadConfig(filename string) (config, error) {
 		if err := validateTaskDefinitions(tenant.Tasks); err != nil {
 			return c, err
 		}
-		if err := validateEventHooks(tenant.ID, tenant.EventHooks); err != nil {
+		if err := validateEventHooks(tenant.ID, "event_hooks", tenant.EventHooks); err != nil {
+			return c, err
+		}
+		watchHooks := make([]eventHookConfig, 0, len(tenant.WatchHooks))
+		for _, hook := range tenant.WatchHooks {
+			watchHooks = append(watchHooks, hook.eventHookConfig)
+		}
+		if err := validateEventHooks(tenant.ID, "watch_hooks", watchHooks); err != nil {
 			return c, err
 		}
 		if !safeID.MatchString(tenant.ID) || len(tenant.Pools) == 0 {

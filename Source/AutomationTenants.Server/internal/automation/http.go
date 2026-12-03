@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,6 +32,16 @@ func Run(ctx context.Context, filename string) error {
 		return errors.New("Go 后台监听端口不可用")
 	}
 	defer listener.Close()
+	watchContext, stopWatchWorkers := context.WithCancel(ctx)
+	var watchWorkers sync.WaitGroup
+	watchWorkers.Go(func() { service.runWatchTimers(watchContext) })
+	if len(store.watchHooks) != 0 {
+		watchWorkers.Go(func() { service.dispatchWatchWakeups(watchContext) })
+	}
+	defer func() {
+		stopWatchWorkers()
+		watchWorkers.Wait()
+	}()
 	mux := http.NewServeMux()
 	mcpHandler := service.automationMCP()
 	mux.Handle("/automation", mcpHandler)
@@ -120,10 +131,50 @@ func (s *service) route(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	const admin = "/api/remote-automation"
 	const agent = "/api/agent/automation"
+	const watch = "/internal/watch"
 	actor := r.Header.Get(s.config.Protocol.ActorHeader)
 	team := r.Header.Get(s.config.Protocol.AccessHeader) == "team"
 	tenant := r.URL.Query().Get("tenant_id")
 	switch {
+	case path == watch+"/events" && r.Method == http.MethodPost:
+		var request struct {
+			TenantID string `json:"tenant_id"`
+			WatchEvent
+		}
+		if err := readJSON(w, r, &request); err != nil {
+			return nil, err
+		}
+		if request.TenantID != "" {
+			tenant = request.TenantID
+		}
+		return s.ingestWatchEvent(tenant, request.WatchEvent)
+	case strings.HasPrefix(path, watch+"/reports/") && r.Method == http.MethodPost:
+		parts := strings.Split(strings.TrimPrefix(path, watch+"/reports/"), "/")
+		if len(parts) == 2 && parts[0] != "" && parts[1] == "ack" {
+			var request struct {
+				TenantID          string `json:"tenant_id"`
+				ExternalMessageID string `json:"external_message_id"`
+			}
+			if err := readJSON(w, r, &request); err != nil {
+				return nil, err
+			}
+			if request.TenantID != "" {
+				tenant = request.TenantID
+			}
+			if tenant == "" {
+				return nil, fault(400, "投递回执需要 tenant_id。")
+			}
+			report, err := s.ackWatchReportDelivery(tenant, parts[0], request.ExternalMessageID)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"report_id": report.ID, "delivered_at": report.DeliveredAt}, nil
+		}
+	case strings.HasPrefix(path, watch+"/sensors/") && r.Method == http.MethodGet:
+		parts := strings.Split(strings.TrimPrefix(path, watch+"/sensors/"), "/")
+		if len(parts) == 2 && parts[0] != "" && parts[1] == "targets" {
+			return s.watchTargets(parts[0], tenant)
+		}
 	case path == "/internal/machine-memberships" && r.Method == http.MethodGet:
 		return s.membershipView(), nil
 	case path == "/internal/machine-memberships" && r.Method == http.MethodPost:

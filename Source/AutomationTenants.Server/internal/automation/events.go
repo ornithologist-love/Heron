@@ -76,15 +76,19 @@ type outboxEntry struct {
 	NextAttemptAt time.Time `json:"next_attempt_at"`
 }
 
-func validateEventHooks(tenant string, hooks []eventHookConfig) error {
+func validWebhookURL(value string) bool {
+	address, err := url.Parse(value)
+	return err == nil && address.Host != "" && address.User == nil && address.Fragment == "" &&
+		(address.Scheme == "http" || address.Scheme == "https")
+}
+
+func validateEventHooks(tenant, field string, hooks []eventHookConfig) error {
 	names := map[string]bool{}
 	for _, hook := range hooks {
 		if !safeID.MatchString(hook.Name) || names[hook.Name] {
-			return errors.New("租户 " + tenant + " 的 event_hooks name 必须唯一且只含字母、数字、- 与 _")
+			return errors.New("租户 " + tenant + " 的 " + field + " name 必须唯一且只含字母、数字、- 与 _")
 		}
-		address, err := url.Parse(hook.URL)
-		if err != nil || address.Host == "" || address.User != nil || address.Fragment != "" ||
-			(address.Scheme != "http" && address.Scheme != "https") {
+		if !validWebhookURL(hook.URL) {
 			return errors.New("事件订阅 " + hook.Name + " 的 url 必须是不含凭据的 HTTP(S) 地址")
 		}
 		if len(hook.Secret) < 32 || !clean(hook.Secret, 512) || strings.ContainsFunc(hook.Secret, unicode.IsSpace) {
@@ -263,18 +267,12 @@ func postEvent(ctx context.Context, client *http.Client, hook eventHookConfig, e
 	if err != nil {
 		return true, err
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(hook.Secret))
-	mac.Write([]byte(timestamp + "."))
-	mac.Write(body)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.URL, bytes.NewReader(body))
 	if err != nil {
 		return true, errors.New("无法创建请求")
 	}
 	request.Header.Set("Content-Type", "application/json; charset=utf-8")
-	request.Header.Set(headerPrefix+"-Event-Id", event.ID)
-	request.Header.Set(headerPrefix+"-Timestamp", timestamp)
-	request.Header.Set(headerPrefix+"-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	signWebhook(request, hook.Secret, event.ID, headerPrefix, body)
 	response, err := client.Do(request)
 	if err != nil {
 		return false, errors.New("连接失败")
@@ -288,4 +286,14 @@ func postEvent(ctx context.Context, client *http.Client, hook eventHookConfig, e
 	default:
 		return false, errors.New("接收方返回 HTTP " + strconv.Itoa(response.StatusCode))
 	}
+}
+
+func signWebhook(request *http.Request, secret, id, headerPrefix string, body []byte) {
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(timestamp + "."))
+	mac.Write(body)
+	request.Header.Set(headerPrefix+"-Event-Id", id)
+	request.Header.Set(headerPrefix+"-Timestamp", timestamp)
+	request.Header.Set(headerPrefix+"-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 }

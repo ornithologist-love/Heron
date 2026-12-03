@@ -70,6 +70,7 @@ func (c *mcpConfig) validateCallers() error {
 // historical anonymous actor and has no caller limits.
 type mcpIdentity struct {
 	Actor            string
+	UserName         string
 	TaskIDs          []string
 	MaxReruns        int
 	MaxStartsPerHour int
@@ -216,7 +217,8 @@ func (s *service) automationMCP() http.Handler {
 			actor = "mcp:user:" + strings.ToLower(caller.UserName) + ":" + caller.Name
 		}
 		callers = append(callers, callerHandler{sha256.Sum256([]byte(caller.BearerToken)), newHandler(mcpIdentity{
-			Actor: actor, TaskIDs: caller.TaskIDs, MaxReruns: caller.MaxReruns, MaxStartsPerHour: caller.MaxStartsPerHour,
+			Actor: actor, UserName: strings.ToLower(caller.UserName), TaskIDs: caller.TaskIDs,
+			MaxReruns: caller.MaxReruns, MaxStartsPerHour: caller.MaxStartsPerHour,
 		})})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +281,7 @@ func (s *service) newAutomationMCPServer(id mcpIdentity) *mcp.Server {
 		false, true, true, func(ctx context.Context, in mcpRunInput) (any, error) { return s.mcpStop(ctx, id, in) })
 	addAutomationTool(server, "automation_review", "Submit approve/revise/abandon for the exact native review content previously read. The Agent confirms application asynchronously; stale content is rejected.",
 		false, false, true, func(ctx context.Context, in mcpReviewInput) (any, error) { return s.mcpReview(ctx, id, in) })
+	s.addWatchTools(server, id)
 	// Execution state lives in the existing store, never in a transient MCP session.
 	return server
 }

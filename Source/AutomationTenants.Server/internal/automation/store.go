@@ -12,16 +12,21 @@ import (
 )
 
 type tenantState struct {
-	SchemaVersion int                     `json:"schema_version"`
-	TenantID      string                  `json:"tenant_id"`
-	Machines      map[string]Machine      `json:"machines"`
-	Runs          map[string]RemoteRun    `json:"runs"`
-	Organization  *Organization           `json:"organization,omitempty"`
-	IgnoredRuns   map[string]string       `json:"ignored_runs,omitempty"`
-	Outbox        []outboxEntry           `json:"outbox,omitempty"`
-	Schedules     map[string]TeamSchedule `json:"schedules,omitempty"`
-	Deployments   map[string]Deployment   `json:"deployments,omitempty"`
-	Resources     *resourceLedger         `json:"resources,omitempty"`
+	SchemaVersion   int                     `json:"schema_version"`
+	TenantID        string                  `json:"tenant_id"`
+	Machines        map[string]Machine      `json:"machines"`
+	Runs            map[string]RemoteRun    `json:"runs"`
+	Organization    *Organization           `json:"organization,omitempty"`
+	IgnoredRuns     map[string]string       `json:"ignored_runs,omitempty"`
+	Outbox          []outboxEntry           `json:"outbox,omitempty"`
+	Schedules       map[string]TeamSchedule `json:"schedules,omitempty"`
+	Deployments     map[string]Deployment   `json:"deployments,omitempty"`
+	Resources       *resourceLedger         `json:"resources,omitempty"`
+	Watches         map[string]Watch        `json:"watches,omitempty"`
+	WatchBatches    map[string]WatchBatch   `json:"watch_batches,omitempty"`
+	WatchReports    map[string]WatchReport  `json:"watch_reports,omitempty"`
+	WatchSeenEvents map[string]time.Time    `json:"watch_seen_events,omitempty"`
+	WatchOutbox     []watchOutboxEntry      `json:"watch_outbox,omitempty"`
 }
 
 type store struct {
@@ -33,6 +38,8 @@ type store struct {
 	lock        io.Closer
 	hooks       map[string][]eventHookConfig
 	wake        chan struct{}
+	watchHooks  map[string][]watchHookConfig
+	watchWake   chan struct{}
 	// When each machine's last-seen time last reached disk, keyed by tenant and machine.
 	seenOnDisk map[string]time.Time
 }
@@ -46,7 +53,8 @@ func openStore(c config) (*store, error) {
 		return nil, errors.New("Go 后台状态目录已被另一写入者占用或不可写")
 	}
 	s := &store{directory: c.Directory, states: map[string]*tenantState{}, logs: map[string]*runLogs{}, lock: lock,
-		hooks: map[string][]eventHookConfig{}, wake: make(chan struct{}, 1), seenOnDisk: map[string]time.Time{}}
+		hooks: map[string][]eventHookConfig{}, wake: make(chan struct{}, 1), seenOnDisk: map[string]time.Time{},
+		watchHooks: map[string][]watchHookConfig{}, watchWake: make(chan struct{}, 1)}
 	if err := s.loadMemberships(c); err != nil {
 		lock.Close()
 		return nil, err
@@ -81,6 +89,12 @@ func openStore(c config) (*store, error) {
 		if len(tenant.EventHooks) > 0 {
 			s.hooks[tenant.ID] = tenant.EventHooks
 		}
+		state.WatchOutbox = slices.DeleteFunc(state.WatchOutbox, func(entry watchOutboxEntry) bool {
+			return !slices.ContainsFunc(tenant.WatchHooks, func(hook watchHookConfig) bool { return hook.Name == entry.Hook })
+		})
+		if len(tenant.WatchHooks) > 0 {
+			s.watchHooks[tenant.ID] = tenant.WatchHooks
+		}
 		if err := s.applyTaskCatalog(tenant, state); err != nil {
 			lock.Close()
 			return nil, err
@@ -112,12 +126,20 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 		}
 		return err
 	}
-	next.reapEndedResources(s.states[tenant].Runs, time.Now().UTC())
-	s.recordEvents(tenant, s.states[tenant], &next)
+	before := s.states[tenant]
+	next.reapEndedResources(before.Runs, time.Now().UTC())
+	s.recordEvents(tenant, before, &next)
+	s.recordWatchReports(tenant, before, &next)
 	if err := writeAtomic(s.stateFile(tenant), &next); err != nil {
 		return err
 	}
 	s.states[tenant] = &next
+	if len(next.WatchOutbox) > len(before.WatchOutbox) {
+		select {
+		case s.watchWake <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
