@@ -1,5 +1,5 @@
-export type KsfLocale = 'zh' | 'en'
-export type KsfThemeMode = 'light' | 'dark' | 'auto'
+export type HeronLocale = 'zh' | 'en'
+export type HeronThemeMode = 'light' | 'dark' | 'auto'
 
 export interface MarkdownRendererLabels {
   copyCode: string
@@ -55,7 +55,7 @@ const markdownRendererMessages = {
     mermaidZoomHint: 'Scroll to zoom, drag to move',
     renderError: 'Failed to render markdown',
   },
-} satisfies Record<KsfLocale, MarkdownRendererLabels>
+} satisfies Record<HeronLocale, MarkdownRendererLabels>
 
 const tableOfContentsMessages = {
   zh: {
@@ -64,9 +64,9 @@ const tableOfContentsMessages = {
   en: {
     title: 'Table of Contents',
   },
-} satisfies Record<KsfLocale, TableOfContentsLabels>
+} satisfies Record<HeronLocale, TableOfContentsLabels>
 
-export function resolveKsfLocale(locale?: string): KsfLocale {
+export function resolveHeronLocale(locale?: string): HeronLocale {
   if (locale === 'zh' || locale === 'en') return locale
   if (typeof document === 'undefined') return 'en'
   const lang = document.documentElement.lang.toLowerCase()
@@ -77,7 +77,7 @@ export function resolveMarkdownLabels(
   locale?: string,
   overrides: Partial<MarkdownRendererLabels> = {},
 ): MarkdownRendererLabels {
-  const resolved = resolveKsfLocale(locale)
+  const resolved = resolveHeronLocale(locale)
   return {
     ...markdownRendererMessages[resolved],
     ...overrides,
@@ -88,7 +88,7 @@ export function resolveTableOfContentsLabels(
   locale?: string,
   overrides: Partial<TableOfContentsLabels> = {},
 ): TableOfContentsLabels {
-  const resolved = resolveKsfLocale(locale)
+  const resolved = resolveHeronLocale(locale)
   return {
     ...tableOfContentsMessages[resolved],
     ...overrides,

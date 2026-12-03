@@ -661,9 +661,9 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         };
         if (request.PullFromPool)
         {
-            start.Environment["KSF_EVAL_REMOTE_RUN"] = request.Id;
-            start.Environment["KSF_EVAL_CONTROL_URL"] = _server;
-            start.Environment["KSF_EVAL_ATTEMPT_ROOT"] = Path.Combine(directory, "eval-attempt");
+            start.Environment["HERON_EVAL_REMOTE_RUN"] = request.Id;
+            start.Environment["HERON_EVAL_CONTROL_URL"] = _server;
+            start.Environment["HERON_EVAL_ATTEMPT_ROOT"] = Path.Combine(directory, "eval-attempt");
         }
         if (request.DeploymentCatalogPath is { Length: > 0 } catalog)
             start.Environment[AutomationRemoteSource.DeploymentCatalogVariable] = catalog;

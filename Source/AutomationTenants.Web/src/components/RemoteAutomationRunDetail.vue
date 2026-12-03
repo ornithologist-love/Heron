@@ -192,7 +192,7 @@ async function copyParameters() {
 .section-tabs :deep(.t-tabs__nav-item:hover) { color: var(--text-primary); }
 .section-tabs :deep(.t-tabs__nav-item:hover .t-tabs__nav-item-wrapper) { background: transparent; }
 .section-tabs :deep(.t-tabs__nav-item.t-is-active) { color: var(--text-primary); font-weight: 600; }
-.section-tabs :deep(.t-tabs__bar) { background: var(--ksf-brand); }
+.section-tabs :deep(.t-tabs__bar) { background: var(--heron-brand); }
 .tab-count { margin-left: 4px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
 .children { display: grid; gap: 4px; margin-bottom: 8px; }
 .child-run { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }

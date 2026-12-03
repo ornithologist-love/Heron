@@ -987,7 +987,7 @@ defineExpose({
 </template>
 
 <style scoped>
-/* Blackboard's global canvas rules (styles.css), moved here and mapped onto Ksf theme tokens. */
+/* Global canvas rules mapped onto Heron theme tokens. */
 .graph-canvas-foundation svg {
   display: block;
   width: 100%;

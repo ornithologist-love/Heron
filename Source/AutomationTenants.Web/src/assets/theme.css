@@ -56,14 +56,14 @@
     --status-muted-fg: #64748b;
     --status-muted-bg: #f1f5f9;
 
-    /* ── 品牌 token（对齐 Devkit Client 的 jade 玉色系）── */
-    --ksf-brand: #28745b;
-    --ksf-brand-strong: #22664f;
-    --ksf-brand-soft: #eaf2ed;
-    --ksf-brand-softer: #f8f9f6;
-    --ksf-brand-border: #518b72;
-    --ksf-brand-text: #28745b;
-    --ksf-brown: #3e433e;
+    /* ── 品牌 token（Heron jade 玉色系）── */
+    --heron-brand: #28745b;
+    --heron-brand-strong: #22664f;
+    --heron-brand-soft: #eaf2ed;
+    --heron-brand-softer: #f8f9f6;
+    --heron-brand-border: #518b72;
+    --heron-brand-text: #28745b;
+    --heron-brown: #3e433e;
 
     --dk-md-text: var(--bb-text, var(--text-primary));
     --dk-md-text-strong: var(--bb-text-strong, var(--text-primary));
@@ -108,13 +108,13 @@
     --text-primary: #eeeeec;
     --text-secondary: #b8b8b2;
 
-    --ksf-brand: #07c160;
-    --ksf-brand-strong: #0db064;
-    --ksf-brand-soft: #40403d;
-    --ksf-brand-softer: #252524;
-    --ksf-brand-border: #3b3b38;
-    --ksf-brand-text: #92c5a7;
-    --ksf-brown: #b8b8b2;
+    --heron-brand: #07c160;
+    --heron-brand-strong: #0db064;
+    --heron-brand-soft: #40403d;
+    --heron-brand-softer: #252524;
+    --heron-brand-border: #3b3b38;
+    --heron-brand-text: #92c5a7;
+    --heron-brown: #b8b8b2;
     --border-color: #3b3b38;
     --border-strong: #75756f;
     --color-primary: #198f4f;

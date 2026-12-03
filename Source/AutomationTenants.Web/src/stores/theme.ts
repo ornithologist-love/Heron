@@ -1,14 +1,14 @@
 import { defineStore } from 'pinia'
-import type { KsfThemeMode } from '../components/i18n'
+import type { HeronThemeMode } from '../components/i18n'
 
-const THEME_STORAGE_KEY = 'devkit-theme'
+const THEME_STORAGE_KEY = 'heron-theme'
 
-function isValidMode(value: string | null): value is KsfThemeMode {
+function isValidMode(value: string | null): value is HeronThemeMode {
   return value === 'light' || value === 'dark' || value === 'auto'
 }
 
 export const useThemeStore = defineStore('theme', {
-  state: () => ({ mode: 'light' as KsfThemeMode }),
+  state: () => ({ mode: 'light' as HeronThemeMode }),
   getters: {
     resolved(state): 'light' | 'dark' {
       if (state.mode === 'auto') {
@@ -41,13 +41,13 @@ export const useThemeStore = defineStore('theme', {
       }
       // Embedded pages also follow host postMessage (setMode does not persist to localStorage when embedded)
       window.addEventListener('message', (event: MessageEvent) => {
-        if (typeof event.data === 'string' && event.data.startsWith('devkit-theme:')) {
-          const value = event.data.slice('devkit-theme:'.length)
+        if (typeof event.data === 'string' && event.data.startsWith('heron-theme:')) {
+          const value = event.data.slice('heron-theme:'.length)
           if (value === 'dark' || value === 'light') this.setMode(value)
         }
       })
     },
-    setMode(m: KsfThemeMode) {
+    setMode(m: HeronThemeMode) {
       this.mode = m
       if (!this.isEmbedded) localStorage.setItem(THEME_STORAGE_KEY, m)
       this.apply()

@@ -52,7 +52,7 @@ import DOMPurify from 'dompurify'
 import type Token from 'markdown-it/lib/token.mjs'
 
 import taskLists from 'markdown-it-task-lists'
-import type { KsfThemeMode, MarkdownRendererLabels } from './i18n'
+import type { HeronThemeMode, MarkdownRendererLabels } from './i18n'
 import { resolveMarkdownLabels } from './i18n'
 
 // Slugify function - must match TableOfContents.vue parseHeadings
@@ -64,7 +64,7 @@ interface Props {
   content: string
   locale?: string
   labels?: Partial<MarkdownRendererLabels>
-  theme?: KsfThemeMode
+  theme?: HeronThemeMode
 }
 
 const props = defineProps<Props>()
@@ -727,7 +727,7 @@ watch(
    :key="renderKey"
    ref="markdownBodyRef"
    class="markdown-body"
-   :data-ksf-theme="resolvedTheme"
+   :data-heron-theme="resolvedTheme"
    v-html="renderedContent"
  ></div>
   

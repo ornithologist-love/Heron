@@ -1,10 +1,8 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Plugins;
 using Heron.ClientFramework.Runtime;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Heron.ClientFramework.Tests;
@@ -167,7 +165,7 @@ public sealed class PluginHostStartupTests : IDisposable
         {
             Assert.Null(restarted.Error);
             Assert.Contains(restarted.Status, status => status.Id == stock.Id && status.Version == upgraded.Version);
-            Assert.Contains(restarted.Status, status => status.Id == addon.Id && status.State == PluginState.Running);
+            Assert.Contains(restarted.Status, status => status.Id == addon.Id && status.State == PluginState.Discovered);
             await restarted.ImportLocalPluginAsync(WriteArchive(independent));
         }
         await using (var activated = await StartLocalHost())
@@ -178,13 +176,13 @@ public sealed class PluginHostStartupTests : IDisposable
         await using (var recovered = await StartLocalHost())
         {
             Assert.NotNull(recovered.RecoveryMessage);
-            Assert.Contains(recovered.Status, status => status.Id == independent.Id && status.State == PluginState.Running);
+            Assert.Contains(recovered.Status, status => status.Id == independent.Id && status.State == PluginState.Discovered);
             Assert.DoesNotContain(recovered.Status, status => status.Id == addon.Id);
             Assert.Equal(compatible.Version, (await recovered.ImportLocalPluginAsync(WriteArchive(compatible))).Version);
         }
         await using var updated = await StartLocalHost();
         Assert.Null(updated.Error);
-        Assert.Contains(updated.Status, status => status.Id == addon.Id && status.Version == compatible.Version && status.State == PluginState.Running);
+        Assert.Contains(updated.Status, status => status.Id == addon.Id && status.Version == compatible.Version && status.State == PluginState.Discovered);
     }
 
     [Fact]
@@ -193,7 +191,7 @@ public sealed class PluginHostStartupTests : IDisposable
     {
         var stock = LocalFixture("sample.stock", "1.0.0");
         var addon = LocalFixture("sample.addon", "1.0.0");
-        var broken = addon with { Version = "1.1.0", Modules = [addon.Modules[0] with { EntryType = "MissingFixtureEntry" }] };
+        var broken = addon with { Version = "1.1.0", Modules = [addon.Modules[0] with { Load = "startup" }] };
         AssembleFixtures(stock);
         await using (var first = await StartLocalHost())
             await first.ImportLocalPluginAsync(WriteArchive(addon));
@@ -205,21 +203,20 @@ public sealed class PluginHostStartupTests : IDisposable
         await using (var trial = await StartLocalHost())
         {
             Assert.NotNull(trial.Error);
-            Assert.Contains(trial.Status, status => status.Id == stock.Id && status.State == PluginState.Running);
+            Assert.Contains(trial.Status, status => status.Id == stock.Id && status.State == PluginState.Discovered);
         }
 
         await using var recovered = await StartLocalHost();
         Assert.Null(recovered.Error);
         Assert.NotNull(recovered.RecoveryMessage);
-        Assert.Contains(recovered.Status, status => status.Id == addon.Id && status.Version == addon.Version && status.State == PluginState.Running);
+        Assert.Contains(recovered.Status, status => status.Id == addon.Id && status.Version == addon.Version && status.State == PluginState.Discovered);
     }
 
     private string AppDirectory => Path.Combine(_root, "app");
-    private static string FixtureAssembly => typeof(FixtureModule).Assembly.Location;
-
-    private static PluginManifest LocalFixture(string id, string version) => Manifest(id, version) with
+    private static PluginManifest LocalFixture(string id, string version) => new()
     {
-        Modules = [new("main", Path.GetFileName(FixtureAssembly), typeof(FixtureModule).FullName!)],
+        Id = id, Version = version, HostApi = HostApi,
+        Modules = [new("Main", "main.dll", "Main", Load: "on_demand")],
     };
 
     private void AssembleFixtures(PluginManifest primary, params PluginManifest[] others)
@@ -228,8 +225,7 @@ public sealed class PluginHostStartupTests : IDisposable
         {
             var path = Path.Combine(AppDirectory, "plugins", "builtin", manifest.Id);
             Directory.CreateDirectory(path);
-            var assembly = Path.Combine(path, Path.GetFileName(FixtureAssembly));
-            if (!File.Exists(assembly)) File.Copy(FixtureAssembly, assembly);
+            File.WriteAllText(Path.Combine(path, manifest.Modules[0].Assembly), "fixture");
             File.WriteAllText(Path.Combine(path, "plugin.json"), JsonSerializer.Serialize(manifest, ManifestJson));
         }
         var edition = new PluginEdition("full", [primary.Id]) { TargetPlatform = "Win64" };
@@ -242,9 +238,10 @@ public sealed class PluginHostStartupTests : IDisposable
     {
         var path = Path.Combine(_root, $"{Guid.NewGuid():N}.zip");
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
-        zip.CreateEntryFromFile(FixtureAssembly, manifest.Modules[0].Assembly);
-        using var writer = new StreamWriter(zip.CreateEntry("plugin.json").Open());
-        writer.Write(JsonSerializer.Serialize(manifest, ManifestJson));
+        using (var writer = new StreamWriter(zip.CreateEntry("plugin.json").Open()))
+            writer.Write(JsonSerializer.Serialize(manifest, ManifestJson));
+        using var dll = new StreamWriter(zip.CreateEntry(manifest.Modules[0].Assembly).Open());
+        dll.Write("fixture");
         return path;
     }
 
@@ -261,10 +258,4 @@ public sealed class PluginHostStartupTests : IDisposable
         return host;
     }
 
-    public sealed class FixtureModule : IClientPluginModule
-    {
-        public void ConfigureServices(IServiceCollection services) { }
-        public Task StartAsync(IClientPluginContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    }
 }

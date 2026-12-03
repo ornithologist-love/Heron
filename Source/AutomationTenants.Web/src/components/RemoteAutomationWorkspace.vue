@@ -81,7 +81,7 @@ const sections = computed<Section[]>(() => {
   return result
 })
 // Collapsed sections are a per-viewer convenience; losing them only re-expands the list.
-const COLLAPSED_KEY = 'ksf.automation.collapsed'
+const COLLAPSED_KEY = 'heron.automation.collapsed'
 function loadCollapsed() {
   try { const value = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? 'null'); return new Set<string>(Array.isArray(value) ? value : [OFFLINE]) } catch { return new Set([OFFLINE]) }
 }
