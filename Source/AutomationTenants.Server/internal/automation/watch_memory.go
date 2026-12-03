@@ -198,10 +198,12 @@ func (entry WatchAuditEntry) relatesTo(report WatchReport) bool {
 type mcpWatchUpdateInput struct {
 	mcpWatchTargetInput
 	NotifyPolicy        *WatchNotifyPolicy `json:"notify_policy,omitempty" jsonschema:"Replace the notification policy. Pass null to clear it."`
+	TriggerRule         *WatchTriggerRule  `json:"trigger_rule,omitempty" jsonschema:"Replace the trigger rule. Pass null to clear it."`
 	DailyWakeBudget     *int               `json:"daily_wake_budget,omitempty" jsonschema:"Zero removes the daily wakeup limit."`
 	TTLExpiresAt        *time.Time         `json:"ttl_expires_at,omitempty"`
 	BatchMaxWaitSeconds *int               `json:"batch_max_wait_seconds,omitempty" jsonschema:"Applies to newly opened batches."`
 	replaceNotifyPolicy bool
+	replaceTriggerRule  bool
 }
 
 func (in *mcpWatchUpdateInput) UnmarshalJSON(data []byte) error {
@@ -209,13 +211,20 @@ func (in *mcpWatchUpdateInput) UnmarshalJSON(data []byte) error {
 	wire := struct {
 		*updateFields
 		NotifyPolicy json.RawMessage `json:"notify_policy"`
+		TriggerRule  json.RawMessage `json:"trigger_rule"`
 	}{updateFields: (*updateFields)(in)}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
 	in.replaceNotifyPolicy = wire.NotifyPolicy != nil
 	if in.replaceNotifyPolicy {
-		return json.Unmarshal(wire.NotifyPolicy, &in.NotifyPolicy)
+		if err := json.Unmarshal(wire.NotifyPolicy, &in.NotifyPolicy); err != nil {
+			return err
+		}
+	}
+	in.replaceTriggerRule = wire.TriggerRule != nil
+	if in.replaceTriggerRule {
+		return json.Unmarshal(wire.TriggerRule, &in.TriggerRule)
 	}
 	return nil
 }
@@ -246,7 +255,7 @@ type mcpWatchAuditInput struct {
 }
 
 func (s *service) addWatchMemoryTools(server *mcp.Server, id mcpIdentity) {
-	addAutomationTool(server, "watch_update", "Update an active or paused Watch's policy, wakeup budget, TTL or batch wait.", false, false, false,
+	addAutomationTool(server, "watch_update", "Update an active or paused Watch's trigger rule, policy, wakeup budget, TTL or batch wait.", false, false, false,
 		func(_ context.Context, in mcpWatchUpdateInput) (any, error) {
 			watch, err := s.mcpWatchTarget(id, in.mcpWatchTargetInput, true)
 			if err != nil {
@@ -310,6 +319,10 @@ func (s *service) updateWatch(tenant, id string, update mcpWatchUpdateInput) (Wa
 	if replacePolicy {
 		watch.NotifyPolicy = update.NotifyPolicy
 	}
+	replaceRule := update.replaceTriggerRule || update.TriggerRule != nil
+	if replaceRule {
+		watch.TriggerRule = update.TriggerRule
+	}
 	if update.DailyWakeBudget != nil {
 		watch.DailyWakeBudget = *update.DailyWakeBudget
 	}
@@ -325,12 +338,15 @@ func (s *service) updateWatch(tenant, id string, update mcpWatchUpdateInput) (Wa
 	if err := validateWatchSettings(watch); err != nil {
 		return Watch{}, err
 	}
-	if !replacePolicy && update.DailyWakeBudget == nil && update.TTLExpiresAt == nil && update.BatchMaxWaitSeconds == nil {
+	if !replacePolicy && !replaceRule && update.DailyWakeBudget == nil && update.TTLExpiresAt == nil && update.BatchMaxWaitSeconds == nil {
 		return watch, nil
 	}
 	watch.UpdatedAt = now
 	err = s.store.change(tenant, func(next *tenantState) error {
 		next.Watches[id] = watch
+		if replaceRule {
+			next.updateWatchSnapshots(watch)
+		}
 		if counter, exists := next.WatchWakeCounters[id]; exists {
 			if day := watch.wakeDay(now); counter.Day != day {
 				counter = WatchWakeCounter{Day: day}

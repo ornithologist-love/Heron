@@ -61,6 +61,7 @@ type mcpWatchCreateInput struct {
 	TargetSpec          map[string]any     `json:"target_spec"`
 	Watermark           string             `json:"watermark,omitempty"`
 	TriggerKind         string             `json:"trigger_kind" jsonschema:"terminal_batch, state_transition or threshold."`
+	TriggerRule         *WatchTriggerRule  `json:"trigger_rule,omitempty"`
 	BatchMaxWaitSeconds int                `json:"batch_max_wait_seconds,omitempty"`
 	Route               WatchRoute         `json:"route,omitempty"`
 	NotifyPolicy        *WatchNotifyPolicy `json:"notify_policy,omitempty"`
@@ -171,6 +172,7 @@ func (s *service) mcpCreateWatch(id mcpIdentity, in mcpWatchCreateInput) (any, e
 	}
 	watch, err := s.createWatch(Watch{TenantID: tenant.ID, OwnerID: caller.actor, Scope: in.Scope,
 		SensorType: in.SensorType, TargetSpec: in.TargetSpec, Watermark: in.Watermark, TriggerKind: in.TriggerKind,
+		TriggerRule:         in.TriggerRule,
 		BatchMaxWaitSeconds: in.BatchMaxWaitSeconds, Route: in.Route, TTLExpiresAt: in.TTLExpiresAt,
 		NotifyPolicy: in.NotifyPolicy, DailyWakeBudget: in.DailyWakeBudget})
 	return watchForMCP(watch), err

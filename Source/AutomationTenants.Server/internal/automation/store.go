@@ -28,6 +28,7 @@ type tenantState struct {
 	WatchSeenEvents   map[string]time.Time           `json:"watch_seen_events,omitempty"`
 	WatchOutbox       []watchOutboxEntry             `json:"watch_outbox,omitempty"`
 	WatchBaselines    map[string]WatchBaseline       `json:"watch_baselines,omitempty"`
+	WatchSnapshots    map[string]WatchStateSnapshot  `json:"watch_snapshots,omitempty"`
 	WatchDeferred     map[string][]WatchDeferredItem `json:"watch_deferred,omitempty"`
 	WatchWakeCounters map[string]WatchWakeCounter    `json:"watch_wake_counters,omitempty"`
 	WatchMemory       map[string]WatchMemoryRule     `json:"watch_memory,omitempty"`

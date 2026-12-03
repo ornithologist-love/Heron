@@ -18,16 +18,17 @@ type watchHookConfig struct {
 }
 
 type watchWakeup struct {
-	DeliveryID    string             `json:"delivery_id"`
-	TenantID      string             `json:"tenant_id"`
-	WatchID       string             `json:"watch_id"`
-	ReportID      string             `json:"report_id"`
-	Route         WatchRoute         `json:"route"`
-	Kind          string             `json:"kind"`
-	FactsSnapshot map[string]any     `json:"facts_snapshot"`
-	EvidenceRefs  []WatchEvidenceRef `json:"evidence_refs,omitempty"`
-	BaselineDiff  *WatchBaselineDiff `json:"baseline_diff,omitempty"`
-	MemoryRules   []WatchMemoryRule  `json:"memory_rules,omitempty"`
+	DeliveryID     string               `json:"delivery_id"`
+	TenantID       string               `json:"tenant_id"`
+	WatchID        string               `json:"watch_id"`
+	ReportID       string               `json:"report_id"`
+	Route          WatchRoute           `json:"route"`
+	Kind           string               `json:"kind"`
+	FactsSnapshot  map[string]any       `json:"facts_snapshot"`
+	EvidenceRefs   []WatchEvidenceRef   `json:"evidence_refs,omitempty"`
+	BaselineDiff   *WatchBaselineDiff   `json:"baseline_diff,omitempty"`
+	TransitionDiff *WatchTransitionDiff `json:"transition_diff,omitempty"`
+	MemoryRules    []WatchMemoryRule    `json:"memory_rules,omitempty"`
 }
 
 type watchOutboxEntry struct {
@@ -54,7 +55,8 @@ func (state *tenantState) queueWatchReport(route WatchRoute, report WatchReport,
 			Hook: hook.Name, NextAttemptAt: report.CreatedAt, watchWakeup: watchWakeup{
 				DeliveryID: deliveryID, TenantID: state.TenantID, WatchID: report.WatchID,
 				ReportID: report.ID, Route: route, Kind: report.Kind, FactsSnapshot: report.FactsSnapshot,
-				EvidenceRefs: report.EvidenceRefs, BaselineDiff: report.BaselineDiff, MemoryRules: preferences,
+				EvidenceRefs: report.EvidenceRefs, BaselineDiff: report.BaselineDiff,
+				TransitionDiff: report.TransitionDiff, MemoryRules: preferences,
 			},
 		})
 		state.auditWatchReport(report, "wakeup_queued", deliveryID, report.CreatedAt)

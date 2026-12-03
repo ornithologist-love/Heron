@@ -19,6 +19,7 @@ type Watch struct {
 	TargetSpec          map[string]any     `json:"target_spec"`
 	Watermark           string             `json:"watermark"`
 	TriggerKind         string             `json:"trigger_kind"`
+	TriggerRule         *WatchTriggerRule  `json:"trigger_rule,omitempty"`
 	BatchMaxWaitSeconds int                `json:"batch_max_wait_seconds"`
 	Route               WatchRoute         `json:"route"`
 	NotifyPolicy        *WatchNotifyPolicy `json:"notify_policy,omitempty"`
@@ -33,6 +34,8 @@ type WatchRoute struct {
 	ChannelType     string `json:"channel_type"`
 	BotRole         string `json:"bot_role"`
 	TargetChatRef   string `json:"target_chat_ref"`
+	EntryMode       string `json:"entry_mode,omitempty"`
+	CardTag         string `json:"card_tag,omitempty"`
 	FallbackWebhook string `json:"fallback_webhook,omitempty"`
 }
 
@@ -81,18 +84,19 @@ type WatchBatchItem struct {
 }
 
 type WatchReport struct {
-	ID                string             `json:"id"`
-	WatchID           string             `json:"watch_id"`
-	EventID           string             `json:"event_id,omitempty"`
-	BatchID           string             `json:"batch_id,omitempty"`
-	Kind              string             `json:"kind"`
-	FactsSnapshot     map[string]any     `json:"facts_snapshot"`
-	EvidenceRefs      []WatchEvidenceRef `json:"evidence_refs,omitempty"`
-	BaselineDiff      *WatchBaselineDiff `json:"baseline_diff,omitempty"`
-	SuppressedReason  string             `json:"suppressed_reason,omitempty"`
-	ExternalMessageID string             `json:"external_message_id,omitempty"`
-	DeliveredAt       *time.Time         `json:"delivered_at,omitempty"`
-	CreatedAt         time.Time          `json:"created_at"`
+	ID                string               `json:"id"`
+	WatchID           string               `json:"watch_id"`
+	EventID           string               `json:"event_id,omitempty"`
+	BatchID           string               `json:"batch_id,omitempty"`
+	Kind              string               `json:"kind"`
+	FactsSnapshot     map[string]any       `json:"facts_snapshot"`
+	EvidenceRefs      []WatchEvidenceRef   `json:"evidence_refs,omitempty"`
+	BaselineDiff      *WatchBaselineDiff   `json:"baseline_diff,omitempty"`
+	TransitionDiff    *WatchTransitionDiff `json:"transition_diff,omitempty"`
+	SuppressedReason  string               `json:"suppressed_reason,omitempty"`
+	ExternalMessageID string               `json:"external_message_id,omitempty"`
+	DeliveredAt       *time.Time           `json:"delivered_at,omitempty"`
+	CreatedAt         time.Time            `json:"created_at"`
 }
 
 type watchTarget struct {
@@ -126,6 +130,11 @@ func (s *service) createWatch(watch Watch) (Watch, error) {
 	case "terminal_batch", "state_transition", "threshold":
 	default:
 		return Watch{}, fault(400, "观察任务 trigger_kind 无效。")
+	}
+	switch watch.Route.EntryMode {
+	case "", "dedicated_bot", "shared_hub":
+	default:
+		return Watch{}, fault(400, "观察任务 route.entry_mode 无效。")
 	}
 	if watch.Route.FallbackWebhook != "" && !validWebhookURL(watch.Route.FallbackWebhook) {
 		return Watch{}, fault(400, "fallback_webhook 必须是不含用户信息的 HTTP(S) 地址。")
@@ -162,6 +171,9 @@ func validateWatchSettings(watch Watch) error {
 	if watch.BatchMaxWaitSeconds < 0 || int64(watch.BatchMaxWaitSeconds) > math.MaxInt64/int64(time.Second) ||
 		(watch.TriggerKind == "terminal_batch" && watch.BatchMaxWaitSeconds == 0) {
 		return fault(400, "观察任务 batch_max_wait_seconds 无效。")
+	}
+	if err := validateWatchTriggerRule(watch); err != nil {
+		return err
 	}
 	return validateWatchPolicy(watch)
 }
@@ -340,8 +352,14 @@ func (s *service) ingestWatchEvent(tenant string, event WatchEvent) (watchEventR
 			next.Watches[watch.ID] = watch
 		}
 		if event.BatchKey == "" {
-			s.store.addWatchReport(next, WatchReport{WatchID: watch.ID, EventID: event.EventID, Kind: "event",
-				FactsSnapshot: event.Facts, EvidenceRefs: event.EvidenceRefs, CreatedAt: now}, event.Aborted)
+			report := WatchReport{WatchID: watch.ID, EventID: event.EventID, Kind: "event",
+				FactsSnapshot: event.Facts, EvidenceRefs: event.EvidenceRefs, CreatedAt: now}
+			if reason := next.applyWatchTrigger(watch, &report); reason != "" {
+				audit.Stage, audit.Detail = "policy_suppressed", reason
+				next.addWatchAudit(audit)
+			} else {
+				s.store.addWatchReport(next, report, event.Aborted)
+			}
 		} else {
 			s.store.applyWatchBatchEvent(next, watch, event, now)
 		}
