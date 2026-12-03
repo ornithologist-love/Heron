@@ -26,6 +26,8 @@ type watchWakeup struct {
 	Kind          string             `json:"kind"`
 	FactsSnapshot map[string]any     `json:"facts_snapshot"`
 	EvidenceRefs  []WatchEvidenceRef `json:"evidence_refs,omitempty"`
+	BaselineDiff  *WatchBaselineDiff `json:"baseline_diff,omitempty"`
+	MemoryRules   []WatchMemoryRule  `json:"memory_rules,omitempty"`
 }
 
 type watchOutboxEntry struct {
@@ -38,30 +40,24 @@ type watchOutboxEntry struct {
 
 const watchFallbackThreshold = 3
 
-// Queue wakeups before the write that commits the reports.
-func (s *store) recordWatchReports(tenant string, before, after *tenantState) {
-	hooks := s.watchHooks[tenant]
-	if len(hooks) == 0 || len(before.WatchReports) == len(after.WatchReports) {
-		return
-	}
-	for id, report := range after.WatchReports {
-		if _, existed := before.WatchReports[id]; existed {
-			continue
-		}
-		route := after.Watches[report.WatchID].Route
-		route.FallbackWebhook = ""
-		for _, hook := range hooks {
-			if (hook.ChannelType != "" && hook.ChannelType != route.ChannelType) ||
-				(hook.BotRole != "" && hook.BotRole != route.BotRole) {
-				continue
-			}
-			after.WatchOutbox = append(after.WatchOutbox, watchOutboxEntry{
-				Hook: hook.Name, NextAttemptAt: report.CreatedAt, watchWakeup: watchWakeup{
-					DeliveryID: report.ID + "-" + hook.Name, TenantID: tenant, WatchID: report.WatchID,
-					ReportID: id, Route: route, Kind: report.Kind, FactsSnapshot: report.FactsSnapshot, EvidenceRefs: report.EvidenceRefs,
-				},
-			})
-		}
+func (hook watchHookConfig) matchesWatch(route WatchRoute) bool {
+	return (hook.ChannelType == "" || hook.ChannelType == route.ChannelType) &&
+		(hook.BotRole == "" || hook.BotRole == route.BotRole)
+}
+
+// Called in the same state transaction that inserts the report.
+func (state *tenantState) queueWatchReport(route WatchRoute, report WatchReport, hooks []watchHookConfig, preferences []WatchMemoryRule) {
+	route.FallbackWebhook = ""
+	for _, hook := range hooks {
+		deliveryID := report.ID + "-" + hook.Name
+		state.WatchOutbox = append(state.WatchOutbox, watchOutboxEntry{
+			Hook: hook.Name, NextAttemptAt: report.CreatedAt, watchWakeup: watchWakeup{
+				DeliveryID: deliveryID, TenantID: state.TenantID, WatchID: report.WatchID,
+				ReportID: report.ID, Route: route, Kind: report.Kind, FactsSnapshot: report.FactsSnapshot,
+				EvidenceRefs: report.EvidenceRefs, BaselineDiff: report.BaselineDiff, MemoryRules: preferences,
+			},
+		})
+		state.auditWatchReport(report, "wakeup_queued", deliveryID, report.CreatedAt)
 	}
 }
 
@@ -108,13 +104,15 @@ func (s *service) deliverWatchTenant(ctx context.Context, client *http.Client, t
 func (s *service) deliverWatchEntry(ctx context.Context, client *http.Client, tenant, id string) {
 	// Recheck the queue for each attempt. An ack can arrive while another POST is in flight.
 	s.store.mu.Lock()
-	queue := s.store.states[tenant].WatchOutbox
+	state := s.store.states[tenant]
+	queue := state.WatchOutbox
 	index := slices.IndexFunc(queue, func(entry watchOutboxEntry) bool { return entry.DeliveryID == id })
 	if index < 0 {
 		s.store.mu.Unlock()
 		return
 	}
 	entry := queue[index]
+	entry.MemoryRules = watchPreferences(state.watchMemoryRules(entry.WatchID, time.Now().UTC(), false))
 	s.store.mu.Unlock()
 	hooks := s.store.watchHooks[tenant]
 	hook := hooks[slices.IndexFunc(hooks, func(hook watchHookConfig) bool { return hook.Name == entry.Hook })]
@@ -158,6 +156,9 @@ func (s *service) finishWatchAttempt(tenant, id string, delivered bool, now time
 			fallback = state.Watches[entry.WatchID].Route.FallbackWebhook
 			// Claim the one fallback attempt before sending so a restart cannot repeat it.
 			entry.FallbackSent = fallback != ""
+			if entry.FallbackSent {
+				state.auditWatchReport(state.WatchReports[entry.ReportID], "fallback_sent", entry.DeliveryID, now)
+			}
 		}
 		return nil
 	})
@@ -272,6 +273,7 @@ func (s *service) ackWatchReportDelivery(tenant, reportID, externalMessageID str
 	err := s.store.change(tenant, func(next *tenantState) error {
 		next.WatchReports[reportID] = report
 		next.WatchOutbox = slices.DeleteFunc(next.WatchOutbox, func(entry watchOutboxEntry) bool { return entry.ReportID == reportID })
+		next.auditWatchReport(report, "delivery_acked", externalMessageID, now)
 		return nil
 	})
 	return report, err

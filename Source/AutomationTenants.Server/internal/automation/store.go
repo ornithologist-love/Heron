@@ -12,21 +12,26 @@ import (
 )
 
 type tenantState struct {
-	SchemaVersion   int                     `json:"schema_version"`
-	TenantID        string                  `json:"tenant_id"`
-	Machines        map[string]Machine      `json:"machines"`
-	Runs            map[string]RemoteRun    `json:"runs"`
-	Organization    *Organization           `json:"organization,omitempty"`
-	IgnoredRuns     map[string]string       `json:"ignored_runs,omitempty"`
-	Outbox          []outboxEntry           `json:"outbox,omitempty"`
-	Schedules       map[string]TeamSchedule `json:"schedules,omitempty"`
-	Deployments     map[string]Deployment   `json:"deployments,omitempty"`
-	Resources       *resourceLedger         `json:"resources,omitempty"`
-	Watches         map[string]Watch        `json:"watches,omitempty"`
-	WatchBatches    map[string]WatchBatch   `json:"watch_batches,omitempty"`
-	WatchReports    map[string]WatchReport  `json:"watch_reports,omitempty"`
-	WatchSeenEvents map[string]time.Time    `json:"watch_seen_events,omitempty"`
-	WatchOutbox     []watchOutboxEntry      `json:"watch_outbox,omitempty"`
+	SchemaVersion     int                            `json:"schema_version"`
+	TenantID          string                         `json:"tenant_id"`
+	Machines          map[string]Machine             `json:"machines"`
+	Runs              map[string]RemoteRun           `json:"runs"`
+	Organization      *Organization                  `json:"organization,omitempty"`
+	IgnoredRuns       map[string]string              `json:"ignored_runs,omitempty"`
+	Outbox            []outboxEntry                  `json:"outbox,omitempty"`
+	Schedules         map[string]TeamSchedule        `json:"schedules,omitempty"`
+	Deployments       map[string]Deployment          `json:"deployments,omitempty"`
+	Resources         *resourceLedger                `json:"resources,omitempty"`
+	Watches           map[string]Watch               `json:"watches,omitempty"`
+	WatchBatches      map[string]WatchBatch          `json:"watch_batches,omitempty"`
+	WatchReports      map[string]WatchReport         `json:"watch_reports,omitempty"`
+	WatchSeenEvents   map[string]time.Time           `json:"watch_seen_events,omitempty"`
+	WatchOutbox       []watchOutboxEntry             `json:"watch_outbox,omitempty"`
+	WatchBaselines    map[string]WatchBaseline       `json:"watch_baselines,omitempty"`
+	WatchDeferred     map[string][]WatchDeferredItem `json:"watch_deferred,omitempty"`
+	WatchWakeCounters map[string]WatchWakeCounter    `json:"watch_wake_counters,omitempty"`
+	WatchMemory       map[string]WatchMemoryRule     `json:"watch_memory,omitempty"`
+	WatchAudit        []WatchAuditEntry              `json:"watch_audit,omitempty"`
 }
 
 type store struct {
@@ -129,7 +134,7 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 	before := s.states[tenant]
 	next.reapEndedResources(before.Runs, time.Now().UTC())
 	s.recordEvents(tenant, before, &next)
-	s.recordWatchReports(tenant, before, &next)
+	s.recordPregelWatchEvents(before, &next)
 	if err := writeAtomic(s.stateFile(tenant), &next); err != nil {
 		return err
 	}

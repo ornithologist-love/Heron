@@ -11,20 +11,22 @@ import (
 )
 
 type Watch struct {
-	ID                  string         `json:"id"`
-	TenantID            string         `json:"tenant_id"`
-	OwnerID             string         `json:"owner_id"`
-	Scope               string         `json:"scope"`
-	SensorType          string         `json:"sensor_type"`
-	TargetSpec          map[string]any `json:"target_spec"`
-	Watermark           string         `json:"watermark"`
-	TriggerKind         string         `json:"trigger_kind"`
-	BatchMaxWaitSeconds int            `json:"batch_max_wait_seconds"`
-	Route               WatchRoute     `json:"route"`
-	Status              string         `json:"status"`
-	TTLExpiresAt        time.Time      `json:"ttl_expires_at"`
-	CreatedAt           time.Time      `json:"created_at"`
-	UpdatedAt           time.Time      `json:"updated_at"`
+	ID                  string             `json:"id"`
+	TenantID            string             `json:"tenant_id"`
+	OwnerID             string             `json:"owner_id"`
+	Scope               string             `json:"scope"`
+	SensorType          string             `json:"sensor_type"`
+	TargetSpec          map[string]any     `json:"target_spec"`
+	Watermark           string             `json:"watermark"`
+	TriggerKind         string             `json:"trigger_kind"`
+	BatchMaxWaitSeconds int                `json:"batch_max_wait_seconds"`
+	Route               WatchRoute         `json:"route"`
+	NotifyPolicy        *WatchNotifyPolicy `json:"notify_policy,omitempty"`
+	DailyWakeBudget     int                `json:"daily_wake_budget,omitempty"`
+	Status              string             `json:"status"`
+	TTLExpiresAt        time.Time          `json:"ttl_expires_at"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
 }
 
 type WatchRoute struct {
@@ -86,6 +88,8 @@ type WatchReport struct {
 	Kind              string             `json:"kind"`
 	FactsSnapshot     map[string]any     `json:"facts_snapshot"`
 	EvidenceRefs      []WatchEvidenceRef `json:"evidence_refs,omitempty"`
+	BaselineDiff      *WatchBaselineDiff `json:"baseline_diff,omitempty"`
+	SuppressedReason  string             `json:"suppressed_reason,omitempty"`
 	ExternalMessageID string             `json:"external_message_id,omitempty"`
 	DeliveredAt       *time.Time         `json:"delivered_at,omitempty"`
 	CreatedAt         time.Time          `json:"created_at"`
@@ -123,12 +127,11 @@ func (s *service) createWatch(watch Watch) (Watch, error) {
 	default:
 		return Watch{}, fault(400, "观察任务 trigger_kind 无效。")
 	}
-	if watch.BatchMaxWaitSeconds < 0 || int64(watch.BatchMaxWaitSeconds) > math.MaxInt64/int64(time.Second) ||
-		(watch.TriggerKind == "terminal_batch" && watch.BatchMaxWaitSeconds == 0) {
-		return Watch{}, fault(400, "观察任务 batch_max_wait_seconds 无效。")
-	}
 	if watch.Route.FallbackWebhook != "" && !validWebhookURL(watch.Route.FallbackWebhook) {
 		return Watch{}, fault(400, "fallback_webhook 必须是不含用户信息的 HTTP(S) 地址。")
+	}
+	if err := validateWatchSettings(watch); err != nil {
+		return Watch{}, err
 	}
 
 	s.store.mu.Lock()
@@ -153,6 +156,14 @@ func (s *service) createWatch(watch Watch) (Watch, error) {
 		return Watch{}, err
 	}
 	return watch, nil
+}
+
+func validateWatchSettings(watch Watch) error {
+	if watch.BatchMaxWaitSeconds < 0 || int64(watch.BatchMaxWaitSeconds) > math.MaxInt64/int64(time.Second) ||
+		(watch.TriggerKind == "terminal_batch" && watch.BatchMaxWaitSeconds == 0) {
+		return fault(400, "观察任务 batch_max_wait_seconds 无效。")
+	}
+	return validateWatchPolicy(watch)
 }
 
 func (s *service) getWatch(tenant, id string) (Watch, error) {
@@ -304,8 +315,15 @@ func (s *service) ingestWatchEvent(tenant string, event WatchEvent) (watchEventR
 	if !exists {
 		return watchEventReceipt{}, fault(404, "观察任务不存在。")
 	}
+	audit := WatchAuditEntry{WatchID: watch.ID, EventID: event.EventID, BatchID: event.batchID(),
+		Detail: event.EventKind, OccurredAt: now}
 	if _, seen := state.WatchSeenEvents[event.EventID]; seen {
-		return watchEventReceipt{Duplicate: true}, nil
+		audit.Stage = "event_duplicate"
+		err := s.store.change(tenant, func(next *tenantState) error {
+			next.addWatchAudit(audit)
+			return nil
+		})
+		return watchEventReceipt{Duplicate: true}, err
 	}
 	if watch.Status != "active" {
 		return watchEventReceipt{}, fault(409, "观察任务未启用。")
@@ -315,19 +333,28 @@ func (s *service) ingestWatchEvent(tenant string, event WatchEvent) (watchEventR
 	}
 	err = s.store.change(tenant, func(next *tenantState) error {
 		next.rememberWatchEvent(event.EventID, now)
+		audit.Stage = "event_received"
+		next.addWatchAudit(audit)
 		if event.Watermark != "" {
 			watch.Watermark, watch.UpdatedAt = event.Watermark, now
 			next.Watches[watch.ID] = watch
 		}
 		if event.BatchKey == "" {
-			next.addWatchReport(WatchReport{WatchID: watch.ID, EventID: event.EventID, Kind: "event",
-				FactsSnapshot: event.Facts, EvidenceRefs: event.EvidenceRefs, CreatedAt: now})
+			s.store.addWatchReport(next, WatchReport{WatchID: watch.ID, EventID: event.EventID, Kind: "event",
+				FactsSnapshot: event.Facts, EvidenceRefs: event.EvidenceRefs, CreatedAt: now}, event.Aborted)
 		} else {
-			next.applyWatchBatchEvent(watch, event, now)
+			s.store.applyWatchBatchEvent(next, watch, event, now)
 		}
 		return nil
 	})
 	return watchEventReceipt{}, err
+}
+
+func (event WatchEvent) batchID() string {
+	if event.BatchKey == "" {
+		return ""
+	}
+	return event.WatchID + ":" + event.BatchKey
 }
 
 func (state *tenantState) rememberWatchEvent(id string, now time.Time) {
@@ -363,8 +390,8 @@ func (batch WatchBatch) readyToClose() bool {
 	return true
 }
 
-func (state *tenantState) applyWatchBatchEvent(watch Watch, event WatchEvent, now time.Time) {
-	id := watch.ID + ":" + event.BatchKey
+func (s *store) applyWatchBatchEvent(state *tenantState, watch Watch, event WatchEvent, now time.Time) {
+	id := event.batchID()
 	batch, exists := state.WatchBatches[id]
 	if !exists {
 		batch = WatchBatch{ID: id, WatchID: watch.ID, BatchKey: event.BatchKey, Items: map[string]WatchBatchItem{},
@@ -386,33 +413,56 @@ func (state *tenantState) applyWatchBatchEvent(watch Watch, event WatchEvent, no
 		newTerminal = terminalWatchItem(event.ItemStatus)
 	}
 
+	previousCloseState := batch.CloseState
+	var reportKind string
 	switch {
 	case event.Aborted:
 		batch.CloseState, batch.ClosedAt = batchAborted, &now
-		state.addWatchBatchReport(batch, event, "aborted", now)
+		reportKind = "aborted"
 	case batch.CloseState == batchOpen && batch.readyToClose():
 		batch.CloseState, batch.ClosedAt = batchComplete, &now
-		state.addWatchBatchReport(batch, event, "complete", now)
+		reportKind = "complete"
 	case batch.CloseState == batchPartialTimeout:
 		if batch.readyToClose() {
 			batch.CloseState, batch.ClosedAt = batchComplete, &now
 		}
 		if newTerminal {
-			state.addWatchBatchReport(batch, event, "incremental", now)
+			reportKind = "incremental"
 		}
 	}
 	state.WatchBatches[id] = batch
+	if previousCloseState != batch.CloseState {
+		state.auditWatchBatchClose(batch, event.EventID, now)
+	}
+	if reportKind != "" {
+		s.addWatchBatchReport(state, batch, event, reportKind, now)
+	}
 }
 
-func (state *tenantState) addWatchReport(report WatchReport) {
+func (s *store) addWatchReport(state *tenantState, report WatchReport, aborted bool) {
 	if state.WatchReports == nil {
 		state.WatchReports = map[string]WatchReport{}
 	}
 	report.ID = rand.Text()
+	watch := state.Watches[report.WatchID]
+	var hooks []watchHookConfig
+	for _, hook := range s.watchHooks[state.TenantID] {
+		if hook.matchesWatch(watch.Route) {
+			hooks = append(hooks, hook)
+		}
+	}
+	rules := state.watchMemoryRules(watch.ID, report.CreatedAt, false)
+	state.applyWatchPolicy(watch, &report, aborted, len(hooks) > 0, rules)
 	state.WatchReports[report.ID] = report
+	state.auditWatchReport(report, "report_created", report.Kind, report.CreatedAt)
+	if report.SuppressedReason != "" {
+		state.auditWatchReport(report, "policy_suppressed", report.SuppressedReason, report.CreatedAt)
+	} else {
+		state.queueWatchReport(watch.Route, report, hooks, watchPreferences(rules))
+	}
 }
 
-func (state *tenantState) addWatchBatchReport(batch WatchBatch, event WatchEvent, kind string, now time.Time) {
+func (s *store) addWatchBatchReport(state *tenantState, batch WatchBatch, event WatchEvent, kind string, now time.Time) {
 	facts := map[string]any{
 		"batch_key": batch.BatchKey, "expected_items": batch.ExpectedItems, "items": batch.Items, "close_state": batch.CloseState,
 	}
@@ -434,8 +484,8 @@ func (state *tenantState) addWatchBatchReport(batch WatchBatch, event WatchEvent
 	if event.ItemKey == "" || batch.Items[event.ItemKey].EventID != event.EventID {
 		evidence = append(evidence, event.EvidenceRefs...)
 	}
-	state.addWatchReport(WatchReport{WatchID: batch.WatchID, EventID: event.EventID, BatchID: batch.ID,
-		Kind: kind, FactsSnapshot: facts, EvidenceRefs: evidence, CreatedAt: now})
+	s.addWatchReport(state, WatchReport{WatchID: batch.WatchID, EventID: event.EventID, BatchID: batch.ID,
+		Kind: kind, FactsSnapshot: facts, EvidenceRefs: evidence, CreatedAt: now}, false)
 }
 
 // The caller holds the store lock. A due closure and its report share one durable change.
@@ -455,10 +505,17 @@ func (s *service) watchState(tenant string, now time.Time) (*tenantState, error)
 			timedOut = append(timedOut, id)
 		}
 	}
-	if len(expired) == 0 && len(timedOut) == 0 {
+	digests, resetBudgets := state.dueWatchPolicies(now)
+	if len(expired) == 0 && len(timedOut) == 0 && len(digests) == 0 && len(resetBudgets) == 0 {
 		return state, nil
 	}
 	err := s.store.change(tenant, func(next *tenantState) error {
+		for _, id := range resetBudgets {
+			next.WatchWakeCounters[id] = WatchWakeCounter{Day: next.Watches[id].wakeDay(now)}
+		}
+		for _, id := range digests {
+			s.store.flushWatchDigest(next, id, now)
+		}
 		for _, id := range expired {
 			watch := next.Watches[id]
 			watch.Status, watch.UpdatedAt = "expired", now
@@ -468,7 +525,8 @@ func (s *service) watchState(tenant string, now time.Time) (*tenantState, error)
 			batch := next.WatchBatches[id]
 			batch.CloseState, batch.ClosedAt, batch.UpdatedAt = batchPartialTimeout, &now, now
 			next.WatchBatches[id] = batch
-			next.addWatchBatchReport(batch, WatchEvent{}, "partial_timeout", now)
+			next.auditWatchBatchClose(batch, "", now)
+			s.store.addWatchBatchReport(next, batch, WatchEvent{}, "partial_timeout", now)
 		}
 		return nil
 	})
