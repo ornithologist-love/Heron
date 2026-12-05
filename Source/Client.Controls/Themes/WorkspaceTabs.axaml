@@ -1,0 +1,124 @@
+<Styles xmlns="https://github.com/avaloniaui">
+    <Style Selector="Border.workspaceTab">
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.workspaceTab:pointerover">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.selected">
+        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.selected:pointerover">
+        <Setter Property="Background" Value="{DynamicResource AccentSubtleHoverBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.pressed">
+        <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab:focus-within">
+        <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.dragging">
+        <Setter Property="Opacity" Value="0.8" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabSelect">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.workspaceTabSelect /template/ ContentPresenter, Button.workspaceTabSelect:pointerover /template/ ContentPresenter, Button.workspaceTabSelect:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBlock.workspaceTabCaption">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Regular" />
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.selected TextBlock.workspaceTabCaption">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTabStatus">
+        <Setter Property="Width" Value="6" />
+        <Setter Property="Height" Value="6" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="Margin" Value="0,0,6,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource TextDisabledBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.success Border.workspaceTabStatus">
+        <Setter Property="Background" Value="{DynamicResource TextSuccessBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.pending Border.workspaceTabStatus">
+        <Setter Property="Background" Value="{DynamicResource TextWarningBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceTab.error Border.workspaceTabStatus">
+        <Setter Property="Background" Value="{DynamicResource TextDangerBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose">
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="4" />
+        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ButtonDangerHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ButtonDangerHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:pressed">
+        <Setter Property="Background" Value="{DynamicResource ButtonDangerPressedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ButtonDangerPressedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:focus-visible /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:disabled">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.workspaceTabClose:disabled /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+</Styles>

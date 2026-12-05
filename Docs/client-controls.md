@@ -37,6 +37,14 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
 - **无漏色原生弹出菜单**：菜单采用透明 `PopupRoot` 承载自绘圆角卡片，而不使用标准 `FlyoutPresenter`，避免原生 Flyout 在圆角外缘漏出矩形底色。组装这些外壳件的主窗口为 [`ShellWindow`](client-framework.md#shell-window)。
 - **三态主题菜单初始化时机**：菜单项集合必须在菜单呈现器创建前完成初始化，并在每次打开时刷新宿主自定义文案与当前勾选态；若延迟到 `Opening` 事件才首次填充集合，Avalonia 的菜单呈现器会绑定到初始空集合而弹出空白菜单。
 
+<a id="workspace-tabs"></a>
+
+## 工作区标签条
+
+`WorkspaceTabStrip` 管理标签顺序、选中状态和横向滚动。宿主管理页面内容、关闭后的邻项选择以及双击动作。拖动时只移动标签头，选中项沿用同一个标签对象，页面仍由宿主保留。工作区可以据此重排标签，同时让远程桌面等原生内容留在原位置。
+
+拖动时标签即时重排。指针释放、捕获丢失或取消后，发生过重排的操作只通知一次顺序变化，便于宿主保存最终顺序。关闭按钮保留独立操作，点击它不会选中或拖动标签。
+
 ## Gallery 边界
 
 `Source/Client.Controls.Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：

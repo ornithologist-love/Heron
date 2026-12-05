@@ -12,6 +12,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Heron.ClientControls.Notifications;
+using Heron.ClientControls.Tabs;
 using Heron.ClientFramework.Infrastructure;
 using Heron.ClientFramework.Shell;
 using Xunit;
@@ -111,6 +112,74 @@ public sealed class FrameworkUiPitfallContractTests
             Assert.Same(GetBrush(button, "ButtonPrimaryPressedBrush"), presenter.Background);
             Assert.Same(foreground, presenter.Foreground);
             window.MouseUp(pointer.Value, MouseButton.Left);
+        });
+    }
+
+    [Fact]
+    [Anchor("Docs/client-controls.md#workspace-tabs")]
+    public void WorkspaceTabDragKeepsTheSelectedHeaderAndReportsTheCompletedOrder()
+    {
+        var first = new WorkspaceTab("First");
+        var second = new WorkspaceTab("Second");
+        var strip = new WorkspaceTabStrip();
+        strip.Add(first);
+        strip.Add(second);
+        strip.SelectedTab = first;
+        var orders = new List<WorkspaceTab[]>();
+        strip.OrderChanged += () => orders.Add(strip.Tabs.ToArray());
+        var selectionChanges = new List<WorkspaceTab?>();
+        strip.SelectionChanged += selectionChanges.Add;
+
+        WithThemedWindow(() => new Window { Width = 380, Height = 140, Content = strip }, window =>
+        {
+            var headerDetachments = 0;
+            first.DetachedFromVisualTree += (_, _) => headerDetachments++;
+            second.DetachedFromVisualTree += (_, _) => headerDetachments++;
+            var start = first.SelectButton.TranslatePoint(new Rect(first.SelectButton.Bounds.Size).Center, window);
+            var drop = second.CloseButton.TranslatePoint(new Rect(second.CloseButton.Bounds.Size).Center, window);
+            Assert.True(start.HasValue && drop.HasValue);
+
+            window.MouseMove(start.Value);
+            window.MouseDown(start.Value, MouseButton.Left);
+            Assert.True(strip.IsPointerInteractionActive);
+            window.MouseMove(drop.Value);
+            window.UpdateLayout();
+            Assert.Equal(new[] { second, first }, strip.Tabs);
+            Assert.Empty(orders);
+            window.MouseUp(drop.Value, MouseButton.Left);
+
+            Assert.False(strip.IsPointerInteractionActive);
+            Assert.Same(first, strip.SelectedTab);
+            Assert.Empty(selectionChanges);
+            Assert.Equal(0, headerDetachments);
+            Assert.Equal(new[] { second, first }, Assert.Single(orders));
+        });
+    }
+
+    [Fact]
+    [Anchor("Docs/client-controls.md#workspace-tabs")]
+    public void WorkspaceTabCloseButtonDoesNotSelectOrStartReordering()
+    {
+        var first = new WorkspaceTab("First");
+        var second = new WorkspaceTab("Second");
+        var strip = new WorkspaceTabStrip();
+        strip.Add(first);
+        strip.Add(second);
+        strip.SelectedTab = first;
+        var closed = false;
+        second.CloseButton.Click += (_, _) => closed = true;
+
+        WithThemedWindow(() => new Window { Width = 380, Height = 140, Content = strip }, window =>
+        {
+            var close = second.CloseButton.TranslatePoint(new Rect(second.CloseButton.Bounds.Size).Center, window);
+            Assert.True(close.HasValue);
+            window.MouseMove(close.Value);
+            window.MouseDown(close.Value, MouseButton.Left);
+            Assert.False(strip.IsPointerInteractionActive);
+            window.MouseUp(close.Value, MouseButton.Left);
+
+            Assert.True(closed);
+            Assert.Same(first, strip.SelectedTab);
         });
     }
 

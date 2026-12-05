@@ -516,4 +516,5 @@
         <Setter Property="TextWrapping" Value="NoWrap" />
     </Style>
     <StyleInclude Source="avares://Heron.ClientControls/Themes/Chrome.axaml" />
+    <StyleInclude Source="avares://Heron.ClientControls/Themes/WorkspaceTabs.axaml" />
 </Styles>
