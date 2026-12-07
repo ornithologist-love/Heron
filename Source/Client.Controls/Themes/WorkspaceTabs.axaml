@@ -1,22 +1,24 @@
 <Styles xmlns="https://github.com/avaloniaui">
     <Style Selector="Border.workspaceTab">
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="5" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Border.workspaceTab:pointerover">
-        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+        <Setter Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
     </Style>
     <Style Selector="Border.workspaceTab.selected">
-        <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+        <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedBorderBrush}" />
     </Style>
+    <!-- 选中后 hover 不再换色：同一枚标签在指针下变色会让人以为选中态丢了。 -->
     <Style Selector="Border.workspaceTab.selected:pointerover">
-        <Setter Property="Background" Value="{DynamicResource AccentSubtleHoverBrush}" />
+        <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedBorderBrush}" />
     </Style>
     <Style Selector="Border.workspaceTab.pressed">
-        <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+        <Setter Property="Background" Value="{DynamicResource TabPressedBgBrush}" />
     </Style>
     <Style Selector="Border.workspaceTab:focus-within">
         <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
@@ -29,8 +31,8 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="MinWidth" Value="0" />
-        <Setter Property="MinHeight" Value="28" />
-        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="6,1" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
@@ -39,13 +41,21 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="TextBlock.workspaceTabCaption">
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="11.5" />
         <Setter Property="FontWeight" Value="Regular" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
     </Style>
+    <!-- 选中靠底色和字色提亮，不再用绿色加粗：一条标签栏里绿色只该出现在状态点和高亮线上。 -->
     <Style Selector="Border.workspaceTab.selected TextBlock.workspaceTabCaption">
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <!-- 次要文本（提交人等）永远比标题暗一档，选中也不提亮，避免两个信息抢读。 -->
+    <Style Selector="TextBlock.workspaceTabDetail">
+        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="FontWeight" Value="Regular" />
+        <Setter Property="Foreground" Value="{DynamicResource TabDetailFgBrush}" />
+        <Setter Property="Margin" Value="5,0,0,0" />
     </Style>
     <Style Selector="Border.workspaceTabStatus">
         <Setter Property="Width" Value="6" />
@@ -66,17 +76,22 @@
     </Style>
     <Style Selector="Button.workspaceTabClose">
         <Setter Property="MinWidth" Value="0" />
-        <Setter Property="MinHeight" Value="28" />
-        <Setter Property="Width" Value="26" />
-        <Setter Property="Height" Value="28" />
-        <Setter Property="Padding" Value="4" />
-        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="Width" Value="18" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Padding" Value="2" />
+        <Setter Property="Margin" Value="0" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
         <Setter Property="CornerRadius" Value="4" />
+        <!-- 平时淡出：十几个标签并排时，关闭按钮不该和标题抢读。 -->
+        <Setter Property="Opacity" Value="0.28" />
+    </Style>
+    <Style Selector="Border.workspaceTab:pointerover Button.workspaceTabClose, Border.workspaceTab.selected Button.workspaceTabClose">
+        <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Button.workspaceTabClose /template/ ContentPresenter">
         <Setter Property="Background" Value="Transparent" />

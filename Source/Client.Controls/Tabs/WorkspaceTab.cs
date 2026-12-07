@@ -27,6 +27,14 @@ public sealed class WorkspaceTab : Border
         MaxWidth = 200,
         Classes = { "workspaceTabCaption" },
     };
+    private readonly TextBlock detail = new()
+    {
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        VerticalAlignment = VerticalAlignment.Center,
+        MaxWidth = 110,
+        IsVisible = false,
+        Classes = { "workspaceTabDetail" },
+    };
     private readonly Border statusDot = new() { IsVisible = false, Classes = { "workspaceTabStatus" } };
     private WorkspaceTabStatus status;
 
@@ -34,8 +42,9 @@ public sealed class WorkspaceTab : Border
     {
         Title = title;
         Classes.Add("workspaceTab");
-        var label = new Grid { ColumnDefinitions = new("Auto,*"), Children = { statusDot, caption } };
+        var label = new Grid { ColumnDefinitions = new("Auto,Auto,Auto"), Children = { statusDot, caption, detail } };
         Grid.SetColumn(caption, 1);
+        Grid.SetColumn(detail, 2);
         SelectButton = new Button
         {
             Content = label,
@@ -59,6 +68,17 @@ public sealed class WorkspaceTab : Border
     {
         get => caption.Text ?? string.Empty;
         set => caption.Text = value;
+    }
+
+    /// <summary>次要文本：与标题同排但更暗更小，例如提交人。空串时整段不占位。</summary>
+    public string Detail
+    {
+        get => detail.Text ?? string.Empty;
+        set
+        {
+            detail.Text = value;
+            detail.IsVisible = !string.IsNullOrEmpty(value);
+        }
     }
 
     public WorkspaceTabStatus Status
