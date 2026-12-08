@@ -117,6 +117,8 @@
   <SolidColorBrush x:Key="BgPressedBrush" Color="{StaticResource Neutral200Color}" />
   <SolidColorBrush x:Key="BgDisabledBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="BgSelectedBrush">#EAF2ED</SolidColorBrush>
+  <!-- 分段切换的选中块：必须比 BgContent 轨道明显亮一档，浅色用白、深色用抬升灰。 -->
+  <SolidColorBrush x:Key="SegmentSelectedBgBrush" Color="{StaticResource Neutral0Color}" />
 
   <!-- 文字（Fg 前缀，避免覆盖 HeronTheme 现有 Text* 名称） -->
   <SolidColorBrush x:Key="FgPrimaryBrush" Color="{StaticResource Neutral900Color}" />
@@ -443,6 +445,8 @@
   <SolidColorBrush x:Key="BgPressedBrush">#464642</SolidColorBrush>
   <SolidColorBrush x:Key="BgDisabledBrush">#353533</SolidColorBrush>
   <SolidColorBrush x:Key="BgSelectedBrush">#40403D</SolidColorBrush>
+  <!-- 分段切换的选中块：必须比 BgContent 轨道明显亮一档，浅色用白、深色用抬升灰。 -->
+  <SolidColorBrush x:Key="SegmentSelectedBgBrush">#40403D</SolidColorBrush>
 
   <!-- 暖灰底上的文字层级；辅助文字与选中底保持至少 4.5:1。 -->
   <SolidColorBrush x:Key="FgPrimaryBrush">#EEEEEC</SolidColorBrush>

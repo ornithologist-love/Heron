@@ -147,10 +147,12 @@
         <Setter Property="Foreground" Value="{DynamicResource LogFilterCheckedFgBrush}" />
     </Style>
 
-    <!-- Platform segmented switch (download page, mobile debug): the selected tab lifts onto the surface.
+    <!-- Platform segmented switch (download page, mobile debug): recessed track, the selected tab lifts onto the
+         surface. Selection is carried by surface lightness plus a neutral hairline; the accent stays reserved for
+         small indicators, so a 34px tab never gets a saturated outline.
          .compact fits a 36px toolbar row. -->
     <Style Selector="Border.platformSwitch">
-        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+        <Setter Property="Background" Value="{DynamicResource BgContentBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
@@ -165,7 +167,8 @@
         <Setter Property="MinWidth" Value="112" />
         <Setter Property="Padding" Value="16,0" />
         <Setter Property="CornerRadius" Value="6" />
-        <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
+        <!-- Explicit 1px: ContentButtonBorderThickness is 0 in dark, which would drop the selected hairline. -->
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -189,13 +192,16 @@
         <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
     </Style>
-    <Style Selector="Button.platformTab.selected /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
-    </Style>
     <Style Selector="Button.platformTab.selected">
+        <Setter Property="Background" Value="{DynamicResource SegmentSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.platformTab.selected /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource SegmentSelectedBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
     </Style>
 
     <!-- Shared horizontal work-area splitter: subtle line, generous drag target. -->
