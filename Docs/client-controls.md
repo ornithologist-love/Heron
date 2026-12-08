@@ -45,6 +45,18 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
 
 拖动时标签即时重排。指针释放、捕获丢失或取消后，发生过重排的操作只通知一次顺序变化，便于宿主保存最终顺序。关闭按钮保留独立操作，点击它不会选中或拖动标签。
 
+<a id="side-peek"></a>
+
+## 侧边浮层（SidePeek）
+
+`Overlays/SidePeek` 是嵌在页面根面板最后一个子节点上的**非模态**侧边浮层：贴右缘滑入，背景页面保持可交互（模板根不铺背景，不拦截命中测试），`ZIndex` 抬高层级。控件负责外壳、宽度策略、滑入滑出与调宽手柄；内容、头部自定义操作与业务数据由调用方提供。样式定义在 `Themes/SidePeek.axaml`，随 `Themes/Controls.axaml` 一并加载。
+
+- **开合时序**：`IsOpen` 双向绑定，另提供 `Open()` 与 `Close(bool animate = true)`。滑入前先把面板摆到裁剪容器之外再恢复 `Transitions`，避免首帧闪入。`Closing` 在开始关闭时立即触发，供调用方取消进行中的加载；`Closed` 在面板真正隐藏后触发，是释放内容的时机。滑出动画期间重新 `Open()` 会作废上一次的收尾；在滑出途中调用 `Close(animate: false)` 会立即收尾。
+- **宽度策略**：`PaneWidth` 为 `NaN` 时取宿主宽度的一半；否则以调用方给定的宽度优先，并夹到 `[Min(最小宽度, 可用宽度), Bounds.Width - ReservedHostWidth]`。`ReservedHostWidth` 是留给背景页面的宽度，宿主变窄时浮层随之收缩。拖拽或方向键改宽度后，回写 `PaneWidth` 为夹取后的实际值。
+- **调宽手柄**：左缘手柄可用指针拖拽（按下即捕获指针并加 `dragging` 类），也可聚焦后用左右方向键按 24px 步进；`IsResizable = false` 时隐藏手柄。手柄与关闭按钮自带可独立识别的无障碍名称。
+- **状态面板**：`StatusMessage` 非空时在内容区叠加居中的状态面板，`IsBusy` 控制其中的不确定进度条；两者都由调用方写入，控件不推断加载状态。
+- **键盘**：焦点在浮层内按 Esc 关闭。控件不接管全局 Esc，非模态语义下不抢背景页面的按键。
+
 ## Gallery 边界
 
 `Source/Client.Controls.Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：

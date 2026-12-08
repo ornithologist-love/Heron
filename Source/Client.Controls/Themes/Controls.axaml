@@ -6,5 +6,6 @@
     <ResourceInclude Source="avares://Heron.ClientControls/Themes/Toast.axaml" />
     <ResourceInclude Source="avares://Heron.ClientControls/Themes/IconButton.axaml" />
     <ResourceInclude Source="avares://Heron.ClientControls/Themes/ModalDialog.axaml" />
+    <ResourceInclude Source="avares://Heron.ClientControls/Themes/SidePeek.axaml" />
   </ResourceDictionary.MergedDictionaries>
 </ResourceDictionary>

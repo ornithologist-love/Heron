@@ -1,0 +1,68 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:overlays="using:Heron.ClientControls.Overlays">
+  <ControlTheme x:Key="{x:Type overlays:SidePeek}" TargetType="overlays:SidePeek">
+    <Setter Property="ZIndex" Value="10" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <!-- No background on the root: the page behind the pane stays hit-testable. -->
+        <Panel ClipToBounds="True">
+          <Border x:Name="PART_Panel"
+                  HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                  CornerRadius="10,0,0,10"
+                  Background="{DynamicResource BgContentBrush}"
+                  BorderBrush="{DynamicResource BorderDefaultBrush}"
+                  BorderThickness="1,1,0,1"
+                  BoxShadow="-8 0 24 0 #38000000"
+                  ClipToBounds="True">
+            <Border.Transitions>
+              <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22">
+                  <TransformOperationsTransition.Easing><CubicEaseOut /></TransformOperationsTransition.Easing>
+                </TransformOperationsTransition>
+              </Transitions>
+            </Border.Transitions>
+            <Grid RowDefinitions="Auto,*" ColumnDefinitions="Auto,*">
+              <Border x:Name="PART_ResizeHandle" Grid.RowSpan="2" Width="7"
+                      Background="Transparent" Cursor="SizeWestEast" Focusable="True"
+                      AutomationProperties.Name="调整侧边浮层宽度"
+                      ToolTip.Tip="拖动调整宽度，也可使用左右方向键" />
+              <Border Grid.Column="1" Padding="5,7,12,7"
+                      BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderDefaultBrush}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                  <StackPanel Spacing="1">
+                    <TextBlock Text="{TemplateBinding Title}" FontWeight="SemiBold" FontSize="13"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{TemplateBinding Detail}" Classes="textMeta" FontSize="11.5"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{TemplateBinding Detail}" />
+                  </StackPanel>
+                  <ContentPresenter x:Name="PART_HeaderActions" Grid.Column="1"
+                                    Content="{TemplateBinding HeaderActions}" VerticalAlignment="Center" />
+                  <Button x:Name="PART_Close" Grid.Column="2" VerticalAlignment="Center"
+                          Classes="contentButton buttonQuiet buttonSmall" Content="关闭"
+                          AutomationProperties.Name="关闭侧边浮层" />
+                </Grid>
+              </Border>
+              <Grid Grid.Row="1" Grid.Column="1">
+                <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                <StackPanel x:Name="PART_StatusPanel" IsVisible="False" HorizontalAlignment="Center"
+                            VerticalAlignment="Center" Spacing="12" MaxWidth="480" Margin="18">
+                  <ProgressBar IsIndeterminate="True" Width="130" IsVisible="{TemplateBinding IsBusy}" />
+                  <TextBlock Text="{TemplateBinding StatusMessage}" TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+
+    <Style Selector="^ /template/ Border#PART_ResizeHandle:pointerover, ^ /template/ Border#PART_ResizeHandle:focus, ^ /template/ Border#PART_ResizeHandle.dragging">
+      <Setter Property="Background" Value="{DynamicResource BorderDefaultBrush}" />
+    </Style>
+  </ControlTheme>
+</ResourceDictionary>

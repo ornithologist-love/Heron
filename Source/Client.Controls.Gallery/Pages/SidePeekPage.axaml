@@ -1,0 +1,30 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:overlays="using:Heron.ClientControls.Overlays"
+             x:Class="Heron.ClientControls.Gallery.Pages.SidePeekPage">
+  <Grid Background="{DynamicResource BgContentBrush}">
+    <StackPanel Margin="28" Spacing="16">
+      <TextBlock Classes="textPageTitle" Text="侧边浮层" />
+      <TextBlock Classes="textSecondary"
+                 Text="非模态：浮层打开时背景仍可操作。左缘可拖动调宽，也可聚焦后用左右方向键。"
+                 TextWrapping="Wrap" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Classes="contentButton buttonPrimary buttonMedium" Content="打开浮层" Click="Open_Click" />
+        <Button Classes="contentButton buttonSecondary buttonMedium" Content="加载中" Click="Busy_Click" />
+        <Button Classes="contentButton buttonSecondary buttonMedium" Content="长内容" Click="Long_Click" />
+        <Button Classes="contentButton buttonQuiet buttonMedium" Content="关闭" Click="Close_Click" />
+      </StackPanel>
+      <TextBox PlaceholderText="浮层打开时仍可输入" />
+      <TextBlock x:Name="Feedback" Classes="textMeta" />
+    </StackPanel>
+
+    <overlays:SidePeek x:Name="DemoPeek" Title="侧边浮层示例" Detail="Detail 行会在溢出时截断并给出完整提示"
+                       Closed="Peek_Closed">
+      <overlays:SidePeek.HeaderActions>
+        <Button Classes="contentButton buttonQuiet buttonSmall" Content="更多" Click="More_Click" />
+      </overlays:SidePeek.HeaderActions>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <TextBlock x:Name="SampleText" Classes="textBody" TextWrapping="Wrap" />
+      </ScrollViewer>
+    </overlays:SidePeek>
+  </Grid>
+</UserControl>
