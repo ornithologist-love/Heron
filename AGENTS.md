@@ -1,7 +1,7 @@
 # Heron 开发指南
 
 - 保持本仓的命名、分层、开发和文档规范；源码使用 `Source`，生成交付物使用 `Binaries`。
-- 修改构建或交付流程前先读 [package workflow](Docs/package-workflow.md)；源码使用 `Source`，新增目录按已有约定命名。
+- 修改构建或交付流程前先读 [package workflow](Docs/package-workflow.md)；新增目录按已有约定命名。
 - 控件、主题与 Gallery 先读 [ClientControls](Docs/client-controls.md)；Gallery 使用 `dotnet run --project Source/Client.Controls.Gallery --configuration Debug`，输出到工作区 `Binaries`；消费方的标准开发入口继续有效。
 - Pregel 内核、脚本层、独立自动化和 CLI 先读 [Pregel](Docs/pregel.md) 与 [引擎设计](Docs/pregel-engine.md)；继续使用标准 `Pack.ps1` 构建，产物位于工作区 `Binaries/Heron`。
 - 自动化原生页面、宿主贡献面板与独立启动先读 [Pregel Avalonia](Docs/pregel-avalonia.md)；页面生命周期不拥有后台执行。
