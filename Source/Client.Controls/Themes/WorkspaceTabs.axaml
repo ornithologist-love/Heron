@@ -1,27 +1,40 @@
 <Styles xmlns="https://github.com/avaloniaui">
+    <!--
+      编辑器式标签：直角、紧凑、彼此紧贴，选中态靠顶部高亮线与内容区同色来表达。
+      边框只保留顶部一条：它是选中指示器，不是描边，因此未选中时透明而非隐藏，
+      避免切换时标签高度跳动。
+    -->
     <Style Selector="Border.workspaceTab">
-        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="CornerRadius" Value="0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderThickness" Value="0,2,0,0" />
+        <Setter Property="MinHeight" Value="28" />
     </Style>
     <Style Selector="Border.workspaceTab:pointerover">
         <Setter Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
     </Style>
+    <!-- 选中：顶部高亮线 + 与内容区同底色。 -->
     <Style Selector="Border.workspaceTab.selected">
         <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedRailBrush}" />
     </Style>
     <!-- 选中后 hover 不再换色：同一枚标签在指针下变色会让人以为选中态丢了。 -->
     <Style Selector="Border.workspaceTab.selected:pointerover">
         <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedRailBrush}" />
     </Style>
     <Style Selector="Border.workspaceTab.pressed">
         <Setter Property="Background" Value="{DynamicResource TabPressedBgBrush}" />
     </Style>
+    <!-- 键盘焦点用整圈描边，不能和顶部高亮线争同一个属性。 -->
     <Style Selector="Border.workspaceTab:focus-within">
         <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.workspaceTab.selected:focus-within">
+        <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Border.workspaceTab.dragging">
         <Setter Property="Opacity" Value="0.8" />
@@ -32,7 +45,8 @@
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="24" />
-        <Setter Property="Padding" Value="6,1" />
+        <!-- 编辑器式标签偏窄偏矮：左右 10px 留白足够分开标题与关闭按钮。 -->
+        <Setter Property="Padding" Value="10,0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
@@ -76,17 +90,17 @@
     </Style>
     <Style Selector="Button.workspaceTabClose">
         <Setter Property="MinWidth" Value="0" />
-        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="MinHeight" Value="20" />
         <Setter Property="Width" Value="18" />
-        <Setter Property="Height" Value="22" />
+        <Setter Property="Height" Value="20" />
         <Setter Property="Padding" Value="2" />
-        <Setter Property="Margin" Value="0" />
+        <Setter Property="Margin" Value="0,0,4,0" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
-        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="CornerRadius" Value="0" />
         <!-- 平时淡出：十几个标签并排时，关闭按钮不该和标题抢读。 -->
         <Setter Property="Opacity" Value="0.28" />
     </Style>
@@ -98,7 +112,7 @@
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
-        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="CornerRadius" Value="0" />
     </Style>
     <Style Selector="Button.workspaceTabClose:pointerover">
         <Setter Property="Background" Value="{DynamicResource ButtonDangerHoverBrush}" />

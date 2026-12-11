@@ -11,7 +11,8 @@ namespace Heron.ClientControls.Tabs;
 
 public sealed class WorkspaceTabStrip : UserControl
 {
-    private readonly StackPanel tabPanel = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    // 标签紧贴排列：编辑器式标签靠底色区分，不靠间隙。
+    private readonly StackPanel tabPanel = new() { Orientation = Orientation.Horizontal, Spacing = 0 };
     private readonly ScrollViewer scroller;
     private readonly DispatcherTimer dragTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private WorkspaceTab? selectedTab;

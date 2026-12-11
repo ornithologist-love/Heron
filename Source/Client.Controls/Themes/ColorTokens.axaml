@@ -216,12 +216,13 @@
   <SolidColorBrush x:Key="TextWarningBrush">#B45309</SolidColorBrush>
   <SolidColorBrush x:Key="TextDangerBrush">#DC2626</SolidColorBrush>
 
-  <!-- 标签页：不用阴影表达凸起（暗色不吃阴影），改用「填充 + 边框方向」。
-       亮色下边框比填充深 = 描边；暗色下边框比填充亮 = 高光边。 -->
+  <!-- 标签页：编辑器式直角标签，靠填充区分三态，选中态另加顶部高亮线（TabSelectedRailBrush）。
+       亮色下填充比窗口底亮一档 = 靠近；暗色同样以更亮表达更近。 -->
   <SolidColorBrush x:Key="TabHoverBgBrush">#E3E7E0</SolidColorBrush>
   <SolidColorBrush x:Key="TabPressedBgBrush">#CDD2C9</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBgBrush">#FFFFFF</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBorderBrush">#E3E7E0</SolidColorBrush>
+  <StaticResource x:Key="TabSelectedRailBrush" ResourceKey="AccentBrush" />
   <SolidColorBrush x:Key="TabDetailFgBrush">#737A72</SolidColorBrush>
 
   <!-- 按钮 -->
@@ -542,12 +543,13 @@
   <SolidColorBrush x:Key="TextWarningBrush">#FBBF24</SolidColorBrush>
   <SolidColorBrush x:Key="TextDangerBrush">#F87171</SolidColorBrush>
 
-  <!-- 标签页：暗色靠「更亮 = 更近」表达凸起，所以选中边框要比填充亮一档当高光边；
-       悬停落在窗口底与选中之间，三态必须互不相同。 -->
+  <!-- 标签页：暗色靠「更亮 = 更近」表达凸起；悬停落在窗口底与选中之间，三态必须互不相同。
+       选中态顶部高亮线复用强调色，与亮色保持一致。 -->
   <SolidColorBrush x:Key="TabHoverBgBrush">#2C2C2A</SolidColorBrush>
   <SolidColorBrush x:Key="TabPressedBgBrush">#333330</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBgBrush">#40403D</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBorderBrush">#4E4E49</SolidColorBrush>
+  <StaticResource x:Key="TabSelectedRailBrush" ResourceKey="AccentBrush" />
   <SolidColorBrush x:Key="TabDetailFgBrush">#8E8E88</SolidColorBrush>
 
   <!-- 按钮 -->
