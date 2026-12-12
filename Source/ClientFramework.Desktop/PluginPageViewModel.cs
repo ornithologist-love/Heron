@@ -11,6 +11,7 @@ public sealed partial class PluginPageViewModel(ClientPluginPage page) : ViewMod
 {
     public string Id => page.Id;
     public bool KeepMounted => page.KeepMounted;
+    internal event Action<PluginPageViewModel>? ViewReleased;
     private Control? _view;
     private IDisposable? _activity;
     public Control View
@@ -32,6 +33,7 @@ public sealed partial class PluginPageViewModel(ClientPluginPage page) : ViewMod
         _activity?.Dispose();
         _activity = null;
         _view = null;
+        ViewReleased?.Invoke(this);
     }
     public void Dispose()
     {

@@ -151,8 +151,8 @@
                         </Transitions>
                     </Border.Transitions>
                     <Grid>
-                        <ContentControl Content="{Binding $parent[shell:ShellWindow].PageContent}"
-                                        IsVisible="{Binding $parent[shell:ShellWindow].PageContent, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <shell:NativePageDeck x:Name="NativePageHost"
+                                              ActivePage="{Binding $parent[shell:ShellWindow].PageContent}" />
                         <shell:PluginPageHost ItemsSource="{Binding $parent[shell:ShellWindow].MountedPages}" />
                     </Grid>
                 </Border>

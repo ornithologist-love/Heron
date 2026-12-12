@@ -177,6 +177,12 @@ public class ShellWindow : Window
 
     public void CloseUserMenu() => IsUserMenuOpen = false;
 
+    /// <summary>Removes a cached native page view from the shell deck (e.g. when a plugin is removed).</summary>
+    public void RemoveCachedPage(object page) => _layout.RemoveCachedPage(page);
+
+    /// <summary>Clears all cached native page views from the shell deck.</summary>
+    public void ClearCachedPages() => _layout.ClearCachedPages();
+
     /// <summary>Raised while a pinned sidebar entry is dragged over another; the host moves it in its list.</summary>
     public event Action<object, object>? NavigationItemMoved;
 
@@ -190,6 +196,7 @@ public class ShellWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        _layout.ClearCachedPages();
         _defaultState.Dispose();
     }
 

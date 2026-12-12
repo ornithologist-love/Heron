@@ -178,6 +178,83 @@ public sealed class ShellWindowTests
         registry.ImportVisible<IClientDiagnosticsWindow>().Select(x => x.Owner).Should().Equal("beta");
     }
 
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
+    public void NativePageDeckKeepsVisitedPagesMountedAndSwitchesByVisibility()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var deck = new NativePageDeck();
+        var firstBuilds = 0;
+        var secondBuilds = 0;
+        var first = new PluginPageViewModel(new ClientPluginPage("first", "First", "Home", 1, () =>
+        {
+            firstBuilds++;
+            return new Border { Name = "FirstView" };
+        }));
+        var second = new PluginPageViewModel(new ClientPluginPage("second", "Second", "Settings", 2, () =>
+        {
+            secondBuilds++;
+            return new Border { Name = "SecondView" };
+        }));
+
+        deck.ActivePage = first;
+        firstBuilds.Should().Be(1);
+        deck.Children.Should().ContainSingle();
+        deck.Children[0].IsVisible.Should().BeTrue();
+        deck.IsVisible.Should().BeTrue();
+
+        deck.ActivePage = second;
+        secondBuilds.Should().Be(1);
+        deck.Children.Should().HaveCount(2, "switching tabs keeps visited native views mounted");
+        deck.Children[0].IsVisible.Should().BeFalse();
+        deck.Children[1].IsVisible.Should().BeTrue();
+
+        deck.ActivePage = first;
+        firstBuilds.Should().Be(1, "returning to a visited tab reuses the mounted view");
+        deck.Children[0].IsVisible.Should().BeTrue();
+        deck.Children[1].IsVisible.Should().BeFalse();
+
+        deck.ActivePage = null;
+        deck.IsVisible.Should().BeFalse("hiding native pages when a KeepMounted page is active leaves views mounted");
+        deck.Children.Should().HaveCount(2);
+        deck.Children.Should().OnlyContain(c => !c.IsVisible);
+
+        deck.RemovePage(second);
+        deck.Children.Should().ContainSingle();
+
+        deck.Clear();
+        deck.Children.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
+    public void NativePageDeckEvictsOnlyReleasedPluginViews()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var allowRelease = false;
+        var page = new PluginPageViewModel(new ClientPluginPage("sample", "Sample", "Home", 1, () => new Border())
+        {
+            TryReleaseView = _ => allowRelease
+        });
+        var deck = new NativePageDeck { ActivePage = page };
+        page.IsActive = true;
+        var first = page.View;
+
+        deck.ActivePage = null;
+        page.IsActive = false;
+        deck.ActivePage = page;
+        page.IsActive = true;
+        deck.Children.Single().Should().BeSameAs(first);
+
+        allowRelease = true;
+        deck.ActivePage = null;
+        page.IsActive = false;
+        deck.Children.Should().BeEmpty();
+        deck.ActivePage = page;
+        deck.Children.Single().Should().NotBeSameAs(first);
+        deck.Children.Single().Should().BeSameAs(page.View);
+    }
+
     private sealed class FakeDiagnosticsWindow : IClientDiagnosticsWindow
     {
         public string Title => "Test Diagnostics";

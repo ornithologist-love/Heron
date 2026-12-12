@@ -54,6 +54,8 @@ public sealed partial class ShellLayout : UserControl
 
     internal Control UserChipAnchor => UserChipPanel;
     internal Popup UserMenu => UserMenuPopup;
+    internal void RemoveCachedPage(object page) => NativePageHost.RemovePage(page);
+    internal void ClearCachedPages() => NativePageHost.Clear();
 
     private ShellState? _attached;
     private ShellThemeMenuItem? _themeEntry;
