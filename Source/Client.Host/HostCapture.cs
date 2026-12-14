@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Headless;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Heron.ClientFramework.Infrastructure;
 
@@ -22,7 +23,8 @@ internal static class HostCapture
         {
             ThemeService.Set(mode, persist: false);
             for (var i = 0; i < 20; i++) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(15); }
-            window.CaptureRenderedFrame()?.Save(Path.Combine(directory, $"host-{mode}.png"));
+            using var frame = window.CaptureRenderedFrame();
+            frame?.Save(Path.Combine(directory, $"host-{mode}.png"), PngBitmapEncoderOptions.Default);
         }
         window.Close();
         Wait(model.DisposeAsync().AsTask());

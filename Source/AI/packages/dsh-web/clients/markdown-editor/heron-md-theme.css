@@ -1,0 +1,254 @@
+/* Heron Markdown typography & color palette for Milkdown Crepe.
+ * Every value resolves through the host DSH `--dsw-*` semantic aliases, so
+ * light and dark follow the theme package instead of a second palette here.
+ * Syntax runs inside fenced blocks come from `--shiki-token-*`
+ * (ui-theme/src/styles/shiki.css), matching the host `CodeBlock`. */
+
+.heron-crepe-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 24px 48px;
+}
+
+/* Crepe reads its own `--crepe-*` scale; map it onto the host aliases so one
+ * theme drives both surfaces. `--crepe-color-primary` becomes the link token,
+ * which is what the block-edit menu and selection outline paint with. */
+.heron-crepe-host .milkdown {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--dsw-alias-label-primary);
+  --crepe-color-surface: var(--dsw-alias-markdown-code-block);
+  --crepe-color-surface-low: var(--dsw-alias-markdown-code-block-banner);
+  --crepe-color-on-surface: var(--dsw-alias-label-primary);
+  --crepe-color-on-surface-variant: var(--dsw-alias-label-secondary);
+  --crepe-color-outline: var(--dsw-alias-border-l2);
+  --crepe-color-primary: var(--dsw-alias-link);
+  --crepe-color-secondary: var(--dsw-alias-bg-layer-2);
+  --crepe-color-on-secondary: var(--dsw-alias-label-primary);
+  --crepe-color-inverse: var(--dsw-alias-bg-layer-2);
+  --crepe-color-on-inverse: var(--dsw-alias-label-primary);
+  --crepe-color-inline-code: var(--dsw-alias-label-primary);
+  --crepe-color-inline-area: var(--dsw-alias-markdown-inline-code);
+  --crepe-color-hover: var(--dsw-alias-markdown-code-segment-unselected);
+  --crepe-color-selected: color-mix(in srgb, var(--dsw-alias-link) 28%, transparent);
+  --crepe-color-error: var(--dsw-alias-state-error-primary);
+  --crepe-base-font-size: 15px;
+  --crepe-font-title: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  --crepe-font-default: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  --crepe-font-code: var(--ds-font-family-code, 'Consolas', 'Cascadia Code', 'Monaco', monospace);
+  /* Elevated Crepe menus (slash menu, language list) take the host panel
+   * shadow instead of Crepe's own; its first layer is the hairline stroke. */
+  --crepe-shadow-1: var(--dsw-elevation-panel);
+  --crepe-shadow-2: var(--dsw-elevation-prominent);
+  max-width: 860px;
+  margin: 0 auto;
+  background: transparent;
+}
+
+.heron-crepe-host .milkdown .ProseMirror {
+  padding: 16px 24px 60px;
+  line-height: 1.8;
+  font-size: 15px;
+  color: var(--dsw-alias-label-primary);
+  outline: none;
+}
+
+.heron-crepe-host .milkdown .ProseMirror h1 {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 28px 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .ProseMirror h2 {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 24px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 0.5px dashed var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .ProseMirror h3 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 20px 0 10px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .ProseMirror h4 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 18px 0 8px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .ProseMirror h5 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 14px 0 6px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .ProseMirror h6 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 12px 0 6px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Clickable prose links follow the host affordance: link token at weight 500,
+ * no resting underline, dotted 3px-offset underline on hover and focus. */
+.heron-crepe-host .milkdown .ProseMirror a {
+  color: var(--dsw-alias-link);
+  font-weight: 500;
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .heron-crepe-host .milkdown .ProseMirror a:hover {
+    text-decoration: underline dotted;
+  }
+}
+
+.heron-crepe-host .milkdown .ProseMirror a:focus-visible {
+  text-decoration: underline dotted;
+}
+
+.heron-crepe-host .milkdown .ProseMirror blockquote {
+  border-left: 3px solid var(--dsw-alias-link);
+  padding: 12px 20px;
+  margin: 18px 0;
+  background-color: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  border-radius: 0 var(--dsw-radius-sm) var(--dsw-radius-sm) 0;
+}
+
+.heron-crepe-host .milkdown .ProseMirror blockquote::before {
+  display: none;
+}
+
+/* Markdown `hr` is a filled box, so it takes the hairline weight the host
+ * uses for separators. */
+.heron-crepe-host .milkdown .ProseMirror hr {
+  border: none;
+  height: 0.5px;
+  background: var(--dsw-alias-border-l2);
+  margin: 28px 0;
+}
+
+.heron-crepe-host .milkdown .ProseMirror code {
+  background-color: var(--dsw-alias-markdown-inline-code);
+  color: var(--dsw-alias-label-primary);
+  padding: 2px 6px;
+  border-radius: var(--dsw-radius-xs);
+  font-size: 0.9em;
+  font-family: var(--ds-font-family-code);
+}
+
+/* Fenced blocks match the host `CodeBlock`: the markdown code-block surface,
+ * the theme radius, and the code-block font role. */
+.heron-crepe-host .milkdown .milkdown-code-block {
+  background-color: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-lg);
+  margin: 16px 0;
+  padding: 8px 20px 20px;
+}
+
+.heron-crepe-host .milkdown .milkdown-code-block .cm-editor {
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+  font-size: var(--dsw-font-markdown-code-block-font-size, 12px);
+  line-height: var(--dsw-font-markdown-code-block-line-height, 19px);
+}
+
+.heron-crepe-host .milkdown .milkdown-code-block .cm-editor .cm-content {
+  font-family: var(--ds-font-family-code);
+  padding: 8px 0;
+}
+
+.heron-crepe-host .milkdown .milkdown-code-block pre code {
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 0;
+}
+
+/* The language chip and the copy/preview buttons are Crepe's own controls;
+ * bind them to the host chrome instead of Crepe's default fills. */
+.heron-crepe-host .milkdown .milkdown-code-block .tools .language-button,
+.heron-crepe-host .milkdown .milkdown-code-block .tools .tools-button-group button {
+  background: var(--dsw-alias-markdown-code-block-banner);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+}
+
+@media (hover: hover) {
+  .heron-crepe-host .milkdown .milkdown-code-block .tools .language-button:hover,
+  .heron-crepe-host .milkdown .milkdown-code-block .tools .tools-button-group button:hover {
+    background: var(--dsw-alias-markdown-code-segment-unselected);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* The language list is an elevated menu surface: no border, panel shadow. */
+.heron-crepe-host .milkdown .milkdown-code-block .list-wrapper {
+  background: var(--dsw-specific-menu);
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.heron-crepe-host .milkdown .milkdown-code-block .language-list-item {
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .milkdown-code-block .language-list-item:hover,
+.heron-crepe-host .milkdown .milkdown-code-block .language-list-item:focus-visible {
+  background: var(--dsw-alias-markdown-code-segment-unselected);
+}
+
+.heron-crepe-host .milkdown .milkdown-table-block table {
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.heron-crepe-host .milkdown .milkdown-table-block th {
+  background-color: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.heron-crepe-host .milkdown .milkdown-table-block tr:nth-child(even) td {
+  background-color: var(--dsw-alias-bg-layer-1);
+}
+
+/* A diagram placeholder stays empty until its SVG arrives, so it must not
+ * collapse the preview panel to nothing while the diagram renders. */
+.heron-crepe-mermaid:not(.heron-crepe-mermaid-rendered) {
+  min-height: 48px;
+}
+
+.heron-crepe-mermaid,
+.heron-crepe-svg {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+  overflow-x: auto;
+}
+
+.heron-crepe-mermaid svg,
+.heron-crepe-svg svg {
+  max-width: 100%;
+  height: auto;
+}

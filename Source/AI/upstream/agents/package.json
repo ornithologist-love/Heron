@@ -1,0 +1,28 @@
+{
+  "name": "@common/agents",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./cli": "./cli.mjs"
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1",
+    "@common/agent-protocols": "workspace:*"
+  },
+  "dsh": {
+    "client": {
+      "inject": [
+        "@common/quota",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session"
+      ],
+      "platform": "web"
+    }
+  }
+}

@@ -1,0 +1,174 @@
+// Installed as a browser-side Cordis plugin by the original DSH Web loader.
+// The renderer, Slots, SessionController and their generation-aware streams are upstream.
+import { RemoteStream } from '@gateway/remote-stream.ts'
+import { remoteErrorOf, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { api, follow, remoteHost } from './api.js'
+import { installSessions } from './session.js'
+import { installSettings } from './settings.js'
+import { installWorkspaces } from './workspaces.js'
+import { installFiles } from './files.js'
+import { installCapabilities } from './capabilities.js'
+import { installFacade } from './facade.js'
+import { installTerminal } from './terminal.js'
+
+export { RemoteSnapshotStream } from '@gateway/snapshot-stream.ts'
+export { RemoteJournalStream } from '@gateway/journal-stream.ts'
+export { RemoteStreamCarrierError } from '@gateway/stream-client.ts'
+export const isRemoteFailure = error => remoteErrorOf(error) !== undefined
+export const inject = ['typert']
+
+globalThis.__DSH_DEFERRED_AGENT__ = true
+globalThis.__DSH_REMOTE_ACCESS__ = { type: 'baseline', owner: true }
+
+function source(value) {
+  const updates = new Set()
+  return {
+    getSnapshot: () => value,
+    subscribe(listener) { updates.add(listener); return () => updates.delete(listener) },
+    replace(next) {
+      if (next === value) return
+      value = next
+      for (const listener of updates) listener()
+    }
+  }
+}
+
+// Only the local UI's Bearer-authenticated JSON and SSE requests can reach MAF.
+// A missing DSH service reports a failure, never a fabricated success.
+function createHost(ctx, info) {
+  const events = new Map()
+  const state = source('connected')
+  const facts = { home: info.workspaces[0]?.path ?? '', isLoopback: true }
+  const generation = source({ id: 1, host: facts })
+  const connection = { generation, state, interactions: 'answer', isLoopback: true,
+    async reconnect() {
+      try {
+        await host.refresh()
+        generation.replace({ id: generation.getSnapshot().id + 1, host: facts })
+        state.replace('connected')
+        ctx.emit('connection/reset')
+      } catch { state.replace('disconnected') }
+    }
+  }
+  function dispatch(subject, key, args) {
+    let result
+    for (const handler of events.get(key) ?? []) {
+      const value = handler.apply(subject, args)
+      if (value !== undefined) result = value
+    }
+    return result
+  }
+  const subscriptions = new Set()
+  let tail = Promise.resolve()
+  const host = {
+    api, follow, connection, info,
+    emit: (key, ...args) => dispatch(ctx, key, args),
+    emitScoped(sessionId, key, ...args) {
+      const binding = ctx.get('sessions')?.scope(sessionId)
+      if (binding) return dispatch(binding, key, args)
+    },
+    subscribe(fn) { subscriptions.add(fn); return () => subscriptions.delete(fn) },
+    refresh() {
+      const load = async () => {
+        Object.assign(info, await api('bootstrap'))
+        for (const notify of subscriptions) notify(info)
+        return info
+      }
+      tail = tail.then(load, load)
+      return tail
+    },
+    async *snapshots(signal, read) {
+      let wake, dirty = false
+      const changed = () => { dirty = true; wake?.() }
+      const release = host.subscribe(changed)
+      signal.addEventListener('abort', changed)
+      try {
+        yield read(true)
+        while (!signal.aborted) {
+          if (!dirty) await new Promise(resolve => { wake = resolve })
+          if (signal.aborted) break
+          dirty = false
+          wake = undefined
+          yield read(false)
+        }
+      } finally {
+        release()
+        signal.removeEventListener('abort', changed)
+      }
+    }
+  }
+  const exposed = new Set()
+  function publish(namespace) {
+    if (exposed.has(namespace)) return
+    exposed.add(namespace)
+    ctx.provide('remote.' + namespace, host.remote[namespace])
+  }
+  host.remote = {
+    $host: facts,
+    $stream: options => new RemoteStream(connection, options),
+    $on(name, fn) {
+      if (!events.has(name)) events.set(name, new Set())
+      const listeners = events.get(name)
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    async $mount(contribution) {
+      const namespaces = new Set()
+      for (const { namespace, method, mode } of contribution.descriptors) {
+        const target = host.remote[namespace] ??= {}
+        namespaces.add(namespace)
+        if (method in target) continue
+        const unavailable = () => new RemoteError('gateway/invocation-unavailable', '此宿主未提供 ' + namespace + '/' + method, {})
+        target[method] = mode == null ? async () => ({ ok: false, error: unavailable() })
+          : async function* () { throw unavailable() }
+      }
+      for (const name of namespaces) publish(name)
+      return async () => {}
+    },
+    remoteAccess: { follow: signal => host.snapshots(signal, () => globalThis.__DSH_REMOTE_ACCESS__) },
+  }
+  host.publish = () => {
+    for (const name of Object.keys(host.remote)) if (!name.startsWith('$')) publish(name)
+    ctx.provide('connection', connection)
+    ctx.provide('remote', host.remote)
+  }
+  return host
+}
+
+export async function apply(ctx) {
+  const host = createHost(ctx, await api('bootstrap'))
+  await installWorkspaces(ctx, host)
+  installFiles(ctx, host)
+  await installSessions(ctx, host)
+  await installSettings(ctx, host)
+  ctx.provide('managedHost', { api, toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
+  installCapabilities(ctx, host)
+  if (host.info.terminalSupported) installTerminal(ctx, host)
+  host.publish()
+  if (!remoteHost && host.info.hmr) ctx.inject(['modules'], scope => {
+    const controller = new AbortController()
+    const seen = new Map()
+    let timer
+    async function poll() {
+      try {
+        for (const { id, rev } of await api('dev/hmr', undefined, 'GET', controller.signal)) {
+          if (seen.get(id) === rev) continue
+          await scope.modules.entries.reload(id, rev)
+          seen.set(id, rev)
+          console.info('[HMR] updated', id, rev)
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) console.warn('[HMR]', error)
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(poll, 750)
+      }
+    }
+    scope.effect(() => {
+      void poll()
+      return () => { controller.abort(); clearTimeout(timer) }
+    }, 'Development Web HMR')
+  })
+  if (!host.info.models.length && !host.info.gatewayOnly)
+    ctx.inject(['settingsShell'], shell => { shell.settingsShell.open('models') })
+  if (!remoteHost) ctx.inject(['uiWorkspace', 'conversation', 'sessions'], view => installFacade(view, host))
+}

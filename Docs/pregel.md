@@ -36,6 +36,23 @@ covers: [Source/Pregel/**, Source/Pregel.Automation/**, Source/Pregel.Cli/**]
 - **独立 CLI（`heron-pregel`）**：
   - 独立命令行工具构建输出至 `Binaries/Heron/Pregel.Cli`（亦可作为 .NET Tool 安装），默认使用 `~/.heron-pregel` 作为数据根目录（可通过环境变量 `HERON_PREGEL_HOME` 覆盖）。
 
+## Agent 编排工具
+
+MAF 进程内的受信任宿主通过 `AgentGraphRegistry.Register` 显式登记业务图，每回合取一次快照。用 `AgentGraphDefinition.FromGraph` 绑定已编译的 `PregelGraph<TInput,TOutput>`、输入转换和结果投影，或提供从检查点计划重建的图构造函数。宿主负责选择可委派的确定性模板并验证业务输入。普通桌面进程内注册的任务不会跨进程自动公开。插件清单不能指定可执行代码。
+
+获得授权的前台负责人可通过 `Spawn` 加 `Wait` 或 `Fanout` 委派图。图不参加 GroupChat 或 Handoff。`AgentGraphInput.RootRunId` 传递本次 MAF 根图的运行标识。子图仍有独立检查点 ID，事件通过原有 `subgraph.event` 链回到根观察器。已编译图使用 `BindChild` 在空子图构造器内执行 DSL 的 Graph 展开与结果汇合。
+
+[`Runtime/Workflow`](../Source/AI/Runtime/Workflow/) 是[公共 AI](../Source/AI/Docs/architecture/ARCHITECTURE.md) 的编排模块，直接依赖 `Heron.Pregel`。图引擎负责动态子图、调度与检查点。
+
+`AgentHandler` 可抛出 `AgentTaskException` 表示局部失败，错误码和可公开消息随 `AgentMessage` 一起汇合，其他分支照常提交。取消和未分类异常沿用图引擎的失败语义。失败的 Handoff 不转移所有权。
+
+`Heron.AI.Workflow.AgentWorkflowTools` 的作用域是一次管理节点调用。宿主提供允许的 Agent 名称、处理器和稳定工具调用 ID，并将 `Functions` 注册为模型工具。模型仅指定参与者、任务、轮数或等待的任务 ID。C# 校验完整名单后构造[运行时子图](pregel-engine.md#运行时子图)，模型没有提交拓扑、表达式或执行器的入口。
+
+- `Spawn` 返回本轮任务 ID，`Wait` 取得结果。每个管理回合最多同时持有 4 个未领取的任务，累计最多启动 16 个，`ContinueAgent` 共用这两个限额。`Wait` 领取完成的任务后释放并发名额，累计数保持不变。拒绝的请求不占名额，已用任务 ID 本轮不可重用。宿主通过 `await using` 等待未领取的子任务退出。
+- `Fanout` 在同一超步独立处理同一任务，按名单顺序归集结果。`GroupChat` 允许 1 到 6 轮，总发言次数最多 64 次。参与者按轮次依次发言，每次读取前面已提交的消息。
+- `Handoff` 把任务交给指定的另一位执行者，关闭本轮原管理者的派发权限。宿主应以 `Transfer` 为最终结果并停止当前管理者的推理。
+- 重放需要宿主保留相同的工具调用 ID 和参数。相同 ID 对应不同参数时拒绝调用。模型会话和未落盘的推理由宿主管理。
+
 ## 脚本重新加载
 
 已加载到内存中的 CSX 脚本实例保持其首次编译时解析的 `#load` 共享依赖（`Shared`）。当用户或宿主触发**显式重新加载（Reload）**时，即使入口 `.csx` 文件本身的字节与时间戳没有任何变化，装载器也会强制重新读取并编译入口脚本及其完整的 `#load` 依赖闭包，确保后续运行立即使用更新后的 `Shared` 逻辑。

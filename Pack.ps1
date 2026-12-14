@@ -47,7 +47,15 @@ $hostApi = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Source/Client.Hos
 if ($hostApi -notmatch '\A(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?\z') { throw "Invalid publishing host_api: $hostApi" }
 $hostMajor = [int]$Matches[1]
 if ($hostMajor -lt $baselineMajor) { throw "host_api $hostApi predates the contract baseline major $baselineMajor." }
-$packages = @(foreach ($project in (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Source') -Filter '*.csproj' -Recurse -File | Sort-Object FullName)) {
+# AI ships through its own build. Prune it before recursion to avoid scanning its pnpm workspace.
+$sourceRoot = Join-Path $PSScriptRoot 'Source'
+$projects = @(
+    Get-ChildItem -LiteralPath $sourceRoot -Filter '*.csproj' -File
+    Get-ChildItem -LiteralPath $sourceRoot -Directory | Where-Object Name -ne 'AI' | ForEach-Object {
+        Get-ChildItem -LiteralPath $_.FullName -Filter '*.csproj' -Recurse -File
+    }
+)
+$packages = @(foreach ($project in ($projects | Sort-Object FullName)) {
     $properties = Read-ProjectProperties $project.FullName
     if ($properties.IsPackable -ne 'true') { continue }
     if ($properties.PackageId -notmatch '\AHeron\.[A-Za-z0-9_.-]+\z') {
@@ -87,7 +95,8 @@ if ($List) {
     [pscustomobject]$plan | ConvertTo-Json -Depth 4
     return
 }
-$dirty = & git -C $PSScriptRoot status --porcelain
+# The product and the separately built AI workspace share this repository.
+$dirty = & git -C $PSScriptRoot status --porcelain -- . ':(exclude)Source/AI'
 if ($LASTEXITCODE -ne 0) {
     throw 'Failed to inspect Heron git working tree.'
 }

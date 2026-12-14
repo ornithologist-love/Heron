@@ -104,7 +104,9 @@ public sealed class PackWorkflowTests
             Write("Run-Pack.ps1", $$"""
                 param([string]$OutputDirectory, [switch]$List)
                 function git {
-                    if ($args[-2] -ne 'status' -or $args[-1] -ne '--porcelain') { throw "Unexpected git arguments: $args" }
+                    if (($args[-4..-1] -join ' ') -ne 'status --porcelain . :(exclude)Source/AI') {
+                        throw "Unexpected git arguments: $args"
+                    }
                     $global:LASTEXITCODE = 0
                 }
                 function dotnet {

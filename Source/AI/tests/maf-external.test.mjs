@@ -1,0 +1,274 @@
+// Anchor: Docs/architecture/ARCHITECTURE.md
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const dll = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+
+// A distinct stdio peer per prompt. No actual Codex installation or account is consulted.
+async function peer() {
+  const { default: check } = await import('node:assert/strict')
+  const { createInterface } = await import('node:readline')
+  const send = message => console.log(JSON.stringify(message))
+  const threadId = 'orchard', child = { threadId: 'branch', turnId: 'leaf' }
+  let resume, turnId, steer, foreign, conflict
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { method, params, id, result, error } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    const event = (method, data) => send({ method, params: { threadId, turnId, ...data } })
+    if (method === 'initialize') {
+      check.equal(process.env.HERON_MAF_TEST_SECRET, undefined)
+      reply({})
+    } else if (method === 'thread/start' || method === 'thread/resume') {
+      resume = method === 'thread/resume'
+      if (resume) check.equal(params.threadId, threadId)
+      check.equal(params.approvalsReviewer, 'user')
+      check.equal(params.sandbox, 'workspace-write')
+      reply({ thread: { id: threadId } })
+    } else if (method === 'turn/start') {
+      turnId = resume ? 'second' : 'first'
+      check.equal(params.input[0].text, turnId)
+      check.equal(params.effort, 'low')
+      check.equal(params.model, 'fixture')
+      check.equal(params.sandboxPolicy.type, 'workspaceWrite')
+      check.equal(params.approvalPolicy, 'on-request')
+      reply({ turn: { id: turnId } })
+      event('item/agentMessage/delta', { turnId: 'old', itemId: 'x', delta: 'stale' })
+      event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'fixture-only' } })
+      event('item/completed', { item: { id: 'pick', type: 'commandExecution', exitCode: 0 } })
+      event('item/agentMessage/delta', { itemId: 'm', delta: 'fruit' })
+      event('item/completed', { item: { id: 'm', type: 'agentMessage', text: 'fruit' } })
+      event('thread/started', { thread: { id: child.threadId, parentThreadId: threadId, agentRole: 'picker' } })
+      event('turn/started', { threadId: child.threadId, turn: { id: child.turnId } })
+      const ask = (id, owner) => send({ id, method: 'item/commandExecution/requestApproval',
+        params: { ...owner, itemId: 'tool', command: 'mock picker' } })
+      ask('wrong', { ...child, turnId: 'expired' })
+      ask('review', child)
+    } else if (id === 'wrong') {
+      foreign = !!error
+    } else if (method === 'turn/steer') {
+      check.equal(params.threadId, threadId)
+      check.equal(params.expectedTurnId, turnId)
+      if (params.input[0].text === 'mismatch') {
+        check.ok(!conflict)
+        conflict = true
+        reply({ turnId: 'stale' })
+        continue
+      }
+      check.equal(params.input[0].text, 'sort')
+      steer = true
+      reply({ turnId })
+    } else if (id === 'review') {
+      check.ok(foreign && steer && !resume)
+      check.deepEqual(result, { decision: 'accept' })
+      event('turn/completed', { turn: { id: turnId, status: 'completed' } })
+    } else if (method === 'turn/interrupt') {
+      check.deepEqual(params, { threadId, turnId: 'second' })
+      const { writeFileSync } = await import('node:fs')
+      writeFileSync('interrupted', turnId)
+    }
+  }
+}
+
+async function launch(t, protocol, fixture) {
+  const root = await mkdtemp(path.join(tmpdir(), 'agent-external-'))
+  const workspace = path.join(root, 'workspace'), config = path.join(root, 'settings.json')
+  await mkdir(workspace)
+  const transport = typeof fixture === 'function' ? { effort: 'low', command: process.execPath,
+    args: ['--input-type=module', '-e', 'await (' + fixture.toString() + ')()'] } : fixture
+  const externalAgents = [{ id: protocol, protocol, model: 'fixture', ...transport }]
+  await writeFile(config, JSON.stringify({ externalAgents, discoverLocalAgents: false }))
+  const system = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|windir|systemroot|dotnet_root|temp|tmp)$/i.test(key)))
+  const host = spawn('dotnet', [dll, '--web', '--config', config, '--state-dir', root, '--workspace', workspace],
+    { windowsHide: true, signal: t.signal, env: { ...system, HOME: root, USERPROFILE: root, LOCALAPPDATA: root, HERON_MAF_TEST_SECRET: 'mock' } })
+  const exited = once(host, 'exit')
+  t.after(async () => {
+    host.stdin.end()
+    await exited
+    await rm(root, { recursive: true, force: true })
+  })
+  const [line] = await once(createInterface({ input: host.stdout }), 'line')
+  const url = new URL(JSON.parse(line).url)
+  const headers = { authorization: 'Bearer ' + url.searchParams.get('auth'), 'content-type': 'application/json' }
+  const call = (route, body) => fetch(url.origin + '/api/' + route, {
+    headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body), signal: t.signal
+  })
+  const { models } = await (await call('bootstrap')).json()
+  const model = models.find(m => m.api === protocol && m.model === protocol)
+  assert.ok(model)
+  const { id } = await (await call('chats', { model: model.id, workspace: 'default', readOnly: false })).json()
+  const chat = 'chats/' + id
+  async function until(predicate, allowFailure = false) {
+    const stream = await call(chat + '/events')
+    let buffer = ''
+    for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+      const frames = (buffer + chunk).split('\n\n')
+      buffer = frames.pop()
+      for (const frame of frames) {
+        const state = JSON.parse(frame.slice(6))
+        if (!allowFailure) assert.notEqual(state.rounds.at(-1)?.status, 'failed')
+        if (predicate(state)) return state
+      }
+    }
+    assert.fail('event stream closed early')
+  }
+  return { chat, call, until, workspace }
+}
+
+test('Codex scopes child approvals, acknowledges concurrent steering and resumes the exact thread for cancellation', {
+  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+}, async t => {
+  const { chat, call, until, workspace } = await launch(t, 'codex', peer)
+  const first = crypto.randomUUID(), second = crypto.randomUUID()
+  const turns = chat + '/turns', route = turns + '/' + first
+  assert.equal((await call(turns, { id: first, text: 'first' })).status, 202)
+  const { pending } = await until(s => s.pending)
+  assert.match(pending.child.name, /^Codex picker · [A-F0-9]{8}$/)
+  assert.equal(JSON.parse(pending.arguments).command, 'mock picker')
+  const mismatch = { target: 'main', text: 'mismatch', requestId: crypto.randomUUID() }
+  assert.equal((await call(route + '/steer', mismatch)).status, 409)
+  assert.equal((await call(route + '/steer', mismatch)).status, 204)
+  const steer = { target: 'main', text: 'sort', requestId: crypto.randomUUID() }
+  assert.equal((await call(route + '/steer', steer)).status, 204)
+  assert.equal((await call(turns, { id: second, text: 'second', mode: 'queue' })).status, 202)
+  assert.equal((await call(route + '/approve', { challenge: pending.id, allow: true })).status, 204)
+  const next = await until(s => s.chat.active === second && s.pending)
+  assert.notEqual(next.pending.id, pending.id)
+  assert.equal((await call(turns + '/' + second + '/cancel', {})).status, 204)
+  await until(s => !s.chat.active)
+  const { rounds } = await until(() => true)
+  assert.deepEqual(rounds.map(r => r.status), ['completed', 'cancelled'])
+  assert.equal(rounds[0].items.find(m => m.id?.endsWith('/pick'))?.status, 'completed')
+  assert.doesNotMatch(JSON.stringify(rounds), /fixture-only/)
+  assert.deepEqual(rounds[0].items.filter(m => m.role === 'assistant').map(m => m.text), ['fruit'])
+  assert.equal(await readFile(path.join(workspace, 'interrupted'), 'utf8'), 'second')
+})
+
+// Every new process starts with a different default. Never prompt until the
+// advertised model ID was negotiated. A load replay is not a new assistant delta.
+async function acpPeer() {
+  const { createInterface } = await import('node:readline')
+  const check = (await import('node:assert/strict')).default
+  const sessionId = 'fruit'
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  const config = currentValue => ({ configOptions: [{ id: 'picker', category: 'model',
+    currentValue, options: [{ name: 'fixture', value: 'fruit[variant=ripe]' }] }] })
+  let ready = false, loaded = false, pending, injected = false
+  const say = text => send({ method: 'session/update', params: { sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { method, id, params, result } = JSON.parse(line)
+    const respond = result => send({ id, result })
+    if (method === 'initialize') respond({ protocolVersion: 1, agentCapabilities: { loadSession: true },
+      _meta: { steering: { supported: true, idleBehavior: 'promptRequired' } } })
+    if (method === 'session/new') respond({ sessionId, ...config('unrelated') })
+    if (method === 'session/load') {
+      check.equal(params.sessionId, sessionId)
+      loaded = true
+      say('old-replay')
+      respond(config('unrelated'))
+    }
+    if (method === 'session/set_config_option') {
+      check.deepEqual(params, { sessionId, configId: 'picker', value: 'fruit[variant=ripe]' })
+      ready = true
+      respond(config(params.value))
+    }
+    if (method === 'session/prompt') {
+      check.ok(ready)
+      check.equal(params.prompt[0].text, loaded ? 'next' : 'begin')
+      if (loaded) { say('plum'); respond({ stopReason: 'end_turn' }); continue }
+      pending = id
+      send({ id: 'choice', method: 'session/request_permission', params: { sessionId,
+        toolCall: { toolCallId: 't', kind: 'read', title: 'fixture-only' },
+        options: [{ kind: 'allow_always', optionId: 'all' }, { kind: 'allow_once', optionId: 'once' }] } })
+    }
+    if (method === '_session/steering') {
+      check.equal(params.sessionId, sessionId)
+      check.equal(params.prompt[0].text, 'adjust')
+      injected = true
+      respond({ outcome: 'injected' })
+    }
+    if (id === 'choice') {
+      check.ok(injected)
+      check.equal(result.outcome.optionId, 'once')
+      say('apple')
+      send({ id: pending, result: { stopReason: 'end_turn' } })
+    }
+  }
+}
+
+test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
+  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+}, async t => {
+  const { chat, call, until } = await launch(t, 'acp', acpPeer)
+  const first = crypto.randomUUID()
+  const turns = chat + '/turns', route = turns + '/' + first
+  assert.equal((await call(turns, { id: first, text: 'begin' })).status, 202)
+  const { pending } = await until(s => s.pending)
+  assert.equal((await call(route + '/steer', { requestId: crypto.randomUUID(), target: 'main', text: 'adjust' })).status, 204)
+  assert.equal((await call(turns, { id: crypto.randomUUID(), mode: 'queue', text: 'next' })).status, 202)
+  assert.equal((await call(route + '/approve', { challenge: pending.id, allow: true })).status, 204)
+  await until(s => !s.chat.active)
+  const { rounds } = await until(() => true)
+  assert.deepEqual(rounds.map(r => r.status), ['completed', 'completed'])
+  assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
+  assert.doesNotMatch(JSON.stringify(rounds), /fixture-only|old-replay/)
+})
+
+test('AG-UI resumes only its assigned thread, keeps credentials local and rejects incomplete SSE runs', {
+  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+}, async t => {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let data = ''
+    for await (const chunk of req) data += chunk
+    const body = JSON.parse(data)
+    requests.push({ body, auth: req.headers.authorization })
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const event = value => res.write('data: ' + JSON.stringify(value) + '\r\n\r\n')
+    event({ type: 'RUN_STARTED', runId: body.runId, threadId: 'assigned' })
+    event({ type: 'TOOL_CALL_START', toolCallId: 'tool', toolCallName: 'sample' })
+    event({ type: 'TOOL_CALL_ARGS', toolCallId: 'tool', delta: 'private-input' })
+    res.write('event: TEXT_MESSAGE_CONTENT\r\ndata: {"delta":\r\ndata: "杏"}\r\n\r\n')
+    // A plain EOF following a text delta must fail the turn and close its tool.
+    if (requests.length === 1) {
+      event({ type: 'TOOL_CALL_END', toolCallId: 'tool' })
+      event({ type: 'TOOL_CALL_RESULT', toolCallId: 'tool', content: 'private-output' })
+      event({ type: 'RUN_FINISHED', usage: [{ totalTokens: 10 }, { input_tokens: 2, output_tokens: 1 }] })
+    }
+    res.end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const { chat, call, until } = await launch(t, 'ag-ui', {
+    endpoint: 'http://127.0.0.1:' + server.address().port + '/fixture', credential: 'HERON_MAF_TEST_SECRET'
+  })
+  const { models } = await (await call('bootstrap')).json()
+  const agent = models.find(m => m.externalProtocol === 'ag-ui')
+  assert.ok(agent)
+  assert.doesNotMatch(JSON.stringify(agent), /\/fixture|HERON_MAF_TEST_SECRET/)
+  for (const input of ['begin', 'next']) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: input })).status, 202)
+    await until(s => !s.chat.active, input === 'next')
+  }
+  assert.equal(requests.length, 2)
+  assert.ok(requests.every(r => r.auth === 'Bearer mock' && r.body.forwardedProps.model === 'fixture'))
+  assert.equal(requests[1].body.threadId, 'assigned')
+  assert.notEqual(requests[1].body.runId, requests[0].body.runId)
+  const { rounds } = await until(() => true, true)
+  assert.deepEqual(rounds.map(r => r.status), ['completed', 'failed'])
+  assert.equal(rounds[0].tokens, 13)
+  assert.equal(rounds[0].items.find(i => i.role === 'assistant').text, '杏')
+  assert.match(rounds[0].items.find(i => i.role === 'tool').text, /sample/)
+  assert.equal(rounds[1].items.find(i => i.role === 'tool').status, 'failed')
+  assert.doesNotMatch(JSON.stringify(rounds), /private-input|private-output|Bearer mock/)
+})

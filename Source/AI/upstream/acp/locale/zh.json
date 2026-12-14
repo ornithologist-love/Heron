@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ACP 适配器",
+    "description": "在 DSH 会话中使用外部 ACP Agent。",
+    "detail": "docs/plugin-detail.md"
+  }
+}

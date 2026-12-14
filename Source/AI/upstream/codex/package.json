@@ -1,0 +1,28 @@
+{
+  "name": "@common/codex",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@common/agents": "workspace:*",
+    "@common/agent-protocols": "workspace:*"
+  },
+  "dsh": {
+    "client": {
+      "inject": [
+        "@common/agents",
+        "@common/quota",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ],
+      "platform": "web"
+    }
+  }
+}

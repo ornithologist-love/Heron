@@ -1,0 +1,14 @@
+packages: []
+overrides:
+  micromark-extension-math@3.1.0>katex: 0.18.2
+  zod@>=4 <5: 4.6.6
+allowBuilds:
+  esbuild: true
+  protobufjs: false
+patchedDependencies:
+  '@fortune-sheet/core@1.0.4': packages/dsh-web/patches/@fortune-sheet__core@1.0.4.patch
+  '@fortune-sheet/react@1.0.4': packages/dsh-web/patches/@fortune-sheet__react@1.0.4.patch
+  exceljs@4.4.0: packages/dsh-web/patches/exceljs@4.4.0.patch
+  lexical@0.49.0: packages/dsh-web/patches/lexical@0.49.0.patch
+  mdast-util-gfm-autolink-literal@2.0.1: packages/dsh-web/patches/mdast-util-gfm-autolink-literal@2.0.1.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: packages/dsh-web/patches/micromark-extension-gfm-autolink-literal@2.1.0.patch

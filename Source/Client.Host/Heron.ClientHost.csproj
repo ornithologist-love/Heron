@@ -2,7 +2,7 @@
   <!-- Minimal Heron shell launcher: ShellWindow + plugin host, no product identity, sign-in or business services. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>Heron.ClientHost</AssemblyName>
+    <AssemblyName>Heron.App</AssemblyName>
     <RootNamespace>Heron.ClientHost</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/heron-filled.ico</ApplicationIcon>
@@ -12,6 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="../ClientFramework.Desktop/Heron.ClientFramework.Desktop.csproj" />
     <ProjectReference Include="../Pregel.Avalonia/Heron.Pregel.Avalonia.csproj" />
+    <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />
+    <PackageReference Include="Avalonia.Controls.WebView" />
+    <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="true" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.Headless" />
@@ -21,4 +25,11 @@
     <AvaloniaResource Include="Assets/heron-avatar.png" />
     <None Update="host-api.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Condition="'$(Configuration)' == 'Debug'" Include="AIProductRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../AI/dist/app'))" />
+    <Content Include="../AI/dist/app/AiHost/**/*" Link="AiHost/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+  <Target Name="CheckAIPublish" BeforeTargets="PrepareForPublish" Condition="!Exists('../AI/dist/app/AiHost/maf/Heron.AI.MAF.dll')">
+    <Error Text="Build Source/AI with npm run build before publishing Heron.App." />
+  </Target>
 </Project>

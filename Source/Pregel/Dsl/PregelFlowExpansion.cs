@@ -63,6 +63,21 @@ public sealed partial class PregelFlow<TInput, TCurrent>
         return new(_builder, _input, output, _earlyReturns, join);
     }
 
+    internal static PregelVariable<TResult> BindChild<TResult>(PregelGraphBuilder builder,
+        PregelGraph<TInput, TCurrent> graph, TInput value, TResult initial, Func<TCurrent, TResult> project)
+    {
+        var input = builder.Output("input", value);
+        var start = new PregelFlow<TInput, TInput>(builder, input, new(builder, "flow:input", input), []);
+        var child = start.Graph("execute", graph);
+        var output = builder.Output("result", initial);
+        child.Append("project", (context, _) =>
+        {
+            context.Write(output, project(child._current.Read(context)));
+            return ValueTask.CompletedTask;
+        });
+        return output;
+    }
+
     /// <summary>Runs a compiled child graph with the current value and passes on its result.</summary>
     public PregelFlow<TInput, TNext> Graph<TNext>(string id, PregelGraph<TCurrent, TNext> graph,
         Func<TCurrent, string>? target = null, string? title = null)

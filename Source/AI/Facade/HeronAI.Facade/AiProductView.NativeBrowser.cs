@@ -1,0 +1,273 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Web.WebView2.Core;
+
+namespace HeronAI.Facade;
+
+public sealed partial class AiProductView
+{
+    private readonly Grid _browserSurface = new();
+    private readonly Canvas _nativeBrowserLayer = new() { IsHitTestVisible = false };
+    private readonly Dictionary<string, NativeBrowserSeat> _nativeBrowserTabs = new(StringComparer.Ordinal);
+    private Uri? _nativeBrowserOrigin;
+    private string? _nativeBrowserScriptId;
+    private Task<CoreWebView2Environment>? _nativeBrowserEnvironment;
+
+    [SupportedOSPlatform("windows")]
+    private async Task PrepareNativeBrowserBridgeAsync(CoreWebView2 browser, Uri uri)
+    {
+        var origin = uri.GetLeftPart(UriPartial.Authority);
+        if (_nativeBrowserOrigin?.AbsoluteUri == origin + "/" && _nativeBrowserScriptId != null) return;
+        if (_nativeBrowserScriptId != null) browser.RemoveScriptToExecuteOnDocumentCreated(_nativeBrowserScriptId);
+        using var stream = typeof(AiProductView).Assembly.GetManifestResourceStream("HeronAI.NativeBrowserBridge.js")!;
+        using var reader = new StreamReader(stream);
+        var script = reader.ReadToEnd();
+        _nativeBrowserScriptId = await browser.AddScriptToExecuteOnDocumentCreatedAsync(script.TrimEnd() + $"({JsonSerializer.Serialize(origin)});");
+        _nativeBrowserOrigin = new Uri(origin);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void OnNativeBrowserMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (_disposed || _browserReleased || _ownerWindow == null || _nativeBrowserOrigin == null ||
+            _windowsBrowser is not { } browser || !SameOrigin(args.Source, _nativeBrowserOrigin) ||
+            !SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
+
+        try
+        {
+            var body = args.WebMessageAsJson;
+            if (body.Length > 32768) return;
+            using var message = JsonDocument.Parse(body);
+            var root = message.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-pick-workspace" &&
+                ReadString(root, "requestId") is { Length: > 0 and <= 128 } requestId)
+            {
+                _ = PickWorkspaceAsync(browser, _ownerWindow, _nativeBrowserOrigin, requestId);
+                return;
+            }
+            if (root.ValueKind != JsonValueKind.Object || ReadString(root, "event") != "dsh-native-browser-command" ||
+                !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number ||
+                !version.TryGetInt32(out var number) || number != 1 ||
+                ReadString(root, "tabId") is not { Length: > 0 and <= 256 } tabId) return;
+            HandleNativeBrowserCommand(tabId, ReadString(root, "action"), root);
+        }
+        catch (Exception error) when (error is JsonException or COMException or InvalidOperationException)
+        {
+            _runtime.Logger.LogDebug("ADE browser message rejected ErrorType={ErrorType}", error.GetType().Name);
+        }
+    }
+
+    private bool _pickingWorkspace;
+
+    [SupportedOSPlatform("windows")]
+    private async Task PickWorkspaceAsync(CoreWebView2 browser, Window owner, Uri origin, string id)
+    {
+        if (_pickingWorkspace) return;
+        _pickingWorkspace = true;
+        string? path = null, error = null;
+        try
+        {
+            // Only a path from the OS dialog is admitted. No path is accepted from page messages.
+            var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+                { Title = "选择工作区", AllowMultiple = false });
+            using var folder = folders.FirstOrDefault();
+            if (folder != null)
+            {
+                path = folder.TryGetLocalPath() ?? throw new InvalidOperationException();
+                if (_disposed || browser != _windowsBrowser || !SameOrigin(browser.Source, origin)) return;
+                await _runtime.RegisterPickedWorkspaceAsync(path);
+            }
+        }
+        catch (Exception exception)
+        {
+            path = null;
+            error = "无法添加该工作区，请选择独立的本地工程目录。";
+            _runtime.Logger.LogDebug("Workspace picker failed ErrorType={Type}", exception.GetType().Name);
+        }
+        finally { _pickingWorkspace = false; }
+        try
+        {
+            if (_disposed || browser != _windowsBrowser || !SameOrigin(browser.Source, origin)) return;
+            var args = JsonSerializer.Serialize(new[] { id, path, error });
+            await browser.ExecuteScriptAsync($"if (location.origin === {JsonSerializer.Serialize(origin.GetLeftPart(UriPartial.Authority))}) globalThis.heronWorkspacePicked?.(...{args})");
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void HandleNativeBrowserCommand(string tabId, string? action, JsonElement root)
+    {
+        if (action == "dispose")
+        {
+            if (_nativeBrowserTabs.Remove(tabId, out var removed) && removed.Tab is { } old)
+            {
+                old.Dispose();
+                _nativeBrowserLayer.Children.Remove(old);
+            }
+            return;
+        }
+        var seat = _nativeBrowserTabs.GetValueOrDefault(tabId);
+        switch (action)
+        {
+            case "layout":
+                if (!root.TryGetProperty("visible", out var visible) ||
+                    visible.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return;
+                if (visible.ValueKind == JsonValueKind.False)
+                {
+                    if (seat == null) return;
+                    seat.Bounds = null;
+                }
+                else
+                {
+                    if (!root.TryGetProperty("bounds", out var value) || !NativeBrowserBounds.TryRead(value, out var bounds)) return;
+                    seat ??= AddNativeBrowserSeat(tabId);
+                    seat.Bounds = bounds;
+                }
+                PlaceNativeBrowser(seat);
+                break;
+            case "navigate":
+                if (!TryGetGuestUri(ReadString(root, "url"), out var uri))
+                {
+                    PublishNativeBrowserState(tabId, "", "", false, false, false, new(-1, "Navigation blocked"));
+                    return;
+                }
+                seat ??= AddNativeBrowserSeat(tabId);
+                if (seat.Tab == null)
+                {
+                    seat.Tab = new AiNativeBrowserTab(GetNativeBrowserEnvironmentAsync, TryGetGuestUri,
+                        (url, title, loading, back, forward, error) => PublishNativeBrowserState(tabId, url, title, loading, back, forward, error));
+                    _nativeBrowserLayer.Children.Add(seat.Tab);
+                }
+                seat.Tab.Navigate(uri!);
+                PlaceNativeBrowser(seat);
+                break;
+            case "goBack":
+            case "goForward":
+            case "reload":
+            case "stop":
+                seat?.Tab?.Command(action);
+                break;
+        }
+    }
+
+    private NativeBrowserSeat AddNativeBrowserSeat(string tabId)
+    {
+        var seat = new NativeBrowserSeat();
+        _nativeBrowserTabs.Add(tabId, seat);
+        return seat;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private Task<CoreWebView2Environment> GetNativeBrowserEnvironmentAsync()
+    {
+        if (_nativeBrowserEnvironment is not { IsFaulted: false, IsCanceled: false })
+        {
+            var profile = Path.TrimEndingDirectorySeparator(_runtime.WebViewProfileDirectory) + "-ade-browser";
+            _nativeBrowserEnvironment = CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+        }
+        return _nativeBrowserEnvironment;
+    }
+
+    private bool TryGetGuestUri(string? value, out Uri? uri)
+    {
+        uri = null;
+        return value is { Length: > 0 and <= 16384 } && Uri.TryCreate(value, UriKind.Absolute, out uri) &&
+            uri.Scheme is "http" or "https" && string.IsNullOrEmpty(uri.UserInfo) &&
+            (_nativeBrowserOrigin == null || !(uri.Port == _nativeBrowserOrigin.Port &&
+                (uri.IsLoopback && _nativeBrowserOrigin.IsLoopback || SameOrigin(value, _nativeBrowserOrigin))));
+    }
+
+    private static bool SameOrigin(string value, Uri origin) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var source) && source.Scheme == origin.Scheme &&
+        source.Port == origin.Port && source.IdnHost == origin.IdnHost;
+
+    [SupportedOSPlatform("windows")]
+    private void PublishNativeBrowserState(string tabId, string url, string title, bool loading, bool canGoBack, bool canGoForward,
+        AiNativeBrowserTab.LoadError? error)
+    {
+        if (_disposed || _browserReleased || _nativeBrowserOrigin == null ||
+            _windowsBrowser is not { } browser || !SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
+        try
+        {
+            browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
+            {
+                @event = "dsh-native-browser-state", version = 1, tabId, url, title, loading, canGoBack, canGoForward, error,
+            }, WebJson));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void OnNativeBrowserScalingChanged(object? sender, EventArgs args) => UpdateNativeBrowserLayout();
+
+    private void OnNativeBrowserWindowMoved(object? sender, PixelPointEventArgs args)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var seat in _nativeBrowserTabs.Values) seat.Tab?.NotifyWindowPosition();
+    }
+
+    private void UpdateNativeBrowserLayout()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var seat in _nativeBrowserTabs.Values) PlaceNativeBrowser(seat);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void PlaceNativeBrowser(NativeBrowserSeat seat)
+    {
+        if (seat.Tab == null) return;
+        if (seat.Bounds is not { } bounds || _ownerWindow is not { IsActive: true, IsVisible: true } owner ||
+            owner.WindowState == WindowState.Minimized || !_browser.IsEffectivelyVisible)
+        {
+            seat.Tab.Place(null);
+            return;
+        }
+        // CSS pixels include the main WebView's page zoom. Avalonia measures in DIPs.
+        var scale = bounds.Dpr / owner.RenderScaling;
+        var rectangle = new Rect(bounds.X * scale, bounds.Y * scale, bounds.Width * scale, bounds.Height * scale);
+        var clipped = rectangle.Intersect(new Rect(_nativeBrowserLayer.Bounds.Size));
+        seat.Tab.Place(clipped.Width > 0 && clipped.Height > 0 ? clipped : null);
+    }
+
+    private void ClearNativeBrowserTabs()
+    {
+        if (OperatingSystem.IsWindows())
+            foreach (var seat in _nativeBrowserTabs.Values) seat.Tab?.Dispose();
+        _nativeBrowserLayer.Children.Clear();
+        _nativeBrowserTabs.Clear();
+    }
+
+    private static string? ReadString(JsonElement value, string key) =>
+        value.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+
+    private sealed class NativeBrowserSeat
+    {
+        internal AiNativeBrowserTab? Tab { get; set; }
+        internal NativeBrowserBounds? Bounds { get; set; }
+    }
+
+    private readonly record struct NativeBrowserBounds(double X, double Y, double Width, double Height, double Dpr)
+    {
+        internal static bool TryRead(JsonElement value, out NativeBrowserBounds bounds)
+        {
+            bounds = default;
+            if (value.ValueKind != JsonValueKind.Object ||
+                !TryGetNumber(value, "x", out var x) || !TryGetNumber(value, "y", out var y) ||
+                !TryGetNumber(value, "width", out var width) || !TryGetNumber(value, "height", out var height) ||
+                !TryGetNumber(value, "dpr", out var dpr) || width <= 0 || height <= 0 || dpr is <= 0 or > 64) return false;
+            bounds = new(x, y, width, height, dpr);
+            return true;
+        }
+
+        private static bool TryGetNumber(JsonElement value, string key, out double number)
+        {
+            number = 0;
+            return value.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.Number &&
+                property.TryGetDouble(out number) && Math.Abs(number) <= 1_000_000;
+        }
+    }
+}

@@ -1,0 +1,819 @@
+[
+  {
+    "id": "@deepseek-ai/dsh-typert-registry",
+    "entry": "typert-registry/client/index.ts",
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-remote-access",
+    "entry": "api-remote-access/client/index.ts",
+    "external": [
+      "@deepseek-ai/dsh-api-gateway/client"
+    ],
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-session-log-export",
+    "entry": "session-log-export/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-commands",
+      "@deepseek-ai/dsh-client-ui-context-menu",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-file-actions",
+    "entry": "client-ui-file-actions/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-context-menu",
+      "@deepseek-ai/dsh-api-workspace-files",
+      "@deepseek-ai/dsh-api-session-controller"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-context-menu",
+    "entry": "client-ui-context-menu/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-shortcuts"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-session-controller",
+    "entry": "api-session-controller/client/index.ts",
+    "external": [
+      "@deepseek-ai/dsh-api-gateway/client"
+    ],
+    "inject": [
+      "heron-maf-bridge"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-job-controller",
+    "entry": "api-job-controller/client/index.ts",
+    "external": [
+      "@deepseek-ai/dsh-api-gateway/client"
+    ],
+    "inject": [
+      "heron-maf-bridge"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-terminal-controller",
+    "entry": "api-terminal-controller/client/index.ts",
+    "external": [
+      "@deepseek-ai/dsh-api-gateway/client"
+    ],
+    "inject": [
+      "heron-maf-bridge"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-workspace-files",
+    "entry": "api-workspace-files/client/index.ts",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-resources"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-account",
+    "entry": "client-ui-settings-account/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-theme"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-account-notifications",
+    "entry": "client-ui-account-notifications/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings-account"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-workspace-controller",
+    "entry": "api-workspace-controller/client/index.ts",
+    "external": [
+      "@deepseek-ai/dsh-api-gateway/client"
+    ],
+    "inject": [
+      "heron-maf-bridge"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-modules",
+    "entry": "client-modules/client/index.ts",
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-api-remotes",
+    "entry": "api-remotes/client/index.ts",
+    "inject": [
+      "heron-maf-bridge"
+    ],
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-theme",
+    "entry": "client-ui-theme/client/index.ts",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-shortcuts",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-api-remotes"
+    ],
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-locale",
+    "entry": "client-locale/client/index.ts",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-api-remotes"
+    ],
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-shortcuts",
+    "entry": "client-shortcuts/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-shortcuts",
+    "entry": "client-ui-shortcuts/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-shortcuts",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-settings"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-layout",
+    "entry": "client-ui-layout/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-theme",
+      "@deepseek-ai/dsh-client-shortcuts"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-renderer",
+    "entry": "client-ui-renderer/client/index.ts",
+    "immediately": true
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-session",
+    "entry": "client-ui-session/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remote-access",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-resources",
+    "entry": "client-resources/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-sidebar",
+    "entry": "client-ui-sidebar/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-shortcuts"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+    "entry": "client-ui-sidebar-documentpreview/client/index.ts",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-api-workspace-files",
+      "@deepseek-ai/dsh-client-resources",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-file-drag",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings",
+    "entry": "client-ui-settings/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-general",
+    "entry": "client-ui-settings-general/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-locale",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-ui-sidebar",
+      "@deepseek-ai/dsh-client-shortcuts",
+      "@deepseek-ai/dsh-client-modules",
+      "@deepseek-ai/dsh-client-ui-layout"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-models",
+    "entry": "client-ui-settings-models/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-plugin-manager",
+    "entry": "client-ui-plugin-manager/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-sidebar"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-plugin-inventory",
+    "entry": "client-ui-settings-plugin-inventory/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-agent-preset",
+      "@deepseek-ai/dsh-client-modules"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-conversation",
+    "entry": "client-ui-conversation/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-approval",
+    "entry": "client-ui-approval/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-message-quotes",
+    "entry": "message-quotes/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-chat",
+    "entry": "client-ui-chat/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-ui-file-drag",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-attachment",
+    "entry": "client-ui-attachment/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-trajectory",
+      "@deepseek-ai/dsh-client-ui-tool",
+      "@deepseek-ai/dsh-client-ui-file-drag",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-file-drag",
+    "entry": "client-ui-file-drag/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-layout"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-tool",
+    "entry": "client-ui-tool/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-api-session-controller"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-deliverables",
+    "entry": "client-ui-deliverables/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-tool",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-workspace",
+    "entry": "client-ui-workspace/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remote-access",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-shortcuts",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-sidebar",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-workflow-run",
+    "entry": "client-ui-workflow-run/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-workspace"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-input-trigger",
+    "entry": "client-ui-input-trigger/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-commands",
+    "entry": "client-ui-commands/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "@deepseek-ai/dsh-client-ui-conversation"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-skill",
+    "entry": "client-ui-skill/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-tool",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "@deepseek-ai/dsh-api-remotes",
+      "dsh-better-sidebar"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-agent-team",
+    "entry": "client-ui-agent-team/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-primitives"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-subagent",
+    "entry": "client-ui-subagent/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-resources",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-primitives",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "@deepseek-ai/dsh-client-ui-workspace"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-reference",
+    "entry": "client-ui-reference/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-context-menu"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-secret-mask",
+    "entry": "client-ui-secret-mask/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-goal",
+    "entry": "client-ui-goal/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-message-feedback",
+    "entry": "client-ui-message-feedback/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-commands"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-model-selection",
+    "entry": "client-ui-model-selection/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-commands",
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-permission-presets",
+    "entry": "client-ui-permission-presets/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-commands",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-ui-settings"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-agent-preset",
+    "entry": "client-ui-agent-preset/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-entry-customization",
+    "entry": "client-ui-entry-customization/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-client-ui-workspace"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-session-log",
+    "entry": "client-ui-settings-session-log/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-layout"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-plugins",
+    "entry": "client-ui-settings-plugins/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-shell",
+    "entry": "client-ui-settings-shell/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-plugin-manager"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-agent-loop",
+    "entry": "client-ui-settings-agent-loop/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-plugin-manager"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-subagent",
+    "entry": "client-ui-settings-subagent/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-settings-web-search",
+    "entry": "client-ui-settings-web-search/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "@deepseek-ai/dsh-api-remotes"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-plan",
+    "entry": "client-ui-plan/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-user-questions",
+      "@deepseek-ai/dsh-client-resources",
+      "@deepseek-ai/dsh-api-session-controller"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-user-questions",
+    "entry": "client-ui-user-questions/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-chat"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-trajectory",
+    "entry": "client-ui-trajectory/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-session"
+    ]
+  },
+  {
+    "id": "@deepseek-ai/dsh-client-ui-directory-picker-browse",
+    "entry": "client-ui-directory-picker-browse/client/index.ts",
+    "inject": [
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-locale"
+    ]
+  },
+  {
+    "id": "@common/toolbar",
+    "entry": "toolbar/client.js",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-ui-primitives",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-chat"
+    ],
+    "format": "factory"
+  },
+  {
+    "id": "heron-capabilities",
+    "entry": "capabilities/CapabilitiesPanel.tsx",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-sidebar",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-settings-plugins"
+    ]
+  },
+  {
+    "id": "@common/agents",
+    "entry": "agents/client.js",
+    "format": "factory",
+    "external": [
+      "@common/quota"
+    ],
+    "inject": [
+      "heron-maf-bridge",
+      "@common/quota",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-ui-settings-general"
+    ]
+  },
+  {
+    "id": "@common/codex",
+    "entry": "codex/client.js",
+    "format": "factory",
+    "inject": [
+      "heron-maf-bridge",
+      "@common/agents",
+      "@deepseek-ai/dsh-client-ui-primitives"
+    ]
+  },
+  {
+    "id": "@common/agent-protocols",
+    "entry": "agent-protocols/client.js",
+    "format": "factory",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-primitives"
+    ]
+  },
+  {
+    "id": "heron-provider-cards",
+    "entry": "providers/ProviderCards.jsx",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-client-ui-settings-models",
+      "@deepseek-ai/dsh-client-ui-model-selection",
+      "@deepseek-ai/dsh-client-ui-workspace"
+    ]
+  },
+  {
+    "id": "heron-archived-sessions",
+    "entry": "archived-sessions/client.js",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-api-remote-access",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "@deepseek-ai/dsh-client-ui-settings"
+    ]
+  },
+  {
+    "id": "@common/quota",
+    "entry": "quota/client.js",
+    "format": "factory",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-ui-sidebar"
+    ]
+  },
+  {
+    "id": "heron-project-workspaces",
+    "entry": "project-workspaces/client.js",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-ui-sidebar"
+    ]
+  },
+  {
+    "id": "dsh-better-sidebar",
+    "entry": "docking/client/index.tsx",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-slots",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-modules",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-resources"
+    ]
+  },
+  {
+    "id": "heron-ai-markdown-editor",
+    "entry": "markdown-editor/client/index.tsx",
+    "inject": [
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-modules"
+    ]
+  },
+  {
+    "id": "@common/browser",
+    "entry": "browser/client/plugin.tsx",
+    "inject": [
+      "dsh-better-sidebar",
+      "@deepseek-ai/dsh-client-locale"
+    ]
+  },
+  {
+    "id": "heron-brand",
+    "entry": "brand/client.js",
+    "inject": [
+      "@deepseek-ai/dsh-client-ui-theme",
+      "@deepseek-ai/dsh-client-ui-sidebar",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-ui-model-selection"
+    ]
+  }
+]

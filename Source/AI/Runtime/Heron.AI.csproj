@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Heron.AI.MAF</AssemblyName>
+    <UseAppHost>false</UseAppHost>
+    <RuntimeProductName Condition="'$(RuntimeProductName)' == ''">HeronAI</RuntimeProductName>
+    <AssemblyTitle>$(RuntimeProductName)</AssemblyTitle>
+    <Product>$(RuntimeProductName)</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ZstdSharp.Port" />
+    <PackageReference Include="Microsoft.Agents.AI.Harness" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.Extensions" />
+    <PackageReference Include="Microsoft.Mxc.Sdk" />
+    <PackageReference Include="Porta.Pty" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+    <ProjectReference Include="../../Pregel/Heron.Pregel.csproj" />
+  </ItemGroup>
+</Project>

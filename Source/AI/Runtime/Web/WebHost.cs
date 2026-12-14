@@ -1,0 +1,330 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+internal sealed record AutomationSource(string SessionId, string Version);
+internal sealed record CreateChat(string Model, string Workspace, bool ReadOnly = true, string? History = null,
+    AutomationSource? Automation = null, bool Preview = false, string? Effort = null);
+internal sealed record EditChat(string? Title, bool? Archived);
+internal sealed record WebDecision(string Challenge, bool Allow);
+internal sealed record Steer(string Target, string Text, Guid? RequestId = null, Upload[]? Files = null,
+    string? Permission = null, bool QueueIfClosed = false);
+internal sealed record QueueEdit(string Kind, string? Text);
+
+internal static class WebHost
+{
+    private static readonly object ActivityLock = new();
+    private static int _running;
+
+    internal static void Activity(bool started)
+    {
+        lock (ActivityLock)
+        {
+            var wasBusy = _running > 0;
+            _running += started ? 1 : -1;
+            if (wasBusy == (_running > 0)) return;
+            try { Bridge.Send(new { @event = "activity", busy = _running > 0 }); }
+            catch (IOException) { } // The desktop may already have closed its output pipe.
+        }
+    }
+
+    public static async Task RunAsync(string[] args)
+    {
+        var watch = Stopwatch.StartNew();
+        var settings = WebSettings.Parse(args);
+        if (!settings.GatewayOnly && settings.ShellToken != null &&
+            Environment.GetEnvironmentVariable("HERON_DESKTOP_AUTOMATION") == "1")
+            settings.Desktop = new Bridge();
+        if (!settings.IsWorkspace(settings.Workspace)) throw new ArgumentException("Keep the workspace separate from runtime state.");
+        var chatsPath = Directory.CreateDirectory(Path.Combine(settings.WebState, "chats")).FullName;
+        using var lease = new FileStream(Path.Combine(settings.WebState, "owner"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var models = new WebModels(settings);
+        await models.LoadAsync();
+        var workspaces = new Workspaces(settings);
+        var old = new HistoryImport(settings.StateDir);
+        var history = old.Inventory();
+        var chats = new ConcurrentDictionary<string, WebChat>();
+        foreach (var path in Directory.EnumerateFiles(chatsPath, "*.json"))
+        {
+            var doc = TurnStore.Read<ChatDocument>(path)!;
+            if (!Guid.TryParseExact(doc.ID, "D", out _) || doc.ID != Path.GetFileNameWithoutExtension(path)) continue;
+            var chat = new WebChat(doc, settings);
+            if (doc.Rounds.LastOrDefault()?.Status == "running")
+            {
+                string? model = null;
+                try { model = models.Get(doc.Model).Provider.Model; } catch (InvalidOperationException) { }
+                chat.Recover(model);
+            }
+            chats[doc.ID] = chat;
+        }
+        // Advertise only transcript metadata in the native sidebar. Read the
+        // actual JSONL/Zstd on first open and reuse that ID after continuation.
+        var transcripts = history.ToDictionary(e => Guid.ParseExact(e.ID, "N").ToString());
+        ChannelModel? HistoryModel() => settings.GatewayOnly ? null :
+            models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
+        IEnumerable<object> ListChats()
+        {
+            var known = chats.ToArray();
+            foreach (var chat in known.Where(p => !p.Value.Deleted).OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary();
+            if (transcripts.Count == 0 || HistoryModel() is not { } model) yield break;
+            var ids = known.Select(p => p.Key).ToHashSet();
+            foreach (var (id, entry) in transcripts)
+                if (!ids.Contains(id)) yield return new { id, title = "DSH · " + entry.Title, model = model.ID,
+                    workspace = settings.Workspace, readOnly = true, entry.Updated, archived = false, blank = false };
+        }
+        WebChat OpenChat(string id)
+        {
+            var result = chats.GetOrAdd(id, key =>
+            {
+                if (!transcripts.TryGetValue(key, out var entry) || HistoryModel() is not { } model)
+                    throw new KeyNotFoundException();
+                var (title, rows) = old.Load(entry.ID);
+                var scope = settings.Scope(model, settings.Workspace, true, settings.Servers(settings.Workspace));
+                var doc = new ChatDocument(key, model.ID, settings.Workspace, true, scope, rows, [])
+                    { Title = title, Updated = entry.Updated };
+                return new WebChat(doc, settings);
+            });
+            return result.Deleted ? throw new KeyNotFoundException() : result;
+        }
+        var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException("Missing Heron Web assets.");
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory, WebRootPath = root
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server =>
+        {
+            server.AddServerHeader = false;
+            server.Limits.MaxRequestBodySize = 14 * 1024 * 1024;
+            server.Listen(IPAddress.Loopback, settings.Port);
+        });
+        await using var app = builder.Build();
+        using var hmr = settings.DevelopmentHmr ? DevelopmentHmr.Start(root) : null;
+        var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        app.UseWebSockets();
+        static bool Same(string a, string b) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+        app.Use(async (context, next) =>
+        {
+            var req = context.Request;
+            var res = context.Response;
+            res.Headers.CacheControl = "no-store";
+            res.Headers["Referrer-Policy"] = "no-referrer";
+            res.Headers["X-Content-Type-Options"] = "nosniff";
+            var frameOrigin = req.Path == "/" && req.Query.ContainsKey("remoteHost") ? "'self'" : "'none'";
+            res.Headers["Content-Security-Policy"] = $"default-src 'self'; connect-src 'self' ws://127.0.0.1:{context.Connection.LocalPort}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors {frameOrigin}; base-uri 'none'; object-src 'none'; form-action 'self'";
+            if (req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" ||
+                req.Headers.Origin.Count != 0 && req.Headers.Origin.ToString() != $"http://{req.Host}")
+            { res.StatusCode = 403; return; }
+            if (req.Path.StartsWithSegments("/heron-ai-host"))
+            {
+                if (settings.ShellToken == null) { res.StatusCode = 404; return; }
+                if (!Same(req.Headers.Authorization.ToString(), "Bearer " + settings.ShellToken)) { res.StatusCode = 401; return; }
+            }
+            else if (req.Path.StartsWithSegments("/api") && !Same(req.Headers.Authorization.ToString(), "Bearer " + secret))
+            { res.StatusCode = 401; return; }
+            try { await next(context); }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+            catch (Exception error) when (!res.HasStarted)
+            {
+                res.StatusCode = error switch
+                {
+                    UnauthorizedAccessException => 403, KeyNotFoundException => 404,
+                    InvalidOperationException => 409, ArgumentException or FormatException or JsonException or BadHttpRequestException => 400,
+                    _ => 500
+                };
+                await res.WriteAsJsonAsync(new { error = error is ArgumentException or InvalidOperationException
+                    ? error.Message : "请求无效或无法完成。" });
+            }
+        });
+        hmr?.Map(app);
+        app.UseDefaultFiles();
+        app.UseStaticFiles();
+        app.MapGet("/heron-ai-host/workspaces", () => new { items = workspaces.List(), errors = Array.Empty<string>() });
+        app.MapPut("/heron-ai-host/workspaces/{source}", (string source, ProjectList input) => workspaces.Replace(source, input));
+        if (!settings.GatewayOnly)
+            app.MapPost("/heron-ai-host/workspaces/selected", (WorkspaceSelection input) => workspaces.Select(input.Path));
+        using var product = Heron.AI.MAF.WebProduct.Attach(app, settings);
+        HostFeatures.Register(app, settings);
+        Docking.Register(app, settings, OpenChat, workspaces, () => models);
+        WebTerminals.Register(app, settings, OpenChat, workspaces);
+        DockingSessions.Register(app, settings, OpenChat, workspaces, chats, () => models);
+        WebCapabilities.Register(app, settings);
+        app.MapGet("/api/bootstrap", () => new
+        {
+            runtime = "maf", hmr = hmr?.Active == true, localPicker = settings.ShellToken != null && !settings.GatewayOnly, theme = settings.HostTheme, settings.HostIntegration, models = models.List(), defaultModel = models.Default, defaultEffort = models.DefaultEffort, channels = models.Channels(), models.Notice, settings.GatewayOnly,
+            team = product?.Features,
+            terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !settings.GatewayOnly,
+            workspaces = workspaces.List(), chats = ListChats(),
+            history, plugins = settings.Plugins.Describe(), skills = settings.SkillRoots.Length > 0,
+            mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
+                Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
+        });
+        var pluginGate = new SemaphoreSlim(1, 1);
+        app.MapPost("/api/plugins/{name}/{action}", async (string name, string action, CancellationToken token) =>
+        {
+            if (action is not ("enable" or "disable")) return Results.BadRequest();
+            await pluginGate.WaitAsync(token);
+            try
+            {
+                settings.Plugins.Enable(name, action == "enable");
+                var next = new WebModels(settings);
+                await next.LoadAsync(token);
+                models = next;
+                return Results.NoContent();
+            }
+            finally { pluginGate.Release(); }
+        });
+        app.MapPost("/api/models", async (ModelSetup setup, CancellationToken token) =>
+            new { id = await models.SaveAsync(setup, token) });
+        app.MapGet("/api/history/{id}", (string id) => old.Read(id));
+        // Both preview and import read the managed store by ID. Never accept a file, tool scope or history from the page.
+        ManagedSession Automation(string id, HttpRequest request)
+        {
+            HostFeatures.Local(settings, request);
+            var source = TurnStore.Read<ManagedSession>(ManagedAgent.SessionFile(settings.State, id));
+            if (source is not { Kind: "automation" } || source.ID != id)
+                throw new KeyNotFoundException();
+            return source with { Messages = source.Messages
+                .Where(m => m.Role is "user" or "assistant" && !string.IsNullOrWhiteSpace(m.Text))
+                .Select(m => new WebItem(m.Role, m.Text)).ToList() };
+        }
+        app.MapGet("/api/automation/{id:guid}", (string id, HttpRequest request) =>
+        {
+            var source = Automation(id, request);
+            var model = models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway &&
+                m.Provider.ID + "/" + m.Provider.Model == source.Model);
+            var workspace = workspaces.List().FirstOrDefault(w => w.Path == source.Workspace);
+            return new { rows = source.Messages, automation = new AutomationSource(id, TurnStore.Hash(source.Messages)),
+                model = model?.ID, workspace = workspace?.ID };
+        });
+        app.MapPost("/api/chats", (CreateChat input, HttpRequest request) =>
+        {
+            var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
+                throw new ArgumentException("请选择有效工作区。");
+            var model = models.Get(input.Model);
+            if (model.Agent != null && (input.History != null || input.Automation != null))
+                throw new ArgumentException("外部 Agent 暂不支持导入历史。");
+            List<WebItem> seed;
+            if (input.Automation is { } source)
+            {
+                if (input.History != null) throw new ArgumentException("只能选择一种历史来源。");
+                seed = Automation(source.SessionId, request).Messages;
+                if (TurnStore.Hash(seed) != source.Version)
+                    throw new InvalidOperationException("自动化会话已更新，请重新打开后继续。");
+            }
+            else seed = input.History == null ? [] : old.Load(input.History).Items;
+            var servers = settings.Servers(workspace.Path);
+            var scope = settings.Scope(model, workspace.Path, input.ReadOnly, servers);
+            var id = Guid.NewGuid().ToString();
+            var doc = new ChatDocument(id, model.ID, workspace.Path, input.ReadOnly, scope, seed, [])
+                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort };
+            var chat = new WebChat(doc, settings, input.Preview && (input.Automation != null || input.History != null));
+            chat.Save();
+            chats[id] = chat;
+            return chat.Summary();
+        });
+        Quota.Register(app, settings, () => models);
+        CodexHost.Register(app, settings, () => models, async token =>
+        {
+            await pluginGate.WaitAsync(token);
+            try
+            {
+                var next = new WebModels(settings);
+                await next.LoadAsync(token);
+                models = next;
+            }
+            finally { pluginGate.Release(); }
+        });
+        ModelSettings.Register(app, settings, OpenChat, () => models);
+        if (!settings.GatewayOnly) WorkspaceFiles.Register(app, workspaces, chats);
+        app.MapPatch("/api/chats/{id}", (string id, EditChat edit) =>
+        {
+            return OpenChat(id).Edit(edit);
+        });
+        app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
+        // WebView's HTTP/1.1 connection pool must stay available for prompts and approvals.
+        app.MapGet("/chat-stream/{id}", async (string id, HttpContext ctx) =>
+        {
+            var ws = ctx.WebSockets;
+            if (!ws.IsWebSocketRequest || ws.WebSocketRequestedProtocols is not ["heron-chat", var key] ||
+                !Same(key, secret)) throw new UnauthorizedAccessException();
+            var chat = OpenChat(id);
+            using var socket = await ws.AcceptWebSocketAsync("heron-chat");
+            await chat.FollowAsync(socket, ctx.RequestAborted);
+        });
+        app.MapPost("/api/chats/{id}/turns", (string id, WebPrompt prompt, HttpRequest request) =>
+        {
+            var chat = OpenChat(id);
+            workspaces.Start(chat, prompt, models, request);
+            return Results.Accepted(value: new { prompt.ID });
+        });
+        app.MapPost("/api/chats/{id}/turns/{turn}/approve", (string id, string turn, WebDecision decision, HttpRequest request) =>
+            chats[id].Current(turn, request).Decide(decision.Challenge, decision.Allow) ? Results.NoContent() : Results.Conflict());
+        app.MapPost("/api/chats/{id}/queue/{item}", async (string id, string item, QueueEdit edit, HttpRequest request) =>
+            new { errorCode = await OpenChat(id).UpdateQueueAsync(item, edit, request) });
+        app.MapPost("/api/chats/{id}/turns/{turn}/steer", async (string id, string turn, Steer input, HttpRequest request) =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Target) || input.Text == null || input.Text.Length > 100_000 ||
+                string.IsNullOrWhiteSpace(input.Text) && input.Files is not { Length: > 0 }) return Results.BadRequest();
+            var chat = OpenChat(id);
+            var item = new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission);
+            // DSH's foreground gesture becomes a follow-up only on a definite miss.
+            // Bare protocol requests and targeted child messages never change turns.
+            var fallback = input.QueueIfClosed && input.Target == "main" && input.RequestId != null && input.Permission != null;
+            BrowserRun? run;
+            lock (chat.Sync)
+            {
+                if (fallback && chat.Permission != input.Permission)
+                    throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
+                run = fallback && !chat.Active ? null : chat.Current(turn, request);
+            }
+            if (run == null || !await run.SteerAsync(input.Target, item))
+            {
+                if (!fallback) return Results.Conflict(new { error = "目标 Agent 当前无法接收插话，请改用排队发送。" });
+                HostFeatures.Local(settings, request);
+                workspaces.Start(chat, item with { Mode = "queue" }, models, request, turn);
+            }
+            return Results.NoContent();
+        });
+        app.MapPost("/api/chats/{id}/turns/{turn}/cancel", (string id, string turn, HttpRequest request) =>
+        {
+            var chat = OpenChat(id);
+            lock (chat.Sync) chat.Current(turn, request).Lifetime.Cancel();
+            return Results.NoContent();
+        });
+        await app.StartAsync();
+        var origin = new Uri(app.Urls.Single());
+        var url = origin.AbsoluteUri + "?auth=" + secret;
+        var ready = new { @event = "ready", port = origin.Port, url, runtime = "maf", pid = Environment.ProcessId,
+            startupMs = watch.ElapsedMilliseconds, hmr = hmr?.Active == true };
+        if (settings.ReadyFile != null) TurnStore.Write(settings.ReadyFile, ready);
+        Bridge.Send(ready);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (settings.Desktop is { } desktop)
+                {
+                    using var lifetime = new CancellationTokenSource();
+                    await desktop.PumpAsync(lifetime);
+                }
+                else while (await Console.In.ReadLineAsync() != null) { }
+            }
+            finally { app.Lifetime.StopApplication(); }
+        });
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = app.Lifetime.ApplicationStopping.Register(() => stop.TrySetResult());
+        await stop.Task;
+        await Task.WhenAll(chats.Values.Select(c => c.Stop()));
+        await app.StopAsync(TimeSpan.FromSeconds(3));
+    }
+}

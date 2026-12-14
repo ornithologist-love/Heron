@@ -65,11 +65,11 @@ public static class ClientProductAssembler
                     Path.Combine(host, debugExecutableName!)));
             File.WriteAllText(Path.Combine(staging, ReceiptName),
                 JsonSerializer.Serialize(new Receipt(input, OutputDigest(staging))));
-            if (Directory.Exists(output)) Directory.Move(output, backup);
-            try { Directory.Move(staging, output); }
+            if (Directory.Exists(output)) MoveDirectory(output, backup);
+            try { MoveDirectory(staging, output); }
             catch
             {
-                if (Directory.Exists(backup)) Directory.Move(backup, output);
+                if (Directory.Exists(backup)) MoveDirectory(backup, output);
                 throw;
             }
             committed = true;
@@ -106,6 +106,28 @@ public static class ClientProductAssembler
                 foreach (var file in Files(entry)) yield return file;
             }
             else yield return entry;
+        }
+    }
+
+    private static void MoveDirectory(string source, string destination)
+    {
+        // A short-lived handle inside the tree can block a Windows rename even after all our streams close.
+        ReadOnlySpan<int> delays = [25, 50, 100, 200, 400, 500, 725];
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < delays.Length &&
+                error is IOException or UnauthorizedAccessException &&
+                error.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070020) or unchecked((int)0x80070021) &&
+                Directory.Exists(source) && !Path.Exists(destination))
+            {
+                Console.WriteLine($"[build] Retry rename {Path.GetFileName(source)} in {delays[attempt]}ms (0x{error.HResult:X8})");
+                Thread.Sleep(delays[attempt]);
+            }
         }
     }
 

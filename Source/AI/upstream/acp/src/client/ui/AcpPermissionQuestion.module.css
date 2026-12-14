@@ -1,0 +1,237 @@
+.frame {
+  display: flex;
+  justify-content: center;
+  padding: 6px calc(var(--dsh-composer-side-clearance) + 16px) 10px;
+}
+
+.card {
+  --acp-question-inset: 24px;
+  --acp-question-row-inset: 8px;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--dsh-chat-content-width);
+  max-height: min(70vh, 640px);
+  padding: 0 0 16px;
+  overflow: hidden;
+  border: 0;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2-darkmode-thin);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.card,
+.card * {
+  box-sizing: border-box;
+}
+
+.header {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-height: min(24vh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px var(--acp-question-inset) 8px;
+}
+
+.heading {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.source {
+  margin: 0 0 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.content {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 calc(var(--acp-question-inset) - var(--acp-question-row-inset)) 4px;
+}
+
+.detail {
+  min-width: 0;
+  margin-inline: var(--acp-question-row-inset);
+}
+
+.detail [data-disclosure-row] {
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Permission evidence must stay readable; compact keeps the native spacing
+   and non-sticky code toolbar, while this surface uses the normal text ink. */
+.detail [data-markdown-variant='compact'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.detail [data-markdown-variant='compact'] pre {
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+
+.question {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.options {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.card .option {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px var(--acp-question-row-inset);
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.card .option[aria-checked='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .card .option:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.card .option[aria-checked='true'] {
+  border-color: var(--dsw-alias-border-l2);
+}
+
+.card .option:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.card .option:disabled {
+  cursor: default;
+}
+
+.optionLabel {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.number {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  place-items: center;
+  margin-top: 2px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.card .option[aria-checked='true'] .number {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px var(--acp-question-inset) 0;
+}
+
+.status {
+  min-width: 0;
+  flex: 1 1 auto;
+  min-height: 36px;
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 36rem) {
+  .frame {
+    padding-right: calc(var(--dsh-composer-side-clearance) + 8px);
+    padding-left: calc(var(--dsh-composer-side-clearance) + 8px);
+  }
+
+  .card {
+    --acp-question-inset: 16px;
+  }
+}
+
+/* In the smallest composer, feedback needs the full line to keep both actions in place. */
+@container (max-width: 18rem) {
+  .footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .status {
+    min-height: 1lh;
+  }
+
+  .actions > button {
+    flex: 1 1 0;
+  }
+}

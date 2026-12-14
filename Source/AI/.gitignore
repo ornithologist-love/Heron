@@ -1,0 +1,23 @@
+node_modules/
+heron-ai-fork.json
+/.idea/
+/.cache/
+/dist/
+/artifacts/
+/data/
+/packages/mcp-manager/lib/
+/packages/skill-manager/lib/
+/packages/markdown-editor/lib/
+/packages/browser/lib/
+bin/
+obj/
+*.user
+.env
+.env.*
+!.env.example
+
+# 过程材料（handoff / 计划 / 报告），见 E:/HeronAi/Docs/DOC-GOVERNANCE.md §4
+.work/
+__pycache__/
+/packages/acp/lib/
+/packages/acp/.typert/

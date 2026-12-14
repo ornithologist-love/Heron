@@ -54,10 +54,28 @@ internal sealed class HostWindow : ShellWindow
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
+        base.OnClosing(e);
+        if (e.Cancel || _closed || Program.Options.Smoke || Program.Options.Capture != null) return;
+        e.Cancel = true;
+        if (!_isExiting) _ = FinishCloseAsync();
+    }
+
+    private bool _closed;
+    private async Task FinishCloseAsync()
+    {
         _isExiting = true;
         _model.DiagnosticsChanged -= RefreshUserMenu;
-        _ = _diagnostics.CloseAndReleaseAllAsync();
-        base.OnClosing(e);
+        await Task.Yield();
+        try
+        {
+            await CloseDiagnosticsAsync();
+            await _model.DisposeAsync();
+        }
+        finally
+        {
+            _closed = true;
+            Close();
+        }
     }
 
     private void RefreshUserMenu()

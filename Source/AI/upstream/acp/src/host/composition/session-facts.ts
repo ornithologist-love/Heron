@@ -1,0 +1,238 @@
+import { Service, type Context } from '@deepseek-ai/cordis'
+import { z } from 'zod'
+import type { AcpExecutionView } from '../../contract/external-subagent.ts'
+import type { Session, SessionEventMap } from '@deepseek-ai/dsh-session'
+import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-tool-todo'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import {
+  applySessionFact,
+  initialSessionFacts,
+  sessionFactsSchema,
+  type SessionFacts,
+  type SessionLike,
+} from '../../domain/session/session-facts.ts'
+import { currentModelContextSnapshots } from '../../domain/session/model-context-snapshots.ts'
+
+import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { firstTurnOptionsRecord } from '../../domain/session/first-turn-options.ts'
+import { unsentModelSwitchRecord } from '../../domain/session/unsent-model-switch.ts'
+import { readCommittedModelRetry } from './managed-model-resend.ts'
+import { permitsManagedModelScope, permitsOrdinaryModelScope } from './managed-model.ts'
+import { acpModelSelection } from '../../contract/model-selection.ts'
+import { transferLocation } from '../handoff/destination.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    acpSessionFacts: AcpSessionFacts
+  }
+}
+
+const externalRecordView: AcpExecutionView = { externalSubagent: true }
+const ordinarySessionView: AcpExecutionView = { externalSubagent: false }
+const unroutedHistoryView: AcpExecutionView = { externalSubagent: false, completedWithoutModel: true }
+
+const acpExecutionProjection = {
+  key: 'acpExecution',
+  stateVersion: 8,
+  stateSchema: sessionFactsSchema,
+  init: (_header, inheritedEventCount) => initialSessionFacts(inheritedEventCount),
+  apply: applySessionFact,
+  wire: {
+    viewSchema: z.object({
+      externalSubagent: z.boolean(),
+      completedWithoutModel: z.literal(true).optional(),
+      unsentModelSwitch: z.object({ failureSeq: z.number() }).optional(),
+    }),
+    view(state) {
+      if (state.externalSubagent) return externalRecordView
+      if (!state.turnOpen && state.unsentModelSwitch !== undefined)
+        return {
+          externalSubagent: false,
+          unsentModelSwitch: { failureSeq: state.unsentModelSwitch.failureSeq },
+        }
+      return state.completedWithoutModel &&
+        state.soleRequestProvider === null &&
+        !state.turnOpen &&
+        !state.acpReplaySeen
+        ? unroutedHistoryView
+        : ordinarySessionView
+    },
+  },
+} satisfies ProjectionDefinition<'acpExecution', SessionFacts>
+
+/** Own the ready projection; consumers read domain facts without knowing its key or handle. */
+export class AcpSessionFacts extends Service {
+  static inject = ['sessionProjections']
+  private handle!: ProjectionHandle<SessionFacts>
+
+  constructor(ctx: Context) {
+    super(ctx, 'acpSessionFacts')
+  }
+
+  protected async [Service.init](): Promise<void> {
+    this.handle = await this.ctx.sessionProjections.register(acpExecutionProjection)
+  }
+
+  read(session: Session): SessionFacts {
+    return this.handle.stateOf(session)
+  }
+}
+
+export type SessionFactsReader = (session: Session) => SessionFacts
+
+/** Capture the ready owner so accepted work can drain after service unpublication. */
+export function sessionFactsReader(ctx: Context): SessionFactsReader {
+  const owner = ctx.get('acpSessionFacts')
+  if (owner === undefined) throw new Error('ACP execution facts owner is unavailable')
+  return (session) => owner.read(session)
+}
+
+export function readSessionFacts(ctx: Context, session: Session): SessionFacts {
+  return sessionFactsReader(ctx)(session)
+}
+
+/** Accessors always read the host's current cut, including after a policy append. */
+export function acpSessionView(
+  ctx: Context,
+  session: Session | undefined,
+  readFacts?: SessionFactsReader,
+): SessionLike | undefined {
+  if (session === undefined) return undefined
+  const factsOf = readFacts ?? sessionFactsReader(ctx)
+  return {
+    identity: session,
+    readCommittedModelRetry: (seq, signal) => readCommittedModelRetry(ctx, session, seq, signal),
+    recordUndispatchedModelInput: (ticket) => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      if (
+        agent?.session === session &&
+        agent.inbox.nextTurn.length === 0 &&
+        agent.inbox.nextStep.length === 0 &&
+        ctx.get('sessions', false)?.get(session.id) === session
+      )
+        appendPluginRecord(session, unsentModelSwitchRecord, ticket)
+    },
+    writeFirstTurnOptions: (value) => {
+      appendPluginRecord(session, firstTurnOptionsRecord, value)
+    },
+    dedicatedAcpRoute: (provider) => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      const presets = ctx.get('agentPresets', false)
+      return (
+        agent?.session === session &&
+        session.header.origin !== 'subagent' &&
+        !session.header.isSeeded &&
+        presets?.presetForSession(session) === 'acp-adapter' &&
+        presets.composedPreset(agent.ctx) === 'acp-adapter' &&
+        (agent.model.current()?.provider ?? ctx.get('agentDefaultModel', false)?.currentSelection().provider) ===
+          provider
+      )
+    },
+    managedModelRoute: (provider, source) => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      const route = source === 'committed' ? session.requestHeader()?.config : agent?.model.current()
+      return (
+        agent?.session === session && route?.provider === provider && permitsManagedModelScope(ctx, agent, route.model)
+      )
+    },
+    committedNamedModel: (provider) => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      const route = session.requestHeader()?.config
+      return (
+        agent?.session === session &&
+        session.header.origin !== 'subagent' &&
+        route?.provider === provider &&
+        acpModelSelection(route.model).kind === 'declared-model' &&
+        (permitsOrdinaryModelScope(ctx, agent) ||
+          ctx.get('agentPresets', false)?.composedPreset(agent.ctx) === 'acp-adapter')
+      )
+    },
+    header: session.header,
+    inheritedEventCount: session.inheritedEventCount,
+    get workingDirectory() {
+      return ctx.get('workingDirectory')?.get(session)
+    },
+    get transferLocation() {
+      return transferLocation(ctx, session, 'execution')
+    },
+    get seq() {
+      return session.seq
+    },
+    get facts() {
+      return factsOf(session)
+    },
+    captureRemoteCancelledTurn: (scope) => {
+      const registry = ctx.get('agents', false)
+      const owner = registry?.get(session.id)
+      const matchesScope = () => {
+        const facts = factsOf(session)
+        return (
+          facts.turnOpen &&
+          facts.openSteps.some(
+            (step) => step.turn === scope.turn && step.step === scope.step && step.startSeq === scope.startSeq,
+          )
+        )
+      }
+      if (owner?.session !== session || owner.status !== 'running' || !matchesScope()) return undefined
+      return () => {
+        const current = ctx.get('agents', false)?.get(session.id)
+        if (current !== owner || current.session !== session || current.status !== 'running' || !matchesScope())
+          return false
+        current.cancel({ kind: 'hook', reason: 'acp-remote-cancelled' }, { keepInbox: true })
+        return true
+      }
+    },
+    currentModelContextSnapshots: () => {
+      const agent = ctx.get('agents', false)?.get(session.id)
+      const tools = ctx.get('tools', false)
+      const skillEntryPointAvailable =
+        agent !== undefined && tools?.schemas(agent).some((schema) => schema.name === 'skill') === true
+      return currentModelContextSnapshots(session.deriveMessages(), skillEntryPointAvailable)
+    },
+    append: (type, data) => session.append(type as keyof SessionEventMap, data as never),
+    watchTurnEnd: (listener) =>
+      ctx.on('session/event', (owner, event) => {
+        if (owner.id === session.id && event.type === 'turn/end') listener()
+      }),
+    watchWorkingDirectory: (listener) =>
+      ctx.on('session/event', (owner, event) => {
+        if (owner === session && event.type === 'working-directory/change') listener(event.data.cwd)
+      }),
+    watchRouteChange: (provider, listener) =>
+      ctx.on('agent/request', async ({ agent }, next) => {
+        const config = await next()
+        if (agent.id === session.id && config.provider !== provider) await listener()
+        return config
+      }),
+    watchSteering: (listener) => {
+      let disposed = false
+      const check = (): void => {
+        if (disposed) return
+        const agent = ctx.get('agents')?.get(session.id)
+        if (
+          agent?.inbox.nextStep.some(
+            (message) => message.source.kind === 'user' || message.source.kind === 'user-question-reply',
+          )
+        )
+          listener()
+      }
+      // Re-read after the mutation's synchronous listeners have run: an edit or
+      // removal in the same task must not interrupt an otherwise valid prompt.
+      const off = ctx.on('agent/inbox/inserted', ({ agent }) => {
+        if (agent.id === session.id) queueMicrotask(check)
+      })
+      queueMicrotask(check)
+      return () => {
+        disposed = true
+        off()
+      }
+    },
+    publishPlan: (todos) => {
+      // tool-todo is optional. Its projection owns current plan state and the native dock.
+      if (ctx.sessionProjections.snapshot(session, new Set(['todos'])).values.todos === undefined) return
+      session.append('todo/write', { todos: [...todos] })
+    },
+  }
+}

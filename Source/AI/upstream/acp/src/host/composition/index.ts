@@ -1,0 +1,37 @@
+/**
+ * Additive ACP composition root. DSH owns the AgentLoop, native ModelPicker,
+ * and conversation surface, including model search and selection.
+ * This plugin also contributes ACP Agent protocols and its existing settings/
+ * sidecar services through public seams.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-settings'
+import { installLegacySettingsImport } from './legacy-settings.ts'
+import { Config } from './config.ts'
+export { Config }
+import { installInstalledProfileRegistry } from './installed-profile-registry.ts'
+import { warnOnHostVersionMismatch } from './host-version.ts'
+import { installAcpQuota } from './provider-quota.ts'
+import { installHandoffHistory } from '../tools/handoff-history.ts'
+
+export const name = 'dsh-acp-adapter'
+// Wait for the host-owned seams before creating routes. This avoids freezing a
+// missing sessions/subprocess service during an early composition pass.
+// Attachment storage is required because ACP image capability is only true
+// when DSH can read its durable image references.  Waiting for this seam at
+// composition time prevents a health probe from freezing a false
+// `promptImage: unsupported` result before the host finishes booting.
+export const inject = ['llm', 'sessions', 'subprocess', 'dshHomePath', 'attachments', 'sessionProjections', 'agents', 'agentSessionOptions']
+
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  warnOnHostVersionMismatch(ctx)
+  installAcpQuota(ctx)
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
+  await installInstalledProfileRegistry(ctx, config, { installRemote: true })
+  installHandoffHistory(ctx)
+  installLegacySettingsImport(ctx)
+}
+
+export { installInstalledProfileRegistry } from './installed-profile-registry.ts'

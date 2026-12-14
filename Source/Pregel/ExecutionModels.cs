@@ -48,7 +48,7 @@ public abstract record PregelCommand
 }
 
 /// <summary>Reads committed state and records writes and commands for the current invocation.</summary>
-public sealed class PregelNodeContext
+public sealed partial class PregelNodeContext
 {
     private readonly CompiledPregelGraph _graph;
     private readonly PregelCheckpoint _checkpoint;

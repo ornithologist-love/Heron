@@ -1,0 +1,420 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.AI;
+
+internal sealed record ModelSetup(string Provider, string Endpoint, string API, string Model,
+    string? Key = null, int Window = 131072, int Output = 8192);
+internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool Custom, ExternalAgent? Agent = null,
+    HostedIdentity? Identity = null, string? ProviderName = null, string? ModelName = null,
+    string? KeyLabel = null, string? HelpUrl = null, bool Picked = false, string? Offer = null, ProviderLogin? Login = null,
+    decimal? Credits = null, CodexAgent.CodexEffort[]? Efforts = null, string? DefaultEffort = null, bool ExplicitOffEffort = false)
+{
+    public string ID => Agent?.SessionKey ?? TurnStore.Hash(new { Provider.ID, Provider.Endpoint, Provider.API, Provider.Model });
+    public bool Personal => !Gateway && Agent == null && Identity == null;
+    public object Describe(bool hasKey)
+    {
+        var effectiveEfforts = Efforts ?? Agent?.Efforts;
+        return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
+            externalProtocol = Agent?.Protocol, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
+            Provider.Window, Provider.Output, Custom, Gateway, hasKey,
+            providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, KeyLabel, HelpUrl, Picked, Credits, Offer,
+            loginLabel = Login?.Label, signedIn = Login?.SignedIn == true,
+            hosted = Identity != null, notice = Identity is { Available: false } ? Identity.Hint : null,
+            needsKey = Personal && !Provider.Endpoint.IsLoopback && !hasKey,
+            reasoning = effectiveEfforts is { Length: > 0 }
+                ? new { efforts = effectiveEfforts.Select(e => new { id = e.Id, name = e.Name, description = e.Description }).ToArray(), defaultEffort = DefaultEffort ?? Agent?.Effort }
+                : null,
+            fastServiceTier = Agent?.FastServiceTier };
+    }
+    public ModelConnection Local()
+    {
+        if (Agent != null) return new(Provider, null, null, Agent);
+        if (Identity != null) return Identity.Connect(Provider);
+        if (Login?.SignedIn == true) return Login.Connect(Provider);
+        var key = Provider.Key();
+        if (string.IsNullOrWhiteSpace(key) && !Provider.Endpoint.IsLoopback)
+            throw new InvalidOperationException("请在设置中配置此渠道的 API Key。");
+        return new(Provider, key, null);
+    }
+}
+
+internal sealed class WebModels(WebSettings settings)
+{
+    private readonly ConcurrentDictionary<string, ChannelModel> _models = new();
+    private readonly SemaphoreSlim _edit = new(1);
+    private string PathName => Path.Combine(settings.WebState, "models.json");
+    public string? Default { get; private set; }
+    public string? DefaultEffort { get; private set; }
+    public string? Notice { get; private set; }
+    public ChannelModel[] Options => _models.Values.OrderBy(m => m.ID != Default).ThenBy(m => m.Agent != null).ThenBy(m => m.Provider.ID)
+        .ThenBy(m => m.Provider.Model).ToArray();
+    public object[] List()
+    {
+        var credentials = new Dictionary<(string, Uri, string), bool>();
+        return Options.Select(row =>
+        {
+            var channel = row.Provider;
+            var key = (channel.ID, channel.Endpoint, channel.API);
+            if (!credentials.TryGetValue(key, out var configured))
+                credentials[key] = configured = row.Personal && (row.Login?.SignedIn == true || !string.IsNullOrEmpty(channel.Key()));
+            return row.Describe(configured);
+        }).ToArray();
+    }
+    public ChannelModel Get(string id) => _models.TryGetValue(id, out var value) ? value :
+        throw new InvalidOperationException("请先选择可用模型。");
+
+    private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
+        Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl);
+
+    private static string? Value(JsonElement item, string field) =>
+        item.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private void AddCatalog(JsonElement root, Product? product, string? packageName)
+    {
+        var preferred = Value(root, "default_provider");
+        var preferredPublic = Value(root, "public_default_provider");
+        foreach (var entry in root.GetProperty("providers").EnumerateObject())
+        {
+            var channel = entry.Value;
+            if (!Regex.IsMatch(entry.Name, @"\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z") ||
+                !channel.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array ||
+                Value(channel, "api") is not ("openai-completions" or "openai-responses")) continue;
+            var shared = channel.TryGetProperty("public", out var flag) && flag.ValueKind == JsonValueKind.True;
+            var gateway = !shared && settings.ModelGatewayUrl != null && entry.Name != "automation" &&
+                Value(channel, "api") == "openai-completions" &&
+                channel.TryGetProperty("credential", out var spec) && spec.ValueKind == JsonValueKind.Object;
+            if (!gateway && settings.GatewayOnly) continue;
+            var integration = Value(channel, "integration");
+            var binding = packageName != null && integration == packageName
+                ? product?.ProviderBindings?.GetValueOrDefault(entry.Name) : null;
+            HostedIdentity? identity = null;
+            if (shared)
+            {
+                if (binding?.Auth != "identity" || product == null || Value(channel, "api") != "openai-completions") continue;
+                identity = new(settings, binding, new Uri(product.ServerUrl));
+            }
+            else if (!gateway && integration != null && binding?.Auth != "api-key") continue;
+            var credential = channel.TryGetProperty("credential", out var c) && c.ValueKind == JsonValueKind.Object ? c : channel;
+            var help = Value(credential, "help_url") ?? binding?.HelpUrl;
+            if (!Uri.TryCreate(help, UriKind.Absolute, out var link) || link.Scheme != "https" || link.UserInfo != "") help = null;
+            var login = !gateway && binding?.Login != null && Value(channel, "api") == "openai-completions" &&
+                Uri.TryCreate(Value(channel, "base_url"), UriKind.Absolute, out var endpoint) &&
+                endpoint == ModelProvider.Server(binding.Login.Endpoint) ? new ProviderLogin(entry.Name, binding.Login) : null;
+            foreach (var row in models.EnumerateArray())
+            {
+                bool Flag(string field)
+                {
+                    var aliased = product?.ModelFieldAliases?.GetValueOrDefault(field);
+                    foreach (var name in new[] { aliased, field, field.Replace("heron_ai_", "ksfai_") }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                        if (row.TryGetProperty(name!, out var value) && value.ValueKind == JsonValueKind.True) return true;
+                    return false;
+                }
+                if (Flag("heron_ai_agent_unsupported") || Value(row, "id") is not { Length: > 0 } id) continue;
+                try
+                {
+                    var provider = ModelProvider.Resolve(root, entry.Name, id, identity?.Endpoint);
+                    (CodexAgent.CodexEffort[]? Efforts, bool ExplicitOff) ReadEfforts()
+                    {
+                        foreach (var logical in new[] { "heron_ai_wire_effort", "heron_ai_effort" })
+                        {
+                            var aliased = product?.ModelFieldAliases?.GetValueOrDefault(logical);
+                            foreach (var name in new[] { aliased, logical, logical.Replace("heron_ai_", "ksfai_") }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                            {
+                                if (row.TryGetProperty(name!, out var arr) && arr.ValueKind == JsonValueKind.Array)
+                                {
+                                    var raw = arr.EnumerateArray()
+                                        .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
+                                        .Select(e => e.GetString()!.Trim())
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToArray();
+                                    if (raw.Any(l => !string.Equals(l, "off", StringComparison.OrdinalIgnoreCase)))
+                                    {
+                                        var explicitOff = logical == "heron_ai_wire_effort" && raw.Any(l => string.Equals(l, "off", StringComparison.OrdinalIgnoreCase));
+                                        var levels = new[] { "off" }.Concat(raw)
+                                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                                            .Select(level => new CodexAgent.CodexEffort(level, char.ToUpperInvariant(level[0]) + level[1..], null))
+                                            .ToArray();
+                                        return (levels, explicitOff);
+                                    }
+                                }
+                            }
+                        }
+                        return (null, false);
+                    }
+                    var (efforts, explicitOff) = ReadEfforts();
+                    var item = new ChannelModel(provider, gateway, false, Identity: identity,
+                        ProviderName: Value(channel,"name"), ModelName: Value(row,"name"),
+                        KeyLabel: Value(credential, "label"), HelpUrl: help, Picked: Flag("heron_ai_picked"),
+                        Offer: binding?.Offer, Login: login,
+                        Credits: row.TryGetProperty("credits", out var amount) && amount.ValueKind == JsonValueKind.Number &&
+                            amount.TryGetDecimal(out var rate) && rate >= 0 ? rate : null,
+                        Efforts: efforts, ExplicitOffEffort: explicitOff);
+                    _models[item.ID] = item;
+                    if (Value(channel, "default_model") != id) continue;
+                    if (shared && entry.Name == preferredPublic && identity!.Available &&
+                        (settings.HostIntegration != null && binding?.HostIntegrations?.Contains(settings.HostIntegration) == true ||
+                         settings.HostEdition != null && binding?.MachineEditions?.Contains(settings.HostEdition) == true))
+                        preferred = entry.Name;
+                    if (entry.Name == preferred) Default = item.ID;
+                }
+                catch (Exception error) when (error is KeyNotFoundException or ArgumentException or InvalidOperationException)
+                { Notice = "已跳过无效或不支持的模型。"; }
+            }
+        }
+    }
+
+    // The product directory supplies model lists. Keep endpoints and sign-in bindings
+    // from the installed product, even when the intranet directory uses HTTP.
+    private static async Task<JsonElement> ProductDirectory(JsonElement bundled, Uri url, CancellationToken token)
+    {
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 1024 * 1024 };
+        using var doc = JsonDocument.Parse(await http.GetByteArrayAsync(url, token));
+        var root = doc.RootElement;
+        if (root.GetProperty("schema_version").GetInt32() != 1) throw new JsonException();
+        var channels = root.GetProperty("providers");
+        var result = JsonNode.Parse(bundled.GetRawText())!;
+        foreach (var (id, local) in result["providers"]!.AsObject())
+        {
+            if (local == null || !channels.TryGetProperty(id, out var channel) || Value(channel, "transport") != "llm" ||
+                Value(channel, "api") != local["api"]?.GetValue<string>()) continue;
+            var models = channel.GetProperty("models");
+            var selected = Value(channel, "default_model");
+            if (selected == null || !models.EnumerateArray().Any(m => Value(m, "id") == selected) ||
+                models.EnumerateArray().Any(m => Value(m, "id") is not { } name ||
+                    !Regex.IsMatch(name, @"\A[a-zA-Z0-9._-]{1,100}\z"))) continue;
+            local["models"] = JsonNode.Parse(models.GetRawText());
+            local["default_model"] = selected;
+        }
+        return JsonSerializer.SerializeToElement(result);
+    }
+
+    public async Task LoadAsync(CancellationToken token = default)
+    {
+        var bundled = settings.Plugins.Files("provider-catalog.json").SingleOrDefault();
+        var source = settings.ProviderCatalogUrl;
+        // Retain signed-in product channels even when an optional online directory is unavailable.
+        if (bundled != null)
+        {
+            var folder = Path.GetDirectoryName(bundled)!;
+            var product = TurnStore.Read<Product>(Path.Combine(folder, "product.json"));
+            using var catalog = JsonDocument.Parse(await File.ReadAllBytesAsync(bundled, token));
+            var directory = catalog.RootElement;
+            if (Uri.TryCreate(product?.ProviderCatalogUrl, UriKind.Absolute, out var url) &&
+                url.Scheme is "http" or "https" && url.UserInfo == "" && (source == null || source == url.AbsoluteUri))
+            {
+                source = null;
+                try { directory = await ProductDirectory(directory, url, token); }
+                catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or TaskCanceledException
+                    or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+                {
+                    Notice = "在线目录不可用，正在使用内置模型目录。";
+                }
+            }
+            AddCatalog(directory, product, Path.GetFileName(folder));
+            if (!settings.GatewayOnly && product?.ProviderBindings != null)
+                foreach (var (id, binding) in product.ProviderBindings)
+                    if (binding is { Auth: "api-key", Discover: not null } && Regex.IsMatch(id, @"\A[a-z0-9-]{1,64}\z"))
+                    {
+                        var endpoint = ModelProvider.Server(binding.Discover);
+                        _channels[id] = (endpoint, binding);
+                        foreach (var name in TurnStore.Read<string[]>(CatalogFile(id, endpoint)) ?? [])
+                        {
+                            var model = Discovered(id, name);
+                            _models.TryAdd(model.ID, model);
+                        }
+                    }
+        }
+        if (source != null || bundled == null)
+        {
+            try
+            {
+                using var doc = await ModelProvider.DirectoryAsync(settings.ProviderCatalogUrl, token);
+                AddCatalog(doc.RootElement, null, null);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested && error is IOException or HttpRequestException or TaskCanceledException
+                or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException)
+            {
+                Notice = bundled == null ? "在线模型目录不可用，请检查服务地址。" : "在线目录不可用，正在使用内置模型目录。";
+            }
+        }
+        if (!settings.GatewayOnly)
+            foreach (var provider in TurnStore.Read<ModelProvider[]>(PathName) ?? [])
+            {
+                var item = new ChannelModel(provider with { Endpoint = ModelProvider.Server(provider.Endpoint.AbsoluteUri) }, false, true);
+                _models.TryAdd(item.ID, item);
+            }
+        if (!settings.GatewayOnly)
+            foreach (var candidate in LocalAgents.Resolve(settings))
+            {
+                var external = candidate;
+                if (!Regex.IsMatch(candidate.ID, @"\A[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}\z"))
+                {
+                    // CLI model identifiers are opaque. Only the local route needs a restricted ID.
+                    if (!candidate.Installed || string.IsNullOrWhiteSpace(candidate.Model))
+                        throw new ArgumentException("Invalid external agent.");
+                    external = candidate with { ID = "local-" + TurnStore.Hash(candidate.ID) };
+                }
+                if (external.Protocol is not ("acp" or "codex" or "ag-ui") ||
+                    external.Protocol != "acp" && string.IsNullOrWhiteSpace(external.Model))
+                    throw new ArgumentException("Invalid external agent.");
+                var endpoint = external.Protocol == "ag-ui" ? AGUIAgent.Endpoint(external)
+                    : external is { Endpoint: null, Credential: null, Command: { } cmd } &&
+                        Path.IsPathFullyQualified(cmd) && File.Exists(cmd) ? new Uri("http://127.0.0.1")
+                    : throw new ArgumentException("Invalid external agent command.");
+                var providerId = external.ProviderGroup ?? external.Protocol;
+                var title = providerId switch { "codex" => "Codex · ChatGPT", "cursor" => "Cursor", "agy" => "Antigravity", "ag-ui" => "AG-UI", _ => "ACP" };
+                var item = new ChannelModel(new(providerId, endpoint, external.Protocol, external.ID),
+                    false, false, external, ProviderName: title, ModelName: external.DisplayName,
+                    Picked: external.Protocol is "codex" or "acp");
+                if (_models.Values.Any(row => row.Provider.ID == providerId && row.Agent?.ID == external.ID) || !_models.TryAdd(item.ID, item))
+                    throw new ArgumentException("Duplicate external agent.");
+            }
+        var defaultPath = Path.Combine(settings.WebState, "default-model.json");
+        if (File.Exists(defaultPath))
+        {
+            try
+            {
+                using var savedDoc = JsonDocument.Parse(File.ReadAllBytes(defaultPath));
+                if (savedDoc.RootElement.ValueKind == JsonValueKind.String && savedDoc.RootElement.GetString() is { } sid && _models.ContainsKey(sid))
+                    Default = sid;
+                else if (savedDoc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    var sid2 = Value(savedDoc.RootElement, "model");
+                    if (sid2 != null && _models.ContainsKey(sid2))
+                    {
+                        Default = sid2;
+                        DefaultEffort = Value(savedDoc.RootElement, "effort");
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or JsonException) { }
+        }
+    }
+
+    public void SaveDefault(string modelId, string? effort)
+    {
+        if (!_models.ContainsKey(modelId)) return;
+        Default = modelId;
+        DefaultEffort = string.IsNullOrWhiteSpace(effort) ? null : effort;
+        try { TurnStore.Write(Path.Combine(settings.WebState, "default-model.json"), new { model = Default, effort = DefaultEffort }); }
+        catch (IOException) { }
+    }
+
+    // These are credential cards only. Nothing becomes selectable until /models succeeds.
+    private readonly Dictionary<string, (Uri Endpoint, ModelBinding Binding)> _channels = new();
+    private string CatalogFile(string provider, Uri endpoint) =>
+        Path.Combine(settings.WebState, "catalog-" + TurnStore.Hash(new { provider, endpoint }) + ".json");
+
+    public IEnumerable<object> Channels() => _channels.Select(entry => new {
+        provider = entry.Key, providerName = entry.Value.Binding.Name ?? entry.Key, endpoint = entry.Value.Endpoint,
+        api = "openai-completions", needsKey = true, helpUrl = entry.Value.Binding.HelpUrl
+    });
+
+    private ChannelModel Discovered(string provider, string name)
+    {
+        var (endpoint, binding) = _channels[provider];
+        return new(new(provider, endpoint, "openai-completions", name), false, false,
+            ProviderName: binding.Name, HelpUrl: binding.HelpUrl);
+    }
+
+    public async Task ConfigureChannel(string provider, string? key, CancellationToken token)
+    {
+        if (!_channels.TryGetValue(provider, out var channel)) throw new KeyNotFoundException();
+        if (string.IsNullOrWhiteSpace(key) || key.Length > 16384 || key.Any(char.IsControl))
+            throw new ArgumentException("凭据无效。");
+        var names = await ModelSettings.Discover(new(channel.Endpoint.AbsoluteUri, key), token);
+        if (names.Length == 0) throw new InvalidOperationException("账号没有可用模型。");
+        var rows = names.Select(name => Discovered(provider, name)).ToArray();
+        await _edit.WaitAsync(token);
+        try
+        {
+            await rows[0].Provider.SetKeyAsync(key.Trim(), token);
+            TurnStore.Write(CatalogFile(provider, channel.Endpoint), names);
+            var ids = rows.Select(r => r.ID).ToHashSet();
+            foreach (var row in _models.Values.Where(r => r.Provider.ID == provider &&
+                r.Provider.Endpoint == channel.Endpoint && !r.Custom && !ids.Contains(r.ID)))
+                _models.TryRemove(row.ID, out _);
+            foreach (var row in rows) _models[row.ID] = row;
+            if (Default == null || !_models.ContainsKey(Default)) Default = rows[0].ID;
+        }
+        finally { _edit.Release(); }
+    }
+
+    public async Task CredentialAsync(string id, string? value, CancellationToken token)
+    {
+        if (settings.GatewayOnly || Get(id) is not { Personal: true } item)
+            throw new UnauthorizedAccessException();
+        if (value != null && (string.IsNullOrWhiteSpace(value) || value.Length > 16384 || value.Any(char.IsControl)))
+            throw new ArgumentException("凭据无效。");
+        await _edit.WaitAsync(token);
+        try
+        {
+            if (value == null) item.Provider.ClearKey();
+            else await item.Provider.SetKeyAsync(value.Trim(), token);
+            if (item.Login != null) await item.Login.ClearAsync(token);
+        }
+        finally { _edit.Release(); }
+    }
+
+    public async Task<string> SaveAsync(ModelSetup input, CancellationToken token)
+    {
+        if (settings.GatewayOnly || !Regex.IsMatch(input.Provider, @"\A[\w-]{1,64}\z") ||
+            input.API is not ("openai-completions" or "openai-responses") ||
+            string.IsNullOrWhiteSpace(input.Model) || input.Model.Length > 180 ||
+            input.Window is < 128 or > 10_000_000 || input.Output <= 0 || input.Output >= input.Window)
+            throw new ArgumentException("渠道、模型或上下文参数无效。");
+        var model = new ModelProvider(input.Provider, ModelProvider.Server(input.Endpoint), input.API, input.Model,
+            input.Window, input.Output);
+        var item = new ChannelModel(model, false, true);
+        await _edit.WaitAsync(token);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(input.Key)) await model.SetKeyAsync(input.Key, token);
+            if (!_models.TryGetValue(item.ID, out var existing) || existing.Custom)
+            {
+                TurnStore.Write(PathName, _models.Values.Where(m => m.Custom && m.ID != item.ID)
+                    .Select(m => m.Provider).Append(model).ToArray());
+                _models[item.ID] = item;
+            }
+            TurnStore.Write(Path.Combine(settings.WebState, "default-model.json"), item.ID);
+            Default = item.ID;
+            return item.ID;
+        }
+        finally { _edit.Release(); }
+    }
+
+    // A remote request is always bound to a gateway grant. Local provider keys never enter this transport.
+    public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
+    {
+        var grant = request.Headers["x-dsh-model-grant"].ToString();
+        if (!settings.GatewayOnly && !request.Headers.ContainsKey("x-dsh-model-remote") &&
+            !request.Headers.ContainsKey("x-dsh-model-grant"))
+        {
+            return model.Local();
+        }
+        if (!model.Gateway || settings.ModelGatewayUrl == null || grant.Length > 2048 ||
+            !Regex.IsMatch(grant, @"\A[\w-]+\.[\w-]+\z")) throw new UnauthorizedAccessException();
+        using var doc = JsonDocument.Parse(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(grant.Split('.')[0]));
+        var claims = doc.RootElement;
+        if (claims.GetProperty("session").GetString() != session || claims.GetProperty("request").GetString() != turn ||
+            string.IsNullOrEmpty(claims.GetProperty("user").GetString()) ||
+            claims.GetProperty("expiresAt").GetInt64() <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+            throw new UnauthorizedAccessException();
+        var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        http.DefaultRequestHeaders.Add("x-dsh-model-grant", grant);
+        http.DefaultRequestHeaders.Add("x-dsh-model-session", session);
+        var endpoint = new Uri(new Uri(settings.ModelGatewayUrl), Uri.EscapeDataString(model.Provider.ID));
+        return new(model.Provider with { Endpoint = endpoint }, "gateway", http);
+    }
+}
+
+internal sealed class ModelConnection(ModelProvider model, string? key, HttpClient? http, ExternalAgent? external = null) : IDisposable
+{
+    public ExternalAgent? Agent => external;
+    public IChatClient CreateClient(string? selected = null) => (model with { Model = selected ?? model.Model }).CreateClient(key, http);
+    public void Dispose() => http?.Dispose();
+}

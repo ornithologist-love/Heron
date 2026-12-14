@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "sources": {
+    "dsh": {
+      "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
+      "remote": "upstream",
+      "branch": "master",
+      "upstreamTag": "dsh-v0.2.2-rc.5",
+      "upstreamCommit": "9c2670d3bce5275e0d1610272958121af87787bb",
+      "sourceCommit": "1f3cf8eba67147ba603a7f6306ca77ed494a659e",
+      "sourceRepository": "https://github.com/ornithologist-love/deepseek-harness.git",
+      "license": "packages/dsh-web/LICENSE",
+      "directory": "packages/dsh-web"
+    },
+    "@common/acp": {
+      "repository": "https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git",
+      "remote": "upstream",
+      "upstreamTag": "v0.2.2-rc.5.7",
+      "upstreamCommit": "22feeb5e8bc716250a05e674cf0160193a4a337e",
+      "license": "Runtime/ACP/LICENSE",
+      "directory": "upstream/acp"
+    },
+    "dsh-better-sidebar": {
+      "repository": "https://github.com/omdsh-dev/DSH-better-sidebar.git",
+      "remote": "upstream",
+      "branch": "main",
+      "upstreamTag": "v0.33.0",
+      "upstreamCommit": "0f4b87c49dc6ae4aef7371be0a78f9d277a7b4e0",
+      "vendorBaseCommit": "582274fcfc7d7992652d6f72c4d522fb4c884786",
+      "license": "packages/dsh-web/clients/docking/LICENSE",
+      "directory": "packages/dsh-web/clients/docking",
+      "version": "0.33.0"
+    },
+    "@common/markdown-editor": {
+      "repository": "https://github.com/omdsh-dev/DSH-better-sidebar.git",
+      "remote": "upstream",
+      "branch": "main",
+      "upstreamTag": "v0.33.0",
+      "upstreamCommit": "0f4b87c49dc6ae4aef7371be0a78f9d277a7b4e0",
+      "vendorBaseCommit": "582274fcfc7d7992652d6f72c4d522fb4c884786",
+      "license": "packages/dsh-web/clients/markdown-editor/LICENSE",
+      "directory": "packages/dsh-web/clients/markdown-editor",
+      "version": "0.1.0"
+    },
+    "@common/browser": {
+      "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
+      "remote": "upstream",
+      "branch": "master",
+      "upstreamTag": "dsh-v0.2.2-rc.5",
+      "upstreamCommit": "9c2670d3bce5275e0d1610272958121af87787bb",
+      "vendorBaseCommit": "5c81e8fd9f99868d4b1a425755fcea5e96fdf537",
+      "license": "packages/dsh-web/clients/browser/LICENSE",
+      "directory": "packages/dsh-web/clients/browser",
+      "version": "0.1.0",
+      "notice": "packages/dsh-web/clients/browser/NOTICE.md"
+    },
+    "dsh-mcp-manager": {
+      "directory": "packages/dsh-web/clients/mcp-manager",
+      "license": "packages/dsh-web/clients/mcp-manager/LICENSE",
+      "version": "0.6.0",
+      "repository": "https://github.com/Nichts0v0/dsh-mcp-manager.git",
+      "upstreamCommit": "335f797c30b9c3880d997c27343c609c8019f040"
+    },
+    "dsh-skill-manager": {
+      "directory": "packages/dsh-web/clients/skill-manager",
+      "license": "packages/dsh-web/clients/skill-manager/LICENSE",
+      "version": "0.3.2",
+      "repository": "https://github.com/AKS1st/dsh-skill-manager.git",
+      "upstreamCommit": "fb452031031ea50a3287292d22b54e765d1039dc"
+    }
+  },
+  "delivery": "vendored-sources"
+}

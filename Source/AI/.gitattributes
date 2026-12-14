@@ -1,0 +1,3 @@
+config/fork-history/*.bundle binary
+# pnpm hashes patches verbatim. An empty context line in a unified diff is one space.
+packages/dsh-web/patches/*.patch text eol=lf whitespace=-blank-at-eol

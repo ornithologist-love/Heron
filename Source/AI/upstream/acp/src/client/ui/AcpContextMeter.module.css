@@ -1,0 +1,41 @@
+/* Ambient ACP context ring; mirrors the native composer statistics pill geometry so the
+   dock row keeps one visual rhythm. Tokens only, no literal colors. */
+.root {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-full);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.track {
+  fill: none;
+  stroke: var(--dsw-alias-border-default);
+  stroke-width: 2;
+}
+
+.fill {
+  fill: none;
+  stroke: var(--dsw-alias-label-secondary);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.label {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}

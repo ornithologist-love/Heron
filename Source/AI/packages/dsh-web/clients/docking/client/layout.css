@@ -1,0 +1,43 @@
+/**
+ * Layout push: the docked panels occupy layout instead of floating over the
+ * conversation when running outside the inline SessionWorkbench shell.
+ *
+ * Every panel squeezes the conversation column ([data-dsh-center-col], tagged
+ * by useCenterColumn via center-column.ts) on its own side through the
+ * `<html>` variable named by its PANEL_SIDE_META entry (`cssVar`):
+ * `--dsh-sidebar-left` / `-right` become the column's
+ * margin on that side. A collapsed panel pushes 0px.
+ */
+#root [data-dsh-center-col] {
+  margin-left: var(--dsh-sidebar-left, 0px);
+  margin-right: var(--dsh-sidebar-right, 0px);
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition: margin var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+}
+
+body[data-dsh-sidebar-collapsed] [data-slot="conversation.session.header"] > header {
+  padding-right: 78px;
+}
+
+@media (max-width: 767px) {
+  #root [data-dsh-center-col] {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  body[data-dsh-sidebar-collapsed] [data-slot="conversation.session.header"] > header {
+    padding-right: 64px;
+  }
+}
+
+body[data-dsh-sidebar-dragging] #root [data-dsh-center-col] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root [data-dsh-center-col] {
+    transition: none;
+  }
+}

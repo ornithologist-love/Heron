@@ -1,0 +1,13 @@
+flowchart TB
+  Browser[浏览器或 WebView2] --> UI[packages/dsh-web]
+  UI --> Clients[clients.json]
+  Clients --> Bridge[dsh-web/bridge]
+  Bridge -->|HTTP / SSE| Web[Runtime/Web]
+  Web --> Runtime[Heron.AI.MAF]
+  Web --> External[ACP / Codex / AG-UI]
+  Runtime --> Harness[MAF Harness]
+  Runtime --> Workflow[Runtime/Workflow]
+  Workflow --> Graph[Heron.Pregel]
+  Runtime --> MCP[MCP 与 Skills]
+  AgentPlugins[packages/agent-plugins] --> MCP
+  Runtime --> Sessions[工作区与会话]

@@ -1,0 +1,22 @@
+{
+  "entries": {
+    "antigravity-acp": {
+      "version": "1.5.0",
+      "kind": "binary",
+      "manualReason": "host-platform-required",
+      "command": "",
+      "args": [],
+      "env": {}
+    },
+    "cursor": {
+      "version": "2026.11.13",
+      "kind": "binary",
+      "manualReason": "host-platform-required",
+      "command": "",
+      "args": [
+        "acp"
+      ],
+      "env": {}
+    }
+  }
+}

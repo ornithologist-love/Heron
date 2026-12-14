@@ -1,0 +1,12 @@
+{
+  "name": "@common/ag-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.mts",
+  "exports": { ".": { "types": "./index.d.mts", "default": "./index.mjs" }, "./protocol": "./protocol.mjs", "./sse": "./sse.mjs", "./package.json": "./package.json" },
+  "files": ["*.mjs", "*.d.mts", "README.md"],
+  "dependencies": { "@common/agent-protocols": "workspace:*" },
+  "peerDependencies": { "@deepseek-ai/dsh-llm": "0.2.2-rc.5", "@deepseek-ai/dsh-agent": "0.2.2-rc.5", "@deepseek-ai/dsh-session": "0.2.2-rc.5", "@deepseek-ai/cordis": "4.1.0", "@deepseek-ai/schemastery": "3.19.0" }
+}

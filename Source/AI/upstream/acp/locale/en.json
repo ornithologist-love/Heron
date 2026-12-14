@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "ACP adapter",
+    "description": "Use external ACP agents in DSH conversations.",
+    "detail": "docs/plugin-detail.en.md"
+  }
+}

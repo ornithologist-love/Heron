@@ -1,0 +1,235 @@
+import { z } from 'zod'
+import { SUBAGENT_DESCRIPTOR_VERSION } from '@deepseek-ai/dsh-subagent'
+import type { AcpActivityPresentation } from '../policy/activity-presentation.ts'
+import { acpReplayPayloadOf, acpReplayPayloadSchema } from './acp-replay-payload.ts'
+import type { ModelContextSnapshot } from './model-context-snapshots.ts'
+import { EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER } from '../../contract/external-subagent.ts'
+import { firstTurnOptionsRecord, firstTurnOptionsSchema } from './first-turn-options.ts'
+import { unsentModelSwitchRecord, unsentModelSwitchSchema } from './unsent-model-switch.ts'
+
+export interface SessionEventLike {
+  readonly type: string
+  /** Exact native inherited prefix length; absence must not be inferred as an empty seed. */
+  readonly inheritedEventCount?: number
+  readonly seq: number
+  readonly ignorable?: boolean
+  readonly data: unknown
+}
+
+const stepSchema = z.object({
+  turn: z.number(),
+  step: z.number(),
+  startSeq: z.number(),
+  messageIds: z.array(z.string()),
+  directInput: z.object({ id: z.string(), seq: z.number() }).nullable().optional(),
+})
+
+/** ACP-only execution facts; the host owns folding, persistence and invalidation. */
+export const sessionFactsSchema = z.object({
+  turnOpen: z.boolean(),
+  turnSeen: z.boolean(),
+  hasSemanticHistory: z.boolean(),
+  priorSemanticHistory: z.boolean(),
+  /** A completed local turn carried history before any model request was recorded. */
+  completedWithoutModel: z.boolean(),
+  openSteps: z.array(stepSchema),
+  inheritedRemaining: z.number().int().nonnegative(),
+  externalSubagent: z.boolean(),
+  forkReplay: acpReplayPayloadSchema.nullable(),
+  /** This session, not an inherited prefix, committed an ACP-produced answer. */
+  acpReplaySeen: z.boolean(),
+  /** The only provider this session's own requests were routed to; null before any, '' once they differ. */
+  soleRequestProvider: z.string().nullable(),
+  firstTurnOptions: firstTurnOptionsSchema.optional(),
+  preselectionRevision: z.number().int().positive().optional(),
+  unsentModelSwitch: unsentModelSwitchSchema.extend({ failureSeq: z.number().int().nonnegative() }).optional(),
+})
+export type SessionFacts = z.infer<typeof sessionFactsSchema>
+
+export function initialSessionFacts(inheritedEventCount = 0): SessionFacts {
+  return {
+    turnOpen: false,
+    turnSeen: false,
+    hasSemanticHistory: false,
+    priorSemanticHistory: false,
+    completedWithoutModel: false,
+    openSteps: [],
+    inheritedRemaining: inheritedEventCount,
+    externalSubagent: false,
+    forkReplay: null,
+    acpReplaySeen: false,
+    soleRequestProvider: null,
+  }
+}
+
+/** One committed event; unrelated events retain identity and no transcript is cached. */
+export function applySessionFact(previous: SessionFacts, event: SessionEventLike): SessionFacts {
+  let state = previous
+  if (event.type === firstTurnOptionsRecord && event.ignorable === true && !state.inheritedRemaining) {
+    const parsed = firstTurnOptionsSchema.safeParse(event.data)
+    if (parsed.success)
+      return {
+        ...state,
+        firstTurnOptions: parsed.data.consumed ? undefined : parsed.data,
+        preselectionRevision: event.seq + 1,
+      }
+  }
+  if (
+    state.firstTurnOptions &&
+    (acpReplayPayloadOf(event) !== undefined ||
+      event.type === 'working-directory/change' ||
+      (event.type === 'model/selection' &&
+        (event.data as { provider?: string } | null)?.provider !== state.firstTurnOptions.provider))
+  )
+    state = { ...state, firstTurnOptions: undefined, preselectionRevision: event.seq + 1 }
+  if (
+    state.unsentModelSwitch !== undefined &&
+    ['turn/start', 'agent/inbox/spliced', 'user/message', 'request/header', 'working-directory/change'].includes(
+      event.type,
+    )
+  )
+    state = { ...state, unsentModelSwitch: undefined }
+  if (event.type === unsentModelSwitchRecord && event.ignorable === true && state.inheritedRemaining === 0) {
+    const data = unsentModelSwitchSchema.safeParse(event.data)
+    if (
+      data.success &&
+      state.turnOpen &&
+      state.openSteps.some(({ turn, step }) => turn === data.data.turn && step === data.data.step)
+    )
+      return { ...state, unsentModelSwitch: { ...data.data, failureSeq: event.seq } }
+  }
+  if (state.inheritedRemaining > 0)
+    state = {
+      ...state,
+      inheritedRemaining: state.inheritedRemaining - 1,
+      forkReplay: acpReplayPayloadOf(event) ?? state.forkReplay,
+    }
+  if (previous.inheritedRemaining === 0 && !state.acpReplaySeen && acpReplayPayloadOf(event) !== undefined)
+    state = { ...state, acpReplaySeen: true }
+  if (event.type === 'request/header' && previous.inheritedRemaining === 0 && state.soleRequestProvider !== '') {
+    const header = (event.data as { header?: { config?: { provider?: unknown } } } | null)?.header
+    const provider = typeof header?.config?.provider === 'string' ? header.config.provider : ''
+    if (state.soleRequestProvider !== provider)
+      state = { ...state, soleRequestProvider: state.soleRequestProvider === null ? provider : '' }
+  }
+  if (event.type === 'turn/start')
+    return { ...state, turnOpen: true, turnSeen: true, priorSemanticHistory: state.hasSemanticHistory }
+  if (event.type === 'turn/end') {
+    const reason = (event.data as { reason?: { kind?: string } } | null)?.reason
+    return {
+      ...state,
+      turnOpen: false,
+      completedWithoutModel:
+        state.completedWithoutModel ||
+        (previous.inheritedRemaining === 0 &&
+          state.hasSemanticHistory &&
+          state.soleRequestProvider === null &&
+          reason?.kind === 'completed'),
+    }
+  }
+  const data = typeof event.data === 'object' && event.data !== null ? (event.data as Record<string, unknown>) : {}
+  if (event.type === 'subagent/descriptor' && previous.inheritedRemaining === 0)
+    return {
+      ...state,
+      externalSubagent:
+        data.version === SUBAGENT_DESCRIPTOR_VERSION &&
+        data.mode === 'one-shot' &&
+        data.provider === EXTERNAL_SUBAGENT_DESCRIPTOR_PROVIDER,
+    }
+  if (
+    (event.type === 'step/start' || event.type === 'step/end') &&
+    typeof data.turn === 'number' &&
+    typeof data.step === 'number'
+  ) {
+    const openSteps = state.openSteps.filter((step) => step.turn !== data.turn || step.step !== data.step)
+    if (event.type === 'step/start')
+      openSteps.push({ turn: data.turn, step: data.step, startSeq: event.seq, messageIds: [] })
+    return { ...state, openSteps }
+  }
+  if (event.type === 'user/message' && typeof data.id === 'string' && data.id.length > 0) {
+    const id = data.id
+    state = {
+      ...state,
+      openSteps: state.openSteps.map((step) =>
+        step.messageIds.includes(id)
+          ? step
+          : {
+              ...step,
+              messageIds: [...step.messageIds, id],
+              ...((data.source as { kind?: unknown } | undefined)?.kind === 'user'
+                ? { directInput: step.directInput === undefined ? { id, seq: event.seq } : null }
+                : {}),
+            },
+      ),
+    }
+  }
+  if (['user/message', 'assistant/message', 'tool/call', 'tool/result', 'request/header'].includes(event.type)) {
+    if (!state.hasSemanticHistory)
+      state = {
+        ...state,
+        hasSemanticHistory: true,
+        priorSemanticHistory: state.turnSeen ? state.priorSemanticHistory : true,
+      }
+  }
+  return state
+}
+
+/** Live read face backed by native Session and projection services, not a log copy. */
+export interface SessionLike {
+  /** Current external tool execution location. Read again at transport dispatch. */
+  readonly transferLocation?: { readonly workspaceId: string | null; readonly cwd: string } | undefined
+  dedicatedAcpRoute?(provider: string): boolean
+  writeFirstTurnOptions?(options: z.infer<typeof firstTurnOptionsSchema>): void
+  readCommittedModelRetry?(
+    failureSeq: number,
+    signal?: AbortSignal,
+  ): Promise<
+    | {
+        input: import('@deepseek-ai/dsh-llm').UserMessage
+        ticket: z.infer<typeof unsentModelSwitchSchema>
+      }
+    | undefined
+  >
+  recordUndispatchedModelInput?(ticket: z.infer<typeof unsentModelSwitchSchema>): void
+  /** Verify both the native selection and the composed stock main-conversation scope. */
+  managedModelRoute?(provider: string, source?: 'selected' | 'committed'): boolean
+  /** A stored named route is independent of a new native picker selection. */
+  committedNamedModel?(provider: string): boolean
+  /** Observe committed directory changes without treating them as user steering. */
+  watchWorkingDirectory?(listener: (cwd: string) => void): () => void
+  /** Observe pending next-step user input without claiming or copying the inbox. */
+  watchSteering?(listener: () => void): () => void
+  /** Release a suspended execution if native admission ends its owning turn. */
+  watchTurnEnd?(listener: () => void): () => void
+  watchRouteChange?(provider: string, listener: () => Promise<void>): () => void
+  /** Capture a native Agent cancellation action for the exact admitted DSH step.
+   * ACP uses it only after a confirmed remote `cancelled` response and after
+   * the partial response has crossed the stream consumer boundary. */
+  captureRemoteCancelledTurn?(scope: {
+    readonly turn: number
+    readonly step: number
+    readonly startSeq: number
+  }): (() => boolean) | undefined
+  /** Publish an observed Agent plan through the optional native todo projection. */
+  publishPlan?(plan: NonNullable<AcpActivityPresentation['plan']>): void
+  /** Original host object used to match disposal, even when this read face is recreated. */
+  readonly identity?: object
+  /** Effective execution directory owned by DSH's workingDirectory service.
+   * Missing directory state must fail closed; header.cwd is the immutable project origin. */
+  readonly workingDirectory?: string | undefined
+  readonly header?: {
+    readonly id?: string
+    readonly cwd?: string
+    readonly parentSession?: string
+    readonly origin?: string
+    readonly isSeeded?: boolean
+    readonly delegationDepth?: number
+  }
+  /** Exact native inherited prefix length; absence must not be inferred as an empty seed. */
+  readonly inheritedEventCount?: number
+  readonly seq: number
+  readonly facts: SessionFacts
+  /** Current effective DSH model-facing snapshots, without replaying ordinary history. */
+  currentModelContextSnapshots?(): readonly ModelContextSnapshot[]
+  append?(type: string, data: unknown): unknown
+}

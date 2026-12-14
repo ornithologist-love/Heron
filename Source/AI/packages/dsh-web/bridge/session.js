@@ -1,0 +1,451 @@
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { attachment } from './api.js'
+import { isSurfaceEligibleType } from '../wire/session/surface.ts'
+
+const imageLimits = {
+  maxImageBytes: 8 * 1024 * 1024, maxImagesPerMessage: 8, maxMessageImageBytes: 9 * 1024 * 1024,
+  maxImagePixels: 64 * 1024 * 1024, maxImageDimension: 16384,
+  mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+}
+
+const rpc = fn => async (...args) => {
+  try { return { ok: true, value: await fn(...args) } }
+  catch (error) {
+    return { ok: false, error: error instanceof RemoteError ? error :
+      new RemoteError('gateway/internal', error.message, {}) }
+  }
+}
+
+// DSH stages receipts before submitting a prompt. The MAF endpoint takes all
+// bytes in the turn itself, so no file goes to the server until submission.
+function installUploads(ctx) {
+  const receipts = new Map()
+  async function stage(sessionId, data, mediaType, name, signal, progress) {
+    signal?.throwIfAborted()
+    const blob = data instanceof Blob ? data : await new Response(data).blob()
+    const image = mediaType !== 'text/plain'
+    if (image && !imageLimits.mediaTypes.includes(mediaType)) throw Error('图片格式不受支持。')
+    if (blob.size > (image ? imageLimits.maxImageBytes : 512 * 1024))
+      throw Error('请上传不超过 8 MB 的图片或不超过 512 KB 的 UTF-8 文本。')
+    const file = new File([blob], name || (image ? 'image' : 'attachment.txt'), { type: mediaType })
+    const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    const attachmentId = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
+    const ref = { attachmentId, name: file.name, bytes: file.size }
+    if (image) {
+      const bitmap = await createImageBitmap(file)
+      Object.assign(ref, { width: bitmap.width, height: bitmap.height, mediaType })
+      bitmap.close()
+    }
+    signal?.throwIfAborted()
+    const receiptId = crypto.randomUUID()
+    if (receipts.size >= 64) receipts.delete(receipts.keys().next().value)
+    receipts.set(receiptId, { sessionId, file })
+    progress?.({ loaded: file.size, total: file.size })
+    return { receiptId, [image ? 'image' : 'file']: ref }
+  }
+  ctx.provide('fileUpload', {
+    upload: rpc((sessionId, data, ...args) => stage(sessionId, data, 'text/plain', ...args)),
+    uploadImage: rpc(stage),
+  })
+  return receipts
+}
+
+function stream(signal, subscribe) {
+  let cleanup
+  return new ReadableStream({
+    start(controller) {
+      if (signal.aborted) return controller.close()
+      const stop = subscribe(value => controller.enqueue(value))
+      cleanup = () => {
+        signal.removeEventListener('abort', close)
+        stop()
+      }
+      function close() { cleanup(); controller.close() }
+      signal.addEventListener('abort', close, { once: true })
+    },
+    cancel() { cleanup?.() },
+  })
+}
+
+function endReason(round) {
+  if (round.status === 'cancelled') return { kind: 'aborted', reason: { kind: 'user' } }
+  if (round.status === 'failed') return { kind: 'error', error: {
+    code: 'UNKNOWN', message: round.items.find(item => item.role === 'error')?.text || '回合执行失败。',
+  } }
+  return { kind: round.status }
+}
+
+// MAF snapshots replace the mutable tail, whereas DSH requires contiguous
+// durable events and a separate, densely numbered assistant preview stream.
+class Journal {
+  cursor = -1
+  revision = 0
+  completed = 0
+  turn = 0
+  pending = new Map()
+
+  event(type, data) {
+    const event = { type, data, seq: ++this.cursor, time: this.time }
+    if (isSurfaceEligibleType(type)) event.surfaceOp = 'append'
+    if (type === 'tool/call' || type === 'tool/result') this.onTool?.(event)
+    this.send({ type: 'event', event })
+  }
+
+  frame(data) {
+    this.send({ type: 'assistant-stream', frame: {
+      ...data, attemptId: this.live.id, revision: ++this.revision,
+    } })
+  }
+
+  preview(id, text, kind = 'text') {
+    if (!this.live || this.live.id !== id || this.live.kind !== kind) {
+      if (this.live) {
+        this.frame({ type: 'end', index: this.live.index, outcome: { kind: 'superseded' } })
+      }
+      this.live = { id, kind, index: 0, length: 0 }
+      this.frame({ type: 'start', ...this.position, startedAfterSeq: this.cursor })
+    }
+    const delta = text.slice(this.live.length)
+    if (!delta) return
+    this.live.length = text.length
+    this.frame({ type: 'chunk', index: this.live.index++, time: Date.now(),
+      chunk: { type: kind === 'reasoning' ? 'reasoning-delta' : 'text-delta', index: 0, text: delta } })
+  }
+
+  activityKind(title) {
+    if (/^(命令|ACP · execute)/i.test(title)) return 'command'
+    if (/^(文件|修改|编辑|ACP · (edit|delete|move))/i.test(title)) return 'file'
+    if (/^MCP/i.test(title)) return 'mcp'
+    return 'tool'
+  }
+
+  results(round, running) {
+    for (const [i, call] of this.pending) {
+      const tool = round.items[i]
+      if (call.external) {
+        const nextStatus = tool.status ?? (running ? 'running' : 'completed')
+        const nextDetail = tool.detail ?? ''
+        if (nextStatus !== call.status || nextDetail !== call.detail) {
+          call.status = nextStatus
+          call.detail = nextDetail
+          this.event('agent/activity', { turn: call.turn, step: call.step, provider: call.provider, activity: {
+            id: call.callId, kind: call.kind, title: tool.text, status: nextStatus,
+            ...(nextDetail ? { detail: nextDetail } : {}),
+          } })
+        }
+        if (!running || !['waiting', 'approved', 'running'].includes(nextStatus)) this.pending.delete(i)
+        continue
+      }
+      if (running && ['waiting', 'approved', 'running'].includes(tool.status)) continue
+      this.event('tool/result', { turn: call.turn, step: call.step, message: {
+        id: this.id + '/' + i, role: 'tool', source: { kind: 'tool', callId: call.callId },
+        toolCallId: call.callId, isError: ['failed', 'interrupted', 'denied'].includes(tool.status),
+        content: [{ type: 'text', text: tool.detail || tool.status }],
+      } })
+      this.pending.delete(i)
+    }
+  }
+
+  append(round, source) {
+    if (this.id !== round.id) {
+      this.id = round.id
+      this.time = round.started
+      this.step = this.index = 0
+      this.event('turn/start', { turn: ++this.turn })
+    }
+    const running = round.status === 'running'
+    for (; this.index < round.items.length; this.index++) {
+      const item = round.items[this.index]
+      if (item.role === 'error') continue
+      if (item.role !== 'tool') this.results(round, running)
+      if (!this.position) {
+        this.position = { turn: this.turn, step: ++this.step }
+        this.event('step/start', this.position)
+      }
+      const id = this.id + '/' + this.index
+      const content = [{ type: 'text', text: item.text }]
+      if (item.role === 'user') {
+        const rpcId = this.index === 0 && !round.seed ? round.id : item.id
+        const message = { role: 'user', id, content, source: rpcId ? { kind: 'user', rpcId } : { kind: 'user' } }
+        if (item.parent) {
+          // DSH identifies a steer by the next-step inbox claim preceding its message.
+          this.event('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [message] })
+          this.event('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 1, inserted: [] })
+        }
+        this.event('user/message', message)
+      } else if (item.role === 'reasoning') {
+        if (running && this.index === round.items.length - 1) {
+          this.preview(id, item.text, 'reasoning')
+          break
+        }
+        this.event('assistant/message', { ...this.position, stream: [],
+          message: { role: 'assistant', id, content: [{ type: 'reasoning', text: item.text }], source: { kind: 'model', ...source } },
+          ...(round.status === 'cancelled' ? { interrupted: true } : {}) })
+        if (this.live) {
+          this.frame({ type: 'end', index: this.live.index,
+            outcome: { kind: 'committed', eventType: 'assistant/message', seq: this.cursor } })
+          this.live = null
+        }
+        this.event('step/end', this.position)
+        this.position = null
+      } else if (item.role === 'assistant') {
+        if (running && this.index === round.items.length - 1) {
+          this.preview(id, item.text)
+          break
+        }
+        this.event('assistant/message', { ...this.position, stream: [],
+          message: { role: 'assistant', id, content, source: { kind: 'model', ...source } },
+          ...(round.status === 'cancelled' ? { interrupted: true } : {}) })
+        if (this.live) {
+          this.frame({ type: 'end', index: this.live.index,
+            outcome: { kind: 'committed', eventType: 'assistant/message', seq: this.cursor } })
+          this.live = null
+        }
+        this.event('step/end', this.position)
+        this.position = null
+      } else if (item.role === 'tool') {
+        const external = typeof item.id === 'string' && (item.id.startsWith('codex/') || item.id.startsWith('acp-'))
+        const callId = this.id + '/' + item.id
+        if (external) {
+          const kind = this.activityKind(item.text)
+          const status = item.status ?? (running ? 'running' : 'completed')
+          const detail = item.detail ?? ''
+          const provider = source?.provider ?? 'external'
+          this.pending.set(this.index, { ...this.position, callId, external: true, kind, status, detail, provider })
+          this.event('agent/activity', { ...this.position, provider, activity: {
+            id: callId, kind, title: item.text, status, ...(detail ? { detail } : {}),
+          } })
+        } else {
+          this.pending.set(this.index, { ...this.position, callId })
+          this.event('tool/call', { ...this.position, callId, name: item.text,
+            arguments: JSON.stringify(item.parent ? { parent: item.parent,
+              ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) } : {}) })
+        }
+      }
+    }
+    this.results(round, running)
+    if (running) return
+    if (this.position) this.event('step/end', this.position)
+    this.position = null
+    this.event('turn/end', { turn: this.turn, reason: endReason(round) })
+    if (!round.seed) this.completed++
+  }
+
+  accept(data, projections, send) {
+    const first = !this.open
+    const records = []
+    const frames = []
+    this.send = first ? entry => (entry.type === 'event' ? records : frames).push(entry) : send
+    const source = projections.values.modelSelection?.next
+    if (first && data.seed?.length) {
+      this.append({ id: 'seed', started: data.rounds[0]?.started ?? data.chat.updated,
+        items: data.seed, status: 'completed', seed: true }, source)
+    }
+    for (const [offset, round] of data.rounds.entries()) {
+      if (data.from + offset >= this.completed) this.append(round, source)
+    }
+    if (first) {
+      this.open = true
+      send({ type: 'snapshot', cursor: this.cursor, records, hasMore: false, projections,
+        header: { version: 2, id: data.chat.id, createdAt: data.rounds[0]?.started ?? data.chat.updated,
+          cwd: data.chat.workspace, isSeeded: Boolean(data.seed?.length) },
+        assistantStream: { revision: 0 } })
+      for (const frame of frames) send(frame)
+    }
+    this.send = null
+  }
+}
+
+export function installSessions(ctx, host) {
+  const { info, api, emit } = host
+  const receipts = installUploads(ctx)
+  const controls = new Set()
+  // Docking consumes the same bounded tool-event tail as the conversation.
+  const activity = new Map()
+  host.toolEvents = (id, after = 0, signal, wait = false) => {
+    const read = () => {
+      const rows = activity.get(id)?.events ?? []
+      return { events: rows.filter(e => e.seq > after), lastSeq: rows.at(-1)?.seq ?? after }
+    }
+    const log = activity.get(id)
+    if (!wait || signal?.aborted || (log?.events.at(-1)?.seq ?? 0) > after) return Promise.resolve(read())
+    return new Promise(resolve => {
+      const ready = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', ready)
+        log?.listeners.delete(ready)
+        resolve(read())
+      }
+      const timer = setTimeout(ready, log ? 15000 : 1000)
+      signal?.addEventListener('abort', ready, { once: true })
+      log?.listeners.add(ready)
+    })
+  }
+  const chats = new Map(info.chats.map(chat => [chat.id, chat]))
+  function get(id) {
+    const chat = chats.get(id)
+    if (!chat) throw Error('会话不可用。')
+    return chat
+  }
+
+  function inboxRows(items) {
+    return (items ?? []).map(item => ({
+      id: item.id, role: 'user', source: { kind: 'user', rpcId: item.id },
+      content: [
+        ...(item.text ? [{ type: 'text', text: item.text }] : []),
+        ...(item.files ?? []).map(attachment => ({ type: 'file', attachment })),
+      ],
+    }))
+  }
+  function projections(chat) {
+    return { asOfSeq: chat.updated, values: {
+      subagentCatalog: chat.subagentCatalog ?? [],
+      title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
+      sessionListMetadata: { blank: chat.blank, lastPromptAt: chat.blank ? null : chat.updated },
+      inbox: { 'next-turn': inboxRows(chat.queued), 'next-step': inboxRows(chat.steering) }, imageLimits, conversationContinuation: null,
+    } }
+  }
+  function summary(chat) {
+    return {
+      sessionId: chat.id, cwd: chat.workspace, updatedAt: chat.updated, running: Boolean(chat.active),
+      ...(chat.parentSessionId ? { parentSessionId: chat.parentSessionId, origin: 'subagent' } : {}),
+      agentAvailable: true, formatStatus: 'current', blank: chat.blank,
+      projections: { kind: 'sequenced', ...projections(chat) },
+    }
+  }
+  function publish(chat) {
+    const old = chats.get(chat.id)
+    if (old && (old.updated > chat.updated || (old.updated === chat.updated &&
+      old.active === chat.active && old.title === chat.title && old.model === chat.model &&
+      old.effort === chat.effort && old.fast === chat.fast &&
+      JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
+      old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
+    chats.set(chat.id, chat)
+    const i = info.chats.findIndex(c => c.id === chat.id)
+    if (i >= 0) info.chats[i] = chat
+    const row = summary(chat)
+    emit('api-session/added', row)
+    if (old?.active !== chat.active) emit('api-session/status', chat.id, row.running)
+    if (old?.updated !== chat.updated) emit('api-session/activity', chat.id, chat.updated)
+    for (const send of controls) send({ type: 'projection', sessionId: chat.id, seq: chat.updated,
+      changes: Object.entries(row.projections.values).map(([key, val]) => ({ key, val })) })
+  }
+  host.subscribe(() => {
+    const ids = new Set()
+    for (const chat of info.chats) {
+      ids.add(chat.id)
+      publish(chat)
+    }
+    for (const id of chats.keys()) if (!ids.has(id)) {
+      chats.delete(id)
+      emit('api-session/removed', id)
+    }
+  })
+
+  function control(signal) {
+    return stream(signal, send => {
+      send({ type: 'baseline', value: {
+        projections: Object.fromEntries(info.chats.map(chat => [chat.id, projections(chat)])),
+      } })
+      controls.add(send)
+      return () => controls.delete(send)
+    })
+  }
+
+  function follow({ address }, signal) {
+    const id = get(address.sessionId).id
+    const journal = new Journal()
+    const log = { events: [], listeners: new Set() }
+    activity.set(id, log)
+    journal.onTool = event => {
+      log.events.push(event)
+      if (log.events.length > 512) log.events.shift()
+      for (const notify of log.listeners) notify()
+    }
+    return stream(signal, send => {
+      const stop = host.follow(id, data => {
+        publish(data.chat)
+        for (const request of data.opens ?? []) emit('sidebar/open', request)
+        journal.accept(data, projections(data.chat), send)
+        host.approval?.(data.chat, data.pending ?? null)
+      }, () => emit('api-session/error', id, '连接中断，正在重新连接…'))
+      return () => {
+        stop()
+        if (activity.get(id) === log) activity.delete(id)
+        for (const notify of log.listeners) notify()
+        const chat = chats.get(id)
+        if (chat) host.approval?.(chat, null)
+      }
+    })
+  }
+
+  async function create({ sessionId, workspaceId, cwd, fresh = false }) {
+    const workspace = workspaceId ?? (cwd ? host.workspaceId(cwd) : host.defaultWorkspace())
+    if (!workspace) throw Error('请选择已授权的工作区。')
+    const existing = sessionId ? get(sessionId) : !fresh && info.chats.find(c =>
+      c.blank && !c.archived && !c.active && c.permission !== 'danger-full-access' && host.workspaceId(c.workspace) === workspace)
+    if (existing) {
+      if (!existing.blank || existing.archived || existing.active || host.workspaceId(existing.workspace) !== workspace)
+        throw Error('无法复用该草稿。')
+      return { sessionId: existing.id }
+    }
+    const model = host.defaultModel()
+    if (!model) throw Error('请先在设置中添加模型。')
+    const effort = host.defaultEffort?.()
+    const chat = await api('chats', { workspace, model, readOnly: host.defaultReadOnly(), ...(effort ? { effort } : {}) })
+    await host.refresh()
+    return { sessionId: chat.id }
+  }
+
+  async function prompt({ requestId, sessionId, content, mode }, signal) {
+    const chat = get(sessionId)
+    const path = 'chats/' + chat.id + '/turns'
+    const text = content.filter(part => part.type === 'text').map(part => part.text).join('')
+    const parts = content.filter(part => part.type !== 'text')
+    const files = await Promise.all(parts.map(part => {
+      if (part.type === 'image') return { name: 'image', mediaType: part.mediaType, base64: part.data }
+      const receipt = receipts.get(part.receiptId)
+      if (receipt?.sessionId !== sessionId) throw Error('附件已失效，请重新选择。')
+      return attachment(receipt.file)
+    }))
+    if (chat.active && mode === 'steer')
+      await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
+        permission: chat.permission, queueIfClosed: true }, 'POST', signal)
+    else
+      await api(path, { id: requestId, text, files, mode, permission: chat.permission }, 'POST', signal)
+    for (const part of parts) receipts.delete(part.receiptId)
+    return { accepted: true }
+  }
+
+  Object.assign(host.remote.session ??= {}, {
+    control, follow, create: rpc(create), prompt: rpc(prompt),
+    updateQueue: rpc(async ({ sessionId, itemId, action }) => {
+      const { kind, content } = action
+      if (kind === 'edit' && !content?.every(block => block.type === 'text'))
+        throw new RemoteError('session/attachment-invalid', '仅支持纯文本编辑。', { reason: 'QUEUE_EDIT_NON_TEXT' })
+      const { errorCode } = await api('chats/' + get(sessionId).id + '/queue/' + encodeURIComponent(itemId),
+        { kind, text: content?.map(block => block.text).join('') })
+      if (errorCode) throw new RemoteError(errorCode, '队列条目已被处理或本轮无法插话。', { itemId })
+      return { accepted: true }
+    }),
+    list: rpc(() => ({ items: info.chats.map(summary) })),
+    projections: rpc(({ sessionId }) => ({ kind: 'sequenced', ...projections(get(sessionId)) })),
+    // Follow always supplies the complete durable window, including imported rows.
+    page: rpc(() => ({ records: [], hasMore: false })),
+    search: rpc(({ query }) => {
+      const items = info.chats.filter(c => c.title.toLowerCase().includes(query.toLowerCase()))
+      return { items: items.slice(0, 20).map(c => ({ sessionId: c.id, snippet: c.title })), hasMore: items.length > 20 }
+    }),
+    rename: rpc(async ({ sessionId, title }) => {
+      if (!title.trim() || title.length > 160) throw Error('请输入 1 到 160 个字符作为会话名称。')
+      const chat = await api('chats/' + get(sessionId).id, { title: title.trim() }, 'PATCH')
+      publish(chat)
+      return { title: chat.title, seq: chat.updated }
+    }),
+    cancel: rpc(async ({ sessionId }) => {
+      const chat = get(sessionId)
+      if (chat.active) await api('chats/' + chat.id + '/turns/' + chat.active + '/cancel', {})
+      return { accepted: true }
+    }),
+  })
+}

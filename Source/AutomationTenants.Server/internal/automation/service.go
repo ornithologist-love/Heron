@@ -547,11 +547,12 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 	}
 	// Most polls only prove the machine is still there. Those update memory alone: rewriting the
 	// whole tenant state for every machine every two seconds is what saturates the server.
-	seen := tenant.ID + "/" + strings.ToLower(name)
-	if claim.ID == "" && len(expired) == 0 && heartbeatOnly(state, machine) && now.Sub(s.store.seenOnDisk[seen]) <= heartbeatPersist {
-		err = apply(state)
-	} else if err = s.store.change(tenant.ID, apply); err == nil {
-		s.store.seenOnDisk[seen] = now
+	if claim.ID == "" && len(expired) == 0 && heartbeatOnly(state, machine) {
+		if err = apply(state); err == nil {
+			err = s.store.checkpointHeartbeats(state, now)
+		}
+	} else {
+		err = s.store.change(tenant.ID, apply)
 	}
 	if err == nil && slices.Contains(request.Capabilities, "pregel.inspect.v1") {
 		for _, inspection := range s.inspections {

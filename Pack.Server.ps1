@@ -16,8 +16,8 @@ if ($List) {
     [pscustomobject]@{ Version = $version; Runtime = $Runtime; Output = (Join-Path $outputDirectory $name) } | ConvertTo-Json
     return
 }
-$dirty = & git -C $PSScriptRoot status --porcelain
-if ($LASTEXITCODE -ne 0 -or @($dirty).Count -gt 0) { throw 'Commit Heron before packing a versioned server.' }
+$dirty = & git -C $PSScriptRoot status --porcelain -- Source/AutomationTenants.Server Pack.ps1 Pack.Server.ps1 Version.props LICENSE go.work go.work.sum
+if ($LASTEXITCODE -ne 0 -or @($dirty).Count -gt 0) { throw 'Commit server sources and packaging inputs before packing a versioned server.' }
 $commit = (& git -C $PSScriptRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify server source commit.' }
 if (!$GoExecutable) { $GoExecutable = $env:HERON_GO }

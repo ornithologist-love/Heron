@@ -1,0 +1,34 @@
+{
+  "name": "@common/browser",
+  "version": "0.1.0",
+  "description": "Native browser tabs for the docking workbench",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./lib/types/index.d.ts", "default": "./lib/index.js" },
+    "./client": { "types": "./lib/types/client/index.d.ts", "default": "./lib/client.js" },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "client": {
+      "platform": "web",
+      "inject": ["dsh-better-sidebar", "@deepseek-ai/dsh-client-locale"]
+    }
+  },
+  "files": ["lib", "LICENSE", "NOTICE.md"],
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-client-locale": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-shortcuts": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.5",
+    "@types/react": "18.3.1",
+    "dsh-better-sidebar": "workspace:*",
+    "react": "18.3.1"
+  },
+  "heronAiFork": "native-browser-v1"
+}

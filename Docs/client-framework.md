@@ -57,9 +57,13 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
 
 <a id="heron-client-launcher"></a>
 
-## Heron 独立启动器（Client.Host）
+## Heron.App（Client.Host）
 
-`Source/Client.Host` 是基于 `ShellWindow` 与插件宿主内核构建的最小独立启动器，不含服务端连接、登录鉴权或业务文案，仅将框架契约声明为共享程序集：
+Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，未构建 AI 时仍能运行自动化。发布包内置 `AiHost`。可用 `--ai-root` 指定包含 `AiHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
+
+工作台的「AI 会话」模板按工作区、原生模型和提示词新建只读会话，每次运行最多 30 分钟。任务取消时向同一会话发送停止请求。桌面本地 AI 可逐次申请列出任务、创建手动 AI 任务或启动已有任务。创建需要可写权限，启动需要完全权限并匹配任务 ID 和名称。启动后立即返回运行 ID，调度和历史仍归工作台管理。
+
+启动器也支持以下选项。
 
 - `--plugins <dir>`：指定一个或多个插件包目录（或包含多个包的父目录），启动前自动组装进启动器目录并全部启用。
 - `--edition <json>`：按指定版型 JSON 选择、排序插件并解析相对包路径；版型点名但缺失包时直接启动失败。
@@ -106,6 +110,8 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
 <a id="packaging-policy-and-atomic-delivery"></a>
 
 ## 打包策略与原子交付
+
+Windows 下，`ClientProductAssembler` 切换整包目录或回滚时遇到访问拒绝、共享冲突或锁冲突，仅在源目录仍存在且目标路径不存在时重试改名，累计等待最多 2 秒。重试期间复用已校验的暂存内容，持续失败则保留原有回滚及错误处理。
 
 - **平台原生文件过滤（`IPluginFileFilter`）**：内置的 `PlatformRuntimeFileFilter` 自动剔除目标平台（`Win64`、`Mac`、`Linux`）之外的 `runtimes/<rid>/...` 原生二进制载荷。文件复制与组装缓存校验共用同一套过滤谓词，过滤器的 `Fingerprint` 参与组装指纹计算。
 - **暂存切换与失败回滚**：`PluginEditionAssembler` 先在目标目录旁建立同级暂存目录（Staging），完成依赖校验、文件过滤复制与锁文件生成后，再执行目录切换。若最终切换中途发生 I/O 冲突或异常，组装器会将已移走的旧插件目录、`edition.json` 与 `plugins.lock.json` 完整回滚恢复到切换前状态，并在成功后清理临时备份目录。

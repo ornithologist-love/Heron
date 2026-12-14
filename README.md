@@ -1,6 +1,6 @@
 # Heron
 
-Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可复用基础框架，并配套独立的 Go 多租户自动化控制服务。
+Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可复用基础框架，并配套独立的 Go 多租户自动化控制服务。同仓的 [Heron.AI](Source/AI/README.md) 提供本地 AI 运行时、Web 工作台和独立桌面应用，按[开发指南](Source/AI/DEVELOPMENT.md)单独构建。
 
 ## 模块与架构文档导航
 

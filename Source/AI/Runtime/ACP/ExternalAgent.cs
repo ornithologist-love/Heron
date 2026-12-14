@@ -1,0 +1,498 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+
+// Browser requests select a registered route, never a URL, process or credential.
+internal sealed class ExternalAgentException(string message) : Exception(message);
+internal sealed record ExternalAgent(string ID, string? Command = null, string[]? Args = null, Dictionary<string, string>? Env = null,
+    string Protocol = "acp", string? Model = null, string? Effort = null, string? Endpoint = null, string? Credential = null,
+    string? DisplayLabel = null, CodexAgent.CodexEffort[]? Efforts = null, string? FastServiceTier = null, string? ProviderGroup = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool Installed { get; init; }
+    // Launcher paths contain the installed version. Keep the same logical CLI thread across updates.
+    public string SessionKey => Installed ? TurnStore.Hash(new { ID, Protocol, ProviderGroup, Model, Effort, Installed })
+        : Protocol == "ag-ui" ? TurnStore.Hash(new { ID, Protocol, Model, Endpoint, Credential })
+        : Protocol == "acp" && Model == null ? TurnStore.Hash(new { ID, Command, Args })
+        : TurnStore.Hash(new { ID, Protocol, Command, Args, Model, Effort });
+    public string DisplayName => DisplayLabel ?? (Model == null
+        ? (ID == "agy" ? "Antigravity" : ID == "cursor" ? "Cursor" : ID)
+        : Protocol == "codex" ? Model
+        : $"{(ID == "cursor" ? "Cursor" : ID == "agy" ? "Antigravity" : ID)} · {Model}");
+
+    public static string[] PrepareAcpArgs(string[] baseArgs, string? group, string permission)
+    {
+        var list = baseArgs.ToList();
+        var acpIndex = list.IndexOf("acp");
+        if (acpIndex < 0) return baseArgs;
+        var fullAccess = permission == WebChat.FullAccess;
+        if (string.Equals(group, "cursor", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var i = list.Count - 1; i >= 0; i--)
+            {
+                if (list[i] == "--sandbox")
+                {
+                    list.RemoveAt(i);
+                    if (i < list.Count && !list[i].StartsWith('-')) list.RemoveAt(i);
+                }
+                else if (list[i].StartsWith("--sandbox=", StringComparison.Ordinal))
+                {
+                    list.RemoveAt(i);
+                }
+            }
+            acpIndex = list.IndexOf("acp");
+            var flags = new List<string>();
+            if (!list.Contains("--disable-auto-update")) flags.Add("--disable-auto-update");
+            flags.Add("--sandbox");
+            flags.Add(fullAccess ? "disabled" : "enabled");
+            list.InsertRange(acpIndex, flags);
+            return list.ToArray();
+        }
+        if (string.Equals(group, "agy", StringComparison.OrdinalIgnoreCase))
+        {
+            list.RemoveAll(a => a == "--sandbox" || a.StartsWith("--sandbox=", StringComparison.Ordinal)
+                || a == "--dangerously-skip-permissions" || a.StartsWith("--dangerously-skip-permissions=", StringComparison.Ordinal));
+            acpIndex = list.IndexOf("acp");
+            list.Insert(acpIndex + 1, fullAccess ? "--dangerously-skip-permissions" : "--sandbox");
+            return list.ToArray();
+        }
+        return baseArgs;
+    }
+
+    public static CodexAgent.CodexModelInfo[] ListAcpModels(ExternalAgent template)
+    {
+        if (string.IsNullOrWhiteSpace(template.Command) || !File.Exists(template.Command)) return [];
+        try
+        {
+            var group = template.ProviderGroup ?? template.ID;
+            var args = PrepareAcpArgs(template.Args ?? [], group, "read-only");
+            var start = new ProcessStartInfo(template.Command)
+            {
+                WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
+            };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            start.Environment.Clear();
+            foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+                "TEMP", "TMP", "TMPDIR", "LANG" })
+                if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+            if (template.Env != null) foreach (var pair in template.Env) start.Environment[pair.Key] = pair.Value;
+
+            using var peer = Process.Start(start);
+            if (peer == null) return [];
+            _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            peer.StandardInput.NewLine = "\n";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var seq = 0;
+
+            JsonElement? Request(string method, object @params)
+            {
+                var id = ++seq;
+                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params }, Bridge.Json);
+                peer.StandardInput.WriteLine(json);
+                peer.StandardInput.Flush();
+                while (peer.StandardOutput.ReadLineAsync(timeout.Token).GetAwaiter().GetResult() is { } line)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(line);
+                        var root = doc.RootElement;
+                        if (root.TryGetProperty("id", out var rid) && rid.ValueKind == JsonValueKind.Number && rid.GetInt32() == id)
+                            return root.TryGetProperty("result", out var res) ? res.Clone() : null;
+                    }
+                    catch { }
+                }
+                return null;
+            }
+
+            try
+            {
+                var init = Request("initialize", new { protocolVersion = 1, clientCapabilities = new { },
+                    clientInfo = new { name = "Heron.AI", version = "1.0" } });
+                if (init == null) return [];
+                var session = Request("session/new", new { cwd = Path.GetTempPath(), mcpServers = Array.Empty<object>() });
+                if (session is not { ValueKind: JsonValueKind.Object } sess) return [];
+
+                var effortOpt = ReasoningOption(sess);
+                var efforts = new List<CodexAgent.CodexEffort>();
+                var defaultEffort = StringField(effortOpt, "currentValue");
+                if (effortOpt.ValueKind == JsonValueKind.Object && effortOpt.TryGetProperty("options", out var effOpts) && effOpts.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var opt in FlattenOptions(effOpts))
+                    {
+                        var eid = StringField(opt, "value");
+                        if (!string.IsNullOrWhiteSpace(eid))
+                            efforts.Add(new(eid, StringField(opt, "name") ?? eid, StringField(opt, "description")));
+                    }
+                }
+
+                var models = new List<CodexAgent.CodexModelInfo>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var modelOpt = ModelOption(sess);
+                if (modelOpt.ValueKind == JsonValueKind.Object && modelOpt.TryGetProperty("options", out var mOpts) && mOpts.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var opt in FlattenOptions(mOpts))
+                    {
+                        var mid = StringField(opt, "value");
+                        if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
+                        models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
+                    }
+                }
+                else if (sess.TryGetProperty("models", out var mObj) && mObj.TryGetProperty("availableModels", out var avail) && avail.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var opt in avail.EnumerateArray())
+                    {
+                        var mid = StringField(opt, "modelId");
+                        if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
+                        models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
+                    }
+                }
+                return models.ToArray();
+            }
+            finally
+            {
+                try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); } catch { }
+            }
+        }
+        catch { return []; }
+    }
+
+    public async Task<string> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
+        CancellationToken token, string permission, Action<Func<string, CancellationToken, Task<bool>>?> registerSteer,
+        Action<string> checkpoint, string? effortOverride = null, bool fast = false)
+    {
+        token.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(ID);
+        if (Protocol == "ag-ui")
+            return await AGUIAgent.RunAsync(this, resumeID, text, channel, checkpoint, token);
+        ArgumentException.ThrowIfNullOrWhiteSpace(Command);
+        var cwd = Path.GetFullPath(workspace);
+        var start = new ProcessStartInfo(Command)
+        {
+            WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
+        };
+        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission) : (Args ?? []);
+        foreach (var arg in effectiveArgs) start.ArgumentList.Add(arg);
+        // Do not forward model credentials, host control tokens, proxy settings or injected runtimes.
+        start.Environment.Clear();
+        // PowerShell needs PATHEXT to run .cmd hooks in the existing redirected console.
+        foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+            "TEMP", "TMP", "TMPDIR", "LANG" })
+            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+        if (Env != null) foreach (var pair in Env) start.Environment[pair.Key] = pair.Value;
+
+        if (Protocol == "codex")
+        {
+            var effectiveEffort = string.IsNullOrWhiteSpace(effortOverride) ? (Effort ?? "medium") : effortOverride;
+            var tier = FastServiceTier != null ? (fast ? FastServiceTier : "default") : null;
+            return await CodexAgent.RunAsync(start, resumeID, text, channel.Text, channel.ApproveAsync, token, Model!, effectiveEffort,
+                permission, registerSteer, checkpoint, (key, title, status) => channel.Activity(key, title, status), tier, channel.Reasoning);
+        }
+
+        using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");
+        _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        peer.StandardInput.NewLine = "\n";
+        var sequence = 0;
+        var receivedText = false;
+        var tools = new Dictionary<string, string>();
+        string? sessionId = null;
+        var permissions = new Dictionary<string, Task>();
+        var write = new SemaphoreSlim(1, 1);
+        var steerReplies = new System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource<bool>>();
+        using var promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var canSteer = false;
+
+        async Task Send(object message, CancellationToken ct)
+        {
+            await write.WaitAsync(ct);
+            try { await peer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message, Bridge.Json).AsMemory(), ct); }
+            finally { write.Release(); }
+        }
+
+        // The DSH ACP extension is opt-in. A second session/prompt is never a steer.
+        async Task<bool> Steer(string message, CancellationToken ct)
+        {
+            if (promptLifetime.IsCancellationRequested) return false;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, promptLifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var id = Interlocked.Increment(ref sequence);
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            steerReplies[id] = receipt;
+            try
+            {
+                await Send(new { jsonrpc = "2.0", id, method = "_session/steering",
+                    @params = new { sessionId, prompt = new[] { new { type = "text", text = message } } } }, timeout.Token);
+                return await receipt.Task.WaitAsync(timeout.Token);
+            }
+            finally { steerReplies.TryRemove(id, out _); }
+        }
+
+        // Keep reading JSON-RPC frames while the user decides. A CLI can request
+        // multiple approvals or reply to a steer before an earlier decision arrives.
+        async Task RespondAsync(JsonElement id, JsonElement data, bool current)
+        {
+            string? decision = null;
+            try
+            {
+                if (current)
+                    decision = await Permission(data, permission, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
+            }
+            catch (Exception) { /* Cancel an invalid, withdrawn or interrupted permission. */ }
+            object outcome = decision == null || promptLifetime.IsCancellationRequested ? new { outcome = "cancelled" } :
+                new { outcome = "selected", optionId = decision };
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await Send(new { jsonrpc = "2.0", id, result = new { outcome } }, deadline.Token); }
+            catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+            {
+                promptLifetime.Cancel();
+            }
+        }
+
+        async Task<JsonElement> Request(string method, object parameters, CancellationToken ct)
+        {
+            var id = Interlocked.Increment(ref sequence);
+            await Send(new { jsonrpc = "2.0", id, method, @params = parameters }, ct);
+            if (method == "session/prompt" && canSteer) registerSteer(Steer);
+            while (await peer.StandardOutput.ReadLineAsync(ct) is { } line)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                using var document = JsonDocument.Parse(line);
+                var frame = document.RootElement;
+                if (StringField(frame, "jsonrpc") != "2.0") throw new InvalidDataException("Invalid ACP frame.");
+                var hasID = frame.TryGetProperty("id", out var replyID);
+                if (StringField(frame, "method") is not { } incoming)
+                {
+                    if (hasID && replyID.TryGetInt32(out var reply) && steerReplies.TryGetValue(reply, out var receipt))
+                    {
+                        var outcome = frame.TryGetProperty("result", out var result) ? StringField(result, "outcome") : null;
+                        if (outcome is "injected" or "promptRequired") receipt.TrySetResult(outcome == "injected");
+                        else receipt.TrySetException(new InvalidDataException("Unknown ACP steering outcome."));
+                        continue;
+                    }
+                    if (!hasID || replyID.GetInt32() != id) throw new InvalidDataException("Unexpected ACP response.");
+                    if (frame.TryGetProperty("error", out var error))
+                        throw new ExternalAgentException(error.TryGetProperty("code", out var code) && code.TryGetInt32(out var n) && n == -32000
+                            ? "请先在本机登录外部 Agent，然后重试。" : $"ACP {method} 请求失败。");
+                    return frame.GetProperty("result").Clone();
+                }
+
+                frame.TryGetProperty("params", out var data);
+                // session/load replays old messages. Only publish the current prompt's assistant text.
+                var current = method == "session/prompt" && sessionId != null && StringField(data, "sessionId") == sessionId;
+                if (!hasID)
+                {
+                    if (current && incoming == "session/update" && data.TryGetProperty("update", out var update)
+                        && StringField(update, "sessionUpdate") == "agent_message_chunk"
+                        && update.TryGetProperty("content", out var content) && StringField(content, "type") == "text"
+                        && StringField(content, "text") is { Length: > 0 } chunk)
+                    {
+                        receivedText |= !string.IsNullOrWhiteSpace(chunk);
+                        channel.Text(chunk);
+                    }
+                    else if (current && incoming == "session/update" && data.TryGetProperty("update", out var thoughtUpdate)
+                        && StringField(thoughtUpdate, "sessionUpdate") == "agent_thought_chunk"
+                        && thoughtUpdate.TryGetProperty("content", out var thoughtContent) && StringField(thoughtContent, "type") == "text"
+                        && StringField(thoughtContent, "text") is { Length: > 0 } thoughtChunk)
+                    {
+                        channel.Reasoning(thoughtChunk);
+                    }
+                    else if (current && incoming == "session/update" && data.TryGetProperty("update", out var tool)
+                        && StringField(tool, "sessionUpdate") is "tool_call" or "tool_call_update"
+                        && StringField(tool, "toolCallId") is { Length: > 0 } key)
+                    {
+                        // Keep raw tool arguments in the live permission prompt, never in the transcript.
+                        var kind = StringField(tool, "kind");
+                        tools[key] = kind is "read" or "edit" or "delete" or "move" or "search" or
+                            "execute" or "think" or "fetch" or "switch_mode" ? "ACP · " + kind : tools.GetValueOrDefault(key, "ACP");
+                        var status = StringField(tool, "status") switch
+                        {
+                            "completed" => "completed", "failed" => "failed", _ => "running"
+                        };
+                        channel.Activity("acp-" + TurnStore.Hash(key), tools[key], status);
+                    }
+                    continue;
+                }
+
+                if (incoming == "session/request_permission")
+                {
+                    var key = replyID.GetRawText();
+                    if (permissions.TryGetValue(key, out var previous) && !previous.IsCompleted)
+                        throw new InvalidDataException("Duplicate ACP permission request.");
+                    permissions[key] = RespondAsync(replyID.Clone(), data.Clone(), current);
+                }
+                else
+                {
+                    // No filesystem, terminal or other host capabilities are advertised.
+                    await Send(new { jsonrpc = "2.0", id = replyID,
+                        error = new { code = -32601, message = "Method not found" } }, ct);
+                }
+            }
+            throw new EndOfStreamException($"ACP ended during {method}.");
+        }
+
+        try
+        {
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+            startup.CancelAfter(TimeSpan.FromSeconds(30));
+            var init = await Request("initialize", new { protocolVersion = 1, clientCapabilities = new { },
+                clientInfo = new { name = "Heron.AI", version = "1.0" } }, startup.Token);
+            if (init.GetProperty("protocolVersion").GetInt32() != 1)
+                throw new InvalidDataException("ACP protocol version 1 is required.");
+            canSteer = init.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+                meta.TryGetProperty("steering", out var steering) && StringField(steering, "idleBehavior") == "promptRequired" &&
+                steering.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.True;
+            var mcpServers = Array.Empty<object>();
+            JsonElement session;
+            if (resumeID == null)
+            {
+                session = await Request("session/new", new { cwd, mcpServers }, startup.Token);
+                sessionId = StringField(session, "sessionId");
+                if (string.IsNullOrWhiteSpace(sessionId)) throw new InvalidDataException("Missing ACP session ID.");
+            }
+            else
+            {
+                if (!init.TryGetProperty("agentCapabilities", out var capabilities)
+                    || !capabilities.TryGetProperty("loadSession", out var load) || load.ValueKind != JsonValueKind.True)
+                    throw new InvalidOperationException("This ACP agent cannot reload a saved session.");
+                session = await Request("session/load", new { cwd, mcpServers, sessionId = resumeID }, startup.Token);
+                if (StringField(session, "sessionId") is { } loaded && loaded != resumeID)
+                    throw new InvalidDataException("Unexpected ACP session ID.");
+                sessionId = resumeID;
+            }
+            if (!string.IsNullOrWhiteSpace(Model))
+            {
+                // Negotiate the server's actual option ID, including Cursor's per-model parameters.
+                // Recheck on load, since a CLI's default can change between two prompts.
+                var config = ModelOption(session);
+                if (StringField(config, "id") is { } configId)
+                {
+                    var value = SelectModel(config.GetProperty("options"), "value", Model);
+                    if (StringField(config, "currentValue") != value)
+                    {
+                        var result = await Request("session/set_config_option", new { sessionId, configId, value }, startup.Token);
+                        if (StringField(ModelOption(result), "currentValue") != value)
+                            throw new ExternalAgentException("ACP 未确认选中的模型，已停止发送。");
+                    }
+                }
+                else if (session.TryGetProperty("models", out var models) && models.TryGetProperty("availableModels", out var available))
+                {
+                    var modelId = SelectModel(available, "modelId", Model);
+                    if (StringField(models, "currentModelId") != modelId)
+                        await Request("session/set_model", new { sessionId, modelId }, startup.Token);
+                }
+                else throw new ExternalAgentException("ACP 未提供模型选项，已停止发送。");
+            }
+            if (!string.IsNullOrWhiteSpace(effortOverride))
+            {
+                var effortOpt = ReasoningOption(session);
+                if (StringField(effortOpt, "id") is { } effortConfigId && StringField(effortOpt, "currentValue") != effortOverride)
+                {
+                    try { await Request("session/set_config_option", new { sessionId, configId = effortConfigId, value = effortOverride }, startup.Token); }
+                    catch { }
+                }
+            }
+            checkpoint(sessionId);
+            var completed = await Request("session/prompt", new { sessionId, prompt = new[] { new { type = "text", text } } }, promptLifetime.Token);
+            if (StringField(completed, "stopReason") == "cancelled") throw new OperationCanceledException(token);
+            token.ThrowIfCancellationRequested();
+            if (StringField(completed, "stopReason") is not ("end_turn" or "max_tokens"))
+                throw new ExternalAgentException("ACP 未正常结束当前回合。");
+            if (!receivedText) throw new InvalidOperationException(TurnStore.EmptyReply);
+            return sessionId;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && sessionId != null && !peer.HasExited)
+        {
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            try
+            {
+                await Send(new { jsonrpc = "2.0", method = "session/cancel", @params = new { sessionId } }, grace.Token);
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or InvalidOperationException) { }
+            throw;
+        }
+        finally
+        {
+            registerSteer(null);
+            promptLifetime.Cancel();
+            await Task.WhenAll(permissions.Values);
+            await write.WaitAsync();
+            try { peer.StandardInput.Close(); } catch (IOException) { }
+            finally { write.Release(); }
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await peer.WaitForExitAsync(grace.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!peer.HasExited) peer.Kill(entireProcessTree: true);
+                await peer.WaitForExitAsync();
+            }
+        }
+    }
+
+    private static JsonElement ModelOption(JsonElement session) =>
+        session.ValueKind == JsonValueKind.Object && session.TryGetProperty("configOptions", out var options) &&
+        options.ValueKind == JsonValueKind.Array
+            ? options.EnumerateArray().FirstOrDefault(option => StringField(option, "category") == "model" ||
+                StringField(option, "id") == "model") : default;
+
+    private static JsonElement ReasoningOption(JsonElement session) =>
+        session.ValueKind == JsonValueKind.Object && session.TryGetProperty("configOptions", out var options) &&
+        options.ValueKind == JsonValueKind.Array
+            ? options.EnumerateArray().FirstOrDefault(option =>
+                StringField(option, "category") is "thought_level" or "reasoning" ||
+                StringField(option, "id") is "thought_level" or "reasoning" or "reasoning_effort" or "effort") : default;
+
+    private static IEnumerable<JsonElement> FlattenOptions(JsonElement array)
+    {
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.TryGetProperty("options", out var nested) && nested.ValueKind == JsonValueKind.Array)
+                foreach (var child in FlattenOptions(nested)) yield return child;
+            else yield return item;
+        }
+    }
+
+    private static string SelectModel(JsonElement options, string field, string model)
+    {
+        var matches = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in FlattenOptions(options))
+        {
+            if (StringField(option, field) is not { Length: > 0 } id) continue;
+            if (id == model) return id;
+            if (StringField(option, "name") == model) matches.Add(id);
+        }
+        return matches.Count == 1 ? matches.Single()
+            : throw new ExternalAgentException("ACP 未提供唯一匹配的模型，已停止发送。");
+    }
+
+    private static string? StringField(JsonElement data, string name) =>
+        data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private async Task<string?> Permission(JsonElement data, string permission, Func<FunctionCallContent, CancellationToken, Task<bool>> approve,
+        CancellationToken token)
+    {
+        var call = data.GetProperty("toolCall");
+        var options = data.GetProperty("options");
+        string? Option(string kind) => StringField(options.EnumerateArray().FirstOrDefault(o => StringField(o, "kind") == kind), "optionId");
+        var allow = Option("allow_once");
+        var reject = Option("reject_once");
+        if (allow == null) return reject;
+        // Full access: auto-approve without blocking on a per-call dialog.
+        if (permission == WebChat.FullAccess) return allow;
+        var kind = StringField(call, "kind")?.ToLowerInvariant() ?? "";
+        // Read-only: enforce hard denial on any mutating or shell execution tool.
+        if (permission == "read-only" && kind is "edit" or "delete" or "move" or "execute" or "write" or "bash" or "shell" or "command")
+            return reject;
+        var request = new FunctionCallContent(Guid.NewGuid().ToString("N"), "acp__" + (ProviderGroup ?? ID),
+            new Dictionary<string, object?> { ["title"] = StringField(call, "title") ?? StringField(call, "name"),
+                ["kind"] = StringField(call, "kind"), ["toolCallId"] = StringField(call, "toolCallId"),
+                ["input"] = call.TryGetProperty("rawInput", out var raw) ? raw.Clone() : null });
+        return await approve(request, token).WaitAsync(token) ? allow : reject;
+    }
+}

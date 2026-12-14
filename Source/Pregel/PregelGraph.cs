@@ -17,6 +17,11 @@ public sealed class PregelGraph<TInput, TOutput>
     /// <summary>Gets the kernel graph produced by the DSL.</summary>
     public CompiledPregelGraph Compiled { get; }
 
+    /// <summary>Bind a compiled graph into a fresh dynamic child builder using the normal Graph expansion and join.</summary>
+    public PregelVariable<TResult> BindChild<TResult>(PregelGraphBuilder builder, TInput input,
+        TResult initial, Func<TOutput, TResult> project) =>
+        PregelFlow<TInput, TOutput>.BindChild(builder, this, input, initial, project);
+
     /// <summary>Reads the graph's typed output from a completed run result.</summary>
     public TOutput Read(PregelRunResult result) => _read(result);
 

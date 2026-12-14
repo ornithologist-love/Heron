@@ -1,0 +1,149 @@
+using Heron.AI.Workflow;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+
+internal sealed record Headless(ModelProvider Provider, string State, string SessionID, string TurnID,
+    bool Interactive, bool Sandbox, bool ReadOnly, string? Workspace, string? Skills, MCPServer[] MCP, int Window, int Output)
+{
+    public string[] PluginRoles { get; init; } = [];
+    public string[] ExtraSkills { get; init; } = [];
+    public string[]? SelectedSkills { get; init; }
+    public bool Restricted { get; init; }
+    public bool FullAccess { get; init; }
+    public string? ReasoningEffort { get; init; }
+    public bool ExplicitOffEffort { get; init; }
+    public bool UnattendedChildren { get; init; }
+    public bool NoTools { get; init; }
+    internal static string? Root(string variable)
+    {
+        var path = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (!Directory.Exists(path)) throw new ArgumentException($"{variable} must name an existing directory.");
+        return Path.GetFullPath(path);
+    }
+
+    public static async Task<Headless> ParseAsync(string[] args, CancellationToken token)
+    {
+        const string usage = "Usage: --headless [--interactive [--sandbox]] [--state-dir <profile>] (<OpenAI base URL> | --provider <id>) <model> [state directory [session ID [turn ID]]]";
+        if (args[0] != "--headless") throw new ArgumentException(usage);
+        var live = args.ElementAtOrDefault(1) == "--interactive";
+        var shell = live && args.ElementAtOrDefault(2) == "--sandbox";
+        args = args[(shell ? 3 : live ? 2 : 1)..];
+        WebSettings? profile = null;
+        if (args.FirstOrDefault() == "--state-dir")
+        {
+            if (args.Length < 4 || string.IsNullOrWhiteSpace(args[1])) throw new ArgumentException(usage);
+            profile = new WebSettings { StateDir = Path.GetFullPath(args[1]) };
+            args = args[2..];
+        }
+        var catalog = args.FirstOrDefault() == "--provider";
+        if (catalog) args = args[1..];
+        if (args.Length is < 2 or > 5 || args.Any(string.IsNullOrWhiteSpace)) throw new ArgumentException(usage);
+
+        if (profile != null && args.Length > 2) throw new ArgumentException("Select one state directory.");
+        ModelProvider provider;
+        if (!catalog) provider = new("", ModelProvider.Server(args[0]), "openai-completions", args[1]);
+        else if (profile != null && Environment.GetEnvironmentVariable("HERON_MAF_PROVIDER_CATALOG") == null &&
+            profile.Plugins.Files("provider-catalog.json").SingleOrDefault() is { } file)
+        {
+            using var directory = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync(file, token));
+            provider = ModelProvider.Resolve(directory.RootElement, args[0], args[1]);
+        }
+        else provider = await ModelProvider.ResolveAsync(args[0], args[1], token);
+        static int Limit(string name, int fallback) => Environment.GetEnvironmentVariable(name) is { } value
+            ? int.TryParse(value, out var n) && n > 0 ? n : throw new ArgumentException($"Invalid {name}.") : fallback;
+        var workspace = Root("HERON_MAF_WORKSPACE");
+        if (shell && workspace == null) throw new ArgumentException("--sandbox requires HERON_MAF_WORKSPACE.");
+        var mcp = live ? MCPServer.Load(workspace).Concat(profile?.Plugins.Servers() ?? [])
+            .DistinctBy(s => s.ServerName, StringComparer.OrdinalIgnoreCase).ToArray() : [];
+        var window = Limit("HERON_MAF_CONTEXT_TOKENS", provider.Window ?? 8192);
+        var output = Limit("HERON_MAF_OUTPUT_TOKENS", Math.Min(provider.Output ?? 2048, Math.Max(1, window / 2)));
+        if (output >= window) throw new ArgumentException("Output limit must be smaller than the context window.");
+        var state = profile?.State ?? args.ElementAtOrDefault(2) ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heron.AI", "maf");
+        return new(provider, Path.GetFullPath(state),
+            args.ElementAtOrDefault(3) ?? Guid.NewGuid().ToString("N"), args.ElementAtOrDefault(4) ?? Guid.NewGuid().ToString("N"),
+            live, shell, workspace != null && MXCSandbox.ReadOnly(Environment.GetEnvironmentVariable("HERON_MAF_ACCESS") ?? "workspace-write"),
+            workspace, Root("HERON_MAF_SKILLS"), mcp, window, output)
+        {
+            PluginRoles = profile?.Plugins.RoleFiles ?? [], ExtraSkills = profile?.SkillRoots ?? []
+        };
+    }
+}
+
+#pragma warning disable MAAI001 // Experimental Harness providers in the pinned SDK.
+// The role limits the session grant. A foreground handoff must not bypass the same limit.
+internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, bool Unattended, bool HostAuthority)
+{
+    public static CapabilityProfile Resolve(AgentRoleDefinition role, AgentRoleDefinition owner, bool root, bool builtIn, Headless? config)
+    {
+        var unattended = !root && (config is { Interactive: false } or { UnattendedChildren: true });
+        var writer = role.Writable && owner.Writable && !unattended && (root || config?.ReadOnly != true);
+        return new(root, writer, unattended, root && writer && builtIn);
+    }
+}
+
+internal static class RuntimeTools
+{
+    public static void Configure(Headless? config, WebTurn? web, HarnessAgentOptions options, TurnStore store,
+        MCPHost mcp, bool browser, CapabilityProfile profile)
+    {
+        if (config?.NoTools == true) return;
+        var root = profile.HostAuthority;
+        var unrestricted = root && config is { Restricted: false };
+        options.DisableTodoProvider = !unrestricted;
+        options.DisableAgentModeProvider = !unrestricted;
+        if (unrestricted || root && web?.Memory == true)
+        {
+            options.DisableFileMemory = false;
+            options.FileMemoryStore = new FileSystemAgentFileStore(store.MemoryPath);
+        }
+        var roots = new[] { config?.Skills ?? web?.SkillsRoot }.OfType<string>().Concat(config?.ExtraSkills ?? []).Distinct().ToArray();
+        if (roots.Length > 0 && config?.SelectedSkills is not { Length: 0 })
+        {
+            options.DisableAgentSkillsProvider = false;
+            options.AgentSkillsSource = Skills(roots, config?.SelectedSkills);
+        }
+        // Only the SDK's scoped file and skill providers qualify. MCP calls retain their own approval.
+        options.ToolApprovalAgentOptions = new()
+        {
+            AutoApprovalRules = !profile.WritableRole
+                ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.ReadOnlyToolsAutoApprovalRule]
+                : [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule]
+        };
+        if (config?.Workspace != null && (!profile.Root || config.Interactive))
+        {
+            options.FileAccessStore = new FileSystemAgentFileStore(config.Workspace);
+            options.FileAccessProviderOptions = new() { DisableWriteTools = !profile.WritableRole || config.ReadOnly };
+        }
+        if (profile.Unattended) return;
+
+        var tools = options.ChatOptions!.Tools!;
+        if (profile.WritableRole && config is { Workspace: not null } && (config.Sandbox || config.FullAccess))
+        {
+            if (config.FullAccess && (!browser || config.Sandbox || config.ReadOnly)) throw new UnauthorizedAccessException();
+            var shell = OperatingSystem.IsWindows() ? "PowerShell" : "bash";
+            var local = config.FullAccess && profile.HostAuthority;
+            var description = local
+                ? $"Run a local {shell} command as the current user, starting in the workspace. No sandbox. Timeout 30 seconds."
+                : $"Run a sandboxed {shell} command in the {(config.ReadOnly ? "read-only" : "writable")} workspace. No network. Timeout 30 seconds.";
+            Func<string, CancellationToken, Task<string>> run = local
+                ? new LocalShell(config.Workspace).RunShellAsync
+                : new MXCSandbox(config.Workspace, config.ReadOnly).RunShellAsync;
+            tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: "run_shell", description: description)));
+        }
+        if ((config?.MCP ?? web?.Servers) is { Length: > 0 })
+        {
+            if (browser) tools.Add(mcp.EnableSearch());
+            options.AIContextProviders = [mcp];
+        }
+    }
+
+    public static AgentSkillsSource Skills(string[] roots, string[]? selected)
+    {
+        AgentSkillsSource source = new DeduplicatingAgentSkillsSource(new AgentFileSkillsSource(roots));
+        return selected == null ? source :
+            new FilteringAgentSkillsSource(source, (skill, _) => selected.Contains(skill.Frontmatter.Name));
+    }
+}
+#pragma warning restore MAAI001

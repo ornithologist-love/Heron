@@ -1,0 +1,11 @@
+{
+  "version": "v25.7.0",
+  "platforms": {
+    "win-x64": {
+      "sha256": "6d27b928592496d739f97eb0dec6818fd7b23089ef4626f8967ece5907d23d36"
+    },
+    "linux-x64": {
+      "sha256": "d62dc338bb6eb975e955afa6599a28f4295df23c70862b3c5f6f86ae7dcba37b"
+    }
+  }
+}

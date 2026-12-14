@@ -1,0 +1,240 @@
+using Heron.AI.Workflow;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+
+internal sealed record ChildSession(string ID, string Agent, string Turn);
+internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null);
+
+// One writer per conversation. Pregel commits the node before the session pointer moves.
+// A crash between those two writes is repaired by resubmitting the same turn ID.
+internal sealed class TurnStore : IDisposable
+{
+    public const string EmptyReply = "The model returned neither text nor a tool call.";
+    private sealed record Input(string Fingerprint, string? Parent);
+    private sealed record Result(string Name, string Arguments, bool Done, string? Text, bool Terminate);
+    private readonly FileStream _lease;
+    private readonly string _head;
+    private readonly string _turn;
+    private readonly HashSet<string> _seen = [];
+    private readonly string? _parent;
+    public string ID { get; }
+    public Conversation Previous { get; }
+    private string? _failure;
+    public string? Failure => Volatile.Read(ref _failure);
+    public void Fail(string reason) => Interlocked.CompareExchange(ref _failure, reason, null);
+    public string MemoryPath => Path.Combine(Path.GetDirectoryName(_head)!, "memory");
+
+    public void MarkInteractive()
+    {
+        lock (_seen) Write(Path.Combine(_turn, "interactive"), true);
+    }
+
+    public void EnsureReplayable()
+    {
+        if (File.Exists(Path.Combine(_turn, "interactive")))
+            throw new InvalidOperationException("An interrupted turn received live input or approval. Check effects and start a new turn.");
+    }
+
+    public TurnStore(string state, string provider, string model, string sessionID, string turnID, object input)
+    {
+        var session = Hash(new { provider, model, sessionID });
+        ID = Hash(new { session, turnID });
+        var directory = Directory.CreateDirectory(Path.Combine(state, "sessions", session)).FullName;
+        _head = Path.Combine(directory, "head");
+        _turn = Directory.CreateDirectory(Path.Combine(directory, ID)).FullName;
+        _lease = new FileStream(Path.Combine(directory, "lease"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        try
+        {
+            var current = Read<string>(_head);
+            var path = Path.Combine(_turn, "input");
+            var start = Read<Input>(path);
+            var fingerprint = Hash(input);
+            if (start == null) Write(path, start = new(fingerprint, current));
+            if (start.Fingerprint != fingerprint)
+                throw new InvalidOperationException("Turn ID already bound to a different prompt or tool configuration.");
+            _parent = start.Parent;
+            if (current != _parent && current != ID && !File.Exists(Path.Combine(_turn, "committed")))
+                throw new InvalidOperationException("Cannot resume an unfinished turn after the session has advanced.");
+            Previous = _parent == null ? new("manager", "", null) :
+                Read<Conversation>(Path.Combine(directory, _parent, "answer")) ?? throw new InvalidDataException("Missing previous turn.");
+        }
+        catch { Dispose(); throw; }
+    }
+
+    public void Dispose() => _lease.Dispose();
+    // A child checkpoint is immutable. Only the committed conversation publishes handles.
+    public void SaveChild(string id, string agent, JsonElement session)
+    {
+        Write(Path.Combine(_turn, "session-" + id), session);
+        Write(Path.Combine(_turn, "child-" + id), new ChildSession(id, agent, ID));
+    }
+
+    public JsonElement LoadChild(ChildSession child) =>
+        JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(
+            Path.Combine(Path.GetDirectoryName(_head)!, child.Turn, "session-" + child.ID)), Bridge.Json);
+
+    public void Stage(Conversation result)
+    {
+        var children = Directory.EnumerateFiles(_turn, "child-*")
+            .Where(path => !path.EndsWith(".tmp", StringComparison.Ordinal))
+            .Select(path => Read<ChildSession>(path)!).OrderBy(child => child.ID, StringComparer.Ordinal)
+            .Concat(Previous.Children ?? []).DistinctBy(child => child.ID).Take(16).ToArray();
+        Write(Path.Combine(_turn, "answer"), result with { Children = children });
+    }
+    public Conversation Commit()
+    {
+        var result = Read<Conversation>(Path.Combine(_turn, "answer")) ?? throw new InvalidDataException("Missing turn outcome.");
+        if (Read<string>(_head) == _parent) Write(_head, ID);
+        Write(Path.Combine(_turn, "committed"), ID);
+        return result;
+    }
+
+    private sealed record Charge(long Tokens, Dictionary<string, long>? Roles, Dictionary<string, long>? Children);
+    public (long, Dictionary<string, long>, Dictionary<string, long>) ReadCharges()
+    {
+        var charge = Read<Charge>(Path.Combine(_turn, "usage"));
+        return (charge?.Tokens ?? 0, charge?.Roles ?? [], charge?.Children ?? []);
+    }
+    public void RecordTokens(long tokens, Dictionary<string, long> roles, Dictionary<string, long> children) =>
+        Write(Path.Combine(_turn, "usage"), new Charge(tokens, roles, children));
+
+    private string ModelPath(string scope, int step) => Path.Combine(_turn, $"model-{Hash(scope)}-{step}");
+    internal static string Hash(object value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Bridge.Json)))[..32];
+    internal static T? Read<T>(string path) where T : class =>
+        File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllBytes(path), Bridge.Json)
+            ?? throw new InvalidDataException("Invalid turn record.") : null;
+    internal static void Write<T>(string path, T value)
+    {
+        var pending = path + ".tmp";
+        using (var file = new FileStream(pending, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(file, value, Bridge.Json);
+            file.Flush(flushToDisk: true);
+        }
+        File.Move(pending, path, overwrite: true);
+    }
+
+    // Host tools can have external effects. Never automatically repeat an interrupted dispatch.
+    public AIFunction Bind(string scope, AIFunction tool) => new HostCall(tool, this, scope);
+    private sealed class HostCall(AIFunction tool, TurnStore store, string scope) : DelegatingAIFunction(tool)
+    {
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+        {
+            var context = FunctionInvokingChatClient.CurrentContext!;
+            var key = Hash(new { scope, context.CallContent.CallId });
+            var path = Path.Combine(store._turn, "host-" + key);
+            lock (store._seen)
+                if (!store._seen.Add(key)) throw new InvalidOperationException("Duplicate host tool call ID.");
+            var signature = Hash(arguments);
+            var record = Read<Result>(path);
+            if (record != null)
+            {
+                if (record.Name != Name || record.Arguments != signature || !record.Done)
+                {
+                    context.Terminate = true;
+                    store.Fail("Host tool outcome is uncertain or mismatched. Check the effect before retrying in a new turn.");
+                    throw new InvalidOperationException(store.Failure);
+                }
+                context.Terminate = record.Terminate;
+                return record.Text;
+            }
+            Write(path, record = new(Name, signature, false, null, false));
+            var text = (string?)await base.InvokeCoreAsync(arguments, cancellationToken);
+            Write(path, record with { Text = text, Done = true, Terminate = context.Terminate });
+            return text;
+        }
+    }
+
+    // Replaying the same model decisions restores MAF's function call IDs. Workflow tools
+    // run against Pregel checkpoints again so the pending Spawn table and Handoff are rebuilt.
+    internal sealed class JournalClient(IChatClient inner, TurnStore store, string scope, RunBudget budget, AgentRoleDefinition role, string agentId, string? childBudget, MCPHost mcp,
+        Bridge? host, bool reportUsage, ITurnChannel? browser)
+        : DelegatingChatClient(budget.Wrap(inner, role, agentId, childBudget))
+    {
+        private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
+        private int _step;
+        public Action<FunctionCallContent>? OnCall { get; set; }
+        public Action<ChatMessage[]>? OnStep { get; set; }
+        public Func<CancellationToken, Task>? AdmitSteering { get; set; }
+        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            GetStreamingResponseAsync(messages, options, cancellationToken).ToChatResponseAsync(cancellationToken);
+
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var history = messages.ToArray();
+            OnStep?.Invoke(history);
+            await mcp.RefreshAsync(options, history, host, store, scope, cancellationToken);
+            if (role.AllowedTools != null && options?.Tools != null)
+                options.Tools = options.Tools.Where(t => role.Allows(t.Name)).ToList();
+            void CheckCalls(ChatResponseUpdate update, bool replay)
+            {
+                foreach (var call in update.Contents.OfType<FunctionCallContent>())
+                {
+                    if (!role.Allows(call.Name))
+                        throw new UnauthorizedAccessException($"Tool not granted to {role.Name}.");
+                    if (!replay)
+                    {
+                        browser?.ToolCall(agentId, role.Name, call);
+                        OnCall?.Invoke(call);
+                    }
+                }
+            }
+            var input = Hash(history.Select(m => new { role = m.Role.Value, m.Text,
+                results = m.Contents.OfType<FunctionResultContent>().Select(r => new { r.CallId, r.Result }) }));
+            var path = store.ModelPath(scope, _step++);
+            var model = inner.GetService<ModelClient>();
+            // Some providers end an error stream without throwing. Do not commit
+            // metadata-only frames, but allow tool-only steps (including handoff).
+            var hasReply = false;
+            static bool IsReply(ChatResponseUpdate frame) => frame.Contents.Any(content =>
+                content is FunctionCallContent or ToolApprovalRequestContent ||
+                content is TextContent text && !string.IsNullOrWhiteSpace(text.Text));
+            void RequireReply()
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!hasReply) throw new InvalidOperationException(EmptyReply);
+            }
+
+            if (Read<Completion>(path) is { } cached)
+            {
+                if (cached.Policy != null && cached.Policy != Hash(role)) throw new InvalidDataException("Agent role changed during recovery.");
+                if (input != cached.Input) throw new InvalidDataException("Model history changed during recovery.");
+                if (model != null && cached.Reply is { } reply) model.Previous.Add(reply);
+                foreach (var update in cached.Updates)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var frame = update.Deserialize<ChatResponseUpdate>(Bridge.Json)!;
+                    CheckCalls(frame, true);
+                    hasReply |= IsReply(frame);
+                    yield return frame;
+                }
+                RequireReply();
+                yield break;
+            }
+
+            var updates = new List<JsonElement>();
+            await foreach (var update in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+            {
+                foreach (var usage in update.Contents.OfType<UsageContent>())
+                {
+                    if (reportUsage) WebTurn.Account(usage.Details);
+                    browser?.Account(usage.Details);
+                }
+                // The Harness writes its local conversation ID and author into the yielded
+                // object. Persist the provider frame before that mutation.
+                CheckCalls(update, false);
+                hasReply |= IsReply(update);
+                updates.Add(JsonSerializer.SerializeToElement(update, Bridge.Json));
+                yield return update;
+            }
+            RequireReply();
+            Write(path, new Completion(input, updates.ToArray(), model?.Reply, Hash(role)));
+            if (AdmitSteering != null) await AdmitSteering(cancellationToken);
+        }
+    }
+}

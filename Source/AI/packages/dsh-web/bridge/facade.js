@@ -1,0 +1,136 @@
+// Desktop presentation contract, using DSH's existing selection and editor services.
+export function installFacade(ctx, host) {
+  const post = value => window.chrome?.webview?.postMessage(JSON.stringify(value))
+  const lifetime = new AbortController()
+  function waitFor(check, sources, signal = lifetime.signal) {
+    return new Promise((resolve, reject) => {
+      const stops = [], timer = setTimeout(() => finish(new Error('会话视图准备超时，请重试。')), 30000)
+      let settled = false
+      const finish = error => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        stops.forEach(stop => stop())
+        signal.removeEventListener('abort', abort)
+        error ? reject(error) : resolve()
+      }
+      const abort = () => finish(new Error('会话视图已关闭。'))
+      const update = () => { try { if (check()) finish() } catch (error) { finish(error) } }
+      signal.addEventListener('abort', abort, { once: true })
+      if (signal.aborted) { abort(); return }
+      try {
+        for (const source of sources) {
+          if (settled) break
+          const stop = source.subscribe(update)
+          if (settled) stop(); else stops.push(stop)
+        }
+        update()
+      } catch (error) { finish(error) }
+    })
+  }
+  async function inputFor(sessionId, signal = lifetime.signal, target = sessionId) {
+    await waitFor(() => ctx.sessions.list.getSnapshot().phase === 'ready', [ctx.sessions.list], signal)
+    if (target === sessionId && !ctx.sessions.list.getSnapshot().byId[sessionId]) throw Error('目标会话不存在或已删除。')
+    ctx.uiWorkspace.openSession(target)
+    const reference = ctx.sessions.retain(target, { source: 'gateway' })
+    try {
+      const binding = await reference.ready
+      signal.throwIfAborted()
+      await waitFor(() => {
+        const state = binding.session.getSnapshot()
+        if (state.openState === 'error') throw Error('会话加载失败。')
+        return state.openState === 'open'
+      }, [binding.session], signal)
+      const conversation = ctx.get('conversation')
+      if (!conversation) throw Error('会话输入服务尚未就绪。')
+      const shell = conversation.input.shell(sessionId)
+      await waitFor(() => shell.editor.getRootElement() !== null, [
+        { subscribe: update => shell.editor.registerRootListener(() => update()) },
+      ], signal)
+      return shell
+    } finally { reference.release() }
+  }
+  async function selection() {
+    await waitFor(() => ctx.sessions.list.getSnapshot().phase === 'ready' && ctx.workspaces.list.getSnapshot().phase === 'ready', [ctx.sessions.list, ctx.workspaces.list])
+    let { sessionId } = ctx.uiWorkspace.selection.getSnapshot()
+    if (!sessionId) { sessionId = await ctx.sessions.create({}); ctx.uiWorkspace.openSession(sessionId) }
+    return { sessionId }
+  }
+  async function open(value) {
+    if (typeof value?.sessionId !== 'string') throw Error('无效的会话视图参数。')
+    await inputFor(value.sessionId)
+    return { sessionId: value.sessionId }
+  }
+  function capture() {
+    const input = ctx.get('conversation')?.input
+    if (!input) return { canRelease: false }
+    const selection = ctx.uiWorkspace.selection.getSnapshot()
+    for (const id of new Set([...ctx.sessions.list.getSnapshot().ids, selection.sessionId].filter(Boolean))) {
+      if (!ctx.sessions.binding(id)) continue
+      const shell = input.shell(id), state = shell.state.getSnapshot()
+      if (state.attachmentIds.length || !['plain', 'claimed'].includes(state.phase)) return { canRelease: false }
+      shell.actions.persistDraft()
+    }
+    const draft = selection.sessionId && ctx.sessions.binding(selection.sessionId)
+      ? input.shell(selection.sessionId).draftSnapshot : undefined
+    return { canRelease: true, selection, sessionId: selection.sessionId, draft }
+  }
+  async function restore(value) {
+    const selected = value?.selection ?? value
+    if (selected?.sessionId) {
+      const shell = await inputFor(selected.sessionId, lifetime.signal, selected.subagentAddress ?? selected.sessionId)
+      if (value.draft !== undefined) shell.setDraft(value.draft)
+    }
+    return {}
+  }
+  return ctx.effect(() => {
+    const transfers = new Map()
+    const cancel = id => { transfers.get(id)?.abort(); transfers.delete(id) }
+    const transfer = async request => {
+      if (typeof request?.id !== 'string') throw Error('无效的会话转接请求。')
+      cancel(request.id)
+      const controller = new AbortController()
+      transfers.set(request.id, controller)
+      const signal = AbortSignal.any([lifetime.signal, controller.signal])
+      try {
+        if (typeof request.sessionId !== 'string' || typeof request.draft !== 'string') throw Error('无效的会话转接参数。')
+        const preview = await host.api('automation/' + encodeURIComponent(request.sessionId), undefined, 'GET', signal)
+        const model = preview.model || host.info.models.find(m => !m.externalProtocol)?.id
+        if (!model) throw Error('请先在设置中添加模型。')
+        const chat = await host.api('chats', { automation: preview.automation, model,
+          workspace: preview.workspace || 'default', readOnly: true, preview: true }, 'POST', signal)
+        await host.refresh()
+        await ctx.sessions.refresh()
+        const shell = await inputFor(chat.id, signal)
+        signal.throwIfAborted()
+        shell.setDraft(request.draft)
+        post({ event: 'heron-ai-chat-transfer-result', id: request.id, ok: true })
+      } catch (error) { post({ event: 'heron-ai-chat-transfer-result', id: request.id, ok: false, error: error.message }) }
+      finally { if (transfers.get(request.id) === controller) transfers.delete(request.id) }
+    }
+    const bridge = { request: async request => {
+      try {
+        const value = request.action === 'selection' ? await selection()
+          : request.action === 'open' ? await open(request.value)
+          : request.action === 'capture' ? capture()
+          : request.action === 'restore' ? await restore(request.value) : (() => { throw Error('未知的会话视图操作。') })()
+        post({ event: 'heron-ai-presentation-result', id: request.id, ok: true, value })
+      } catch (error) { post({ event: 'heron-ai-presentation-result', id: request.id, ok: false, error: error.message }) }
+    } }
+    window.heronAiPresentation = bridge
+    window.addEventListener('heron-workspaces-changed', () => {
+      void host.refresh().catch(error => console.warn('Workspace refresh failed', error))
+    }, { signal: lifetime.signal })
+    window.heronAiOpenAutomationSession = transfer
+    window.heronAiCancelAutomationSession = cancel
+    post({ event: 'heron-ai-presentation-ready' })
+    post({ event: 'heron-ai-chat-ready' })
+    return () => {
+      lifetime.abort(); transfers.clear()
+      if (window.heronAiPresentation === bridge) delete window.heronAiPresentation
+      if (window.heronAiOpenAutomationSession === transfer) delete window.heronAiOpenAutomationSession
+      if (window.heronAiCancelAutomationSession === cancel) delete window.heronAiCancelAutomationSession
+    }
+
+  }, 'heron: desktop presentation')
+}

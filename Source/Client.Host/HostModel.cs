@@ -1,4 +1,6 @@
 using Heron.Pregel.Automation;
+using HeronAI.Facade;
+using System.Reflection;
 using Heron.Pregel.Avalonia.ViewModels;
 using Heron.Pregel.Avalonia.Views;
 using System.Collections.ObjectModel;
@@ -25,6 +27,12 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private AutomationPageViewModel? _automationPage;
     private AutomationPageView? _automationView;
     private IDisposable? _automationActivity;
+    private const string AIPageKey = "heron.ai";
+    private readonly AiProductRuntime? _ai;
+    private readonly PluginPageViewModel? _aiPage;
+    private readonly IDisposable? _aiRegistration;
+    private AiProductView? _aiView;
+    private Task? _shutdown;
     private const string AutomationPageKey = "heron.automation";
     private readonly Dictionary<string, PluginPageViewModel> _pages = new();
 
@@ -35,6 +43,25 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             Path.Combine(AutomationRuntime.DataRoot, "evidence"), isActive: true);
         NavigationItems.Add(new NavigationItemViewModel
             { PageKey = AutomationPageKey, Title = "自动化", Icon = Icon.CalendarClock, Order = 0 });
+        var options = Program.Options;
+        var root = options.AIProductRoot ?? (File.Exists(Path.Combine(AppContext.BaseDirectory, "AiHost", "maf", "Heron.AI.MAF.dll"))
+            ? AppContext.BaseDirectory : typeof(HostModel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "AIProductRoot")?.Value);
+        if (root != null && File.Exists(Path.Combine(root, "AiHost", "maf", "Heron.AI.MAF.dll")))
+        {
+            var state = options.DataDirectory != null ? Path.Combine(HostSettings.Root, "ai")
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");
+            _ai = new(new AiProductOptions(root, state, Theme: ThemeService.Current)
+                { HostSource = "heron-app", ConfigurationFile = options.AIConfig, DesktopAutomation = true });
+            _ai.EventReceived += OnAIEvent;
+            _aiRegistration = _automation.RegisterTemplate(new AIChatTemplate(_ai));
+            _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1,
+                () => _aiView = new AiProductView(_ai), KeepMounted: true));
+            NavigationItems.Add(new NavigationItemViewModel { PageKey = AIPageKey, Title = "AI", Icon = Icon.Chat, Order = 1 });
+            ThemeService.ThemeChanged += OnThemeChanged;
+        }
+        else if (options.OpenAIPage || options.AIProductRoot != null || options.AIConfig != null)
+            throw new DirectoryNotFoundException("未找到 MAF 运行包，请检查 --ai-root 或构建 Source/AI。");
         _core = new ClientPluginHostCore(new ClientPluginHostOptions
         {
             BaseDirectory = AppContext.BaseDirectory,
@@ -58,7 +85,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         var settings = HostSettings.Load();
         State = new ShellState(pinned: settings.SidebarPinned,
             persistPinned: pinned => HostSettings.Update(s => s.SidebarPinned = pinned));
-        using var avatarAsset = AssetLoader.Open(new Uri("avares://Heron.ClientHost/Assets/heron-avatar.png"));
+        using var avatarAsset = AssetLoader.Open(new Uri("avares://Heron.App/Assets/heron-avatar.png"));
         _userAvatar = new Bitmap(avatarAsset);
         var name = Environment.UserName;
         User = new ShellUser
@@ -93,6 +120,30 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         }
         Error = _core.Error;
         Refresh();
+        if (Program.Options.OpenAIPage) SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AIPageKey);
+    }
+
+    private void OnAIEvent(System.Text.Json.JsonElement message)
+    {
+        if (!message.TryGetProperty("kind", out var kind) || kind.GetString() != "desktopAutomation") return;
+        var id = message.GetProperty("id").GetInt32();
+        object reply;
+        try
+        {
+            var result = AIChatTemplate.Dispatch(_automation, message.GetProperty("data"));
+            reply = new { id, result, done = true };
+        }
+        catch (Exception)
+        {
+            reply = new { id, error = "操作未完成，请检查任务名称、参数和当前执行状态。", done = true };
+        }
+        try { _ai!.Send(System.Text.Json.JsonSerializer.Serialize(reply)); }
+        catch (Exception error) when (error is IOException or InvalidOperationException) { /* Host exited. */ }
+    }
+
+    private void OnThemeChanged(string theme)
+    {
+        if (_aiView != null) _ = _aiView.ApplyThemeAsync(theme);
     }
 
     public void MoveNavigationItem(object item, object target)
@@ -103,7 +154,12 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
 
     partial void OnSelectedNavigationItemChanged(NavigationItemViewModel? value)
     {
-        var active = value != null ? _pages.GetValueOrDefault(value.PageKey) : null;
+        var active = value?.PageKey == AIPageKey ? _aiPage : value != null ? _pages.GetValueOrDefault(value.PageKey) : null;
+        if (_aiPage != null)
+        {
+            _aiPage.IsActive = active == _aiPage;
+            if (_aiPage.IsActive && !MountedPages.Contains(_aiPage)) MountedPages.Add(_aiPage);
+        }
         foreach (var page in _pages.Values) page.IsActive = ReferenceEquals(page, active);
         var automationActive = value?.PageKey == AutomationPageKey;
         if (automationActive)
@@ -139,7 +195,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             _pages.Add(page.Id, model);
             if (page.KeepMounted) MountedPages.Add(model);
         }
-        foreach (var item in NavigationItems.Where(n => n.PageKey != AutomationPageKey && visible.All(p => p.Id != n.PageKey)).ToArray())
+        foreach (var item in NavigationItems.Where(n => n.PageKey != AutomationPageKey && n.PageKey != AIPageKey && visible.All(p => p.Id != n.PageKey)).ToArray())
             NavigationItems.Remove(item);
         foreach (var page in visible.Where(p => NavigationItems.All(n => n.PageKey != p.Id)))
             NavigationItems.Add(new NavigationItemViewModel
@@ -152,8 +208,24 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     }
 
     /// <summary>Prints what started and returns the process exit code for <c>--smoke</c>.</summary>
-    public int ReportSmoke()
+    public async Task<int> ReportSmokeAsync()
     {
+        if (_ai != null)
+        {
+            try
+            {
+                var workspace = await new AIChatTemplate(_ai).ListFieldChoicesAsync(new AutomationTask(), "workspace", default);
+                if (workspace?.Any(w => w.Value == "default") != true) return 1;
+                SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AIPageKey);
+                for (var i = 0; i < 250 && _aiView is not { IsReady: true } && _aiView?.HasLoadFailed != true; i++)
+                    await Task.Delay(100);
+                if (_aiView?.IsReady != true) { Console.Error.WriteLine("[smoke] AI view not ready"); return 1; }
+                SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AutomationPageKey);
+                if (!_ai.IsRunning || !_automation.IsActive) return 1;
+                Console.WriteLine("[smoke] AI ready, automation active");
+            }
+            catch (Exception e) { Console.Error.WriteLine("[smoke] AI " + e.GetType().Name); return 1; }
+        }
         foreach (var status in _core.Status)
             Console.WriteLine($"[smoke] plugin {status.Id}@{status.Version} {status.State} {status.Error}");
         foreach (var page in _registry.Pages) Console.WriteLine($"[smoke] page {page.Id} {page.Title}");
@@ -162,14 +234,22 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         return Error == null && (!_pluginsAssembled || _core.Started) && _automation.IsActive ? 0 : 1;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(_shutdown ??= ShutdownAsync());
+
+    private async Task ShutdownAsync()
     {
+        ThemeService.ThemeChanged -= OnThemeChanged;
+        if (_ai != null) _ai.EventReceived -= OnAIEvent;
+        _aiPage?.Dispose();
+        _aiView?.Dispose();
         _automationActivity?.Dispose();
         _automationPage?.Dispose();
         foreach (var page in _pages.Values) page.Dispose();
         State.Dispose();
         await _core.DisposeAsync();
+        _aiRegistration?.Dispose();
         await _automation.DisposeAsync();
+        if (_ai != null) await _ai.DisposeAsync();
         _userAvatar.Dispose();
     }
 }

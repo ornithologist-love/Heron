@@ -1,0 +1,394 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Extensions.AI;
+
+// One native app-server connection per Web turn. Only the thread id crosses turns.
+// The stdio protocol has both client and server requests, with independent id spaces.
+internal static class CodexAgent
+{
+    private static string? Value(JsonElement obj, string key) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static object Input(string text) => new[] { new { type = "text", text } };
+
+    public sealed record CodexEffort(string Id, string Name, string? Description);
+    public sealed record CodexModelInfo(string Id, string DisplayName, CodexEffort[] Efforts, string? DefaultEffort, string? FastServiceTier);
+
+    public static CodexModelInfo[] ListModels(string exe)
+    {
+        try
+        {
+            var start = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardInputEncoding = new System.Text.UTF8Encoding(false),
+                StandardOutputEncoding = new System.Text.UTF8Encoding(false, true)
+            };
+            start.ArgumentList.Add("app-server");
+            start.ArgumentList.Add("--stdio");
+            using var peer = Process.Start(start);
+            if (peer == null) return [];
+            _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            peer.StandardInput.NewLine = "\n";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var rpc = new Connection(peer);
+            var pump = rpc.ReadAsync(timeout.Token);
+            try
+            {
+                rpc.RequestAsync("initialize", new
+                {
+                    clientInfo = new { name = "heron_ai", title = "Heron.AI", version = "1.0.0" },
+                    capabilities = new { experimentalApi = true }
+                }, timeout.Token).GetAwaiter().GetResult();
+                rpc.SendAsync(new { method = "initialized" }, timeout.Token).GetAwaiter().GetResult();
+
+                var results = new List<CodexModelInfo>();
+                string? cursor = null;
+                for (var page = 0; page < 5; page++)
+                {
+                    var reply = rpc.RequestAsync("model/list", new { cursor, limit = 100 }, timeout.Token).GetAwaiter().GetResult();
+                    if (reply.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in data.EnumerateArray())
+                        {
+                            var id = Value(item, "model") ?? Value(item, "id");
+                            if (string.IsNullOrWhiteSpace(id)) continue;
+                            var name = Value(item, "displayName") ?? id;
+                            var defaultEffort = Value(item, "defaultReasoningEffort");
+                            var efforts = new List<CodexEffort>();
+                            if (item.TryGetProperty("supportedReasoningEfforts", out var effArr) && effArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var eff in effArr.EnumerateArray())
+                                {
+                                    var eid = Value(eff, "reasoningEffort") ?? Value(eff, "id");
+                                    if (!string.IsNullOrWhiteSpace(eid))
+                                        efforts.Add(new(eid, eid, Value(eff, "description")));
+                                }
+                            }
+                            string? fastTier = null;
+                            if (item.TryGetProperty("serviceTiers", out var stArr) && stArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var tier in stArr.EnumerateArray())
+                                {
+                                    var tid = Value(tier, "id");
+                                    if (tid != null && (tid.Equals("fast", StringComparison.OrdinalIgnoreCase) || tid.Equals("priority", StringComparison.OrdinalIgnoreCase)))
+                                    { fastTier = tid; break; }
+                                }
+                            }
+                            if (fastTier == null && item.TryGetProperty("additionalSpeedTiers", out var astArr) && astArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var tier in astArr.EnumerateArray())
+                                {
+                                    var tid = tier.ValueKind == JsonValueKind.String ? tier.GetString() : null;
+                                    if (tid != null && (tid.Equals("fast", StringComparison.OrdinalIgnoreCase) || tid.Equals("priority", StringComparison.OrdinalIgnoreCase)))
+                                    { fastTier = tid; break; }
+                                }
+                            }
+                            results.Add(new(id, name, efforts.ToArray(), defaultEffort, fastTier));
+                        }
+                    }
+                    cursor = Value(reply, "nextCursor");
+                    if (string.IsNullOrWhiteSpace(cursor)) break;
+                }
+                return results.ToArray();
+            }
+            finally
+            {
+                try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); } catch { }
+            }
+        }
+        catch { return []; }
+    }
+
+    public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, Action<string> delta,
+        Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token, string model,
+        string effort, string permission, Action<Func<string, CancellationToken, Task<bool>>?>? registerSteer = null,
+        Action<string>? checkpoint = null, Action<string, string, string>? activity = null, string? serviceTier = null,
+        Action<string>? reasoning = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (permission is not ("read-only" or "workspace-write" or "danger-full-access")) throw new UnauthorizedAccessException();
+        var cwd = start.WorkingDirectory;
+        var writable = permission != "read-only";
+        var approvalPolicy = permission == "workspace-write" ? "on-request" : "never";
+        object sandboxPolicy = permission switch
+        {
+            "danger-full-access" => new { type = "dangerFullAccess" },
+            "workspace-write" => new { type = "workspaceWrite", writableRoots = new[] { cwd }, networkAccess = false },
+            _ => new { type = "readOnly", networkAccess = false }
+        };
+
+        using var peer = Process.Start(start) ?? throw new IOException("Codex did not start.");
+        _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        peer.StandardInput.NewLine = "\n";
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var rpc = new Connection(peer);
+        var pump = rpc.ReadAsync(lifetime.Token);
+        string? threadId = null, turnId = null;
+        var activities = new Dictionary<string, string>();
+        var approvals = new Dictionary<string, (string Thread, CancellationTokenSource Stop, Task Reply)>();
+        try
+        {
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+            startup.CancelAfter(TimeSpan.FromSeconds(60));
+            await rpc.RequestAsync("initialize", new
+            {
+                clientInfo = new { name = "heron_ai", title = "Heron.AI", version = "1.0.0" },
+                capabilities = new { experimentalApi = true }
+            }, startup.Token);
+            await rpc.SendAsync(new { method = "initialized" }, startup.Token);
+            var opened = resumeID == null
+                ? await rpc.RequestAsync("thread/start", new { cwd, model, sandbox = permission, approvalPolicy, approvalsReviewer = "user" }, startup.Token)
+                : await rpc.RequestAsync("thread/resume", new { threadId = resumeID, excludeTurns = true, cwd, model, sandbox = permission, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
+            threadId = Value(opened.GetProperty("thread"), "id");
+            if (string.IsNullOrWhiteSpace(threadId) || resumeID != null && threadId != resumeID)
+                throw new InvalidDataException("Unexpected Codex thread.");
+            // A missing start receipt must never cause the prompt to be sent to a second thread.
+            checkpoint?.Invoke(threadId);
+            var started = await rpc.RequestAsync("turn/start", serviceTier != null
+                ? (object)new { threadId, model, effort, serviceTier, input = Input(text), sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }
+                : new { threadId, model, effort, input = Input(text), sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
+            turnId = Value(started.GetProperty("turn"), "id");
+            if (string.IsNullOrWhiteSpace(turnId)) throw new InvalidDataException("Missing Codex turn.");
+
+            // A completion notification can precede the response to a concurrent steer.
+            // Keep reading the pipe until that exact request has a receipt.
+            var steering = new SemaphoreSlim(1, 1);
+            var finished = false;
+            async Task<bool> Steer(string message, CancellationToken ct)
+            {
+                await steering.WaitAsync(ct);
+                try
+                {
+                    if (finished || lifetime.IsCancellationRequested) return false;
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    var receipt = await rpc.RequestAsync("turn/steer",
+                        new { threadId, expectedTurnId = turnId, input = Input(message) }, timeout.Token);
+                    if (receipt.ValueKind == JsonValueKind.Undefined) return false;
+                    if (Value(receipt, "turnId") != turnId) throw new InvalidDataException("Unconfirmed Codex steering.");
+                    return true;
+                }
+                finally { steering.Release(); }
+            }
+            registerSteer?.Invoke(Steer);
+
+            // Only descendants announced by this peer can request approval in the foreground chat.
+            var turns = new Dictionary<string, (string? Turn, TargetAgent? Child)> { [threadId] = (turnId, null) };
+            var streamed = new HashSet<string>();
+            await foreach (var frame in rpc.Events.Reader.ReadAllAsync(lifetime.Token))
+            {
+                token.ThrowIfCancellationRequested();
+                var method = Value(frame, "method");
+                frame.TryGetProperty("params", out var data);
+                var owner = Value(data, "threadId");
+                var active = owner == null ? default : turns.GetValueOrDefault(owner);
+                var current = active.Turn != null && active.Turn == Value(data, "turnId");
+                if (frame.TryGetProperty("id", out var id))
+                {
+                    if (!current || method is not ("item/commandExecution/requestApproval" or
+                        "item/fileChange/requestApproval" or "item/permissions/requestApproval"))
+                    {
+                        await rpc.SendAsync(new { id, error = new { code = -32601, message = "Unsupported server request" } }, token);
+                        continue;
+                    }
+                    var key = id.GetRawText();
+                    if (approvals.ContainsKey(key)) throw new InvalidDataException("Duplicate Codex approval.");
+                    var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    approvals.Add(key, (owner!, stop, ApproveAsync(rpc, id, method, data, writable, active.Child, approve, stop.Token)));
+                    continue;
+                }
+                if (method == "thread/started")
+                {
+                    var child = data.GetProperty("thread");
+                    if (Value(child, "parentThreadId") is { } parent && turns.TryGetValue(parent, out var source)
+                        && source.Turn != null && Value(child, "id") is { Length: > 0 } childId)
+                    {
+                        var label = Value(child, "agentRole");
+                        if (label is not { Length: > 0 and <= 32 } || label.Any(c => !char.IsLetterOrDigit(c) && c != '_' && c != '-'))
+                            label = "子 Agent";
+                        var key = TurnStore.Hash(childId);
+                        turns.TryAdd(childId, (null, new TargetAgent("codex-" + key, $"Codex {label} · {key[..8]}")));
+                    }
+                    continue;
+                }
+                if (owner == null || !turns.ContainsKey(owner)) continue;
+                if (method == "serverRequest/resolved" && data.TryGetProperty("requestId", out var resolved)
+                    && approvals.TryGetValue(resolved.GetRawText(), out var challenge) && challenge.Thread == owner)
+                    challenge.Stop.Cancel();
+                if (current && activity != null && (method is "item/started" or "item/completed") &&
+                    data.TryGetProperty("item", out var tool) && Value(tool, "id") is { } keyID &&
+                    ToolTitle(tool) is { } title)
+                {
+                    var key = $"codex/{active.Child?.ID ?? "main"}/{keyID}";
+                    var failed = Value(tool, "status") is "failed" or "declined" or "interrupted" ||
+                        tool.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 0;
+                    if (method == "item/started") activities[key] = title;
+                    else activities.Remove(key);
+                    activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed");
+                }
+                if (owner != threadId)
+                {
+                    if (method == "turn/started") turns[owner] = (Value(data.GetProperty("turn"), "id"), active.Child);
+                    if (method == "turn/completed" && Value(data.GetProperty("turn"), "id") == active.Turn)
+                    {
+                        turns[owner] = (null, active.Child);
+                        foreach (var item in approvals.Values.Where(a => a.Thread == owner)) item.Stop.Cancel();
+                    }
+                    continue;
+                }
+                if (method == "turn/completed")
+                {
+                    var turn = data.GetProperty("turn");
+                    if (Value(turn, "id") != turnId) continue;
+                    if (Value(turn, "status") != "completed") throw new ExternalAgentException("Codex 本轮执行失败，请检查登录状态和模型。");
+                    await steering.WaitAsync(token);
+                    finished = true;
+                    steering.Release();
+                    return threadId;
+                }
+                if (!current) continue;
+                if (method is "item/reasoning/summaryTextDelta" or "item/reasoning/textDelta" && Value(data, "delta") is { Length: > 0 } thought)
+                    reasoning?.Invoke(thought);
+                if (method == "item/agentMessage/delta" && Value(data, "itemId") is { } itemId && Value(data, "delta") is { Length: > 0 } chunk)
+                {
+                    streamed.Add(itemId);
+                    delta(chunk);
+                }
+                if (method == "item/completed" && data.TryGetProperty("item", out var completed) &&
+                    Value(completed, "type") == "agentMessage" && Value(completed, "id") is { } completedId &&
+                    streamed.Add(completedId) && Value(completed, "text") is { Length: > 0 } answer)
+                    delta(answer);
+            }
+            throw new EndOfStreamException("Codex ended without a turn receipt.");
+        }
+        finally
+        {
+            registerSteer?.Invoke(null);
+            lifetime.Cancel();
+            if (token.IsCancellationRequested && threadId != null && turnId != null && !peer.HasExited)
+            {
+                using var interrupt = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { await rpc.SendAsync(new { id = -1, method = "turn/interrupt", @params = new { threadId, turnId } }, interrupt.Token); }
+                catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException) { }
+            }
+            try { peer.StandardInput.Close(); } catch (IOException) { }
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await peer.WaitForExitAsync(grace.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!peer.HasExited) peer.Kill(entireProcessTree: true);
+                await peer.WaitForExitAsync();
+            }
+            await pump;
+            foreach (var (key, title) in activities) activity?.Invoke(key, title, "interrupted");
+            foreach (var item in approvals.Values)
+            {
+                try { await item.Reply; }
+                catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
+                finally { item.Stop.Dispose(); }
+            }
+        }
+    }
+
+    // Store progress labels, not the command line, file contents, tool arguments or output.
+    private static string? ToolTitle(JsonElement item) => Value(item, "type") switch
+    {
+        "commandExecution" => "Codex · 命令",
+        "fileChange" => "Codex · 文件修改",
+        "mcpToolCall" => "Codex · MCP",
+        "dynamicToolCall" => "Codex · 工具",
+        "webSearch" => "Codex · 搜索",
+        "collabAgentToolCall" => "Codex · 子 Agent",
+        _ => null
+    };
+
+    private static async Task ApproveAsync(Connection rpc, JsonElement id, string method, JsonElement data, bool writable,
+        TargetAgent? child, Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token)
+    {
+        // Never accept a session-wide grant, policy amendment or a request against a read-only chat.
+        var details = data.EnumerateObject().Where(p => p.Name is "command" or "reason" or
+            "cwd" or "grantRoot" or "networkApprovalContext" or "permissions" or "kind")
+            .ToDictionary(p => p.Name, p => (object?)p.Value);
+        var name = method.Split('/')[1];
+        if (name == "permissions") details["scope"] = "turn";
+        var granted = false;
+        if (writable)
+        {
+            var call = new FunctionCallContent(Guid.NewGuid().ToString("N"), "codex__" + name, details);
+            try { granted = await approve(call, child, token).WaitAsync(token); }
+            catch (Exception) when (!token.IsCancellationRequested) { granted = false; }
+        }
+        object result = name == "permissions"
+            ? new { permissions = granted ? details.GetValueOrDefault("permissions") : new { }, scope = "turn" }
+            : new { decision = granted ? "accept" : "decline" };
+        await rpc.SendAsync(new { id, result }, token);
+    }
+
+    private sealed class Connection(Process peer)
+    {
+        private readonly SemaphoreSlim _write = new(1, 1);
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
+        private int _next;
+        internal Channel<JsonElement> Events { get; } = Channel.CreateUnbounded<JsonElement>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+
+        internal async Task SendAsync(object frame, CancellationToken token)
+        {
+            await _write.WaitAsync(token);
+            try { await peer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(frame, Bridge.Json).AsMemory(), token); }
+            finally { _write.Release(); }
+        }
+
+        internal async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken token)
+        {
+            var id = Interlocked.Increment(ref _next);
+            var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending[id] = reply;
+            try
+            {
+                await SendAsync(new { id, method, @params = parameters }, token);
+                var frame = await reply.Task.WaitAsync(token);
+                if (frame.TryGetProperty("error", out var error))
+                {
+                    // Only a definite rejection permits a follow-up. Never replay on timeout or an unknown receipt.
+                    if (method == "turn/steer" && string.Equals(Value(error, "message")?.TrimEnd('.', '!'),
+                        "no active turn to steer", StringComparison.OrdinalIgnoreCase)) return default;
+                    throw new ExternalAgentException(method switch
+                    {
+                        "thread/resume" => "Codex 原线程续接失败，历史记录已保留。",
+                        "turn/steer" => "Codex 未确认本次插话，请检查会话记录。",
+                        _ => "Codex 无法启动回合，请检查 CLI 版本、登录状态和所选模型。"
+                    });
+                }
+                return frame.GetProperty("result");
+            }
+            finally { _pending.TryRemove(id, out _); }
+        }
+
+        internal async Task ReadAsync(CancellationToken token)
+        {
+            Exception? failure = null;
+            try
+            {
+                while (await peer.StandardOutput.ReadLineAsync(token) is { } line)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    var frame = JsonSerializer.Deserialize<JsonElement>(line);
+                    if (frame.TryGetProperty("method", out _)) Events.Writer.TryWrite(frame);
+                    else if (_pending.TryGetValue(frame.GetProperty("id").GetInt32(), out var request)) request.TrySetResult(frame);
+                }
+            }
+            catch (Exception e) { failure = e; }
+            finally
+            {
+                Events.Writer.TryComplete(failure);
+                foreach (var request in _pending.Values) request.TrySetException(new EndOfStreamException("Codex process ended."));
+            }
+        }
+    }
+}

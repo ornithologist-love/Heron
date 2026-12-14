@@ -46,7 +46,7 @@ type store struct {
 	wake        chan struct{}
 	watchHooks  map[string][]watchHookConfig
 	watchWake   chan struct{}
-	// When each machine's last-seen time last reached disk, keyed by tenant and machine.
+	// Last successful heartbeat checkpoint per tenant.
 	seenOnDisk map[string]time.Time
 }
 
@@ -102,6 +102,10 @@ func openStore(c config) (*store, error) {
 			s.watchHooks[tenant.ID] = tenant.WatchHooks
 		}
 		if err := s.applyTaskCatalog(tenant, state); err != nil {
+			lock.Close()
+			return nil, err
+		}
+		if err := s.restoreHeartbeats(state); err != nil {
 			lock.Close()
 			return nil, err
 		}

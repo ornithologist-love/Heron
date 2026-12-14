@@ -876,7 +876,12 @@ public sealed partial class PregelEngine
             {
                 if (node is PregelMutationInstanceRuntime instance)
                     await ExecuteMutationInstanceAsync(instance, context, options, cancellationToken).ConfigureAwait(false);
-                else await node.InvokeAsync(invocation.Input, context, cancellationToken).ConfigureAwait(false);
+                else
+                {
+                    context.ChildHost = (this, options);
+                    try { await node.InvokeAsync(invocation.Input, context, cancellationToken).ConfigureAwait(false); }
+                    finally { context.ChildHost = null; }
+                }
             }
             if (checkpoint.Finalization != null) cancellationToken.ThrowIfCancellationRequested();
             skipReason ??= context.MutationSkipReason;

@@ -1,0 +1,69 @@
+using System.ClientModel.Primitives;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// OpenAI's typed finish reason rejects "" on intermediate SSE chunks.
+// Normalize only the empty field, never the generated text or a terminal reason.
+internal sealed class ChatStreamPolicy : PipelinePolicy
+{
+    public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int index)
+    {
+        ProcessNext(message, pipeline, index);
+        Wrap(message.Response);
+    }
+
+    public override async ValueTask ProcessAsync(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int index)
+    {
+        await ProcessNextAsync(message, pipeline, index);
+        Wrap(message.Response);
+    }
+
+    private static void Wrap(PipelineResponse? response)
+    {
+        if (response?.ContentStream is { } stream && response.Headers.TryGetValue("Content-Type", out var type) &&
+            type?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true)
+            response.ContentStream = new ChatStream(stream);
+    }
+
+    private sealed class ChatStream(Stream source) : Stream
+    {
+        private readonly StreamReader _reader = new(source);
+        private ReadOnlyMemory<byte> _pending;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (buffer.IsEmpty) return 0;
+            if (_pending.IsEmpty)
+            {
+                var line = await _reader.ReadLineAsync(token);
+                if (line == null) return 0;
+                if (line.StartsWith("data:", StringComparison.Ordinal) && line.Contains("\"finish_reason\"", StringComparison.Ordinal))
+                    line = Regex.Replace(line, @"""finish_reason""\s*:\s*""\s*""", "\"finish_reason\":null");
+                _pending = Encoding.UTF8.GetBytes(line + "\n");
+            }
+            var count = Math.Min(buffer.Length, _pending.Length);
+            _pending[..count].CopyTo(buffer);
+            _pending = _pending[count..];
+            return count;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
+            ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _reader.Dispose();
+            base.Dispose(disposing);
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

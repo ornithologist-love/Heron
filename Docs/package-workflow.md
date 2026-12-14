@@ -9,6 +9,8 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 
 Heron 独立于下游宿主应用构建并交付框架包。默认打包输出目录为仓库同级的 `../Binaries/Heron`；当需要将产物同步至接入方的本地包源时，通过显式参数指定目标路径，打包脚本绝不隐式修改接入方的项目引用或中央包版本配置。
 
+`Source/AI` 使用[独立的构建流程](../Source/AI/DEVELOPMENT.md)。`Pack.ps1` 负责框架包和配套服务，AI 运行包和桌面应用由 AI 入口单独交付。
+
 ## 包组成与仓库约定
 
 - **许可证与溯源元数据**：根目录的 MIT 许可证（`LICENSE`）通过共享构建属性打入所有 NuGet 包与服务端归档，包元数据记录公开仓库地址与 SourceLink 源码提交哈希。`Heron.ClientControls` 额外内置 `THIRD-PARTY-NOTICES.md`，保留所改编控件与图标的原始开源声明。

@@ -10,6 +10,29 @@ public sealed class PluginEditionAtomicityTests
 
     [WindowsFact]
     [Anchor("Docs/client-framework.md#packaging-policy-and-atomic-delivery")]
+    public async Task ProductSwitchSurvivesBriefFileContention()
+    {
+        using var fixture = new FrameworkTestDirectory();
+        var package = WritePackage(fixture.Path, "fixture.rename", "old");
+        var host = CreateHost(fixture.Path);
+        var destination = Path.Combine(fixture.Path, "delivery");
+        var edition = new PluginEdition("rename", [package.Manifest.Id]);
+        ClientProductAssembler.Assemble(edition, host, [package], destination);
+        var installed = InstalledPayload(destination, package);
+        File.WriteAllText(package.ResolveFile(Payload), "new");
+        using var held = File.OpenRead(installed);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            held.Dispose();
+        });
+        try { ClientProductAssembler.Assemble(edition, host, [package], destination); }
+        finally { await release; }
+        Assert.Equal("new", File.ReadAllText(installed));
+    }
+
+    [WindowsFact]
+    [Anchor("Docs/client-framework.md#packaging-policy-and-atomic-delivery")]
     public void FailedFinalSwitchRestoresTheEntirePreviousEdition()
     {
         using var fixture = new FrameworkTestDirectory();

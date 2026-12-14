@@ -1,0 +1,208 @@
+using System.ComponentModel;
+using Heron.Pregel;
+
+namespace Heron.AI.Workflow;
+
+public sealed record AgentMessage(string Agent, string Text)
+{
+    public string? Error { get; init; }
+}
+
+// Only an explicitly classified local failure can cross the barrier as a reply.
+public sealed class AgentTaskException(string code, string safeMessage) : Exception(safeMessage)
+{
+    public string Code { get; } = code;
+}
+public sealed record AgentWorkflowResult(string Owner, IReadOnlyList<AgentMessage> Messages);
+public sealed record AgentTurn(string Agent, string Task, IReadOnlyList<AgentMessage> History, PregelNodeContext Context);
+public delegate Task<string> AgentHandler(AgentTurn turn, CancellationToken token);
+
+/// <summary>One manager invocation. Register only Functions with the model and drain spawns before leaving the node.</summary>
+public sealed class AgentWorkflowTools : IAsyncDisposable
+{
+    public const int MaxGroupChatRounds = 6;
+    public const int MaxPendingSpawns = 4;
+    public const int MaxSpawnsPerTurn = 16;
+
+    private enum Operation { Spawn, Fanout, GroupChat, Handoff }
+    private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds);
+    private readonly PregelNodeContext _context;
+    private readonly string _owner;
+    private readonly IReadOnlyDictionary<string, AgentHandler> _agents;
+    private readonly Func<string> _callId;
+    private readonly Action? _endTurn;
+    private readonly Dictionary<string, Task<AgentWorkflowResult>> _pending = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _graphs;
+    private readonly HashSet<string> _spawned = new(StringComparer.Ordinal);
+    private bool _closed;
+
+    /// <param name="context">The manager node executing the tool calls.</param>
+    /// <param name="owner">Current task owner.</param>
+    /// <param name="agents">Host-approved handlers, keyed by exact name.</param>
+    /// <param name="callId">Stable tool call identity supplied by the host, never a model argument.</param>
+    /// <param name="endTurn">Signals the host to stop inference when ownership transfers.</param>
+    /// <param name="graphs">Deterministic graph delegates cannot take ownership or join a conversation.</param>
+    public AgentWorkflowTools(PregelNodeContext context, string owner, IReadOnlyDictionary<string, AgentHandler> agents,
+        Func<string> callId, Action? endTurn = null, IEnumerable<string>? graphs = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+        _graphs = new(graphs ?? [], StringComparer.Ordinal);
+        _context = context;
+        _owner = owner;
+        _agents = new Dictionary<string, AgentHandler>(agents, StringComparer.Ordinal);
+        _callId = callId;
+        _endTurn = endTurn;
+        Functions = [Spawn, Wait, Fanout, GroupChat, Handoff];
+    }
+
+    public IReadOnlyList<Delegate> Functions { get; }
+    /// <summary>When set, the host should forward this result and stop the current manager turn.</summary>
+    public AgentWorkflowResult? Transfer { get; private set; }
+
+    [Description("Start an approved agent. Wait collects the result and releases one concurrency slot, not the turn quota.")]
+    public string Spawn(string agent, string task, CancellationToken cancellationToken)
+    {
+        var plan = Create(Operation.Spawn, [agent], task);
+        var id = _callId();
+        lock (_pending)
+        {
+            EnsureOpen();
+            cancellationToken.ThrowIfCancellationRequested();
+            // Count uncollected handles, not scheduler timing. The same replay must admit the same calls.
+            if (_spawned.Count >= MaxSpawnsPerTurn)
+                throw new InvalidOperationException("Spawn turn limit reached. Finish with the available results.");
+            if (_pending.Count >= MaxPendingSpawns)
+                throw new InvalidOperationException("Spawn concurrency limit reached. Wait for an outstanding task first.");
+            if (!_spawned.Add(id)) throw new InvalidOperationException("Duplicate spawn ID.");
+            // Even a synchronous handler must not block the tool that returns the task ID.
+            _pending.Add(id, Task.Run(() => ExecuteAsync(id, plan, cancellationToken), cancellationToken));
+        }
+        return id;
+    }
+
+    [Description("Wait for a task started by Spawn in this turn.")]
+    public async Task<AgentWorkflowResult> Wait(string taskId, CancellationToken cancellationToken)
+    {
+        Task<AgentWorkflowResult> task;
+        lock (_pending)
+        {
+            if (!_pending.TryGetValue(taskId, out task!))
+                throw new ArgumentException("Unknown spawn task.", nameof(taskId));
+        }
+        try { return await task.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        finally { if (task.IsCompleted) lock (_pending) _pending.Remove(taskId); }
+    }
+
+    [Description("Ask several approved agents the same question independently. Returns replies in participant order.")]
+    public Task<AgentWorkflowResult> Fanout(string[] agents, string task, CancellationToken cancellationToken) =>
+        ExecuteAsync(_callId(), Create(Operation.Fanout, agents, task), cancellationToken);
+
+    [Description("Reconcile conflicting evidence in participant order, at most 64 turns. Each speaker sees earlier replies.")]
+    public Task<AgentWorkflowResult> GroupChat(string[] agents, string topic, int rounds, CancellationToken cancellationToken) =>
+        ExecuteAsync(_callId(), Create(Operation.GroupChat, agents, topic, rounds), cancellationToken);
+
+    [Description("Transfer this task to another approved owner. Ends your turn.")]
+    public async Task<AgentWorkflowResult> Handoff(string agent, string task, CancellationToken cancellationToken)
+    {
+        var plan = Create(Operation.Handoff, [agent], task);
+        lock (_pending)
+        {
+            EnsureOpen();
+            if (_pending.Count != 0) throw new InvalidOperationException("Wait for spawned tasks before handoff.");
+            _closed = true;
+        }
+        var result = await ExecuteAsync(_callId(), plan, cancellationToken).ConfigureAwait(false);
+        if (result.Messages.Any(m => m.Error != null))
+        {
+            lock (_pending) _closed = false;
+            return result;
+        }
+        Transfer = result;
+        _endTurn?.Invoke();
+        return result;
+    }
+
+    private void EnsureOpen()
+    {
+        if (_closed) throw new InvalidOperationException("This manager turn has ended.");
+    }
+
+    private Plan Create(Operation kind, string[] agents, string task, int rounds = 1)
+    {
+        lock (_pending) EnsureOpen();
+        ArgumentException.ThrowIfNullOrWhiteSpace(task);
+        ArgumentNullException.ThrowIfNull(agents);
+        if (agents.Length is < 1 or > 16) throw new ArgumentOutOfRangeException(nameof(agents));
+        if (rounds is < 1 or > MaxGroupChatRounds || agents.Length * rounds > 64)
+            throw new ArgumentOutOfRangeException(nameof(rounds), $"A discussion allows 1 to {MaxGroupChatRounds} rounds and at most 64 turns.");
+        var names = agents.ToArray();
+        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
+            names.Any(name => string.IsNullOrWhiteSpace(name) || !_agents.ContainsKey(name)))
+            throw new ArgumentException("Participants must be distinct approved agents.", nameof(agents));
+        if (kind is Operation.Handoff or Operation.GroupChat && names.Any(_graphs.Contains))
+            throw new ArgumentException("Graph agents support Spawn and Fanout only.");
+        if (kind == Operation.Handoff && names[0] == _owner)
+            throw new ArgumentException("Handoff requires a different owner.", nameof(agents));
+        return new(kind, _owner, names, task, rounds);
+    }
+
+    private Task<AgentWorkflowResult> ExecuteAsync(string id, Plan request, CancellationToken token) =>
+        _context.RunChildAsync<Plan, AgentWorkflowResult>(id, "agent-workflow:v1",
+            _ => ValueTask.FromResult(request), (builder, saved) =>
+            {
+                if (saved with { Agents = request.Agents } != request || !saved.Agents.SequenceEqual(request.Agents))
+                    throw new PregelException("agent_call_mismatch", "A tool call ID was reused with different arguments.");
+                return Build(builder, saved);
+            }, token).AsTask();
+
+    private PregelVariable<AgentWorkflowResult> Build(PregelGraphBuilder graph, Plan plan)
+    {
+        var history = graph.TopicChannel<AgentMessage>("messages", accumulate: true);
+        var owner = plan.Kind == Operation.Handoff ? plan.Agents[0] : plan.Owner;
+        var output = graph.Output("result", new AgentWorkflowResult(owner, []));
+        var start = graph.Node("start", (_, _) => ValueTask.CompletedTask);
+        graph.SetEntry(start);
+        var join = graph.Node("collect", (context, _) =>
+        {
+            var replies = context.Read(history);
+            context.Write(output, new AgentWorkflowResult(replies.Any(m => m.Error != null) ? plan.Owner : owner, replies));
+            return ValueTask.CompletedTask;
+        });
+
+        // All fanout branches have exactly one step, so the next BSP barrier joins all replies.
+        var previous = start;
+        for (var i = 0; i < plan.Rounds * plan.Agents.Length; i++)
+        {
+            var name = plan.Agents[i % plan.Agents.Length];
+            var handler = _agents[name];
+            var speaker = graph.Node($"turn-{i:D3}", async (context, token) =>
+            {
+                var turn = new AgentTurn(name, plan.Task, context.Read(history), context);
+                AgentMessage reply;
+                try { reply = new(name, await handler(turn, token).ConfigureAwait(false)); }
+                catch (AgentTaskException error) when (!token.IsCancellationRequested)
+                {
+                    reply = new(name, error.Message) { Error = error.Code };
+                }
+                token.ThrowIfCancellationRequested();
+                context.Write(history, reply);
+            });
+            graph.AddEdge(previous, speaker);
+            if (plan.Kind == Operation.Fanout) graph.AddEdge(speaker, join);
+            else previous = speaker;
+        }
+        if (plan.Kind != Operation.Fanout) graph.AddEdge(previous, join);
+        return output;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Task<AgentWorkflowResult>[] remaining;
+        lock (_pending)
+        {
+            _closed = true;
+            remaining = _pending.Values.ToArray();
+        }
+        await Task.WhenAll(remaining).ConfigureAwait(false);
+    }
+}

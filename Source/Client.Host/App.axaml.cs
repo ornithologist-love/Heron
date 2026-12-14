@@ -26,15 +26,16 @@ public sealed partial class App : Application
             {
                 if (desktop.MainWindow != null) SingleInstanceGuard.BringWindowToFront(desktop.MainWindow);
             }));
-            desktop.ShutdownRequested += async (_, _) =>
-            {
-                await window.CloseDiagnosticsAsync();
-                await model.DisposeAsync();
-            };
             Dispatcher.UIThread.Post(async () =>
             {
                 await model.InitializeAsync();
-                if (Program.Options.Smoke) desktop.Shutdown(model.ReportSmoke());
+                if (Program.Options.Smoke)
+                {
+                    var result = await model.ReportSmokeAsync();
+                    await window.CloseDiagnosticsAsync();
+                    await model.DisposeAsync();
+                    desktop.Shutdown(result);
+                }
             });
         }
         base.OnFrameworkInitializationCompleted();
