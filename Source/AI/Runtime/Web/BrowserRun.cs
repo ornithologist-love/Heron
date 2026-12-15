@@ -16,6 +16,9 @@ internal sealed record Upload(string Name, string MediaType, string Base64)
 }
 internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null, string? Permission = null, string? Mode = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ScheduledTurn? Schedule { get; init; }
+
     public WebItem Item(string? target = null)
     {
         var text = Text.Trim();
@@ -34,6 +37,7 @@ internal sealed record WebItem(string Role, string Text, string? ID = null, stri
 internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
 {
     public string Status { get; set; } = "running";
+    public ScheduledTurn? Schedule { get; init; }
     public bool SupportsSteering { get; set; }
     public long Tokens { get; set; }
     public string Owner { get; set; } = "manager";
@@ -86,7 +90,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public ChatMessage[] Input(string text, bool first)
     {
         var messages = batch.Select(p => p.Message());
-        return first ? [.. chat.Document.Seed.Select(item => new ChatMessage(new ChatRole(item.Role), item.Text)), ..messages]
+        return first ? [.. chat.Document.InitialMessages().Select(item => new ChatMessage(new ChatRole(item.Role), item.Text)), ..messages]
             : messages.ToArray();
     }
 
@@ -165,6 +169,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             LiveInput? input;
             lock (chat.Sync)
             {
+                if (round.Schedule != null) return false;
                 if (chat.Received(item.ID) || _steering.Any(m => m.ID == item.ID)) return !promote;
                 if (Lifetime.IsCancellationRequested || _closed.Contains(target)) return false;
                 var queued = chat.Document.Queue.FirstOrDefault(p => p.ID == item.ID);
@@ -256,7 +261,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     {
         token.ThrowIfCancellationRequested();
         // A local shell grant is scoped to the foreground agent, never delegated to workers or ACP.
-        if (child == null && connection.Agent == null && call.Name == "run_shell" && chat.Permission == WebChat.FullAccess)
+        if (round.Schedule == null && child == null && connection.Agent == null && call.Name == "run_shell" && chat.Permission == WebChat.FullAccess)
             return true;
         // Provider call IDs can repeat across agents. Keep the display ID separate from the secret challenge.
         var callID = child == null ? call.CallId : $"{child.ID}/{call.CallId}";
@@ -304,9 +309,15 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         {
             if (connection.Agent is { } external)
             {
-                if (prompt.Files?.Length > 0 || chat.Document.Seed.Count != 0)
+                if (prompt.Files?.Length > 0 || chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
                     throw new InvalidOperationException("External agents require a plain text conversation.");
-                await external.RunAsync(chat.Document.Workspace, chat.Document.ExternalSession, prompt.Text,
+                var text = prompt.Text;
+                if (chat.Document.ExternalSession == null && chat.Document.ForkRounds != null)
+                {
+                    var history = string.Join("\n", chat.Document.InitialMessages().Select(i => $"{i.Role}: {i.Text}"));
+                    text = $"Previous conversation for reference:\n{history}\n\nCurrent user request:\n{text}";
+                }
+                await external.RunAsync(chat.Document.Workspace, chat.Document.ExternalSession, text,
                     this, token, chat.Permission, RegisterExternalSteer, id =>
                     {
                         lock (chat.Sync)

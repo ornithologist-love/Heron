@@ -37,7 +37,7 @@ public sealed class ShellWindowTests
 {
     [Fact]
     [Anchor("Docs/client-framework.md")]
-    public void SidebarIsExpandedWhilePinnedOrHoveredAndOnlyNativePagesFollowTheDrawer()
+    public void SidebarTogglePersistsAndKeepsContentAlignedWithNavigation()
     {
         var persisted = new List<bool>();
         using var state = new ShellState(pinned: false, persistPinned: persisted.Add);
@@ -45,14 +45,8 @@ public sealed class ShellWindowTests
         state.IsSidebarExpanded.Should().BeFalse();
         state.SidebarWidth.Should().Be(ShellState.CollapsedSidebarWidth);
 
-        state.IsSidebarPointerOver = true;
-        state.IsSidebarExpanded.Should().BeTrue();
-        state.SidebarWidth.Should().Be(ShellState.ExpandedSidebarWidth);
-        state.SidebarContentMargin.Left.Should().Be(ShellState.CollapsedSidebarWidth, "a hovering drawer floats over ordinary pages");
-        state.ContentFollowsSidebar = true;
-        state.SidebarContentMargin.Left.Should().Be(ShellState.ExpandedSidebarWidth, "a native page cannot be overlapped");
+        state.SidebarContentMargin.Left.Should().Be(ShellState.CollapsedSidebarWidth);
 
-        state.IsSidebarPointerOver = false;
         state.ToggleSidebarPinnedCommand.Execute(null);
         state.IsSidebarExpanded.Should().BeTrue();
         state.SidebarContentMargin.Left.Should().Be(ShellState.ExpandedSidebarWidth);
@@ -60,6 +54,7 @@ public sealed class ShellWindowTests
 
         state.ToggleSidebarPinnedCommand.Execute(null);
         persisted.Should().Equal(true, false);
+        state.SidebarContentMargin.Left.Should().Be(ShellState.CollapsedSidebarWidth);
         state.IsSidebarExpanded.Should().BeFalse();
     }
 

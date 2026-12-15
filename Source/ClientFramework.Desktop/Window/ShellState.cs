@@ -7,10 +7,7 @@ using Heron.ClientFramework.Infrastructure;
 namespace Heron.ClientFramework.Shell;
 
 /// <summary>
-///     View state of the shell window: the sidebar pin and hover state machine and the theme choice.
-///     The sidebar is expanded while it is pinned or the pointer is over it. Pages hosted in native child
-///     windows cannot be overlapped by the hovering sidebar, so for them the content edge follows the drawer;
-///     other pages keep the pinned width and let the drawer float over them.
+///     View state of the shell window: sidebar expansion and theme choice.
 /// </summary>
 public sealed partial class ShellState : ObservableObject, IDisposable
 {
@@ -33,21 +30,25 @@ public sealed partial class ShellState : ObservableObject, IDisposable
     public ShellText Text { get; }
 
     [ObservableProperty] private bool _isSidebarPinnedExpanded;
-    [ObservableProperty] private bool _isSidebarPointerOver;
 
-    /// <summary>True while the active page is a native child window that the drawer must not cover.</summary>
-    [ObservableProperty] private bool _contentFollowsSidebar;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNavigationVisible))]
+    [NotifyPropertyChangedFor(nameof(NavigationChevron))]
+    private bool _isNavigationExpanded = true;
 
-    public bool IsSidebarExpanded => IsSidebarPinnedExpanded || IsSidebarPointerOver;
-    public double SidebarWidth => IsSidebarExpanded ? ExpandedSidebarWidth : CollapsedSidebarWidth;
+    public bool HasNavigationGroup => IsSidebarExpanded && !string.IsNullOrEmpty(Text.NavigationGroupTitle);
+    public bool IsNavigationVisible => !HasNavigationGroup || IsNavigationExpanded;
+    public Icon NavigationChevron => IsNavigationExpanded ? Icon.ChevronDown : Icon.ChevronRight;
+
+    [RelayCommand]
+    private void ToggleNavigation() => IsNavigationExpanded = !IsNavigationExpanded;
+
+    public bool IsSidebarExpanded => IsSidebarPinnedExpanded;
+    public double ExpandedWidth { get; init; } = ExpandedSidebarWidth;
+    public double SidebarWidth => IsSidebarExpanded ? ExpandedWidth : CollapsedSidebarWidth;
     public double SidebarTextOpacity => IsSidebarExpanded ? 1 : 0;
 
-    public Thickness SidebarContentMargin => new(ContentFollowsSidebar
-        ? SidebarWidth
-        : IsSidebarPinnedExpanded ? ExpandedSidebarWidth : CollapsedSidebarWidth, 0, 0, 0);
-
-    /// <summary>One panel glyph family: contract while pinned open, expand while the rail is collapsed.</summary>
-    public Icon SidebarPinIcon => IsSidebarPinnedExpanded ? Icon.PanelLeftContract : Icon.PanelLeftExpand;
+    public Thickness SidebarContentMargin => new(SidebarWidth, 0, 0, 0);
     public string SidebarPinToolTip => IsSidebarPinnedExpanded ? Text.UnpinSidebar : Text.PinSidebar;
 
     /// <summary>The user's choice: <c>system</c>, <c>light</c> or <c>dark</c>.</summary>
@@ -68,16 +69,15 @@ public sealed partial class ShellState : ObservableObject, IDisposable
     public void SelectTheme(string mode) => ThemeService.Set(mode, persist: true);
 
     partial void OnIsSidebarPinnedExpandedChanged(bool value) => NotifySidebar();
-    partial void OnIsSidebarPointerOverChanged(bool value) => NotifySidebar();
-    partial void OnContentFollowsSidebarChanged(bool value) => OnPropertyChanged(nameof(SidebarContentMargin));
 
     private void NotifySidebar()
     {
         OnPropertyChanged(nameof(IsSidebarExpanded));
+        OnPropertyChanged(nameof(HasNavigationGroup));
+        OnPropertyChanged(nameof(IsNavigationVisible));
         OnPropertyChanged(nameof(SidebarWidth));
         OnPropertyChanged(nameof(SidebarTextOpacity));
         OnPropertyChanged(nameof(SidebarContentMargin));
-        OnPropertyChanged(nameof(SidebarPinIcon));
         OnPropertyChanged(nameof(SidebarPinToolTip));
     }
 

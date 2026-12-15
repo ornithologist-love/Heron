@@ -16,6 +16,12 @@ import { isBuiltInPreset } from './locales.ts'
 /** The agent-preset settings namespace on the host wire. */
 export const AGENT_PRESET_SETTINGS_NS = 'agent-preset-registry'
 
+// Runtime modes are session choices, separate from the editable preset registry.
+export const runtimeModes: readonly AgentPresetOption[] = [
+  { id: 'solo', name: '单体模式', description: '由当前 Agent 独立完成任务。' },
+  { id: 'orchestrated', name: '编排模式', description: '允许当前 Agent 委派子任务、并行执行和交接。' },
+]
+
 /**
  * Persist one preset as the default for sessions created later.
  *

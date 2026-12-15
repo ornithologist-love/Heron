@@ -34,6 +34,7 @@ public sealed partial class AiProductView : UserControl
     private TaskCompletionSource _presentationReady = NewReady();
     private bool _started;
     private bool _disposed;
+    private bool _sidebarReady;
     private bool _pendingWorkspaceRefresh;
     private CoreWebView2? _windowsBrowser;
     private Window? _ownerWindow;
@@ -135,6 +136,7 @@ public sealed partial class AiProductView : UserControl
     public NativeWebView Browser => _browser;
     public bool IsReady => !_browserReleased && !_resumingBrowser && _presentationReady.Task.IsCompletedSuccessfully;
     public event Action? PresentationReady;
+    public event Action<JsonElement>? SidebarChanged;
     public event Action? LoadStateChanged;
     public bool HasLoadFailed { get; private set; }
 
@@ -232,6 +234,7 @@ public sealed partial class AiProductView : UserControl
             if (browser != null) await PrepareNativeBrowserBridgeAsync(browser, uri);
             if (_inputDiagnostics != null) await _inputDiagnostics.PrepareAsync();
         }
+        if (_view == "hosted") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=hosted" }.Uri;
         if (!_disposed) _browser.Navigate(uri);
     }
 
@@ -278,7 +281,7 @@ public sealed partial class AiProductView : UserControl
         if (_disposed) return;
         _pendingWorkspaceRefresh = !IsReady;
         if (_pendingWorkspaceRefresh) return;
-        try { await _browser.InvokeScript("window.dispatchEvent(new Event('heron-workspaces-changed'))"); }
+        try { await _browser.InvokeScript("window.dispatchEvent(new CustomEvent('heron-workspaces-changed',{detail:" + _runtime.SessionSchedules + "}))"); }
         catch (Exception error) { _runtime.Logger.LogDebug(error, "Workspace refresh interrupted"); }
     });
 
@@ -470,6 +473,7 @@ public sealed partial class AiProductView : UserControl
     {
         if (_disposed) return;
         _startupClock.Restart();
+        _sidebarReady = false;
         _hasNavigation = false;
         HasLoadFailed = false;
         if (_presentationReady.Task.IsCompleted) _presentationReady = NewReady();
@@ -512,6 +516,14 @@ public sealed partial class AiProductView : UserControl
                         && linkScheme.GetString() is "http" or "https" ? linkScheme.GetString() : "other";
                     ReportBrowserDiagnostic("link-click", $"scheme={scheme} targetBlank={root.TryGetProperty("targetBlank", out var blank) && blank.ValueKind == JsonValueKind.True} trusted={root.TryGetProperty("trusted", out var trusted) && trusted.ValueKind == JsonValueKind.True} prevented={root.TryGetProperty("prevented", out var prevented) && prevented.ValueKind == JsonValueKind.True}");
                     break;
+                case "heron-ai-sidebar" when _view == "hosted":
+                    SidebarChanged?.Invoke(root.GetProperty("rows").Clone());
+                    if (!_sidebarReady)
+                    {
+                        _sidebarReady = true;
+                        LogStartupStage("sidebar-ready");
+                    }
+                    break;
                 case "heron-ai-chat-ready":
                     if (!_chatPageReady.Task.IsCompleted) LogStartupStage("chat-ready");
                     _chatPageReady.TrySetResult();
@@ -532,7 +544,7 @@ public sealed partial class AiProductView : UserControl
                     _readyTimeout = null;
                     HasLoadFailed = false;
                     _presentationReady.TrySetResult();
-                    if (_pendingWorkspaceRefresh) OnWorkspacesChanged();
+                    if (_pendingWorkspaceRefresh || _runtime.SessionSchedules != "{}") OnWorkspacesChanged();
                     if (_resumingBrowser) break;
                     if (_manageBrowserVisibility) _browser.IsVisible = true;
                     LoadStateChanged?.Invoke();

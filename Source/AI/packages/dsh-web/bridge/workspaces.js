@@ -58,8 +58,12 @@ export async function installWorkspaces(ctx, host) {
   async function archive({sessionId, stopActivity}, archived) {
     const chat = info.chats.find(c => c.id === sessionId)
     if (!chat) return fail('会话已移除。')
-    if (archived && chat.active && !stopActivity)
-      return fail('请先停止当前回合。', 'workspace/session-active', { sessionId, activity: [{ kind: 'turn' }] })
+    if (archived && !stopActivity) {
+      const activity = chat.active ? [{ kind: 'turn' }] : []
+      const items = globalThis.heronSessionSchedules?.[sessionId]
+      if (items?.length) activity.push({ kind: 'schedule', items })
+      if (activity.length) return fail('请先停止会话活动。', 'workspace/session-active', { sessionId, activity })
+    }
     if (archived && stopActivity) await api('chats/' + sessionId + '/stop-and-archive', {})
     else await api('chats/' + sessionId, {archived}, 'PATCH')
     await host.refresh()

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Binaries/Heron'),
+    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Publish/Heron'),
     [string]$Feed,
     [switch]$List,
     [switch]$ValidateOnly,
@@ -105,7 +105,7 @@ if (@($dirty).Count -gt 0 -and !$ValidateOnly) {
 }
 
 # Only package archives are staged. Compilation uses each project's normal bin/obj directories.
-$stagingRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'Binaries/Heron/.pack-staging'
+$stagingRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'Publish/Heron/.pack-staging'
 $staging = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
 [System.IO.Directory]::CreateDirectory($staging) | Out-Null
 foreach ($package in $packages) {

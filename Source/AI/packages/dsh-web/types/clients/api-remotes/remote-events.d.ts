@@ -99,18 +99,6 @@ export declare const API_REMOTE_FORWARDED_EVENTS: readonly [{
     readonly event: "plugin-manager/changed";
     readonly mode: "emit";
 }, {
-    readonly event: "plugin-manager/install-log";
-    readonly mode: "emit";
-}, {
-    readonly event: "plugin-manager/install-state";
-    readonly mode: "emit";
-}, {
-    readonly event: "plugin-manager/update-state";
-    readonly mode: "emit";
-}, {
-    readonly event: "plugin-market/changed";
-    readonly mode: "emit";
-}, {
     readonly event: "settings/document-updated";
     readonly mode: "emit";
 }, {

@@ -12,6 +12,7 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
     public bool FullAccess { get; init; }
     public string? ReasoningEffort { get; init; }
     public bool ExplicitOffEffort { get; init; }
+    public bool Scheduled { get; init; }
     public bool UnattendedChildren { get; init; }
     public bool NoTools { get; init; }
     internal static string? Root(string variable)
@@ -78,7 +79,7 @@ internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, 
     public static CapabilityProfile Resolve(AgentRoleDefinition role, AgentRoleDefinition owner, bool root, bool builtIn, Headless? config)
     {
         var unattended = !root && (config is { Interactive: false } or { UnattendedChildren: true });
-        var writer = role.Writable && owner.Writable && !unattended && (root || config?.ReadOnly != true);
+        var writer = role.Writable && owner.Writable && !unattended && (root && config?.Scheduled != true || config?.ReadOnly != true);
         return new(root, writer, unattended, root && writer && builtIn);
     }
 }

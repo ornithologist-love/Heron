@@ -3,6 +3,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../packages/dsh-web/clients/quota/assets/*.svg" LogicalName="Quota.%(Filename).svg" />
     <EmbeddedResource Include="AiWebViewInputDiagnostics.js" LogicalName="HeronAI.WebViewInputDiagnostics.js" />
     <EmbeddedResource Include="AiNativeBrowserBridge.js" LogicalName="HeronAI.NativeBrowserBridge.js" />
     <PackageReference Include="Avalonia" />

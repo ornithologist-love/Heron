@@ -1040,6 +1040,8 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
           return () => style.remove()
         })
 
+        // The desktop shell owns the quota footer and its refresh cycle.
+        if (ctx.managedHost.info.localPicker && window.chrome?.webview) return
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',
           id: 'heron-ai-quota',

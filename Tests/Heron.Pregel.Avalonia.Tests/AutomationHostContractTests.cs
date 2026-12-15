@@ -50,6 +50,11 @@ public sealed class AutomationHostContractTests
 
             var task = new AutomationTask { Id = "mock-task", Name = "Mock task", TemplateId = plainId };
             host.Save(task);
+            var official = task with { Id = "official.0123456789abcdef01234567" };
+            Assert.Equal(official.Id, host.RegisterInvocationTask(official, new Dictionary<string, string>()).Id);
+            Assert.Equal(official.Id, host.GetOrCreateTask(official).Id);
+            Assert.Equal(task.Id, host.GetOrCreateTask(task).Id);
+            Assert.Throws<AutomationValidationException>(() => host.Save(task with { Id = "another-local" }));
             var failure = Assert.Throws<InvalidOperationException>(() => host.StartSelectedRun(task.Id, new HashSet<string> { "mock-step" }));
             Assert.Contains("只有 Graph 流程", failure.Message);
             Assert.Empty(host.History(task.Id));

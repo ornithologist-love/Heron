@@ -32,7 +32,9 @@ Windows x64 发行包内含 .NET 和 ASP.NET Core 8。`Runtime/Heron.AI.csproj` 
 
 Web 与无头模式共用 `TurnEngine`、`TurnRuntime` 和 `TurnStore`。渠道来自随包目录、宿主指定的目录或本地设置，支持 OpenAI Chat Completions 和 Responses。配置远程网关时，远程请求须提供绑定会话和回合且未过期的授权，签名由网关验证。网关只支持 Chat Completions。密钥独立存储，浏览器只获取渠道元数据。内置工作区为 `<stateDir>/workspace`，宿主可以指定目录或推送候选工作区。仅首个根目录参与工具授权。
 
-前台 Agent 通过 Spawn、Wait、Fanout、GroupChat 和 Handoff 提交业务参数，[Agent 编排工具](../../../../Docs/pregel.md#agent-编排工具)在 C# 中校验参数并构造临时子图，Heron.Pregel 负责[执行和恢复](../../../../Docs/pregel-engine.md#运行时子图)。设置 `allowAgentOrchestration: false` 可关闭委派。页面从事件流读取工具和子节点的关联、进度、回复及用量。Handoff 结束当前推理循环，写入交接工具结果、接管者的回答和新负责人。
+Web 新建的 MAF 会话默认使用单体模式。宿主开放编排时，可在首条消息发送前通过工作区旁的模式菜单切换。选择随会话保存，与模型和权限独立。单体模式不注入委派工具，编排模式允许 Agent 按需委派。外部 Agent 使用自己的工具管理机制。
+
+编排模式下，前台 Agent 通过 Spawn、Wait、Fanout、GroupChat 和 Handoff 提交业务参数，[Agent 编排工具](../../../../Docs/pregel.md#agent-编排工具)在 C# 中校验参数并构造临时子图，Heron.Pregel 负责[执行和恢复](../../../../Docs/pregel-engine.md#运行时子图)。设置 `allowAgentOrchestration: false` 可关闭委派。页面从事件流读取工具和子节点的关联、进度、回复及用量。Handoff 结束当前推理循环，写入交接工具结果、接管者的回答和新负责人。
 
 Web 会话创建时固定工作区，默认只读。空闲会话可切换权限，首轮前可更换模型。文件工具使用 MAF 文件存储，受限 Shell 走 MXC。仅本机用户显式确认的会话可用完全权限，Shell 在宿主执行。授权只留在内存，降权、归档或重启后失效，临时对话不继承授权。Windows 工作台在完全权限下允许用户手动打开本机终端，撤回授权会关闭该会话的终端。对需要批准的工具，MAF 挂起请求，Web 只接受当前会话、当前回合的一次性审批码。重连可以继续审批，旧码和重复回复无效。追加指令经 MAF 注入主 Agent 或指定运行中的子 Agent。停止会取消该回合的子图和工具。Web 通过 `search_mcp_tools` 查找已配置的服务，结果从同一回合的下一步推理开始可用，调用仍需批准。
 
@@ -126,7 +128,7 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 ## 5. 新功能的归属
 
 - **公共运行时**：持有模型与原生 Agent、技能注册、MCP 生命周期、工作区与宿主协议。
-- **公共前端**使用 DSH Web 的侧栏、会话、输入框、工作区文件浏览、模型设置、审批与插件管理。旧版历史在侧栏按需打开。Web 端只装配已声明的[浏览器插件](extensions.md)，依赖 DSH Node 服务的终端、任务调度和动态 Cordis 管理面板未启用。
+- **公共前端**使用 DSH Web 的侧栏、会话、输入框、工作区文件浏览、模型设置和审批。侧栏「连接器」提供 MCP、技能和已安装包的管理入口。旧版历史在侧栏按需打开。Web 端只装配已声明的[浏览器插件](extensions.md)，依赖 DSH Node 服务的终端、任务调度和动态 Cordis 管理面板未启用。
 - **可选扩展包**：持有业务编排、业务 Skill、远程服务策略、自动化请求与产品更新（装配边界见 [扩展架构](extensions.md)）。
 
 ## 6. 构建与发行

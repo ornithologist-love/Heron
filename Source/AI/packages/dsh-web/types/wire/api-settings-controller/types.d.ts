@@ -34,7 +34,3 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         };
     }
 }
-/** Confirmation that the settings document was handed to the native editor. */
-export interface SettingsDocumentOpenValue {
-    readonly opened: true;
-}

@@ -20,7 +20,7 @@ Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可�
 
 环境要求：PowerShell 7、支持 .NET 8 的 .NET SDK（Go 服务端构建另需 Go 工具链）。
 
-- **预览打包计划或构建全量框架包**：
+- **预览打包计划或构建全量框架包**（产物输出到工作区 `Publish/Heron`，不进入 Git）：
   ```powershell
   pwsh -File ./Pack.ps1 -List
   pwsh -File ./Pack.ps1

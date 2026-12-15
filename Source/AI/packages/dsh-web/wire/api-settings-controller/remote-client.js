@@ -69,10 +69,6 @@ const _deepseek_ai_dsh_api_settings_controller_settings_mutate_result$schema = (
 })).describe('Every schema-declared secret slot with its configured state.'),
   'revision': z.number().describe('Monotonic revision of the raw entry configuration this view was read at. Send it back as `expectedRevision` on a write so a stale editor is refused rather than silently overwriting a concurrent change.'),
 }))
-let _deepseek_ai_dsh_api_settings_controller_settings_openSettingsDocument_result$schema$value
-const _deepseek_ai_dsh_api_settings_controller_settings_openSettingsDocument_result$schema = () => (_deepseek_ai_dsh_api_settings_controller_settings_openSettingsDocument_result$schema$value ??= z.object({
-  'opened': z.literal(true).readonly(),
-}))
 let _deepseek_ai_dsh_api_settings_controller_settings_replace_parameter_0$schema$value
 const _deepseek_ai_dsh_api_settings_controller_settings_replace_parameter_0$schema = () => (_deepseek_ai_dsh_api_settings_controller_settings_replace_parameter_0$schema$value ??= z.string())
 let _deepseek_ai_dsh_api_settings_controller_settings_replace_parameter_1$schema$value
@@ -344,22 +340,6 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
         jsonSchema: {"type":"object","properties":{"autoGenerate":{"type":"boolean","description":"Generate a page if no custom page is registered for this instance."},"ns":{"type":"string","description":"Namespace key (`llm-deepseek`, `llm-pi-ai`, …)."},"schema":{"description":"Serialized schemastery schema envelope (`schema.toJSON()`); rehydrate with `new Schema(json)`."},"value":{"description":"Redacted resolved value (schema defaults → composition base → user layer)."},"base":{"description":"Redacted composition base layer, with defaults resolved."},"user":{"description":"Redacted raw user section, when one exists; a field's presence here marks it user-overridden."},"applies":{"type":"string","const":"live","description":"When the owner applies changes."},"secrets":{"type":"array","items":{"type":"object","properties":{"path":{"type":"array","items":{"type":"string"},"description":"Path from the section root to the removed field."},"set":{"type":"boolean","description":"Whether the slot currently holds a value; the value itself never rides."}},"required":["path","set"],"additionalProperties":true},"description":"Every schema-declared secret slot with its configured state."},"revision":{"type":"number","description":"Monotonic revision of the raw entry configuration this view was read at. Send it back as `expectedRevision` on a write so a stale editor is refused rather than silently overwriting a concurrent change."}},"required":["autoGenerate","ns","schema","value","applies","secrets","revision"],"additionalProperties":true},
       },
       sourceLocation: {"file":"packages/api/settings-controller/src/index.ts","line":152,"column":9},
-    },
-    'settings/openSettingsDocument': {
-      service: 'settingsController',
-      description: 'Materialize the provider-owned settings document and open it in a native text editor.',
-      invocation: { kind: 'direct' },
-      parameters: [
-      ],
-      cancellation: { parameter: 'signal' },
-      result: {
-        mode: 'strict',
-        typeSymbol: '@deepseek-ai/dsh-api-settings-controller/types#SettingsDocumentOpenValue',
-        create: _deepseek_ai_dsh_api_settings_controller_settings_openSettingsDocument_result$schema,
-        description: 'confirmation after the native opener accepts the document.',
-        jsonSchema: {"type":"object","properties":{"opened":{"type":"boolean","const":true}},"required":["opened"],"additionalProperties":true},
-      },
-      sourceLocation: {"file":"packages/api/settings-controller/src/index.ts","line":167,"column":9},
     },
     'settings/replace': {
       service: 'settingsController',

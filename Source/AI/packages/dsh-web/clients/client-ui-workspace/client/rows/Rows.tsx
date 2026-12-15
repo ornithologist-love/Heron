@@ -1,3 +1,4 @@
+import { scheduleTitle, useSessionSchedules } from './sessionSchedules.ts'
 /**
  * Workspace browser tree row components (figma Cell set 14:3080): pure presentational —
  * all data and callbacks arrive via props. Hover swaps (folder->chevron,
@@ -14,7 +15,7 @@ import type { PointerEvent, ReactNode, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular, IconPersonalizationOutlineRegular,
+  HoverCard, IconClockOutlineRegular, IconArchiveOutlineRegular, IconPersonalizationOutlineRegular,
   IconFolderCloseRegular, IconFolderOpenRegular,
   IconNewChatOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useRowDragPreview,
@@ -54,7 +55,7 @@ type RowRenderSlots = PropsRenderSlots<
 >['renderSlot']
 
 /** Row display title: blank rows show the localized New Session label. */
-function displayTitle(node: SessionNode, t: RowTranslate): string {
+export function displayTitle(node: SessionNode, t: RowTranslate): string {
   return node.blank ? t('session.new') : (node.title || t('session.untitled'))
 }
 
@@ -157,7 +158,7 @@ export function timeLabel(updatedAt: number, now: number, t: RowTranslate): stri
 }
 
 /** Hover-card variant: distances wrap in the ago template; the now bucket stays bare (no "now ago"). */
-function hoverTimeLabel(updatedAt: number, now: number, t: RowTranslate): string {
+export function hoverTimeLabel(updatedAt: number, now: number, t: RowTranslate): string {
   const { unit, n } = relativeTime(updatedAt, now)
   return unit === 'now' ? t('time.now') : t('time.ago', { t: t(`time.${unit}`, { n }) })
 }
@@ -167,7 +168,7 @@ function hoverTimeLabel(updatedAt: number, now: number, t: RowTranslate): string
  * clock pattern): `toLocaleString` would follow the browser language, not the
  * app locale, and produce mixed-language text after a switch.
  */
-function createdLabel(createdAt: number, t: RowTranslate): string {
+export function createdLabel(createdAt: number, t: RowTranslate): string {
   const d = new Date(createdAt)
   const pad2 = (v: number): string => String(v).padStart(2, '0')
   const date = t('date.ymd', { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() })
@@ -698,6 +699,7 @@ export function SessionNodeItem({
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
+  const schedule = scheduleTitle(useSessionSchedules()?.[node.id])
   const showStatus = primaryStatus.state !== 'idle'
   // Archived rows hold their in-place grayed slot, so manual reorder cannot
   // move them. Pinned rows drag within the pinned block: the browser gates
@@ -780,17 +782,18 @@ export function SessionNodeItem({
           and is cleared by opening the session. Archived rows keep the slot
           blank — the grayed row carries the archived look — and their live
           status stays on the hover card only. */}
-      {(!flat || showStatus) && (
+      {(!flat || showStatus || schedule) && (
         <span className={css.slot}>
           {!row.archived && !row.blank && (showStatus
             ? <SessionStatusDots statuses={statuses} />
+            : schedule ? <span title={schedule} aria-label={schedule}><IconClockOutlineRegular size={14} /></span>
             : renderSlot('sidebar.session.row.leading', { sessionId: node.id }))}
         </span>
       )}
       {renderSlot('sidebar.session.row.icon', { sessionId: node.id, size: 16 })}
       <span
         ref={titleRef}
-        className={clsx(css.title, flat && !showStatus && css.flatTitle)}
+        className={clsx(css.title, flat && !showStatus && !schedule && css.flatTitle)}
         onMouseDown={(e) => {
           if (e.detail !== 1) return
           renameArmed.current = true

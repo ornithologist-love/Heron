@@ -70,8 +70,8 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
   - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Source/Client.Controls.Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
 - **热重载门控**：`Debug` 构建启用原生 AXAML 热重载；`Release` 构建完全剥离 `HotAvalonia` 与运行时 XAML Loader 依赖。
 
-## 包与源码联调
+## 包交付与源码引用
 
-控件包遵循统一的[包交付流程](package-workflow.md)，内置主题资源、控件实现与第三方开源声明（`THIRD-PARTY-NOTICES.md`），Gallery 本身不随 NuGet 库发布。接入方默认消费已打包的 NuGet 产物，仅在显式开启源码联调时切换至本地项目引用。
+控件包遵循统一的[包交付流程](package-workflow.md)，内置主题资源、控件实现与第三方开源声明（`THIRD-PARTY-NOTICES.md`），Gallery 本身不随 NuGet 库发布。项目开发默认通过 `ProjectReference` 相对引用仓内 `Heron/Source`；NuGet 产物用于发布线并输出到 `Publish/Heron`。
 
 宿主与所有插件必须共享同一份 `Heron.ClientControls` 程序集实例。若宿主迁移或重命名共享程序集，必须同步更新 `avares://` 资源 URI、`host-api.json` 共享程序集名单、SDK 导出列表与构建输入指纹。

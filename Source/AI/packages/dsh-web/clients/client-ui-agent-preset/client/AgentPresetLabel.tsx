@@ -16,6 +16,7 @@ import { IconAgentPresetOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { AgentPresetSettingsState } from './settings-store.ts'
+import { runtimeModes } from './settings-store.ts'
 import { presetDisplayText } from './locales.ts'
 import { hidesPreset } from './preset-visibility.ts'
 import css from './AgentPresetLabel.module.css'
@@ -58,12 +59,12 @@ export function AgentPresetLabel({
   useEffect(() => {
     // Deployments that compose no presets never label anything, so the roster
     // is only worth a request once a session reports one this package presents.
-    if (shown !== undefined) void load()
+    if (shown !== undefined && !runtimeModes.some(mode => mode.id === shown)) void load()
   }, [shown, load])
 
   if (shown === undefined) return null
 
-  const option = options.find(entry => entry.id === shown)
+  const option = runtimeModes.find(entry => entry.id === shown) ?? options.find(entry => entry.id === shown)
   const text = option === undefined ? undefined : presetDisplayText(option, t)
   return (
     <span className={css.label} title={text?.description ?? t('headerHint')}>

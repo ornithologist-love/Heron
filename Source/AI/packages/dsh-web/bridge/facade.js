@@ -58,6 +58,10 @@ export function installFacade(ctx, host) {
   }
   async function open(value) {
     if (typeof value?.sessionId !== 'string') throw Error('无效的会话视图参数。')
+    if (!ctx.sessions.list.getSnapshot().byId[value.sessionId]) {
+      await host.refresh()
+      await ctx.sessions.refresh()
+    }
     await inputFor(value.sessionId)
     return { sessionId: value.sessionId }
   }
@@ -108,17 +112,54 @@ export function installFacade(ctx, host) {
       } catch (error) { post({ event: 'heron-ai-chat-transfer-result', id: request.id, ok: false, error: error.message }) }
       finally { if (transfers.get(request.id) === controller) transfers.delete(request.id) }
     }
+    let menu, menuKey
+    async function resolveMenu({ kind, id, key }) {
+      menuKey = key
+      menu?.dispose()
+      menu = undefined
+      const item = kind === 'workspace'
+        ? ctx.workspaces.list.getSnapshot().items.find(row => row.workspaceId === id)
+        : ctx.sessions.list.getSnapshot().byId[id]
+      if (!item || item.blank) return []
+      const value = kind === 'workspace'
+        ? { workspaceId: id, displayTitle: item.title, path: item.path }
+        : { sessionId: id, displayTitle: item.displayTitle ?? item.title ?? '' }
+      const current = menu = ctx.contextMenus.resolve({ kind, value })
+      await current.ready
+      if (menu !== current) return []
+      return current.source.getSnapshot()
+    }
+    async function sidebarForm(action, value) {
+      const event = new CustomEvent('heron-' + action, { cancelable: true, detail: value })
+      if (window.dispatchEvent(event)) throw Error('当前工作区操作不可用')
+      return (await value.result) ?? true
+    }
     const bridge = { request: async request => {
       try {
         const value = request.action === 'selection' ? await selection()
           : request.action === 'open' ? await open(request.value)
+          : ['sidebar-rename', 'sidebar-icon', 'sidebar-confirm'].includes(request.action) ? await sidebarForm(request.action, request.value)
+          : request.action === 'sidebar-menu' ? await resolveMenu(request.value)
+          : ['sidebar-open', 'sidebar-drop', 'sidebar-overflow', 'sidebar-row', 'sidebar-connectors', 'sidebar-view', 'sidebar-add', 'sidebar-create'].includes(request.action)
+            ? window.dispatchEvent(new CustomEvent('heron-sidebar-command', { detail: request }))
+          : request.action === 'sidebar-search' ? window.dispatchEvent(new CustomEvent('heron-sidebar-search', { detail: request.value }))
+          : request.action === 'sidebar-command' ? (menuKey === request.value.key && menu?.select(request.value.id), true)
+          : request.action === 'sidebar-dismiss' ? (menuKey === request.value.key && menu?.dispose(), true)
+          : request.action === 'select-session' ? (ctx.uiWorkspace.openSession(request.value), true)
+          : request.action === 'toggle-workspace' ? window.dispatchEvent(new CustomEvent('heron-toggle-workspace', { detail: request.value }))
+          : request.action === 'new-session' ? (ctx.uiWorkspace.startSession(), true)
+          : request.action === 'settings' ? (ctx.settingsShell.open(), true)
           : request.action === 'capture' ? capture()
           : request.action === 'restore' ? await restore(request.value) : (() => { throw Error('未知的会话视图操作。') })()
         post({ event: 'heron-ai-presentation-result', id: request.id, ok: true, value })
       } catch (error) { post({ event: 'heron-ai-presentation-result', id: request.id, ok: false, error: error.message }) }
     } }
     window.heronAiPresentation = bridge
-    window.addEventListener('heron-workspaces-changed', () => {
+    window.addEventListener('heron-workspaces-changed', event => {
+      if (event.detail) {
+        window.heronSessionSchedules = event.detail
+        window.dispatchEvent(new Event('heron-schedules-changed'))
+      }
       void host.refresh().catch(error => console.warn('Workspace refresh failed', error))
     }, { signal: lifetime.signal })
     window.heronAiOpenAutomationSession = transfer
@@ -126,6 +167,7 @@ export function installFacade(ctx, host) {
     post({ event: 'heron-ai-presentation-ready' })
     post({ event: 'heron-ai-chat-ready' })
     return () => {
+      menu?.dispose()
       lifetime.abort(); transfers.clear()
       if (window.heronAiPresentation === bridge) delete window.heronAiPresentation
       if (window.heronAiOpenAutomationSession === transfer) delete window.heronAiOpenAutomationSession

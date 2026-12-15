@@ -19,7 +19,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
-import { presetOptions, readRoster } from './settings-store.ts'
+import { presetOptions, readRoster, runtimeModes } from './settings-store.ts'
 import type { AgentPresetOption } from './settings-store.ts'
 
 /** Hero-chip snapshot. */
@@ -104,6 +104,11 @@ export class AgentPresetSeatController {
   * @returns once the snapshot reflects the host.
   */
   async load(): Promise<void> {
+    if (this.deferredActivation) {
+      this.set({ options: runtimeModes })
+      await this.apply()
+      return
+    }
     const generation = ++this.loadGeneration
     const roster = await readRoster(this.ctx)
     if (generation !== this.loadGeneration) return

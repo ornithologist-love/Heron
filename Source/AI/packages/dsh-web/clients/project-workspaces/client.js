@@ -141,6 +141,47 @@ export async function apply(ctx) {
     image.onerror = () => { URL.revokeObjectURL(url); reject(Error('图片无法读取')) }
     image.src = url
   })
+  const textDecoration = (value, color) => {
+    const text = [...value.trim()].slice(0, 2).join('')
+    return text ? { kind: 'text', text, color, src: textIcon(text, color) } : undefined
+  }
+  const emojiDecoration = emoji => ({ kind: 'emoji', emoji, src: emojiIcon(emoji) })
+  const imageDecoration = async file => ({ kind: 'image', src: await imageIcon(file) })
+  // Native and Web editors use the same rasterizer and serialized workspace updates.
+  ctx.effect(() => {
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
+    const handle = event => {
+      const { id, edit } = event.detail
+      if (!ctx.workspaces.list.getSnapshot().items.some(row => row.workspaceId === id)) return
+      const target = { kind: 'local', workspaceId: id }
+      const current = () => settings.decorations?.[decorationKey(target)]?.icon
+      event.preventDefault()
+      event.detail.result = (async () => {
+        if (!edit) return { colors: ICON_COLORS, emojis: ICON_EMOJIS, icon: current() }
+        let icon
+        switch (edit.kind) {
+          case 'text':
+            icon = textDecoration(edit.text, edit.color)
+            if (!icon) return { icon: current() }
+            break
+          case 'emoji': icon = emojiDecoration(edit.emoji); break
+          case 'image': {
+            const bytes = Uint8Array.from(atob(edit.data), c => c.charCodeAt(0))
+            icon = await imageDecoration(new Blob([bytes], { type: edit.type }))
+            break
+          }
+          case 'reset': break
+          default: throw Error('未知的图标类型')
+        }
+        saveDecoration(target, { icon })
+        await writes
+        if (error) throw Error(error)
+        return { icon: current() }
+      })()
+    }
+    window.addEventListener('heron-sidebar-icon', handle)
+    return () => window.removeEventListener('heron-sidebar-icon', handle)
+  })
   function IconEditor({ editor }) {
     const dialog = React.useRef(null)
     const fileInput = React.useRef(null)
@@ -153,8 +194,8 @@ export async function apply(ctx) {
     React.useEffect(() => { dialog.current.showModal(); return () => dialog.current?.close() }, [])
     const close = () => { iconEditor = null; notify() }
     const apply = value => { setIcon(value); setError(''); saveDecoration(editor.target, { icon: value }) }
-    const pickFile = file => { imageIcon(file).then(src => apply({ kind: 'image', src })).catch(failure => setError(failure.message)) }
-    const applyText = (value, nextColor) => { const trimmed = [...value.trim()].slice(0, 2).join(''); if (trimmed) apply({ kind: 'text', text: trimmed, color: nextColor, src: textIcon(trimmed, nextColor) }) }
+    const pickFile = file => { imageDecoration(file).then(apply).catch(failure => setError(failure.message)) }
+    const applyText = (value, nextColor) => { const icon = textDecoration(value, nextColor); if (icon) apply(icon) }
     return h('dialog', { ref: dialog, className: 'heron-ai-icon-editor', 'aria-labelledby': 'heron-ai-icon-editor-title',
       onCancel: event => { event.preventDefault(); close() } },
       h('header', null,
@@ -172,7 +213,7 @@ export async function apply(ctx) {
           onChange: event => { pickFile(event.target.files[0]); event.target.value = '' } }))
       : tab === 'emoji' ? h('div', { className: 'heron-ai-icon-emojis' }, ICON_EMOJIS.map(emoji =>
         h('button', { key: emoji, type: 'button', 'aria-pressed': icon?.kind === 'emoji' && icon.emoji === emoji,
-          onClick: () => apply({ kind: 'emoji', emoji, src: emojiIcon(emoji) }) }, emoji)))
+          onClick: () => apply(emojiDecoration(emoji)) }, emoji)))
       : h('div', { className: 'heron-ai-icon-text' },
         h('input', { value: text, maxLength: 4, 'aria-label': '图标文字', placeholder: '字',
           onChange: event => { setText(event.target.value); applyText(event.target.value, color) } }),

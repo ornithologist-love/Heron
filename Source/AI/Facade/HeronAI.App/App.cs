@@ -6,7 +6,7 @@ using Avalonia.Platform;
 namespace HeronAI.App;
 
 public sealed record AppIdentity(string Name, string StateFolder, string HostSource, Func<Stream> OpenIcon,
-    string? HostIntegration = null, string WindowsRuntimeExecutable = "HeronAI.exe");
+    string? HostIntegration = null, string WindowsRuntimeExecutable = "HeronAI.exe", Func<Stream>? OpenBillingIcon = null);
 
 public sealed class App : Application
 {

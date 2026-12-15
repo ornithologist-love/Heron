@@ -302,6 +302,10 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         Reschedule();
     }
 
+    private static bool SameNameScope(AutomationTask left, AutomationTask right) =>
+        left.TemplateId == right.TemplateId &&
+        left.Id.StartsWith("official.", StringComparison.Ordinal) == right.Id.StartsWith("official.", StringComparison.Ordinal);
+
     /// <summary>Atomic template/name reuse for concurrent CLI callers creating the same task.</summary>
     public AutomationTask GetOrCreateTask(AutomationTask task)
     {
@@ -309,7 +313,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         {
             using var update = _store.BeginUpdate();
             RefreshExternalRunsLocked();
-            var existing = _document.Tasks.FirstOrDefault(t => t.TemplateId == task.TemplateId
+            var existing = _document.Tasks.FirstOrDefault(t => SameNameScope(t, task)
                 && t.Name == task.Name);
             if (existing != null) return ResolveTriggersLocked(existing);
             Save(ResolveTriggersLocked(task));
@@ -592,6 +596,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 StateRoot = _store.Root, FinalizationCancellationToken = run.FinalizationCancellation.Token,
                 ReexecutionSourceRunId = run.Record.SourceRunId, Reexecution = run.Reexecution, ManualSkip = run.ManualSkip,
                 RemoteRequestId = run.Record.RemoteRequestId, Subgraph = run.Record.Subgraph,
+                LinkSession = (session, turn) => Publish(run, r => r with { SessionID = session, TurnID = turn }, true),
                 ReadSnapshot = () => FindRun(run.Task.Id, run.Record.RunId) };
             context.MutationRunner = MutationRunnerFactory?.Invoke(context);
             context.ResourceCoordinator = ResourceCoordinatorFactory?.Invoke(context)
@@ -710,6 +715,17 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             while (!token.IsCancellationRequested)
             {
                 var occurrence = task.NextScheduleOccurrence(new DateTimeOffset(_now()));
+                if (occurrence == DateTimeOffset.MaxValue)
+                {
+                    lock (_gate)
+                    {
+                        if (_schedule != schedule) return;
+                        _scheduledTimes.Remove(task.Id);
+                        UpdateBackgroundExecutionLocked();
+                    }
+                    Changed?.Invoke();
+                    return;
+                }
                 var due = occurrence.LocalDateTime;
                 lock (_gate)
                 {
@@ -787,8 +803,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     private void UpdateBackgroundExecutionLocked()
     {
         if (_acquireBackgroundExecution == null) return;
-        var required = !_stopped && (_active.Count > 0 || IsSchedulingEnabled && EffectiveTasksLocked().Any(t =>
-            Schedules(t) && (t.AllowParallel || !HasPendingReview(t.Id)) && CanScheduleTemplate(t) && t.ValidateSchedules() == null));
+        var required = !_stopped && (_active.Count > 0 || IsSchedulingEnabled && EffectiveTasksLocked().Any(t => NextRun(t) != null));
         if (!required)
         {
             if (_backgroundExecution == null) return;
@@ -821,7 +836,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 _suspendedAt = _now();
                 _suspendedSchedule = EffectiveTasksLocked()
                     .Where(t => Schedules(t) && (t.AllowParallel || !HasPendingReview(t.Id)) && CanScheduleTemplate(t) && t.ValidateSchedules() == null)
-                    .Select(t => (t, NextRun(t)!.Value)).ToList();
+                    .Select(t => (t, due: NextRun(t))).Where(x => x.due.HasValue).Select(x => (x.t, x.due!.Value)).ToList();
                 // Stop the old relative delays before Windows suspends the process. A due
                 // continuation cannot launch a stale task when threads resume out of order.
                 _schedule?.Cancel();
@@ -835,15 +850,32 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 var current = EffectiveTasksLocked().FirstOrDefault(t => t.Id == task.Id);
                 if (current == null || !Schedules(current) || (!current.AllowParallel && HasPendingReview(task.Id)) || !current.SameSchedules(task) ||
                     !_templates.ContainsKey(current.TemplateId)) continue;
-                // Keep one history entry per missed daily occurrence (the store retains 50).
-                for (var missed = due; missed <= resumedAt; missed = task.NextScheduleLocalRun(missed))
+                // Repeated wakes during sleep form one summary; retain individual calendar misses.
+                var calendar = task.Schedules.Where(s => s.Frequency != "interval").ToArray();
+                DateTimeOffset? firstInterval = null;
+                var intervals = task.Schedules.Where(s => s.Frequency == "interval").Select(s =>
+                {
+                    var start = s.NextOccurrence(new DateTimeOffset(due).AddTicks(-1));
+                    if (firstInterval == null || start < firstInterval.Value) firstInterval = start;
+                    var count = (long)((new DateTimeOffset(resumedAt) - start).TotalMinutes / s.IntervalMinutes);
+                    return start > resumedAt ? 0L : count + 1;
+                }).Sum();
+                if (intervals > 0 && firstInterval is { } missedInterval) Skip(missedInterval.LocalDateTime, $"系统睡眠错过 {intervals} 个间隔触发点，已跳过");
+                if (calendar.Length != 0)
+                {
+                    var cursor = new DateTimeOffset(due).AddTicks(-1);
+                    while ((cursor = AutomationSchedules.NextOccurrence(calendar, cursor)) <= resumedAt)
+                        Skip(cursor.LocalDateTime, $"系统睡眠错过计划时间 {cursor.LocalDateTime:yyyy-MM-dd HH:mm}，已跳过");
+                }
+
+                void Skip(DateTime missed, string reason)
                 {
                     var record = new AutomationRunRecord
                     {
                         RunId = $"{missed:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..28],
                         TaskId = task.Id, Trigger = "schedule", QueuedAt = new DateTimeOffset(missed),
                         EndedAt = new DateTimeOffset(resumedAt), Status = AutomationRunStatus.Skipped,
-                        Summary = $"系统睡眠错过计划时间 {missed:yyyy-MM-dd HH:mm}，已跳过；" +
+                        Summary = reason + "；" +
                                   $"睡眠 {_suspendedAt:yyyy-MM-dd HH:mm:ss}，恢复 {resumedAt:yyyy-MM-dd HH:mm:ss}"
                     };
                     try
@@ -854,6 +886,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                     catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation] missed schedule history write failed"); }
                 }
             }
+            _scheduledTimes.Clear();
             _suspendedSchedule = null;
         }
         // Leave the native notification callback before rescheduling can release its lease.
@@ -882,7 +915,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             result.Add(AutomationRuleViolation.Error(AutomationRules.TemplateMissing, Problem(task, null) + "，无法保存"));
         if (string.IsNullOrWhiteSpace(task.Name))
             result.Add(AutomationRuleViolation.Error(AutomationRules.NameRequired, "请填写任务名称"));
-        else if (siblings.FirstOrDefault(t => string.Equals(t.DisplayName, task.Name.Trim(), StringComparison.CurrentCultureIgnoreCase)) is { } same)
+        else if (siblings.FirstOrDefault(t => SameNameScope(t, task) && string.Equals(t.DisplayName, task.Name.Trim(), StringComparison.CurrentCultureIgnoreCase)) is { } same)
             result.Add(AutomationRuleViolation.Error(AutomationRules.NameDuplicate, $"任务名称「{same.DisplayName}」已被使用", same.Id));
         if (task.ScheduleEnabled && AutomationSchedules.Validate(task.Schedules) is { } timeError)
             result.Add(AutomationRuleViolation.Error(AutomationRules.TimeInvalid, timeError));
@@ -970,10 +1003,14 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         _scheduledTaskIds?.Contains(taskId) != true
         && (ScheduleClaimed ?? AutomationRuntime.ScheduleClaimed)?.Invoke(taskId, occurrence) == true;
 
-    private DateTime? NextRun(AutomationTask task) =>
-        IsSchedulingEnabled && Schedules(task) && (task.AllowParallel || !HasPendingReview(task.Id)) && CanScheduleTemplate(task) && task.ValidateSchedules() == null
-            ? _scheduledTimes.TryGetValue(task.Id, out var due) ? due : task.NextScheduleLocalRun(_now())
-            : null;
+    private DateTime? NextRun(AutomationTask task)
+    {
+        if (!IsSchedulingEnabled || !Schedules(task) || (!task.AllowParallel && HasPendingReview(task.Id)) ||
+            !CanScheduleTemplate(task) || task.ValidateSchedules() != null) return null;
+        if (_scheduledTimes.TryGetValue(task.Id, out var due)) return due;
+        var next = task.NextScheduleOccurrence(new DateTimeOffset(_now()));
+        return next == DateTimeOffset.MaxValue ? null : next.LocalDateTime;
+    }
 
     private string? Problem(AutomationTask task, IAutomationTemplate? template) => InspectTask(task, template).Problem;
 

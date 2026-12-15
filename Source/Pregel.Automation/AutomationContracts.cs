@@ -197,7 +197,7 @@ public sealed record AutomationTask
     public string TemplateId { get; init; } = "";
 
     /// <summary>
-    /// Task name, unique per template. Defaults to the template title with a counter
+    /// Task name, unique per template within the official or local scope. Defaults to the template title with a counter
     /// (「每日构建检查」「每日构建检查-2」…); users may rename. Unnamed legacy tasks are named when their template registers.
     /// </summary>
     public string Name { get; init; } = "";
@@ -291,6 +291,7 @@ public sealed class AutomationRunContext(AutomationTask task, string runId, stri
     public IPregelRunObserver Observer { get; } = observer;
 
     public Action<string> Log { get; } = log;
+    public Action<string, Guid>? LinkSession { get; internal init; }
     public CancellationToken FinalizationCancellationToken { get; init; }
     public string StateRoot { get; init; } = "";
     internal string? ReexecutionSourceRunId { get; init; }

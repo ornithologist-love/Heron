@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Binaries/Heron'),
+    [string]$Output = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Publish/Heron'),
     [ValidateSet('linux-amd64', 'windows-amd64')][string]$Runtime = 'linux-amd64',
     [string]$GoExecutable,
     [switch]$List

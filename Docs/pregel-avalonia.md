@@ -31,3 +31,7 @@ covers: [Source/Pregel.Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
   - `--script <path.csx>`：启动后直接打开并装载指定的 CSX 脚本（仅装载预览，不自动触发运行）。
 - **Gallery 内存 Mock 与设计期隔离**：
   控件库 Gallery 中的自动化页面始终保持为纯内存 Mock，不启动真实 `AutomationHost`。工作台提供的设计期投影辅助方法仅消费隔离的静态样本数据，不会在预览器中拉起后台运行时。`Debug` 构建保留物理源码路径以支持 AXAML 热重载，`Release` 包不包含任何热重载依赖。
+
+## 周期与单次调度
+
+间隔计划从固定 UTC 基准按整分钟倍数计算，缺省基准为 Unix 纪元。重新打开编辑器不改变相位。系统睡眠期间错过的间隔合并为一条跳过记录。单次计划使用所选时区的日期与时间，经过该时刻后不再产生下一次运行。多条计划同时到期只触发一次。

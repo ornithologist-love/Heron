@@ -30,6 +30,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private const string AIPageKey = "heron.ai";
     private readonly AiProductRuntime? _ai;
     private readonly PluginPageViewModel? _aiPage;
+    private readonly AIChatTemplate? _chatTemplate;
     private readonly IDisposable? _aiRegistration;
     private AiProductView? _aiView;
     private Task? _shutdown;
@@ -53,8 +54,13 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");
             _ai = new(new AiProductOptions(root, state, Theme: ThemeService.Current)
                 { HostSource = "heron-app", ConfigurationFile = options.AIConfig, DesktopAutomation = true });
-            _ai.EventReceived += OnAIEvent;
-            _aiRegistration = _automation.RegisterTemplate(new AIChatTemplate(_ai));
+            var template = _chatTemplate = new AIChatTemplate(_ai, _automation, async id =>
+            {
+                SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AIPageKey);
+                if (_aiView == null) await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Loaded);
+                await (_aiView ?? throw new InvalidOperationException("AI 页面尚未就绪。")).OpenSessionAsync(id);
+            });
+            _aiRegistration = template.Register();
             _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1,
                 () => _aiView = new AiProductView(_ai), KeepMounted: true));
             NavigationItems.Add(new NavigationItemViewModel { PageKey = AIPageKey, Title = "AI", Icon = Icon.Chat, Order = 1 });
@@ -123,24 +129,6 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         if (Program.Options.OpenAIPage) SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AIPageKey);
     }
 
-    private void OnAIEvent(System.Text.Json.JsonElement message)
-    {
-        if (!message.TryGetProperty("kind", out var kind) || kind.GetString() != "desktopAutomation") return;
-        var id = message.GetProperty("id").GetInt32();
-        object reply;
-        try
-        {
-            var result = AIChatTemplate.Dispatch(_automation, message.GetProperty("data"));
-            reply = new { id, result, done = true };
-        }
-        catch (Exception)
-        {
-            reply = new { id, error = "操作未完成，请检查任务名称、参数和当前执行状态。", done = true };
-        }
-        try { _ai!.Send(System.Text.Json.JsonSerializer.Serialize(reply)); }
-        catch (Exception error) when (error is IOException or InvalidOperationException) { /* Host exited. */ }
-    }
-
     private void OnThemeChanged(string theme)
     {
         if (_aiView != null) _ = _aiView.ApplyThemeAsync(theme);
@@ -173,7 +161,6 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         }
         // Kept-alive pages draw in the page host; others are shown as the current content.
         PageContent = automationActive ? _automationView : active is { KeepMounted: false } ? active.View : null;
-        State.ContentFollowsSidebar = active?.KeepMounted == true;
         _environment.NotifyCurrentPage(value?.PageKey);
     }
 
@@ -214,7 +201,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         {
             try
             {
-                var workspace = await new AIChatTemplate(_ai).ListFieldChoicesAsync(new AutomationTask(), "workspace", default);
+                var workspace = await _chatTemplate!.ListFieldChoicesAsync(new AutomationTask(), "workspace", default);
                 if (workspace?.Any(w => w.Value == "default") != true) return 1;
                 SelectedNavigationItem = NavigationItems.Single(i => i.PageKey == AIPageKey);
                 for (var i = 0; i < 250 && _aiView is not { IsReady: true } && _aiView?.HasLoadFailed != true; i++)
@@ -239,7 +226,6 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private async Task ShutdownAsync()
     {
         ThemeService.ThemeChanged -= OnThemeChanged;
-        if (_ai != null) _ai.EventReceived -= OnAIEvent;
         _aiPage?.Dispose();
         _aiView?.Dispose();
         _automationActivity?.Dispose();

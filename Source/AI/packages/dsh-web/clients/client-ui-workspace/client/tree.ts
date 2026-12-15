@@ -655,3 +655,124 @@ export function owningParentFolder(path: string, parents: readonly string[]): st
   }
   return owner
 }
+
+export function workspaceParents(workspaces: readonly WorkspaceView[], nestWorkspaces: boolean) {
+  if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
+  const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
+  const paths = [...keysByPath.keys()]
+  return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
+    const path = owningParentFolder(workspace.path, paths)
+    return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
+  }))
+}
+
+export function workspaceChildren(groups: readonly GroupNode[], parents: ReturnType<typeof workspaceParents>) {
+  const rendered = new Set(groups.map(group => group.key))
+  const children = new Map<string | undefined, GroupNode[]>()
+  for (const group of groups) {
+    // The archived-only view drops empty groups, so an ancestor may be
+    // absent; nest under the nearest rendered one.
+    let parent = parents.get(group.key)
+    while (parent !== undefined && !rendered.has(parent)) parent = parents.get(parent)
+    const siblings = children.get(parent)
+    if (siblings === undefined) children.set(parent, [group])
+    else siblings.push(group)
+  }
+  return children
+}
+
+/** Non-blank Session rows visible per Workspace while no Session raises its watermark. */
+export const SESSION_WATERMARK_BASE = 5
+/** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
+const SESSION_WATERMARK_AUTO_MAX = 50
+
+/** Show the blank row plus the first `watermark` non-blank rows, in list order. */
+export function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
+  rows: readonly SessionNode[]
+  hiddenCount: number
+} {
+  let count = 0
+  const rows = sessions.filter((session) => {
+    if (session.blank) return true
+    count += 1
+    return count <= watermark
+  })
+  return { rows, hiddenCount: sessions.length - rows.length }
+}
+
+/**
+ * Smallest watermark that covers every non-blank row within the automatic maximum that is running, has a running
+ * child, awaits the user, carries an unread completion, or is current, and the reveal target at any position.
+ */
+export function requiredWatermark(
+  sessions: readonly SessionNode[],
+  current: SessionId | undefined,
+  revealSessionId: SessionId | undefined,
+): number {
+  let index = 0
+  let required = 0
+  for (const session of sessions) {
+    if (session.blank) continue
+    index += 1
+    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (
+      session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined
+      || session.completed || session.id === current
+    )
+    if (attention || session.id === revealSessionId) required = index
+  }
+  return required
+}
+
+/** In-flight root-row drag: source identity plus the current insert marker. */
+export interface DragState {
+  /** Workspace id, or {@link UNGROUPED_KEY} for the browser-local loose-session account. */
+  accountKey: string
+  sessionId: SessionNode['id']
+  /** Source row was pinned at drag start; drop targets share the pinned block. */
+  pinned: boolean
+  /** Row the marker sits on and which half (insert above/below it). */
+  over: { id: SessionNode['id']; half: 'before' | 'after' } | null
+}
+
+/** Apply a visible drop to the complete account without removing hidden members. */
+export function sessionDragOrder(
+  order: readonly SessionId[],
+  rows: readonly SessionNode[],
+  drag: DragState,
+  over: NonNullable<DragState['over']>,
+): SessionId[] | undefined {
+  const source = rows.find(row => row.id === drag.sessionId)
+  const target = rows.find(row => row.id === over.id)
+  if (source === undefined || target === undefined || source.blank
+    || source.pinned !== drag.pinned || target.pinned !== drag.pinned
+    || source.id === target.id || !order.includes(source.id)) return
+  const section = rows.filter(row => row.pinned === drag.pinned)
+  const sourceIndex = section.findIndex(row => row.id === source.id)
+  const withoutSource = section.filter(row => row.id !== source.id)
+  const insertAt = withoutSource.findIndex(row => row.id === target.id) + (over.half === 'after' ? 1 : 0)
+  if (insertAt === sourceIndex) return
+  const next = order.filter(id => id !== source.id)
+  const targetIndex = next.indexOf(target.id)
+  if (targetIndex === -1) return
+  next.splice(targetIndex + (over.half === 'after' ? 1 : 0), 0, source.id)
+  return pinCurrentBlank(next, rows.find(row => row.blank)?.id)
+}
+
+export function moveWorkspace(workspaces: readonly WorkspaceView[], parents: ReturnType<typeof workspaceParents>,
+  source: WorkspaceId, over: { id: WorkspaceId; half: 'before' | 'after' },
+  insertWorkspaceBefore: (id: WorkspaceId, before?: WorkspaceId) => Promise<void>) {
+  const owner = parents.get(source)
+  const siblings = workspaces.filter(workspace => parents.get(workspace.workspaceId) === owner)
+  const rowIndex = siblings.findIndex(workspace => workspace.workspaceId === over.id)
+  if (rowIndex === -1) return
+  const anchor = over.half === 'before' ? over.id : siblings[rowIndex + 1]?.workspaceId
+  if (anchor === source) return
+  const sourceIndex = siblings.findIndex(workspace => workspace.workspaceId === source)
+  const anchorIndex = anchor === undefined
+    ? siblings.length
+    : siblings.findIndex(workspace => workspace.workspaceId === anchor)
+  if (sourceIndex !== -1 && (anchorIndex === sourceIndex || anchorIndex === sourceIndex + 1)) return
+  insertWorkspaceBefore(source, anchor).catch((reason: unknown) => {
+    console.warn('workspace reorder rejected:', reason)
+  })
+}

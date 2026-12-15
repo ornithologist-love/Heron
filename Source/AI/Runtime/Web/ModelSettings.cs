@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 internal sealed record ModelProbe(string Endpoint, string? Key);
 internal sealed record ModelCredential(string? Key);
 internal sealed record ChatConfiguration(string? Model = null, string? Permission = null, bool ConfirmFullAccess = false,
-    string? Effort = null, bool? Fast = null);
+    string? Effort = null, bool? Fast = null, bool? Orchestrate = null);
 internal sealed record SessionOptionUpdate(string Session, string Provider, string Model, string Option, JsonElement Value);
 
 internal sealed record Preferences(int Revision, Dictionary<string, JsonElement> Values);
@@ -102,9 +102,16 @@ internal static class ModelSettings
                 var doc = chat.Document;
                 if (doc.Archived || chat.Active) throw new InvalidOperationException("请先停止当前回合或恢复已归档的会话。");
                 var modelChanged = input.Model != null && input.Model != doc.Model;
-                if (input.Model == null && input.Permission == null && input.Effort == null && input.Fast == null)
-                    throw new ArgumentException("请指定模型或权限。");
+                if (input.Model == null && input.Permission == null && input.Effort == null && input.Fast == null && input.Orchestrate == null)
+                    throw new ArgumentException("请指定会话配置。");
                 var model = models().Get(input.Model ?? doc.Model);
+                if (input.Orchestrate != null)
+                {
+                    if (doc.Rounds.Count != 0 || doc.Seed.Count != 0)
+                        throw new InvalidOperationException("只能在新会话中选择运行模式。");
+                    if (model.Agent != null || !settings.AllowAgentOrchestration)
+                        throw new InvalidOperationException("当前会话不支持切换编排模式。");
+                }
                 ChannelModel? previousModel = null;
                 try { previousModel = models().Get(doc.Model); } catch (InvalidOperationException) { }
                 if (modelChanged && doc.Rounds.Count != 0)
@@ -140,7 +147,7 @@ internal static class ModelSettings
                     : doc.Scope;
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);
-                chat.Configure(model.ID, readOnly, scope, full, effort, input.Fast, clearEffort, previousModel?.Provider.Model, previousModel?.ID);
+                chat.Configure(model.ID, readOnly, scope, full, effort, input.Fast, clearEffort, previousModel?.Provider.Model, previousModel?.ID, input.Orchestrate);
                 if (input.Model != null || input.Effort != null)
                     models().SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
                 return chat.Summary();

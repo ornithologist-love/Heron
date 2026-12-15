@@ -12,7 +12,11 @@ using Microsoft.Extensions.Logging;
 
 internal sealed record AutomationSource(string SessionId, string Version);
 internal sealed record CreateChat(string Model, string Workspace, bool ReadOnly = true, string? History = null,
-    AutomationSource? Automation = null, bool Preview = false, string? Effort = null);
+    AutomationSource? Automation = null, bool Preview = false, string? Effort = null, bool Orchestrate = false);
+internal sealed record ScheduledTurn(string TaskID, string RunID);
+internal sealed record ScheduledPrompt(string TaskID, string RunID, string? SessionID, string? Model, string? Workspace,
+    string Text, string Permission, bool Orchestrate);
+internal sealed record ForkChat(int? Turns);
 internal sealed record EditChat(string? Title, bool? Archived);
 internal sealed record WebDecision(string Challenge, bool Allow);
 internal sealed record Steer(string Target, string Text, Guid? RequestId = null, Upload[]? Files = null,
@@ -161,7 +165,7 @@ internal static class WebHost
         app.MapGet("/api/bootstrap", () => new
         {
             runtime = "maf", hmr = hmr?.Active == true, localPicker = settings.ShellToken != null && !settings.GatewayOnly, theme = settings.HostTheme, settings.HostIntegration, models = models.List(), defaultModel = models.Default, defaultEffort = models.DefaultEffort, channels = models.Channels(), models.Notice, settings.GatewayOnly,
-            team = product?.Features,
+            team = product?.Features, settings.AllowAgentOrchestration,
             terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !settings.GatewayOnly,
             workspaces = workspaces.List(), chats = ListChats(),
             history, plugins = settings.Plugins.Describe(), skills = settings.SkillRoots.Length > 0,
@@ -211,6 +215,8 @@ internal static class WebHost
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
                 throw new ArgumentException("请选择有效工作区。");
             var model = models.Get(input.Model);
+            if (input.Orchestrate && (model.Agent != null || !settings.AllowAgentOrchestration))
+                throw new InvalidOperationException("当前会话不支持编排模式。");
             if (model.Agent != null && (input.History != null || input.Automation != null))
                 throw new ArgumentException("外部 Agent 暂不支持导入历史。");
             List<WebItem> seed;
@@ -226,7 +232,7 @@ internal static class WebHost
             var scope = settings.Scope(model, workspace.Path, input.ReadOnly, servers);
             var id = Guid.NewGuid().ToString();
             var doc = new ChatDocument(id, model.ID, workspace.Path, input.ReadOnly, scope, seed, [])
-                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort };
+                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate };
             var chat = new WebChat(doc, settings, input.Preview && (input.Automation != null || input.History != null));
             chat.Save();
             chats[id] = chat;
@@ -246,6 +252,75 @@ internal static class WebHost
         });
         ModelSettings.Register(app, settings, OpenChat, () => models);
         if (!settings.GatewayOnly) WorkspaceFiles.Register(app, workspaces, chats);
+        // Only the desktop control token can supply a task identity. Keep user batches intact.
+        if (settings.Desktop != null)
+            app.MapPost("/heron-ai-host/scheduled-turn", (ScheduledPrompt input, HttpRequest request) =>
+            {
+                if (input.Permission is not ("read-only" or "workspace-write") ||
+                    string.IsNullOrWhiteSpace(input.TaskID) || string.IsNullOrWhiteSpace(input.RunID) ||
+                    string.IsNullOrWhiteSpace(input.Text) || input.Text.Length > 32000)
+                    throw new ArgumentException("无效的自动化会话参数。");
+                var origin = new ScheduledTurn(input.TaskID, input.RunID);
+                var turn = Guid.ParseExact(TurnStore.Hash(origin)[..32], "N").ToString();
+                var id = input.SessionID ?? Guid.ParseExact(TurnStore.Hash(new { origin, kind = "chat" })[..32], "N").ToString();
+                lock (workspaces.Sync)
+                {
+                    if (!chats.TryGetValue(id, out var chat))
+                    {
+                        if (input.SessionID != null) return Results.NotFound();
+                        var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace)
+                            ?? throw new ArgumentException("工作区不可用。");
+                        var model = models.Get(input.Model ?? "");
+                        if (model.Agent != null) throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        var readOnly = input.Permission == "read-only";
+                        var scope = settings.Scope(model, workspace.Path, readOnly, settings.Servers(workspace.Path));
+                        chat = new WebChat(new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, [], [])
+                            { Orchestrate = input.Orchestrate, CreatedByTaskID = input.TaskID }, settings);
+                    }
+                    lock (chat.Sync)
+                    {
+                        var doc = chat.Document;
+                        if (doc.Deleted || doc.Archived || doc.ParentSessionId != null) return Results.NotFound();
+                        var current = models.Get(doc.Model);
+                        if (current.Agent != null) throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        if (!chat.Received(turn))
+                        {
+                            if (chat.Active || doc.Queue.Length != 0) return Results.Conflict(new { busy = true });
+                            workspaces.Start(chat, new WebPrompt(turn, input.Text, Permission: input.Permission)
+                                { Schedule = origin }, models, request);
+                            chats[id] = chat;
+                        }
+                        return Results.Ok(new { sessionID = id, turnID = turn });
+                    }
+                }
+            });
+        app.MapPost("/api/chats/{id}/fork", (string id, ForkChat input) =>
+        {
+            var source = OpenChat(id);
+            ChatDocument child;
+            lock (source.Sync)
+            {
+                var doc = source.Document;
+                if (doc.Deleted) throw new KeyNotFoundException();
+                var count = input.Turns ?? doc.Rounds.TakeWhile(r => r.Status != "running").Count();
+                if (count < 0 || count > doc.Rounds.Count || (count == 0 && doc.Seed.Count == 0)
+                    || doc.Rounds.Take(count).Any(r => r.Status == "running"))
+                    return Results.Ok(new { unavailable = true });
+                var model = models.Get(doc.Model);
+                var readOnly = doc.ReadOnly || source.Permission == WebChat.FullAccess;
+                var scope = settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace));
+                child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope,
+                    [.. doc.Seed], [.. doc.Rounds.Take(count)])
+                {
+                    Title = doc.Title, ForkRounds = count, Effort = doc.Effort, Fast = doc.Fast,
+                    Orchestrate = doc.Orchestrate
+                };
+            }
+            var chat = new WebChat(child, settings);
+            chat.Save();
+            chats[child.ID] = chat;
+            return Results.Ok(chat.Summary());
+        });
         app.MapPatch("/api/chats/{id}", (string id, EditChat edit) =>
         {
             return OpenChat(id).Edit(edit);

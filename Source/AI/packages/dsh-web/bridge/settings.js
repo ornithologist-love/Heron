@@ -10,7 +10,6 @@ const remote = handler => async (...args) => {
   try { return { ok: true, value: await handler(...args) } }
   catch (e) { return { ok: false, error: { code: e.code || 'maf/settings', message: e.message } } }
 }
-const unavailable = remote(() => { throw Error('当前宿主未提供此操作。') })
 const permissionOptions = ['read-only', 'workspace-write'].map(value => ({ value, name: value }))
 const fullAccess = 'danger-full-access'
 const sessionPermissions = host => host.info.gatewayOnly ? permissionOptions :
@@ -225,34 +224,12 @@ function installApproval(ctx, host) {
   }, 'MAF approval lifetime')
 }
 
-function installPlugins(host) {
+function installPluginInventory(host) {
   const entries = () => host.info.plugins.map(p => ({
     entryId: p.name, moduleName: p.name, enabled: p.enabled, fiberPhase: p.enabled ? 'active' : null,
     meta: { title: p.title || p.name }, ...p.required ? { readOnlyReason: 'unaddressable' } : { patchId: p.name }
   }))
-  const toggle = remote(async (name, enabled) => {
-    const item = host.info.plugins.find(p => p.name === name)
-    if (!item || item.required || typeof enabled !== 'boolean') throw Error('此插件不可切换。')
-    await host.api('plugins/' + encodeURIComponent(name) + '/' + (enabled ? 'enable' : 'disable'), {})
-    await host.refresh()
-    host.emit('plugin-manager/changed')
-    return { changed: item.enabled !== enabled, application: 'applied', stage: 'enable', target: name, enabled }
-  })
   host.remote.pluginInventory = { list: remote(() => ({ managementAvailable: true, entries: entries() })) }
-  host.remote.pluginManager = {
-    listBundles: remote(() => host.info.plugins.map(p => ({
-      name: p.name, version: p.version, meta: { title: p.title || p.name },
-      description: [p.skills && 'Skills', ...p.servers.map(s => s.name)].filter(Boolean).join(' · '),
-      official: p.bundled, availability: p.bundled ? 'installation' : 'profile',
-      installed: true, removable: false, optional: !p.required, enabled: p.enabled, listedByDefault: true,
-      ...p.required ? { readOnlyReason: 'unaddressable' } : {},
-      rows: [{ rowId: p.name, moduleName: p.name, entryId: p.name }], overrides: []
-    }))),
-    listPlugins: remote(entries), setBundleEnabled: toggle, setPluginEnabled: toggle,
-    inspect: unavailable, installBundle: unavailable, removeBundle: unavailable, updateBundle: unavailable,
-    listVersions: unavailable, registries: unavailable
-  }
-  host.remote.pluginRegistryProbe = { fastest: unavailable }
 }
 
 export async function installSettings(ctx, host) {
@@ -329,10 +306,9 @@ export async function installSettings(ctx, host) {
       host.emit('settings/document-updated')
       return read(ns)
     }),
-    openSettingsDocument: unavailable
   }
   installModelDirectory(host)
-  installPlugins(host)
+  installPluginInventory(host)
   installApproval(ctx, host)
   ctx.effect(() => host.subscribe(() => {
     const next = JSON.stringify(host.info.models)

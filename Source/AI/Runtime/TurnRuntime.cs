@@ -44,7 +44,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (browser != null) instructions += browser.Instructions;
         var roster = _catalog.Roles.Keys.Where(name => name != "manager" || owner != name)
             .ToDictionary(name => name, _ => (AgentHandler)Speak);
-        if (_catalog.IsHost(owner) && direct is { NoTools: false, Restricted: false, ReadOnly: false })
+        if (orchestrate && _catalog.IsHost(owner) && direct is { NoTools: false, Restricted: false, ReadOnly: false })
         {
             foreach (var graph in _catalog.Graphs.Values)
             {

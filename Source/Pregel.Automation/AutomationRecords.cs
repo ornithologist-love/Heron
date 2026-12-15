@@ -38,9 +38,16 @@ public sealed record AutomationStepRecord
     public string? RetryError { get; init; }
 }
 
+public interface IAutomationSessionNavigation
+{
+    Task OpenSessionAsync(string sessionID);
+}
+
 /// <summary>Persisted history of one execution. The graph evidence stays under <c>Logs/Pregel</c>.</summary>
 public sealed record AutomationRunRecord
 {
+    public string? SessionID { get; init; }
+    public Guid? TurnID { get; init; }
     public string RunId { get; init; } = "";
     public string TaskId { get; init; } = "";
     public string Trigger { get; init; } = "";

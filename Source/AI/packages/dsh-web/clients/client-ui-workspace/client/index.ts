@@ -1,3 +1,4 @@
+import { registerDesktopConfirmations } from './session-actions/desktop-confirmations.ts'
 import {
   IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular,
   IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular, IconPersonalizationOutlineRegular,
@@ -56,7 +57,7 @@ import { WorkspacePresentationService } from './presentation.ts'
 import { Config, parseSessionNavigation, SESSION_NAVIGATION_GLOBAL, WORKSPACE_OPTIONS_GLOBAL } from '../workspace-options.ts'
 import { createWorkspaceViewStore } from './stores.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
-import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
+import { activityLine, ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
 import { derive } from './session-actions/derived.ts'
 import { registerSessionMenus } from './session-actions/context-menus.tsx'
 import { PinSessionRowButton } from './session-actions/PinSession.tsx'
@@ -256,6 +257,17 @@ export function apply(ctx: Context): void {
     }
     notify({ kind, sessionId, ...message === undefined ? {} : { message: message.text, tone: message.tone } })
   }
+  async function tryArchive(sessionId: SessionId): Promise<SessionArchiveConfirmRequest | undefined> {
+    try {
+      await uiWorkspace.archiveSession(sessionId)
+      await archiveNotice(sessionId, 'archived')
+    } catch (reason) {
+      const activity = activeSessionRefusal(reason)
+      if (activity === undefined) throw reason
+      const displayTitle = sessions.list.getSnapshot().byId[sessionId]?.displayTitle ?? sessionId
+      return { sessionId, displayTitle, activity }
+    }
+  }
   const archiveInjected = (): ArchiveSessionInjected => ({
     hooks: { archived: archivedSet },
     // Archive preserves the log and the account position, so a quiet Session
@@ -263,15 +275,8 @@ export function apply(ctx: Context): void {
     // The Host's refusal for running work is the one case that asks first:
     // the confirmation names that work and offers to stop it.
     archiveSession: (sessionId) => {
-      uiWorkspace.archiveSession(sessionId).then(() => archiveNotice(sessionId, 'archived')).catch((reason: unknown) => {
-        const activity = activeSessionRefusal(reason)
-        if (activity === undefined) {
-          console.warn('session archive rejected:', reason)
-          return
-        }
-        const displayTitle = sessions.list.getSnapshot().byId[sessionId]?.displayTitle ?? sessionId
-        archiveRequest.set({ sessionId, displayTitle, activity })
-      })
+      tryArchive(sessionId).then(request => { if (request) archiveRequest.set(request) })
+        .catch(reason => { console.warn('session archive rejected:', reason) })
     },
     unarchiveSession,
   })
@@ -285,6 +290,11 @@ export function apply(ctx: Context): void {
       await archiveNotice(sessionId, 'stoppedAndArchived')
     },
   })
+  ctx.effect(() => {
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
+    return registerDesktopConfirmations(ctx, sessions, workspaces, ctx.locale.bind(NS), tryArchive,
+      unarchiveSession, archiveConfirmInjected().stopAndArchiveSession, activityLine)
+  }, 'workspace: native confirmations')
   const forkInjected = (): ForkSessionInjected => ({
     forkSession: (sessionId) => {
       uiWorkspace.forkSession(sessionId, (childId) => {
@@ -293,6 +303,10 @@ export function apply(ctx: Context): void {
         if (error instanceof Error && error.name === 'SessionForkError'
           && (error as SessionForkError).rpcError.code === 'session/migration-required') {
           notify({ kind: 'forkRequiresOpen', sessionId })
+        } else {
+          const unavailable = error instanceof Error && error.name === 'SessionForkError'
+            && (error as SessionForkError).rpcError.code === 'session/fork-unavailable'
+          notify({ kind: 'shortcutForkFailed', reason: unavailable ? 'unavailable' : 'failed' })
         }
       })
     },
@@ -395,6 +409,20 @@ export function apply(ctx: Context): void {
     unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
     createWorkspace: input => workspaces.create(input),
     requestSearch: shortcutControls.search,
+    renameSession,
+    canRenameWorkspace: id => ctx.remoteAccess.source('workspace', id, 'workspace/rename').getSnapshot(),
+    sessionTools: (id, pinned, archived) => {
+      const allowed = (endpoint: RemoteEndpoint) => ctx.remoteAccess.source('session', id, endpoint).getSnapshot()
+      return {
+        pin: !archived && allowed(pinned ? 'workspace/unpinSession' : 'workspace/pinSession')
+          ? () => (pinned ? pinInjected().unpinSession : pinInjected().pinSession)(id) : undefined,
+        archive: allowed(archived ? 'workspace/unarchiveSession' : 'workspace/archiveSession'),
+        rename: allowed('session/rename'),
+        reorder: !archived && allowed('workspace/insertSessionBefore'),
+      }
+    },
+    canReorderWorkspace: id => ctx.remoteAccess.source('workspace', id, 'workspace/insertBefore').getSnapshot(),
+    canStartSession: id => ctx.remoteAccess.source('workspace', id, 'session/create').getSnapshot(),
     requestAddWorkspace: shortcutControls.add,
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,

@@ -39,6 +39,7 @@ public static class AutomationScriptInput
             task.Schedules.Select(trigger => new Schedule
             {
                 Enabled = task.ScheduleEnabled, Time = trigger.DailyTime, Frequency = trigger.Frequency,
+                AnchorUtc = trigger.AnchorUtc, IntervalMinutes = trigger.IntervalMinutes, OnceDate = trigger.OnceDate,
                 Timezone = trigger.TimeZoneId, WeekDays = Enumerable.Range(1, 7)
                     .Where(day => (trigger.WeekDays & (1 << (day % 7))) != 0).ToArray(),
                 MonthDay = trigger.MonthDay, LastDayOfMonth = trigger.LastDayOfMonth
@@ -58,6 +59,9 @@ public static class AutomationScriptInput
         public bool Enabled { get; init; }
         public string Time { get; init; } = "10:00";
         public string Frequency { get; init; } = "daily";
+        public DateTimeOffset? AnchorUtc { get; init; }
+        public int IntervalMinutes { get; init; } = 30;
+        public DateOnly? OnceDate { get; init; }
         public string Timezone { get; init; } = "";
         // ISO weekdays: Monday=1 through Sunday=7.
         public int[] WeekDays { get; init; } = [1, 2, 3, 4, 5];
@@ -68,7 +72,7 @@ public static class AutomationScriptInput
         {
             if (WeekDays == null || WeekDays.Any(day => day is < 1 or > 7))
                 throw new JsonException("triggers.schedule.weekDays 必须是 1（周一）至 7（周日）的数组");
-            return new(Time) { Frequency = Frequency, TimeZoneId = Timezone,
+            return new(Time) { Frequency = Frequency, AnchorUtc = AnchorUtc, IntervalMinutes = IntervalMinutes, OnceDate = OnceDate, TimeZoneId = Timezone,
                 WeekDays = WeekDays.Aggregate(0, (mask, day) => mask | (1 << (day % 7))),
                 MonthDay = MonthDay, LastDayOfMonth = LastDayOfMonth };
         }

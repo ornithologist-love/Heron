@@ -8,8 +8,10 @@ export function installCapabilities(ctx, host) {
     subscribe: callback => host.remote.$on('plugin-manager/changed', callback),
     list: signal => host.api('capabilities', undefined, 'GET', signal),
     async setEnabled(name, enabled) {
-      const result = await host.remote.pluginManager.setBundleEnabled(name, enabled)
-      if (!result.ok) throw Error('capabilities/toggle')
+      const item = host.info.plugins.find(p => p.name === name)
+      if (!item || item.required || typeof enabled !== 'boolean') throw Error('capabilities/toggle')
+      await host.api('plugins/' + encodeURIComponent(name) + '/' + (enabled ? 'enable' : 'disable'), {})
+      await changed()
     },
     async custom(action, input) {
       await host.api('capabilities/custom/' + action, input)

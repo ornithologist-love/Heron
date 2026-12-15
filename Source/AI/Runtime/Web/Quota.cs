@@ -55,7 +55,12 @@ internal static class Quota
                 !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
         }
 
-        app.MapGet("/api/quota/usage", async (HttpContext context, string? provider, string? fast, string? refresh, CancellationToken token) =>
+        app.MapGet("/api/quota/usage", Usage);
+        app.MapGet("/heron-ai-host/quota/usage", Usage);
+        app.MapPost("/api/quota/config", Configure);
+        app.MapPost("/heron-ai-host/quota/config", Configure);
+
+        async Task<IResult> Usage(HttpContext context, string? provider, string? fast, string? refresh, CancellationToken token)
         {
             HostFeatures.Local(settings, context.Request);
             if (!Local(context)) return Results.StatusCode(403);
@@ -110,9 +115,9 @@ internal static class Quota
             var snapshots = await Task.WhenAll(sources.Select(s => LoadAsync(s.Id, s.Read)));
             if (provider == null) return Results.Ok(new { providers = snapshots, refreshing = false });
             return snapshots.Length == 0 ? Results.NotFound() : Results.Ok(new { provider = snapshots[0], refreshing = false });
-        });
+        }
 
-        app.MapPost("/api/quota/config", async (HttpContext context, Edit edit, CancellationToken token) =>
+        async Task<IResult> Configure(HttpContext context, Edit edit, CancellationToken token)
         {
             HostFeatures.Local(settings, context.Request);
             if (!Local(context) || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
@@ -126,7 +131,7 @@ internal static class Quota
             var snapshot = await BoardAsync(settings, board, token);
             cache[board.Id] = new(snapshot, DateTimeOffset.UtcNow + CacheTtl);
             return Results.Ok(new { snapshot });
-        });
+        }
     }
 
     private static async Task<object> BalanceAsync(ChannelModel channel, CancellationToken token)
@@ -173,7 +178,7 @@ internal static class Quota
         };
         object Result(string state, string note, decimal? used = null, decimal? limit = null) => new
         {
-            board.Id, board.Name, order = 10, state, note, hasConfig = true, config,
+            board.Id, board.Name, order = 10, state, note, billing = true, hasConfig = true, config,
             configured = state != "unconfigured", updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             plan = limit != null ? "当月额度" : "当月用量",
             summary = used == null ? null : $"¥{used:0.##} / " + (limit == null ? "—" : $"¥{limit:0.##}"),

@@ -35,6 +35,12 @@ public class ShellWindow : Window
     public static readonly StyledProperty<object?> BannerContentProperty =
         AvaloniaProperty.Register<ShellWindow, object?>(nameof(BannerContent));
 
+    public static readonly StyledProperty<object?> SidebarHeaderProperty =
+        AvaloniaProperty.Register<ShellWindow, object?>(nameof(SidebarHeader));
+
+    public static readonly StyledProperty<object?> SidebarContentProperty =
+        AvaloniaProperty.Register<ShellWindow, object?>(nameof(SidebarContent));
+
     public static readonly StyledProperty<IEnumerable?> NavigationItemsProperty =
         AvaloniaProperty.Register<ShellWindow, IEnumerable?>(nameof(NavigationItems));
 
@@ -118,6 +124,12 @@ public class ShellWindow : Window
 
     /// <summary>Full-width row above sidebar and content, outside any native page area.</summary>
     public object? BannerContent { get => GetValue(BannerContentProperty); set => SetValue(BannerContentProperty, value); }
+
+    /// <summary>Fixed slot above the navigation list, also available on the compact rail.</summary>
+    public object? SidebarHeader { get => GetValue(SidebarHeaderProperty); set => SetValue(SidebarHeaderProperty, value); }
+
+    /// <summary>Expanded sidebar space below navigation. The supplied view owns its scrolling.</summary>
+    public object? SidebarContent { get => GetValue(SidebarContentProperty); set => SetValue(SidebarContentProperty, value); }
 
     /// <summary>Sidebar entries, usually <see cref="NavigationItemViewModel"/>.</summary>
     public IEnumerable? NavigationItems { get => GetValue(NavigationItemsProperty); set => SetValue(NavigationItemsProperty, value); }

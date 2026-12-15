@@ -14,13 +14,32 @@
         <Border Grid.Row="0" Background="{DynamicResource NavBgBrush}" Win32Properties.NonClientHitTestResult="Caption">
             <Grid x:Name="TitleBarContent" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="8,0,150,0">
                 <chrome:TitleBarButton x:Name="PinButton" Grid.Column="0" Classes="iconOnly"
+                                       Width="32" Height="32" Margin="6,0,0,0"
+                                       Classes.collapsed="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}"
+                                       Classes.branded="{Binding $parent[shell:ShellWindow].TitleIcon, Converter={x:Static ObjectConverters.IsNotNull}}"
                                        Command="{Binding $parent[shell:ShellWindow].State.ToggleSidebarPinnedCommand}"
                                        ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.SidebarPinToolTip}"
                                        Foreground="{DynamicResource FgDefaultBrush}">
-                    <fi:FluentIcon Icon="{Binding $parent[shell:ShellWindow].State.SidebarPinIcon}"
-                                   IconVariant="Regular" IconSize="Size16" FontSize="16" Width="16" Height="16" />
+                    <chrome:TitleBarButton.Styles>
+                        <Style Selector="Image.brand">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                        <Style Selector="Button.collapsed.branded:not(:pointerover):not(:focus-visible) Image.brand">
+                            <Setter Property="IsVisible" Value="True" />
+                        </Style>
+                        <Style Selector="Button.collapsed.branded:not(:pointerover):not(:focus-visible) Path">
+                            <Setter Property="IsVisible" Value="False" />
+                        </Style>
+                    </chrome:TitleBarButton.Styles>
+                    <Panel IsHitTestVisible="False">
+                        <Image Classes="brand" Source="{Binding $parent[shell:ShellWindow].TitleIcon}" Width="24" Height="24" />
+                        <!-- Same 16px panel-left-outline as the Web sidebar. -->
+                        <Path Width="16" Height="16" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1"
+                              Data="M13.5 1.5H2.5C1.94772 1.5 1.5 1.94772 1.5 2.5V13.5C1.5 14.0523 1.94772 14.5 2.5 14.5H13.5C14.0523 14.5 14.5 14.0523 14.5 13.5V2.5C14.5 1.94772 14.0523 1.5 13.5 1.5Z M5.5 1.5V14.5" />
+                    </Panel>
                 </chrome:TitleBarButton>
-                <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+                <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center"
+                      IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}">
                     <Image Grid.Column="0"
                            Source="{Binding $parent[shell:ShellWindow].TitleIcon}"
                            Width="22" Height="22" Stretch="Uniform"
@@ -118,7 +137,21 @@
                                 </Panel>
                             </Border>
                         </Border>
-                        <ListBox x:Name="NavigationList" Classes="sidebar" Margin="0,8,0,0"
+                        <ContentPresenter DockPanel.Dock="Top" Content="{Binding $parent[shell:ShellWindow].SidebarHeader}" />
+                        <Button DockPanel.Dock="Top" Margin="6,6,6,0" Padding="12,0" Height="32" CornerRadius="8"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Background="Transparent" Foreground="{DynamicResource NavItemTextBrush}" Cursor="Hand"
+                                IsVisible="{Binding $parent[shell:ShellWindow].State.HasNavigationGroup}"
+                                Command="{Binding $parent[shell:ShellWindow].State.ToggleNavigationCommand}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding $parent[shell:ShellWindow].State.Text.NavigationGroupTitle}"
+                                           FontSize="13" VerticalAlignment="Center" />
+                                <fi:FluentIcon Grid.Column="1" Icon="{Binding $parent[shell:ShellWindow].State.NavigationChevron}"
+                                               IconSize="Size16" FontSize="12" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <ListBox DockPanel.Dock="Top" x:Name="NavigationList" Classes="sidebar" Margin="0,4,0,0"
+                                 IsVisible="{Binding $parent[shell:ShellWindow].State.IsNavigationVisible}"
                                  ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.Text.NavigationReorderHint}"
                                  ItemsSource="{Binding $parent[shell:ShellWindow].NavigationItems}"
                                  SelectedItem="{Binding $parent[shell:ShellWindow].SelectedNavigationItem}">
@@ -138,6 +171,8 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
+                        <ContentPresenter IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}"
+                                          Content="{Binding $parent[shell:ShellWindow].SidebarContent}" />
                     </DockPanel>
                 </Border>
                 <Border Grid.Row="1" Margin="{Binding $parent[shell:ShellWindow].State.SidebarContentMargin}"
@@ -159,8 +194,11 @@
                 <Border Grid.Row="2" Background="{DynamicResource BgSurfaceSubtleBrush}"
                         BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" ZIndex="20">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16" Margin="12,0,10,0">
-                        <ItemsControl Grid.Column="0" VerticalAlignment="Center"
+                        <ItemsControl Grid.Column="0" VerticalAlignment="Center" ClipToBounds="True"
                                       ItemsSource="{Binding $parent[shell:ShellWindow].LeftStatuses}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><DockPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="plugins:ClientPluginStatus">
                                     <ContentControl Content="{Binding LeftContent}" HorizontalContentAlignment="Stretch" />

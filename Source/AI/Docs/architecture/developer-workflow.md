@@ -12,7 +12,7 @@ type: decision
 
 在 Heron 的 `Source/AI` 目录依次执行 `pnpm install --frozen-lockfile` 和 `npm run build`，以临时状态目录执行 `npm start -- --state-dir .cache/dev-state`。修改 Web 源码后重新构建并启动，或使用 [`npm run dev`](../../DEVELOPMENT.md) 一次完成构建和预览。
 
-独立插件通过插件管理器安装和启停。随产品交付的浏览器模块由构建清单声明，涉及宿主显示的功能要在实际宿主中验证。
+本机 Agent Plugin 可通过 `--agent-plugin install` 安装，在「连接器 → 已安装」中启停。随产品交付的浏览器模块由构建清单声明，涉及宿主显示的功能要在实际宿主中验证。
 
 ## 组件与扩展点
 

@@ -60,6 +60,7 @@ public sealed partial class AutomationPageViewModel
         OnPropertyChanged(nameof(HasSelectedReview));
         OnPropertyChanged(nameof(CanViewReviewSettings));
         OnPropertyChanged(nameof(CanReviseSelected));
+        OnPropertyChanged(nameof(CanOpenRunSession));
         OnPropertyChanged(nameof(CanTransferToChat));
         OnPropertyChanged(nameof(ReviewApproveLabel));
         OnPropertyChanged(nameof(ReviewReviseLabel));

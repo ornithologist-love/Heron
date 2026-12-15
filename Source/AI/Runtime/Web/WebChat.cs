@@ -9,10 +9,17 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public WebPrompt[] NextStep { get; set; } = [];
     public string[] Withdrawn { get; set; } = [];
     public string Title { get; set; } = "新会话";
+    // The transcript keeps its turn boundaries. Only the first model request replays the inherited text.
+    public int? ForkRounds { get; init; }
+    public IEnumerable<WebItem> InitialMessages() => Seed.Concat(Rounds.Take(ForkRounds ?? 0)
+        .SelectMany(r => r.Items).Where(i => i.Role is "user" or "assistant" && i.Parent is null or "main"));
+    public string? CreatedByTaskID { get; init; }
     public string? ParentSessionId { get; init; }
     public string? ExternalSession { get; set; }
     public string? Effort { get; set; }
     public bool Fast { get; set; }
+    // Existing conversations may have delegated work or a persisted handoff owner.
+    public bool Orchestrate { get; init; } = true;
     // The original conversation key stays stable when an idle session changes permissions or models.
     public bool? InitialReadOnly { get; init; }
     public string? InitialModel { get; init; }
@@ -46,9 +53,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         lock (Sync) return new { document.ID, document.Title, document.Model, document.Workspace,
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
             steering = _active?.Steering,
-            document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
+            document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
             Permission, readOnly = !_fullAccess && document.ReadOnly,
             effort = document.Effort, fast = document.Fast,
+            orchestrate = settings.AllowAgentOrchestration && document.Orchestrate,
             document.Updated, document.Archived, active = _active?.ID,
             blank = document.Seed.Count == 0 && document.Rounds.Count == 0 };
     }
@@ -67,6 +75,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             try { Save(); }
             catch { document = previous; throw; }
             if (document.Archived) RevokeFullAccess();
+            if (document.Archived && !previous.Archived && settings.Desktop != null)
+                Bridge.Send(new { @event = "session-archived", sessionID = document.ID });
             Changed();
             return Summary();
         }
@@ -86,13 +96,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
     }
 
-    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null)
+    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null)
     {
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
         document = previous with { Model = model, ReadOnly = readOnly, Scope = scope,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
+            Orchestrate = orchestrate ?? previous.Orchestrate,
             InitialReadOnly = previous.Rounds.Count == 0 ? null : previous.InitialReadOnly ?? previous.ReadOnly,
             InitialModel = previous.Rounds.Count == 0 ? null : previous.InitialModel ?? initialModel,
             InitialModelID = previous.Rounds.Count == 0 ? null : previous.InitialModelID ?? initialModelId };
@@ -298,7 +309,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 else if (settings.GatewayOnly) throw new UnauthorizedAccessException();
             }
             if (_fullAccess && (item.Agent is { Protocol: not ("codex" or "acp") } || item.Gateway)) throw new UnauthorizedAccessException();
-            if (incoming != null && (_fullAccess || incoming.Permission != null) && incoming.Permission != Permission)
+            if (incoming != null && incoming.Schedule == null && (_fullAccess || incoming.Permission != null) && incoming.Permission != Permission)
                 throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
             if (_active != null)
             {
@@ -318,15 +329,17 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             };
             if (prompt.Text.Length > 500_000) throw new ArgumentException("本轮消息过长。");
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
-            var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !_fullAccess,
-                document.ReadOnly && !_fullAccess, document.Workspace, settings.SkillsDir, servers, window, output)
-                { PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, FullAccess = _fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
+            var fullAccess = prompt.Schedule == null && _fullAccess;
+            var readOnly = prompt.Schedule != null ? document.ReadOnly || prompt.Permission != "workspace-write" : document.ReadOnly && !fullAccess;
+            var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !fullAccess,
+                readOnly, document.Workspace, settings.SkillsDir, servers, window, output)
+                { Scheduled = prompt.Schedule != null, UnattendedChildren = prompt.Schedule != null, PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, FullAccess = fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
             var connection = request == null ? item.Local() : models.Connect(item, request, document.ID, prompt.ID);
             var rows = batch.Select(p => p.Item()).ToList();
             if (document.Rounds.Count == 0 && document.Title == "新会话")
                 document.Title = string.Concat(rows[0].Text.EnumerateRunes().Take(42));
             var round = new WebRound(prompt.ID, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), rows)
-                { SupportsSteering = item.Agent == null };
+                { Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null };
             document.Rounds.Add(round);
             document.Queue = [];
             try { Save(); }
@@ -334,14 +347,15 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var local = !item.Gateway && request?.Headers.ContainsKey("x-heron-workspace") != true &&
                 request?.Headers.ContainsKey("x-dsh-model-remote") != true &&
                 request?.Headers.ContainsKey("x-dsh-model-grant") != true;
-            var run = _active = new(this, round, prompt, connection, local && DockingSessions.CanOpen(settings),
+            var run = _active = new(this, round, prompt, connection, prompt.Schedule == null && local && DockingSessions.CanOpen(settings),
                 batch, status => workspaces.Finish(this, models, round, status))
             {
                 Desktop = local && request != null && item.Agent == null && settings.Desktop is { } desktop
-                    ? new DesktopAutomation(desktop, workspaces, this) : null
+                    ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
             WebHost.Activity(true);
-            run.Completion = Task.Run(() => run.ExecuteAsync(setup, settings.AllowAgentOrchestration));
+            var orchestrate = settings.AllowAgentOrchestration && document.Orchestrate;
+            run.Completion = Task.Run(() => run.ExecuteAsync(setup, orchestrate));
             Changed();
         }
     }

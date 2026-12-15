@@ -170,5 +170,9 @@ export async function apply(ctx) {
   })
   if (!host.info.models.length && !host.info.gatewayOnly)
     ctx.inject(['settingsShell'], shell => { shell.settingsShell.open('models') })
-  if (!remoteHost) ctx.inject(['uiWorkspace', 'conversation', 'sessions'], view => installFacade(view, host))
+  if (!remoteHost) {
+    const services = ['uiWorkspace', 'conversation', 'sessions']
+    if (location.hash === '#heron-ai-view=hosted') services.push('settingsShell', 'contextMenus', 'workspaces')
+    ctx.inject(services, view => installFacade(view, host))
+  }
 }

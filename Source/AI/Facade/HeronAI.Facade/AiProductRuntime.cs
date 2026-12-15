@@ -60,6 +60,14 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
     public event Action<string>? DiagnosticReceived;
     public event Action<Exception>? StartupFailed;
     internal event Action? WorkspacesChanged;
+    private string _sessionSchedules = "{}";
+    internal string SessionSchedules => Volatile.Read(ref _sessionSchedules);
+    public void UpdateSessionSchedules(object schedules)
+    {
+        var value = JsonSerializer.Serialize(schedules);
+        if (Interlocked.Exchange(ref _sessionSchedules, value) != value) NotifySessionsChanged();
+    }
+    public void NotifySessionsChanged() => WorkspacesChanged?.Invoke();
     internal void ReportBrowserDiagnostic(string viewId, string view, string stage, string detail)
     {
         Logger.LogInformation("AI browser ViewId={ViewId} View={View} Stage={Stage} {Detail}", viewId, view, stage, detail);
@@ -243,6 +251,30 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
         { ReportBrowserDiagnostic("host", "oauth", "browser-result-not-delivered", $"errorType={error.GetType().Name}"); }
+    }
+
+    public async Task<(string SessionID, Guid TurnID)> SubmitScheduledTurnAsync(object input, CancellationToken token)
+    {
+        var ready = await _ready.Task.WaitAsync(token);
+        while (true)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{ready.Port}/heron-ai-host/scheduled-turn")
+            { Content = JsonContent.Create(input) };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _hostToken);
+            using var response = await HostClient.SendAsync(request, token);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                throw new KeyNotFoundException("目标会话已归档或删除。");
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+            if (response.StatusCode == System.Net.HttpStatusCode.Conflict && result.TryGetProperty("busy", out _))
+            {
+                await Task.Delay(1000, token);
+                continue;
+            }
+            if (!response.IsSuccessStatusCode && result.TryGetProperty("error", out var error))
+                throw new InvalidOperationException(error.GetString());
+            response.EnsureSuccessStatusCode();
+            return (result.GetProperty("sessionID").GetString()!, result.GetProperty("turnID").GetGuid());
+        }
     }
 
     internal async Task RegisterPickedWorkspaceAsync(string path)

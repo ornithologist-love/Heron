@@ -11,7 +11,6 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRu
 import type { PropsStore } from '@deepseek-ai/dsh-client-store';
 import type { createSettingsShellStore } from './shell-store.ts';
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client';
-import type { DesktopUpdateView } from '../types.ts';
 /** One nav row projected from a settings.section registration's options. */
 export interface SettingsSectionRow {
     id: string;
@@ -29,15 +28,11 @@ export interface SettingsOnboardingStep {
  * sources, while the reconnect command remains a plain callback.
  */
 export type SettingsRootInjected = {
-    /** Request the current shell-owned update action. */
-    openDesktopUpdate: () => void;
     /** Request a fresh logical generation and physical WebSocket immediately. */
     reconnect: () => void;
     hooks: {
         /** Effective command presentation, shared with the reference. */
         shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>;
-        /** Shared Electron status for both sidebar locations. */
-        desktopUpdate: HostObservable<DesktopUpdateView>;
         /** Connection-owned state for the current Host connection. */
         connectionState: HostObservable<ConnectionState | undefined>;
         /** settings.section ledger projected into ordered nav rows. */

@@ -81,6 +81,7 @@ class Journal {
   cursor = -1
   revision = 0
   completed = 0
+  boundaries = new Map()
   turn = 0
   pending = new Map()
 
@@ -229,6 +230,7 @@ class Journal {
     this.position = null
     this.event('turn/end', { turn: this.turn, reason: endReason(round) })
     if (!round.seed) this.completed++
+    this.boundaries.set(this.cursor, this.completed)
   }
 
   accept(data, projections, send) {
@@ -298,7 +300,10 @@ export function installSessions(ctx, host) {
     }))
   }
   function projections(chat) {
+    const model = info.models.find(m => m.id === chat.model)
     return { asOfSeq: chat.updated, values: {
+      agentPreset: info.allowAgentOrchestration && model && !model.externalProtocol
+        ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
       subagentCatalog: chat.subagentCatalog ?? [],
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
       sessionListMetadata: { blank: chat.blank, lastPromptAt: chat.blank ? null : chat.updated },
@@ -317,7 +322,7 @@ export function installSessions(ctx, host) {
     const old = chats.get(chat.id)
     if (old && (old.updated > chat.updated || (old.updated === chat.updated &&
       old.active === chat.active && old.title === chat.title && old.model === chat.model &&
-      old.effort === chat.effort && old.fast === chat.fast &&
+      old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
     chats.set(chat.id, chat)
@@ -355,7 +360,7 @@ export function installSessions(ctx, host) {
   function follow({ address }, signal) {
     const id = get(address.sessionId).id
     const journal = new Journal()
-    const log = { events: [], listeners: new Set() }
+    const log = { boundaries: journal.boundaries, events: [], listeners: new Set() }
     activity.set(id, log)
     journal.onTool = event => {
       log.events.push(event)
@@ -419,6 +424,13 @@ export function installSessions(ctx, host) {
 
   Object.assign(host.remote.session ??= {}, {
     control, follow, create: rpc(create), prompt: rpc(prompt),
+    configure: rpc(async ({ sessionId, agentPreset }) => {
+      if (agentPreset !== 'solo' && agentPreset !== 'orchestrated') throw Error('未知运行模式。')
+      const chat = await api('chats/' + encodeURIComponent(get(sessionId).id) + '/configuration',
+        { orchestrate: agentPreset === 'orchestrated' })
+      publish(chat)
+      return { agentPreset: chat.orchestrate ? 'orchestrated' : 'solo' }
+    }),
     updateQueue: rpc(async ({ sessionId, itemId, action }) => {
       const { kind, content } = action
       if (kind === 'edit' && !content?.every(block => block.type === 'text'))
@@ -435,6 +447,16 @@ export function installSessions(ctx, host) {
     search: rpc(({ query }) => {
       const items = info.chats.filter(c => c.title.toLowerCase().includes(query.toLowerCase()))
       return { items: items.slice(0, 20).map(c => ({ sessionId: c.id, snippet: c.title })), hasMore: items.length > 20 }
+    }),
+    fork: rpc(async ({ sessionId, atSeq }) => {
+      const id = get(sessionId).id
+      const turns = atSeq === undefined ? undefined : activity.get(id)?.boundaries.get(atSeq)
+      const unavailable = () => new RemoteError('session/fork-unavailable', '没有可分叉的已结束回合。', { sessionId })
+      if (atSeq !== undefined && turns === undefined) throw unavailable()
+      const child = await api('chats/' + encodeURIComponent(id) + '/fork', { turns })
+      if (child.unavailable) throw unavailable()
+      await host.refresh()
+      return { sessionId: child.id }
     }),
     rename: rpc(async ({ sessionId, title }) => {
       if (!title.trim() || title.length > 160) throw Error('请输入 1 到 160 个字符作为会话名称。')

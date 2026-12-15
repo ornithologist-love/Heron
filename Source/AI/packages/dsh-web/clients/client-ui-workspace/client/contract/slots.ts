@@ -293,6 +293,16 @@ export type WorkspaceBrowserInjected = {
   }
   /** Open the browser search and focus its input. */
   requestSearch: () => void
+  renameSession: (sessionId: SessionId, title: string) => Promise<void>
+  canRenameWorkspace: (id: WorkspaceId) => boolean
+  sessionTools: (id: SessionId, pinned: boolean, archived: boolean) => {
+    pin?: (() => void) | undefined
+    archive: boolean
+    rename: boolean
+    reorder: boolean
+  }
+  canReorderWorkspace: (id: WorkspaceId) => boolean
+  canStartSession: (id: WorkspaceId) => boolean
   /** Request the existing directory picker. */
   requestAddWorkspace: () => void
   /** Consume the directory-picker opening request. */

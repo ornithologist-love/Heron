@@ -40,12 +40,12 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
 
 ## ShellWindow 主窗口外壳
 
-`ShellWindow` 是完整的宿主主窗口框架，由四部分构成：自绘标题栏（侧栏固定按钮、`TitleIcon` 插槽、`TitleContent` 插槽、主题切换按钮、右侧操作区插槽及系统最小化/最大化/关闭按钮）、可折叠导航侧栏（含底部用户卡片）、中央页面工作区以及底部状态栏。
+`ShellWindow` 是完整的宿主主窗口框架，由四部分构成：自绘标题栏（侧栏折叠按钮、`TitleIcon` 插槽、`TitleContent` 插槽、主题切换按钮、右侧操作区插槽及系统最小化/最大化/关闭按钮）、可折叠导航侧栏（含底部用户卡片）、中央页面工作区以及底部状态栏。
 
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
 - **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindow` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
 - **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
-- **侧栏抽屉与原生子窗口避让**：侧栏在固定（Pinned）或鼠标悬停时展开。悬停抽屉直接浮在普通 Avalonia 页面之上，页面左边界保持固定宽度不抖动；但当当前页面承载于原生子窗口（如 WebView 或内嵌 RDP）时，因原生句柄无法被 Avalonia 抽屉半透明遮盖，内容区左边界会跟随抽屉宽度动态内缩。侧栏固定状态下支持长按拖拽调整导航顺序并持久化。
+- **侧栏折叠**：标题栏按钮切换并持久化展开状态。折叠时只显示导航图标，悬停品牌图标或用键盘聚焦时显示展开按钮，悬停不改变布局。所有页面左边界随侧栏宽度同步变化。展开时支持长按拖拽调整导航顺序并持久化。
 - **三态主题与插槽 DataContext 继承**：`ThemeService` 维护跟随系统（System）、浅色（Light）、深色（Dark）三态，显式选择优先于系统上报并通过宿主回调落盘。标题栏与底栏插槽的宿主内容直接通过窗口视觉树自然继承 `DataContext`；切勿在承载插槽的 `ContentPresenter` 上显式绑定 `DataContext`（哪怕绑回窗口自身），否则插槽内 XAML 声明的子绑定会在元素填充阶段失源并退回默认可见态。
 - **用户卡片与无漏色菜单**：`IShellUser` 仅负责展示（姓名、账号、部门、首字母、头像），登录态归宿主管理。用户菜单保持宿主声明的顺序，隐藏项保留原坑位以免动态显示时跳位；菜单采用原生 `Popup` 承载自绘圆角卡片，避免 `FlyoutPresenter` 在圆角外漏出底色。
 

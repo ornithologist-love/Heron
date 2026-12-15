@@ -114,6 +114,10 @@ internal sealed class AiProductWindow : Window
         var root = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         root.Children.Add(toolbar);
+        var footer = new AiQuotaFooter(_runtime, identity.OpenBillingIcon, identity.OpenIcon)
+            { Margin = new Thickness(12, 3), HorizontalAlignment = HorizontalAlignment.Right };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
         root.Children.Add(_mainView);
         Content = root;
         Closing += OnClosing;

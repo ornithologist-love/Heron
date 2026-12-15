@@ -26,6 +26,9 @@ public interface IPluginService<out T> where T : class { T? Value { get; } }
 public sealed record ClientPluginPage(string Id, string Title, string Icon, int Order,
     Func<Control> CreateView, bool KeepMounted = false)
 {
+    /// <summary>Optional primary action offered to the host sidebar, independent of page activation.</summary>
+    public ClientPluginCommand? SidebarAction { get; init; }
+
     /// <summary>Release only the inactive view; keep models/services alive. False pins a view still in use.</summary>
     public Func<Control, bool>? TryReleaseView { get; init; }
 }

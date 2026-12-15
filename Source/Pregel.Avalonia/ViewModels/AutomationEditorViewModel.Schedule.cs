@@ -77,7 +77,7 @@ public sealed partial class AutomationEditorViewModel
 /// <summary>One calendar trigger in the editor.</summary>
 public sealed partial class AutomationScheduleViewModel : ObservableObject
 {
-    public IReadOnlyList<string> Frequencies { get; } = ["每天", "每周", "每月"];
+    public IReadOnlyList<string> Frequencies { get; } = ["每天", "每周", "每月", "间隔", "仅一次"];
     public IReadOnlyList<int> MonthDays { get; } = Enumerable.Range(1, 31).ToArray();
     public IReadOnlyList<AutomationWeekDay> Days { get; }
     public IReadOnlyList<string> TimeZones { get; }
@@ -90,6 +90,11 @@ public sealed partial class AutomationScheduleViewModel : ObservableObject
     [ObservableProperty] private string _timeZone;
     [ObservableProperty] private string _title = "时间设置";
     [ObservableProperty] private bool _canRemove;
+    private DateTimeOffset? _anchor;
+    [ObservableProperty] private int _intervalMinutes;
+    [ObservableProperty] private DateTimeOffset? _date;
+    public bool IsInterval => Frequency == "间隔";
+    public bool IsOnce => Frequency == "仅一次";
     public bool IsWeekly => Frequency == "每周";
     public bool IsMonthly => Frequency == "每月";
     public bool CanSelectMonthDay => !LastDayOfMonth;
@@ -119,7 +124,10 @@ public sealed partial class AutomationScheduleViewModel : ObservableObject
         _changed = changed;
         _remove = remove;
         _time = trigger.DailyTime;
-        _frequency = trigger.Frequency switch { "weekly" => "每周", "monthly" => "每月", _ => "每天" };
+        _anchor = trigger.AnchorUtc;
+        _intervalMinutes = trigger.IntervalMinutes;
+        _date = trigger.OnceDate is { } date ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue)) : DateTimeOffset.Now;
+        _frequency = trigger.Frequency switch { "interval" => "间隔", "once" => "仅一次", "weekly" => "每周", "monthly" => "每月", _ => "每天" };
         _monthDay = trigger.MonthDay;
         _lastDayOfMonth = trigger.LastDayOfMonth;
         _timeZone = trigger.TimeZoneId switch { "" => "跟随系统", "China Standard Time" or "Asia/Shanghai" => "北京时间", _ => trigger.TimeZoneId };
@@ -136,7 +144,9 @@ public sealed partial class AutomationScheduleViewModel : ObservableObject
 
     public AutomationTrigger Build() => new(Normalize(Time))
     {
-        Frequency = Frequency switch { "每周" => "weekly", "每月" => "monthly", _ => "daily" },
+        AnchorUtc = IsInterval ? _anchor : null, IntervalMinutes = IntervalMinutes,
+        OnceDate = IsOnce && Date.HasValue ? DateOnly.FromDateTime(Date.Value.Date) : null,
+        Frequency = Frequency switch { "仅一次" => "once", "间隔" => "interval", "每周" => "weekly", "每月" => "monthly", _ => "daily" },
         WeekDays = Days.Where(day => day.Selected).Aggregate(0, (mask, day) => mask | (1 << day.Day)),
         MonthDay = MonthDay, LastDayOfMonth = LastDayOfMonth,
         TimeZoneId = TimeZone switch { "跟随系统" => "", "北京时间" => "China Standard Time", _ => TimeZone }
@@ -144,6 +154,7 @@ public sealed partial class AutomationScheduleViewModel : ObservableObject
 
     private void Changed()
     {
+        OnPropertyChanged(nameof(IsOnce)); OnPropertyChanged(nameof(IsInterval));
         OnPropertyChanged(nameof(IsWeekly)); OnPropertyChanged(nameof(IsMonthly));
         OnPropertyChanged(nameof(CanSelectMonthDay)); OnPropertyChanged(nameof(ShowShortMonthHint));
         OnPropertyChanged(nameof(ShortMonthHint)); OnPropertyChanged(nameof(SelectedTime));
@@ -151,7 +162,13 @@ public sealed partial class AutomationScheduleViewModel : ObservableObject
         _changed();
     }
     partial void OnTimeChanged(string value) => Changed();
-    partial void OnFrequencyChanged(string value) => Changed();
+    partial void OnIntervalMinutesChanged(int value) => Changed();
+    partial void OnDateChanged(DateTimeOffset? value) => Changed();
+    partial void OnFrequencyChanged(string value)
+    {
+        if (IsInterval) _anchor ??= DateTimeOffset.UtcNow;
+        Changed();
+    }
     partial void OnMonthDayChanged(int value) => Changed();
     partial void OnLastDayOfMonthChanged(bool value) => Changed();
     partial void OnTimeZoneChanged(string value) => Changed();

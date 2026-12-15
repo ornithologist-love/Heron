@@ -30,8 +30,6 @@ public sealed partial class ShellLayout : UserControl
         UserMenuHeader.DataContext = window;
         ThemeButton.Flyout = _themeMenu;
         _themeMenu.ModeSelected += (_, mode) => _window.State.SelectTheme(mode);
-        SidebarPanel.PointerEntered += (_, _) => _window.State.IsSidebarPointerOver = true;
-        SidebarPanel.PointerExited += (_, _) => _window.State.IsSidebarPointerOver = false;
         UserMenuButton.Click += (_, _) => ToggleUserMenu();
         UserMenuPopup.Closed += (_, _) => _userMenuClosedAt = DateTime.UtcNow;
         UserMenuEntries.AddHandler(Button.ClickEvent, (_, e) =>

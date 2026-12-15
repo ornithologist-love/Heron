@@ -262,16 +262,6 @@
     ]
   },
   {
-    "id": "@deepseek-ai/dsh-client-ui-plugin-manager",
-    "entry": "client-ui-plugin-manager/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-api-remotes",
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-layout",
-      "@deepseek-ai/dsh-client-ui-sidebar"
-    ]
-  },
-  {
     "id": "@deepseek-ai/dsh-client-ui-settings-plugin-inventory",
     "entry": "client-ui-settings-plugin-inventory/client/index.ts",
     "inject": [
@@ -567,15 +557,6 @@
     ]
   },
   {
-    "id": "@deepseek-ai/dsh-client-ui-entry-customization",
-    "entry": "client-ui-entry-customization/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-plugin-manager",
-      "@deepseek-ai/dsh-client-ui-workspace"
-    ]
-  },
-  {
     "id": "@deepseek-ai/dsh-client-ui-settings-session-log",
     "entry": "client-ui-settings-session-log/client/index.ts",
     "inject": [
@@ -590,44 +571,6 @@
     "inject": [
       "@deepseek-ai/dsh-client-locale",
       "@deepseek-ai/dsh-client-ui-settings"
-    ]
-  },
-  {
-    "id": "@deepseek-ai/dsh-client-ui-settings-shell",
-    "entry": "client-ui-settings-shell/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-settings",
-      "@deepseek-ai/dsh-client-ui-plugin-manager"
-    ]
-  },
-  {
-    "id": "@deepseek-ai/dsh-client-ui-settings-agent-loop",
-    "entry": "client-ui-settings-agent-loop/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-settings",
-      "@deepseek-ai/dsh-client-ui-plugin-manager"
-    ]
-  },
-  {
-    "id": "@deepseek-ai/dsh-client-ui-settings-subagent",
-    "entry": "client-ui-settings-subagent/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-settings",
-      "@deepseek-ai/dsh-client-ui-plugin-manager",
-      "@deepseek-ai/dsh-api-remotes"
-    ]
-  },
-  {
-    "id": "@deepseek-ai/dsh-client-ui-settings-web-search",
-    "entry": "client-ui-settings-web-search/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-settings",
-      "@deepseek-ai/dsh-client-ui-plugin-manager",
-      "@deepseek-ai/dsh-api-remotes"
     ]
   },
   {

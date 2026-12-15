@@ -46,7 +46,7 @@ internal static class DockingSessions
                 var readOnly = doc.ReadOnly || parent.Permission == WebChat.FullAccess;
                 var scope = settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace));
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope, seed, [])
-                    { Title = "Side: New thread", ParentSessionId = doc.ID };
+                    { Title = "Side: New thread", ParentSessionId = doc.ID, Orchestrate = doc.Orchestrate };
             }
             var chat = new WebChat(child, settings);
             chat.Save();

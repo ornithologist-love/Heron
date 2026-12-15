@@ -1,3 +1,4 @@
+import { scheduleTitle, useSessionSchedules } from './sessionSchedules.ts'
 /**
  * The workspace/session browsing region filling the sidebar shell's
  * `sidebar.workspaces` hole: section header (title + view options + add
@@ -35,10 +36,13 @@ import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { ExternalWorkspaceHostId, WorkspacePresentationSnapshot } from '../presentation.ts'
 import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '../tree.ts'
 import {
-  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
+  SESSION_WATERMARK_BASE, watermarkRows, requiredWatermark, type DragState, sessionDragOrder, moveWorkspace,
+  deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, workspaceParents, workspaceChildren,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
-import { LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem, type WorkspaceRowDecoration } from './Rows.tsx'
+import { desktopSidebar } from './desktop-sidebar.ts'
+import { abbreviateHomePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { sessionStatuses as rowStatuses, hoverTimeLabel, createdLabel, displayTitle, timeLabel, LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem, type WorkspaceRowDecoration } from './Rows.tsx'
 import { ExternalGroups } from './ExternalGroups.tsx'
 import { PinnedSessions, pinnedCardOrder, pinnedCards } from './PinnedSessions.tsx'
 import { MachineTitle } from './MachineTitle.tsx'
@@ -56,48 +60,6 @@ const EXPAND_SLIDE_MS = 300
 const SEARCH_DEBOUNCE_MS = 250
 /** `session.search` wire bound, measured in JavaScript UTF-16 code units. */
 const SEARCH_QUERY_MAX_CODE_UNITS = 500
-/** Non-blank Session rows visible per Workspace while no Session raises its watermark. */
-const SESSION_WATERMARK_BASE = 5
-/** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
-const SESSION_WATERMARK_AUTO_MAX = 50
-
-/** Show the blank row plus the first `watermark` non-blank rows, in list order. */
-function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
-  rows: readonly SessionNode[]
-  hiddenCount: number
-} {
-  let count = 0
-  const rows = sessions.filter((session) => {
-    if (session.blank) return true
-    count += 1
-    return count <= watermark
-  })
-  return { rows, hiddenCount: sessions.length - rows.length }
-}
-
-/**
- * Smallest watermark that covers every non-blank row within the automatic maximum that is running, has a running
- * child, awaits the user, carries an unread completion, or is current, and the reveal target at any position.
- */
-function requiredWatermark(
-  sessions: readonly SessionNode[],
-  current: SessionId | undefined,
-  revealSessionId: SessionId | undefined,
-): number {
-  let index = 0
-  let required = 0
-  for (const session of sessions) {
-    if (session.blank) continue
-    index += 1
-    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (
-      session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined
-      || session.completed || session.id === current
-    )
-    if (attention || session.id === revealSessionId) required = index
-  }
-  return required
-}
-
 /** Raise each listed group's watermark to its requirement; returns `marks` itself when nothing rises. */
 function raiseWatermarks(
   marks: Readonly<Record<string, number>>,
@@ -144,7 +106,7 @@ function useNativeDragAcceptance(active: boolean): void {
 }
 
 /** Grouping, ordering, and archived-filter menu; own open state so it resets with the wide chrome. */
-function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
+function workspaceOptions({ groupBy, orderBy, archivedFilter, onGroupPick, onOrderPick, onArchivedFilterPick, t }: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   archivedFilter: ArchivedFilter
@@ -153,39 +115,46 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   t: WorkspaceBrowserProps['t']
 }) {
+  return {
+    items: [
+      { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
+      { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
+      { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
+      { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
+      { type: 'separator' as const, id: 'order-by-separator' },
+      { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
+      { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
+      { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
+      { type: 'separator' as const, id: 'archived-filter-separator' },
+      { type: 'label' as const, id: 'filter-by', text: t('filterBy.label') },
+      { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
+      { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
+      { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
+    ],
+    selectedIds: [
+      groupBy,
+      orderBy,
+      { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
+    ],
+    onSelect: (id: string) => {
+      if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
+      else if (id === 'manual' || id === 'updated') onOrderPick(id)
+      else if (id === 'hide-archived') onArchivedFilterPick('default')
+      else if (id === 'show-archived') onArchivedFilterPick('show')
+      else if (id === 'only-archived') onArchivedFilterPick('only')
+    }
+  }
+}
+
+function ViewOptionsMenu({ options, t }: { options: ReturnType<typeof workspaceOptions>; t: WorkspaceBrowserProps['t'] }) {
   const [open, setOpen] = useState(false)
   return (
     <Menu
       open={open}
       onClose={() => { setOpen(false) }}
-      items={[
-        { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
-        { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
-        { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
-        { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
-        { type: 'separator' as const, id: 'order-by-separator' },
-        { type: 'label' as const, id: 'order-by', text: t('orderBy.label') },
-        { id: 'manual', label: t('orderBy.manual'), icon: <IconChevronsUpDownOutlineRegular /> },
-        { id: 'updated', label: t('orderBy.updated'), icon: <IconClockOutlineRegular /> },
-        { type: 'separator' as const, id: 'archived-filter-separator' },
-        { type: 'label' as const, id: 'filter-by', text: t('filterBy.label') },
-        { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
-        { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
-        { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
-      ]}
-      selectedIds={[
-        groupBy,
-        orderBy,
-        { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
-      ]}
-      onSelect={(id) => {
-        if (id === 'workspace' || id === 'workspace-tree' || id === 'flat') onGroupPick(id)
-        else if (id === 'manual' || id === 'updated') onOrderPick(id)
-        else if (id === 'hide-archived') onArchivedFilterPick('default')
-        else if (id === 'show-archived') onArchivedFilterPick('show')
-        else if (id === 'only-archived') onArchivedFilterPick('only')
-        setOpen(false)
-      }}
+      items={options.items}
+      selectedIds={options.selectedIds}
+      onSelect={id => { options.onSelect(id); setOpen(false) }}
       align="end"
       dense
       listClassName={css.viewOptionsMenu}
@@ -206,41 +175,6 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
       )}
     />
   )
-}
-
-/** In-flight root-row drag: source identity plus the current insert marker. */
-interface DragState {
-  /** Workspace id, or {@link UNGROUPED_KEY} for the browser-local loose-session account. */
-  accountKey: string
-  sessionId: SessionNode['id']
-  /** Source row was pinned at drag start; drop targets share the pinned block. */
-  pinned: boolean
-  /** Row the marker sits on and which half (insert above/below it). */
-  over: { id: SessionNode['id']; half: 'before' | 'after' } | null
-}
-
-/** Apply a visible drop to the complete account without removing hidden members. */
-function sessionDragOrder(
-  order: readonly SessionId[],
-  rows: readonly SessionNode[],
-  drag: DragState,
-  over: NonNullable<DragState['over']>,
-): SessionId[] | undefined {
-  const source = rows.find(row => row.id === drag.sessionId)
-  const target = rows.find(row => row.id === over.id)
-  if (source === undefined || target === undefined || source.blank
-    || source.pinned !== drag.pinned || target.pinned !== drag.pinned
-    || source.id === target.id || !order.includes(source.id)) return
-  const section = rows.filter(row => row.pinned === drag.pinned)
-  const sourceIndex = section.findIndex(row => row.id === source.id)
-  const withoutSource = section.filter(row => row.id !== source.id)
-  const insertAt = withoutSource.findIndex(row => row.id === target.id) + (over.half === 'after' ? 1 : 0)
-  if (insertAt === sourceIndex) return
-  const next = order.filter(id => id !== source.id)
-  const targetIndex = next.indexOf(target.id)
-  if (targetIndex === -1) return
-  next.splice(targetIndex + (over.half === 'after' ? 1 : 0), 0, source.id)
-  return pinCurrentBlank(next, rows.find(row => row.blank)?.id)
 }
 
 /** In-flight Workspace-row drag: source identity plus the current marker. */
@@ -403,15 +337,7 @@ function SessionTree({
     if (current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
   }, [current, currentGroup, setGroupExpanded, groupExpansion])
-  const parents = useMemo(() => {
-    if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
-    const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
-    const paths = [...keysByPath.keys()]
-    return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
-      const path = owningParentFolder(workspace.path, paths)
-      return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
-    }))
-  }, [nestWorkspaces, workspaces])
+  const parents = useMemo(() => workspaceParents(workspaces, nestWorkspaces), [nestWorkspaces, workspaces])
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -497,35 +423,9 @@ function SessionTree({
     if (workspaceDropCommitted.current) return
     workspaceDropCommitted.current = true
     setWorkspaceDrag(null)
-    const owner = parents.get(activeDrag.workspaceId)
-    const siblings = workspaces.filter(workspace => parents.get(workspace.workspaceId) === owner)
-    const rowIndex = siblings.findIndex(workspace => workspace.workspaceId === over.id)
-    if (rowIndex === -1) return
-    const anchor = over.half === 'before' ? over.id : siblings[rowIndex + 1]?.workspaceId
-    if (anchor === activeDrag.workspaceId) return
-    const sourceIndex = siblings.findIndex(workspace => workspace.workspaceId === activeDrag.workspaceId)
-    const anchorIndex = anchor === undefined
-      ? siblings.length
-      : siblings.findIndex(workspace => workspace.workspaceId === anchor)
-    if (sourceIndex !== -1 && (anchorIndex === sourceIndex || anchorIndex === sourceIndex + 1)) return
-    insertWorkspaceBefore(activeDrag.workspaceId, anchor).catch((reason: unknown) => {
-      console.warn('workspace reorder rejected:', reason)
-    })
+    moveWorkspace(workspaces, parents, activeDrag.workspaceId, over, insertWorkspaceBefore)
   }
-  const childrenByParent = useMemo(() => {
-    const rendered = new Set(groups.map(group => group.key))
-    const children = new Map<string | undefined, GroupNode[]>()
-    for (const group of groups) {
-      // The archived-only view drops empty groups, so an ancestor may be
-      // absent; nest under the nearest rendered one.
-      let parent = parents.get(group.key)
-      while (parent !== undefined && !rendered.has(parent)) parent = parents.get(parent)
-      const siblings = children.get(parent)
-      if (siblings === undefined) children.set(parent, [group])
-      else siblings.push(group)
-    }
-    return children
-  }, [groups, parents])
+  const childrenByParent = useMemo(() => workspaceChildren(groups, parents), [groups, parents])
   const rootGroups = childrenByParent.get(undefined) ?? []
   const workspaceDropAtListStart = rootGroups[0]?.workspaceId !== undefined
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
@@ -876,6 +776,52 @@ interface RemoteSearchState {
   hasMore: boolean
 }
 
+function useHistorySearch(normalizedQuery: string, searchSessions: WorkspaceBrowserProps['searchSessions']) {
+  const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
+    query: '',
+    status: 'idle',
+    items: [],
+    hasMore: false,
+  })
+  useEffect(() => {
+    if (normalizedQuery === '') {
+      setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false })
+      return
+    }
+    const controller = new AbortController()
+    setRemoteSearch({
+      query: normalizedQuery,
+      status: 'loading',
+      items: [],
+      hasMore: false,
+    })
+    const timer = window.setTimeout(() => {
+      searchSessions(normalizedQuery, controller.signal).then((result) => {
+        if (controller.signal.aborted) return
+        setRemoteSearch({
+          query: normalizedQuery,
+          status: 'ready',
+          items: result.items,
+          hasMore: result.hasMore,
+        })
+      }).catch(() => {
+        if (controller.signal.aborted) return
+        setRemoteSearch({
+          query: normalizedQuery,
+          status: 'error',
+          items: [],
+          hasMore: false,
+        })
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [normalizedQuery, searchSessions])
+  return remoteSearch
+}
+
 /** Flat search body: local metadata matches plus the current Host result page. */
 function SearchResults({
   useSessions,
@@ -988,7 +934,7 @@ function SearchResults({
 export function WorkspaceBrowser({
   wide,
   usePanelInfo,
-  expandSidebar,
+  expandSidebar, connectors,
   useSectionScroller,
   useSessions,
   useSessionStatus,
@@ -1014,7 +960,7 @@ export function WorkspaceBrowser({
   useWorkspaceShortcuts,
   useWorkspacePresentation,
   requestSearch,
-  requestAddWorkspace,
+  renameSession, canRenameWorkspace, sessionTools, canReorderWorkspace, canStartSession, requestAddWorkspace,
   closeAddWorkspace,
   setDirectoryBusy,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
@@ -1206,12 +1152,15 @@ export function WorkspaceBrowser({
   }
   const [revealSessionId, setRevealSessionId] = useState<SessionId | undefined>(undefined)
   const normalizedQuery = sanitizeSearchQuery(query).trim()
-  const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
-    query: '',
-    status: 'idle',
-    items: [],
-    hasMore: false,
-  })
+  const remoteSearch = useHistorySearch(normalizedQuery, searchSessions)
+  const [desktopQuery, setDesktopQuery] = useState('')
+  const desktopHistory = useHistorySearch(desktopQuery, searchSessions)
+  useEffect(() => {
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
+    const search = (event: Event) => setDesktopQuery(sanitizeSearchQuery((event as CustomEvent<string>).detail).trim())
+    window.addEventListener('heron-sidebar-search', search)
+    return () => window.removeEventListener('heron-sidebar-search', search)
+  }, [])
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   // The list area is this section's own vertical scroller; the sidebar hands wheel
@@ -1285,42 +1234,7 @@ export function WorkspaceBrowser({
     return () => { document.removeEventListener('click', onClick) }
   }, [normalizedQuery, wide, searchExpanded, searchOnExpand])
 
-  useEffect(() => {
-    if (normalizedQuery === '') {
-      setRemoteSearch({ query: '', status: 'idle', items: [], hasMore: false })
-      return
-    }
-    const controller = new AbortController()
-    setRemoteSearch({
-      query: normalizedQuery,
-      status: 'loading',
-      items: [],
-      hasMore: false,
-    })
-    const timer = window.setTimeout(() => {
-      searchSessions(normalizedQuery, controller.signal).then((result) => {
-        if (controller.signal.aborted) return
-        setRemoteSearch({
-          query: normalizedQuery,
-          status: 'ready',
-          items: result.items,
-          hasMore: result.hasMore,
-        })
-      }).catch(() => {
-        if (controller.signal.aborted) return
-        setRemoteSearch({
-          query: normalizedQuery,
-          status: 'error',
-          items: [],
-          hasMore: false,
-        })
-      })
-    }, SEARCH_DEBOUNCE_MS)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [normalizedQuery, searchSessions])
+
 
   // The search results' restore button; the row actions own the rest of the
   // Session verbs as slot entries.
@@ -1335,17 +1249,202 @@ export function WorkspaceBrowser({
   // add act on this machine only, and the view options move to a row above every machine.
   const machines = wide && !!presentation.external?.hosts.length && !presentation.external.hideLocalWorkspaces
   const localExpanded = !machines || searchExpanded || normalizedQuery !== '' || presentation.machineExpansion?.local !== false
-  const viewOptions = (
-    <ViewOptionsMenu
-      groupBy={groupBy}
-      orderBy={orderBy}
-      archivedFilter={archivedFilter}
-      onGroupPick={actions.setGroupBy}
-      onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
-      onArchivedFilterPick={actions.setArchivedFilter}
-      t={t}
-    />
-  )
+  const activePanel = usePanelInfo(info => info.activePanelId)
+  const panelActive = activePanel !== null
+  const options = useMemo(() => workspaceOptions({
+    groupBy, orderBy, archivedFilter, t, onGroupPick: actions.setGroupBy,
+    onOrderPick: mode => actions.setOrderBy(mode, activeSessionOrders),
+    onArchivedFilterPick: actions.setArchivedFilter,
+  }), [groupBy, orderBy, archivedFilter, t, actions, activeSessionOrders])
+  const schedules = useSessionSchedules()
+  const [desktopReveal, setDesktopReveal] = useState<SessionNode['id']>()
+  const [desktopLimits, setDesktopLimits] = useState<Record<string, number>>({})
+  const lastDesktopRows = useRef('')
+  useEffect(() => {
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted' || !workspaceReady || list.phase !== 'ready') return
+    const now = Date.now()
+    const sessions = new Map<string, SessionNode>()
+    const statusFields = (node: Pick<SessionNode, 'id' | 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed' | 'archived'>) => {
+      if (node.archived) return {}
+      const statuses = rowStatuses(node, t)
+      const primary = statuses[0]
+      if (primary.state === 'idle') {
+        const title = scheduleTitle(schedules?.[node.id])
+        return title ? { status: 'scheduled', statusTitle: title } : {}
+      }
+      return { status: primary.state, statusTitle: statuses.map(s => s.label).join(' · '),
+        ...(primary.trailingLabel ? { time: primary.trailingLabel } : {}) }
+    }
+    const folders = new Map<string, GroupNode>()
+    const { rows, groups, accounts, parents, overflow } = desktopSidebar({
+      reveal: desktopReveal, limits: desktopLimits, flatKey: FLAT_SESSION_ORDER_KEY,
+      searchActions: item => {
+        return { ...statusFields(item),
+          archiveTitle: item.archived && sessionTools(item.id, false, true).archive ? t('actions.unarchive') : undefined }
+      },
+      sessionActions: node => {
+        sessions.set(node.id, node)
+        const tools = sessionTools(node.id, node.pinned, node.archived)
+        return {
+          ...statusFields(node),
+          hoverPath: node.cwd && abbreviateHomePath(node.cwd, home),
+          hoverTime: hoverTimeLabel(node.updatedAt, now, t),
+          hoverState: [...rowStatuses(node, t)
+            .filter(status => !node.archived || (status.state !== 'idle' && status.state !== 'done'))
+            .map(status => status.label), ...(!node.archived && schedules?.[node.id] ? [scheduleTitle(schedules[node.id])] : []), ...(node.archived ? [t('row.archived')] : [])].join(' · '),
+          pinTitle: tools.pin && t(node.pinned ? 'actions.unpin' : 'actions.pin'),
+          pinned: node.pinned, archiveTitle: tools.archive && t(node.archived ? 'actions.unarchive' : 'actions.archive'),
+          moreTitle: t('actions.session.aria', { name: displayTitle(node, t) }),
+          renamable: tools.rename, draggable: tools.reorder,
+        }
+      },
+      workspaceActions: group => {
+        const id = group.workspaceId
+        if (!id) return {}
+        folders.set(group.key, group)
+        const decoration = localDecoration(presentation, id, group.label)
+        return {
+          hoverPath: group.cwd && abbreviateHomePath(group.cwd, home),
+          hoverTime: group.createdAt === undefined ? undefined : createdLabel(group.createdAt, t),
+          pinTitle: decoration.togglePin && t(decoration.pinned ? 'actions.unpinWorkspace' : 'actions.pinWorkspace'),
+          iconTitle: decoration.editIcon && t('actions.workspaceIcon'),
+          moreTitle: t('actions.workspace.aria', { name: group.label }),
+          draggable: canReorderWorkspace(id),
+        }
+      },
+      list, orderedWorkspaces, orderedFlatSessionIds, orderedUngroupedSessionIds, rowState, sessionStatuses,
+      canStartSession, nestWorkspaces: groupBy === 'workspace-tree',
+      toolbar: {
+        connectorsTitle: connectors?.label, connectorsActive: activePanel === 'connectors',
+        viewTitle: t('viewOptions.label'), addTitle: directoryFlowAvailable ? t('workspace.add') : undefined,
+        options: options.items.map(item => ({ id: item.id, label: item.label ?? item.text,
+          type: item.type, selected: options.selectedIds.some(id => id === item.id) })),
+      },
+      query: desktopQuery, history: desktopHistory, limit: searchResultLimit,
+      presentation, cards, groupExpansion, selected: panelActive ? undefined : mainSessionId, flat: groupBy === 'flat',
+      t, title: node => displayTitle(node, t), time: at => timeLabel(at, now, t),
+    })
+    if (desktopReveal && !desktopQuery) {
+      setDesktopReveal(undefined)
+      const key = owningGroupKey(orderedWorkspaces, desktopReveal)
+      const members = accounts.get(key)
+      if (members && members.length > SESSION_WATERMARK_BASE) {
+        setDesktopLimits(marks => ({ ...marks, [key]: Math.max(marks[key] ?? 0, members.length) }))
+      }
+    }
+    const payload = JSON.stringify({ event: 'heron-ai-sidebar', rows })
+    if (payload !== lastDesktopRows.current) {
+      Reflect.get(window, 'chrome')?.webview?.postMessage(payload)
+      lastDesktopRows.current = payload
+    }
+    const toggle = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail
+      if (groups.has(id)) {
+        if (groups.get(id)) setDesktopLimits(marks => {
+          const next = { ...marks }
+          for (const key of Object.keys(next)) {
+            for (let owner: string | undefined = key; owner !== undefined; owner = parents.get(owner)) {
+              if (owner === id) { delete next[key]; break }
+            }
+          }
+          return next
+        })
+        actions.setGroupExpanded(id, !groups.get(id))
+      }
+    }
+    const rename = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      const { kind, id, title } = detail
+      const workspace = registeredWorkspaces.find(item => item.workspaceId === id)
+      const session = list.byId[id]
+      const folder = kind === 'workspace'
+      if (folder ? !workspace || !canRenameWorkspace(workspace.workspaceId) || presentation.editWorkspace
+        : !session || session.blank || !sessionTools(session.id, false, false).rename) return
+      if (title === undefined) {
+        detail.result = {
+          caption: t(folder ? 'rename.workspace.title' : 'rename.session.title'),
+          field: t(folder ? 'field.workspaceName' : 'field.sessionName'),
+          cancel: t('cancel'), confirm: t('rename'),
+          initial: folder ? folders.get(id)?.label ?? workspace?.title : session?.title ?? '',
+          stored: folder ? workspace?.title : undefined,
+          conflicts: folder ? workspaces.filter(item => item.workspaceId !== id)
+            .map(item => ({ name: item.title, error: t('conflict.named', { name: item.title }) })) : [],
+        }
+      } else if (title.trim()) {
+        detail.result = folder ? renameWorkspace(id, title.trim()) : renameSession(id, title.trim())
+      } else return
+      event.preventDefault()
+    }
+    window.addEventListener('heron-sidebar-rename', rename)
+    const command = (event: Event) => {
+      const { action, value } = (event as CustomEvent).detail
+      if (action === 'sidebar-open') {
+        if (!value.searchResult || archivedSessionIds.includes(value.id)) guardedOpen(value.id)
+        else {
+          const owner = owningGroupKey(orderedWorkspaces, value.id)
+          for (let key: string | undefined = owner; key !== undefined; key = parents.get(key)) actions.setGroupExpanded(key, true)
+          setDesktopReveal(value.id)
+          open(value.id)
+        }
+      }
+      if (action === 'sidebar-overflow' && overflow.has(value))
+        setDesktopLimits(marks => ({ ...marks, [value]: overflow.get(value)! }))
+      if (action === 'sidebar-drop') {
+        const { kind, id, target, half } = value
+        if (half !== 'before' && half !== 'after') return
+        if (kind === 'workspace') {
+          const source = folders.get(id)?.workspaceId
+          const dest = folders.get(target)?.workspaceId
+          if (source && dest && canReorderWorkspace(source))
+            moveWorkspace(orderedWorkspaces, parents, source, { id: dest, half }, insertWorkspaceBefore)
+          return
+        }
+        const node = sessions.get(id)
+        if (!node || !sessionTools(node.id, node.pinned, node.archived).reorder) return
+        for (const [accountKey, members] of accounts) {
+          if (!members.includes(node)) continue
+          const pinnedCards = accountKey === null
+          const order = pinnedCards ? members.map(row => row.id) : activeSessionOrders[accountKey]
+          if (!order) return
+          const next = sessionDragOrder(order, members,
+            { accountKey: accountKey ?? '', sessionId: node.id, pinned: node.pinned, over: null }, { id: target, half })
+          if (next) {
+            if (accountKey === null) actions.setPinnedOrder(next)
+            else saveSessionOrder(accountKey, next)
+          }
+          return
+        }
+      }
+      if (action === 'sidebar-row') {
+        const { id, kind, tool } = value
+        const node = sessions.get(id)
+        const folder = folders.get(id)
+        if (kind === 'session' && node) {
+          const tools = sessionTools(node.id, node.pinned, node.archived)
+          if (tool === 'pin') tools.pin?.()
+        } else if (kind === 'workspace' && folder?.workspaceId) {
+          const decoration = localDecoration(presentation, folder.workspaceId, folder.label)
+          if (tool === 'pin') decoration.togglePin?.()
+        }
+      }
+      if (action === 'sidebar-view') options.onSelect(value)
+      if (action === 'sidebar-connectors') connectors?.open()
+      if (action === 'sidebar-add' && directoryFlowAvailable) requestAddWorkspace()
+      if (action === 'sidebar-create' && groups.has(value) && canStartSession(value)) {
+        actions.setGroupExpanded(value, true)
+        startSession(value)
+      }
+    }
+    window.addEventListener('heron-sidebar-command', command)
+    window.addEventListener('heron-toggle-workspace', toggle)
+    return () => {
+      window.removeEventListener('heron-toggle-workspace', toggle)
+      window.removeEventListener('heron-sidebar-rename', rename)
+      window.removeEventListener('heron-sidebar-command', command)
+    }
+  }, [workspaceReady, list, mainSessionId, panelActive, activePanel, connectors, groupBy, orderedFlatSessionIds, orderedWorkspaces,
+    orderedUngroupedSessionIds, rowState, sessionStatuses, presentation, groupExpansion, archivedFilter, cards, actions, t, desktopQuery, desktopHistory, searchResultLimit, options, directoryFlowAvailable, requestAddWorkspace, canStartSession, startSession, sessionTools, canReorderWorkspace, workspaces, registeredWorkspaces, renameSession, renameWorkspace, canRenameWorkspace, desktopReveal, home, archivedSessionIds, open, notifyArchivedNotOpenable, schedules, desktopLimits, activeSessionOrders, insertWorkspaceBefore])
+  const viewOptions = <ViewOptionsMenu options={options} t={t} />
   const onAddRemote = machines ? setRemoteAddHost : undefined
 
   return (

@@ -4,7 +4,6 @@ import type {
   TypertRemoteInfo,
   TypertRemoteMethod,
 } from '@deepseek-ai/dsh-typert-protocol'
-import type { SettingsDocumentOpenValue } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
 import type { SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-settings/types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -18,7 +17,6 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespace$73657474696e6773 {
     describe: () => Promise<RemoteResult<SettingsDescribeValue>>
     mutate: (ns: string, ops: SettingsPathOpView[], expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
-    openSettingsDocument: (signal?: AbortSignal) => Promise<RemoteResult<SettingsDocumentOpenValue>>
     replace: (ns: string, section: Record<string, JsonValue>, expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
     update: (ns: string, patch: Record<string, JsonValue>, expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
   }
@@ -28,7 +26,6 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'credentials/unset': (ref: string) => Promise<RemoteResult<void>>
     'settings/describe': () => Promise<RemoteResult<SettingsDescribeValue>>
     'settings/mutate': (ns: string, ops: SettingsPathOpView[], expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
-    'settings/openSettingsDocument': (signal?: AbortSignal) => Promise<RemoteResult<SettingsDocumentOpenValue>>
     'settings/replace': (ns: string, section: Record<string, JsonValue>, expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
     'settings/update': (ns: string, patch: Record<string, JsonValue>, expectedRevision: number | undefined) => Promise<RemoteResult<SettingsNamespaceView>>
   }
@@ -44,7 +41,6 @@ export declare const TYPERT_REMOTE: TypertRemoteInfo<{
   readonly 'credentials/unset': TypertRemoteMethod<{ readonly 'ref': string }, void>
   readonly 'settings/describe': TypertRemoteMethod<{  }, SettingsDescribeValue>
   readonly 'settings/mutate': TypertRemoteMethod<{ readonly 'ns': string; readonly 'ops': SettingsPathOpView[]; readonly 'expectedRevision'?: number | undefined }, SettingsNamespaceView>
-  readonly 'settings/openSettingsDocument': TypertRemoteMethod<{  }, SettingsDocumentOpenValue>
   readonly 'settings/replace': TypertRemoteMethod<{ readonly 'ns': string; readonly 'section': Record<string, JsonValue>; readonly 'expectedRevision'?: number | undefined }, SettingsNamespaceView>
   readonly 'settings/update': TypertRemoteMethod<{ readonly 'ns': string; readonly 'patch': Record<string, JsonValue>; readonly 'expectedRevision'?: number | undefined }, SettingsNamespaceView>
 }>
