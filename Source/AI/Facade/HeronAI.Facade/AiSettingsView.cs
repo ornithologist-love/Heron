@@ -209,7 +209,7 @@ public partial class AiSettingsView : Grid
                 return Save("preferences", HttpMethod.Post, new { revision = data["revision"], @namespace = "ui-theme", value = updated });
             })));
         }
-        Choice("新会话默认权限", "permission", "defaultPreset", "read-only", ("read-only","仅可查看"), ("workspace-write","工作区内修改"));
+        Choice("新会话默认权限", "permission", "defaultPreset", "workspace-write", ("read-only","仅可查看"), ("workspace-write","工作区内修改"));
         Choice("语言", "locale", "preference", "zh", ("zh","中文"), ("en","English"), ("ja","日本語"), ("es","Español"), ("fr","Français"), ("de","Deutsch"), ("ru","Русский"), ("pt","Português"));
         Choice("外观", "ui-theme", "preference", "host", ("system","跟随系统"), ("light","浅色"), ("dark","深色"),
             ("host","跟随宿主"), ("heron-ai-warm-jade","Heron.AI · 暖玉"), ("heron-ai-ink-jade","Heron.AI · 墨玉"));
@@ -378,7 +378,9 @@ public partial class AiSettingsView : Grid
                 if (recent != null) tools.Children.Add(ActionButton("继续最近会话", () => _openSession(Text(recent, "id"))));
                 tools.Children.Add(ActionButton("新建会话", async () =>
                 {
-                    var chat = await Request("chats", new { workspace = Text(target, "id"), model = Text(first, "id"), readOnly = true });
+                    var prefs = await Request("preferences");
+                    var chat = await Request("chats", new { workspace = Text(target, "id"), model = Text(first, "id"),
+                        readOnly = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() == "read-only" });
                     _runtime.NotifySessionsChanged();
                     await _openSession(Text(chat, "id"));
                 }));

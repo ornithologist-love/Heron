@@ -262,7 +262,7 @@ internal sealed class TurnStore : IDisposable
                         yield return frame;
             }
             var updates = new List<JsonElement>();
-            await foreach (var update in Stream())
+            await foreach (var update in DeepSeekPadding.Filter(Stream()))
             {
                 foreach (var usage in update.Contents.OfType<UsageContent>()) Account(usage.Details);
                 // The Harness writes its local conversation ID and author into the yielded

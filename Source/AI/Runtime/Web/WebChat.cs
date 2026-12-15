@@ -55,6 +55,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public bool? InitialReadOnly { get; init; }
     public string? InitialModel { get; init; }
     public string? InitialModelID { get; init; }
+    public bool ConfirmedFullAccess { get; init; }
     public bool Archived { get; set; }
     public bool Deleted { get; set; }
     public long Updated { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -67,7 +68,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public bool Active { get { lock (Sync) return _active != null; } }
     public object Sync { get; } = new();
     public const string FullAccess = "danger-full-access";
-    private bool _fullAccess;
+    private bool _fullAccess = document.ConfirmedFullAccess && !document.Archived && !document.Deleted && !settings.GatewayOnly;
     internal WebTerminals Terminals { get; } = new();
     private void RevokeFullAccess()
     {
@@ -155,7 +156,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 throw new ArgumentException("请输入 1 到 160 个字符的会话名称。");
             if (edit.Archived == true && _active != null) throw new InvalidOperationException("请先停止当前回合。");
             var previous = document;
-            document = previous with { Title = title ?? previous.Title, Archived = edit.Archived ?? previous.Archived };
+            document = previous with { Title = title ?? previous.Title, Archived = edit.Archived ?? previous.Archived,
+                ConfirmedFullAccess = edit.Archived != true && previous.ConfirmedFullAccess };
             try { Save(); }
             catch { document = previous; throw; }
             if (document.Archived) RevokeFullAccess();
@@ -173,7 +175,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (Deleted) return;
             if (!document.Archived || _active != null) throw new InvalidOperationException("请先归档会话。");
             // Retain the ID so an original DSH transcript stays hidden after restart.
-            var removed = document with { Deleted = true, Attachments = new(), ForkSessions = new(), Title = "", Seed = [], Rounds = [], ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [] };
+            var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Seed = [], Rounds = [], ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [] };
             if (!preview || document.Rounds.Count > 0) TurnStore.Write(FileName, removed);
             document = removed;
             Changed();
@@ -185,7 +187,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
         var reset = switchRoute || previous.Rounds.Count == 0;
-        document = previous with { Model = model, ReadOnly = readOnly, Scope = scope,
+        document = previous with { Model = model, ReadOnly = readOnly, Scope = scope, ConfirmedFullAccess = fullAccess,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
             Orchestrate = orchestrate ?? previous.Orchestrate,

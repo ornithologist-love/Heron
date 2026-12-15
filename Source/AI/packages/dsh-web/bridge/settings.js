@@ -23,7 +23,7 @@ const schemas = {
   'ui-conversation': ConversationSettingsSchema,
   'ui-settings': z.object({ enabled: z.boolean().default(false) }),
   'ui-permission': z.object({ fullAccessAcknowledged: z.boolean().default(false) }),
-  permission: z.object({ defaultPreset: z.union(permissionOptions.map(o => o.value)).default('read-only') }),
+  permission: z.object({ defaultPreset: z.union(permissionOptions.map(o => o.value)).default('workspace-write') }),
   [profileNamespace]: z.object({ providers: z.dict(z.object({
     baseURL: z.string(), apiKeyEnv: z.string(), api: z.union(['openai-completions', 'openai-responses']),
     models: z.array(z.object({ id: z.string(), contextWindow: z.number(), maxTokens: z.number() }))

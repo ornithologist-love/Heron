@@ -23,6 +23,16 @@ if (args.FirstOrDefault() == "--acp")
     }
     return;
 }
+if (args is ["--product-command", var productState, .. var command])
+{
+    try { Environment.ExitCode = await Heron.AI.MAF.WebProduct.RunAsync(productState, command); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e is InvalidDataException or InvalidOperationException ? e.Message : e.GetType().Name);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args.FirstOrDefault() == "--automation")
 {
     Environment.ExitCode = await AutomationHost.RunAsync(args[1..]);

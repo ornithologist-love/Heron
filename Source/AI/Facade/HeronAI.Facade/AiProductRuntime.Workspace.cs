@@ -145,7 +145,7 @@ public sealed partial class AiProductRuntime
                     if (model == null) throw new InvalidOperationException("请先在设置中添加模型。");
                     var prefs = await Get("preferences");
                     var chat = await Write("chats", HttpMethod.Post, new { workspace = space["id"], model,
-                        readOnly = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() != "workspace-write",
+                        readOnly = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() == "read-only",
                         effort = data["defaultEffort"] });
                     result = Result(chat["id"]);
                     break;

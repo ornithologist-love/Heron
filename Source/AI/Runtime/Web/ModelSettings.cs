@@ -143,7 +143,7 @@ internal static class ModelSettings
                 if (full || chat.Permission == WebChat.FullAccess) HostFeatures.Local(settings, request);
                 if (input.Permission == WebChat.FullAccess && (!input.ConfirmFullAccess || !fullAllowed))
                     throw new UnauthorizedAccessException();
-                // Full access is an in-memory grant. The durable fallback is always read-only.
+                // Keep the fallback read-only for unattended runs and forks.
                 var readOnly = input.Permission switch
                 {
                     null => doc.ReadOnly,
