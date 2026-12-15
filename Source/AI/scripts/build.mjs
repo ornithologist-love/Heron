@@ -64,7 +64,7 @@ async function fingerprint(files) {
 // Their release pipeline verifies the versioned package before reusing it.
 const runtimeInputs = () => payloadInputs(root)
 const component = bundledPlugins.length || bundle.agentDirectories.length
-  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v1:' + (targetPlatform ?? process.platform))
+  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v1:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
 if (component?.reusable) process.exit(0)
 await fs.mkdir(cache, { recursive: true })
 const workspace = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
@@ -185,6 +185,8 @@ try {
   if (!/^[\p{L}\p{N} ._-]+$/u.test(runtimeTitle)) throw Error('Invalid runtime product name')
   const hostArgs = (targetPlatform ?? process.platform) === 'win32'
     ? ['--runtime', 'win-x64', '--self-contained', 'true', '-p:UseAppHost=true', '-p:RuntimeProductName=' + runtimeTitle] : []
+  if (hostArgs.length && process.env.HERON_AI_RUNTIME_VERSION)
+    hostArgs.push('-p:RuntimeFrameworkVersion=' + process.env.HERON_AI_RUNTIME_VERSION)
   run('dotnet', ['publish', 'Runtime/Heron.AI.csproj', '-c', 'Release', ...hostArgs,
     '--nologo', '-o', runtime])
   if ((targetPlatform ?? process.platform) === 'win32')

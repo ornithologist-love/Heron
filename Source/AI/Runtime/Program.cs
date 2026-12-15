@@ -28,6 +28,17 @@ if (args.FirstOrDefault() == "--automation")
     Environment.ExitCode = await AutomationHost.RunAsync(args[1..]);
     return;
 }
+if (args is ["--migrate-history", "--dry-run", "--state-dir", var profile])
+{
+    Environment.ExitCode = new HistoryImport(Path.GetFullPath(profile)).DryRun();
+    return;
+}
+if (args is ["--read-transcript", var transcript])
+{
+    try { Console.WriteLine(JsonSerializer.Serialize(HistoryImport.ReadFile(transcript).Items, Bridge.Json)); }
+    catch (Exception e) { Console.Error.WriteLine(e.GetType().Name); Environment.ExitCode = 1; }
+    return;
+}
 if (args.FirstOrDefault() == "--web")
 {
     try { await WebHost.RunAsync(args[1..]); }

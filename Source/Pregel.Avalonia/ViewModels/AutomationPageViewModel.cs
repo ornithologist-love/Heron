@@ -48,6 +48,7 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
     private AutomationEditorViewModel? _draftEditor;
 
     public AutomationPageExtensions Extensions { get; }
+    public bool HasHistoryPanel => Extensions.CreateHistoryPanel != null;
     public bool HasGlobalSettings => Extensions.CreateSettingsPanel != null;
     public bool CanUploadWorkflow => Extensions.CreateWorkflowUploadPanel != null;
 

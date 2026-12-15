@@ -106,7 +106,7 @@ internal static class RuntimeTools
         // Only the SDK's scoped file and skill providers qualify. MCP calls retain their own approval.
         options.ToolApprovalAgentOptions = new()
         {
-            AutoApprovalRules = browser && root && config is { FullAccess: true, Scheduled: false, ReadOnly: false }
+            AutoApprovalRules = browser && (root || (!profile.Root && profile.WritableRole && !profile.Unattended)) && config is { FullAccess: true, Scheduled: false, ReadOnly: false }
                 ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.AllToolsAutoApprovalRule]
                 : !profile.WritableRole
                 ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.ReadOnlyToolsAutoApprovalRule]

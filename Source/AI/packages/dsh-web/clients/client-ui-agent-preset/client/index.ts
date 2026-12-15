@@ -219,6 +219,10 @@ export function apply(ctx: ClientContext): void {
 
     const labelInjected = (): AgentPresetLabelInjected => ({
       hooks: { agentPresets: controller.store },
+      configure: async (sessionId, agentPreset) => {
+        const reply = await ctx.remote.session.configure({ sessionId, agentPreset })
+        if (!reply.ok) throw reply.error
+      },
       hiddenPrefixes: configured.hiddenAgentPresetPrefixes,
       load: () => controller.load(),
     })

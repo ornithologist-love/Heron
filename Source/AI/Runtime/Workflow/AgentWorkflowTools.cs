@@ -36,6 +36,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     private readonly Func<string> _callId;
     private readonly Action? _endTurn;
     private readonly Dictionary<string, Task<AgentWorkflowResult>> _pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _spawnStops = new(StringComparer.Ordinal);
     private readonly HashSet<string> _graphs;
     private readonly HashSet<string> _spawned = new(StringComparer.Ordinal);
     private bool _closed;
@@ -79,7 +80,9 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
                 throw new InvalidOperationException("Spawn concurrency limit reached. Wait for an outstanding task first.");
             if (!_spawned.Add(id)) throw new InvalidOperationException("Duplicate spawn ID.");
             // Even a synchronous handler must not block the tool that returns the task ID.
-            _pending.Add(id, Task.Run(() => ExecuteAsync(id, plan, cancellationToken), cancellationToken));
+            var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _spawnStops.Add(id, stop);
+            _pending.Add(id, Task.Run(() => ExecuteAsync(id, plan, stop.Token), stop.Token));
         }
         return id;
     }
@@ -94,6 +97,14 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
                 throw new ArgumentException("Unknown spawn task.", nameof(taskId));
         }
         try { return await task.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            CancellationTokenSource stop;
+            lock (_pending) stop = _spawnStops[taskId];
+            await stop.CancelAsync().ConfigureAwait(false);
+            try { await task.ConfigureAwait(false); } catch (OperationCanceledException) { }
+            throw;
+        }
         finally { if (task.IsCompleted) lock (_pending) _pending.Remove(taskId); }
     }
 
@@ -216,6 +227,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
             _closed = true;
             remaining = _pending.Values.ToArray();
         }
-        await Task.WhenAll(remaining).ConfigureAwait(false);
+        try { await Task.WhenAll(remaining).ConfigureAwait(false); }
+        finally { foreach (var stop in _spawnStops.Values) stop.Dispose(); }
     }
 }

@@ -48,6 +48,7 @@ public sealed class ShellSettingsNavigator : Grid
         var button = new Button { Content = title, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 9),
             CornerRadius = new CornerRadius(8), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        button.Bind(Button.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush"));
         button.Click += (_, _) => Select(id);
         _menu.Children.Add(button);
         var section = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };

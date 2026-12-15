@@ -6,6 +6,7 @@ namespace Heron.Pregel.Avalonia;
 /// <summary>Product panels supplied by the embedding host. Omitted contributions have no UI entry.</summary>
 public sealed class AutomationPageExtensions
 {
+    public Func<Control>? CreateHistoryPanel { get; init; }
     public Func<AutomationPagePanel>? CreateSettingsPanel { get; init; }
     public Func<AutomationHost, AutomationTask, string, AutomationPagePanel>? CreateWorkflowUploadPanel { get; init; }
 }

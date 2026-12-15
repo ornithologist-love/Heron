@@ -372,10 +372,11 @@
                       <buttons:IconButton.Icon><fi:FluentIcon Icon="Add" IconSize="Size16" /></buttons:IconButton.Icon>
                     </buttons:IconButton>
                   </Grid>
-                  <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
-                    <Button x:Name="GlobalSettingsButton" Classes="contentButton buttonSecondary buttonSmall" Content="全局设置" IsVisible="{Binding HasGlobalSettings}" Click="GlobalSettings_Click" />
+                  <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button Margin="0,0,6,0" x:Name="GlobalSettingsButton" Classes="contentButton buttonSecondary buttonSmall" Content="全局设置" IsVisible="{Binding HasGlobalSettings}" Click="GlobalSettings_Click" />
                     <Button x:Name="ScriptBrowserButton" Classes="contentButton buttonSecondary buttonSmall" Content="脚本管理" Command="{Binding ToggleScriptBrowserCommand}" />
-                  </StackPanel>
+                    <Button x:Name="HistoryButton" Margin="6,0,0,0" Classes="contentButton buttonSecondary buttonSmall" Content="历史会话" IsVisible="{Binding HasHistoryPanel}" Click="History_Click" />
+                  </WrapPanel>
                   <TextBox DockPanel.Dock="Top" Text="{Binding TaskSearch, Mode=TwoWay}" PlaceholderText="搜索任务或流程" Margin="0,0,0,10">
                     <TextBox.InnerLeftContent>
                       <fi:FluentIcon Classes="metaIcon" Icon="Search" Margin="10,0,2,0" />
@@ -1173,6 +1174,7 @@
             </Grid>
           </Border>
 </Panel></DockPanel></Panel></Grid></Border>
+    <dialogs:ModalDialog x:Name="HistoryDialog" Title="自动化历史会话" DialogMaxWidth="960" DialogHeight="640" Closed="History_Closed" />
     <dialogs:ModalDialog x:Name="GlobalSettingsDialog" Title="全局设置"
                          Description="保存到本机，供所有自动化任务统一使用。"
                          Closed="GlobalSettingsDialog_Closed" />

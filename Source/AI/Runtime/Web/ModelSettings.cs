@@ -107,8 +107,6 @@ internal static class ModelSettings
                 var model = models().Get(input.Model ?? doc.Model);
                 if (input.Orchestrate != null)
                 {
-                    if (doc.Rounds.Count != 0 || doc.Seed.Count != 0)
-                        throw new InvalidOperationException("只能在新会话中选择运行模式。");
                     if (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration)
                         throw new InvalidOperationException("当前会话不支持切换编排模式。");
                 }
@@ -153,7 +151,7 @@ internal static class ModelSettings
                     "read-only" or WebChat.FullAccess => true,
                     _ => throw new ArgumentException("无效的工作区权限。")
                 };
-                var scope = switchRoute || doc.Rounds.Count == 0
+                var scope = switchRoute || (doc.Rounds.Count == 0 && (modelChanged || input.Permission != null))
                     ? settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace))
                     : doc.Scope;
                 var effort = input.Effort is "" ? null : input.Effort;

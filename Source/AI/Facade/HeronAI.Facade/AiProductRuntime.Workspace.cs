@@ -43,6 +43,8 @@ public sealed partial class AiProductRuntime
             JsonElement result = Result(true);
             switch (action)
             {
+                case "limit":
+                case "selection":
                 case "view":
                 case "toggle":
                 case "reveal":
@@ -50,7 +52,13 @@ public sealed partial class AiProductRuntime
                 {
                     var layout = await Get("workspace-layout");
                     var view = layout["nativeView"] ??= new JsonObject();
-                    if (action == "view")
+                    if (action == "selection") view["selected"] = id;
+                    else if (action == "limit")
+                    {
+                        var limits = view["limits"] ??= new JsonObject();
+                        limits[id] = args!["limit"]!.GetValue<int>();
+                    }
+                    else if (action == "view")
                     {
                         var field = id switch
                         {
@@ -98,7 +106,12 @@ public sealed partial class AiProductRuntime
                     else
                     {
                         var expanded = view["expanded"] ??= new JsonObject();
-                        if (action == "toggle") expanded[id] = args!["expanded"]!.GetValue<bool>();
+                        if (action == "toggle")
+                        {
+                            var open = args!["expanded"]!.GetValue<bool>();
+                            expanded[id] = open;
+                            if (!open) view["limits"]?.AsObject().Remove(id);
+                        }
                         else
                         {
                             var snapshot = await Get("bootstrap");
@@ -196,7 +209,7 @@ public sealed partial class AiProductRuntime
                     break;
                 default: throw new ArgumentException("未知的工作区操作。");
             }
-            NotifySessionsChanged();
+            if (action is not ("selection" or "limit")) NotifySessionsChanged();
             return result;
         }
         finally { _sidebarWrite.Release(); }

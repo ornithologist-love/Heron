@@ -69,7 +69,7 @@ internal static class DockingSessions
             {
                 var live = new Dictionary<string, object>();
                 foreach (var child in Children(root.Document))
-                    live[child.ID!] = new { running = child.Status == "running", text = child.Detail };
+                    live[child.ID!] = new { running = Busy(child), text = child.Detail ?? "" };
                 return new { live };
             }
         });
@@ -84,11 +84,11 @@ internal static class DockingSessions
                     foreach (var group in round.Items.Where(IsChild).GroupBy(i => i.Parent))
                     {
                         var operation = round.Items.FirstOrDefault(i => i.ID == group.Key);
-                        var status = group.Any(i => i.Status == "running") ? "running" :
+                        var status = group.Any(Busy) ? "running" :
                             group.Any(i => i.Status == "failed") ? "failed" :
                             group.Any(i => i.Status == "interrupted") ? "cancelled" : "completed";
                         var members = group.Select((i, seq) => new { seq, label = i.Text, childId = i.ID,
-                            outcome = i.Status switch { "running" => null, "interrupted" => "cancelled", _ => i.Status } }).ToArray();
+                            outcome = i.Status switch { "running" or "waiting" => null, "interrupted" => "cancelled", _ => i.Status } }).ToArray();
                         runs.Add(new { runId = round.ID + "/" + group.Key, name = operation?.Text ?? round.Owner,
                             originSessionId = root.Document.ID, status, startedSeq = runs.Count, startedAt = round.Started,
                             phases = new[] { new { members } } });
@@ -99,11 +99,14 @@ internal static class DockingSessions
         });
     }
 
-    private static bool IsChild(WebItem item) => item is { Role: "tool", ID: not null, Parent: not null };
+    private static bool Busy(WebItem item) => item.Status is "running" or "waiting";
+    // Nested tool activities use <child>/<call>. They are not additional agents.
+    private static bool IsChild(WebItem item) => item is { Role: "tool", ID: not null, Parent: not null }
+        && !item.ID.Contains('/');
     private static IEnumerable<WebItem> Children(ChatDocument document) =>
         document.Rounds.SelectMany(round => round.Items).Where(IsChild);
 
     public static object[] Catalog(ChatDocument document) => document.Rounds.SelectMany(round =>
         round.Items.Where(IsChild).Select(i => (object)new { id = i.ID, label = i.Text, createdAt = round.Started,
-            mode = "one-shot", running = i.Status == "running" })).ToArray();
+            mode = "one-shot", running = Busy(i) })).ToArray();
 }

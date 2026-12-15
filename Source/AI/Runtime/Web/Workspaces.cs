@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 
@@ -145,6 +146,70 @@ internal sealed class Workspaces(WebSettings settings)
             return Register(WorkspaceFiles.Resolve(target, target), null);
         }
     }
+
+    internal void RestorePersonal(IEnumerable<(string Path, string? Title)> personal, IEnumerable<string> pinned, bool dryRun)
+    {
+        if (!dryRun && (settings.GatewayOnly || settings.ShellToken == null)) return;
+        var marker = Path.Combine(settings.WebState, "dsh-workspaces-imported.json");
+        if (File.Exists(marker)) return;
+        // Called at startup before accepting requests. Never re-add a removed registration.
+        var all = Registered().ToList();
+        foreach (var (path, title) in personal)
+        {
+            if (all.Count(w => w.Source == Local) >= 200) break;
+            if (!Path.IsPathFullyQualified(path) || path.Replace('\\', '/').StartsWith("//")) continue;
+            string target;
+            try
+            {
+                var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                if (!settings.IsWorkspace(full)) continue;
+                target = WorkspaceFiles.Resolve(full, full);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { continue; }
+            if (all.Any(w => Path.TrimEndingDirectorySeparator(w.Path).Equals(target, Comparison))) continue;
+            var name = string.IsNullOrWhiteSpace(title) ? Path.GetFileName(target) : title.Trim();
+            all.Add(new(Guid.NewGuid().ToString(), name, target, [new("workspace", target)], Local,
+                Created: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        }
+        if (dryRun) { _items = all.Skip(1).ToArray(); return; }
+        if (all.Count > Registered().Length) Save(all.Skip(1).ToArray());
+        var layoutPath = Path.Combine(settings.WebState, "workspace-layout.json");
+        var layout = TurnStore.Read<JsonObject>(layoutPath) ?? new();
+        var pins = layout["pins"] as JsonArray ?? new();
+        var count = pins.Count;
+        foreach (var id in pinned)
+            if (!pins.Any(p => p?.ToString() == id)) pins.Add(id);
+        if (pins.Count != count)
+        {
+            layout["pins"] ??= pins;
+            TurnStore.Write(layoutPath, layout);
+        }
+        TurnStore.Write(marker, true);
+    }
+
+    internal void RestoreIcons(IEnumerable<(string Path, JsonObject Icon)> icons)
+    {
+        if (settings.GatewayOnly || settings.ShellToken == null) return;
+        var file = Path.Combine(settings.WebState, "workspace-decorations.json");
+        var data = TurnStore.Read<JsonObject>(file) ?? new();
+        if (data["dshIconsImported"] != null) return;
+        var items = data["decorations"] ??= new JsonObject();
+        foreach (var (path, icon) in icons)
+        {
+            if (string.IsNullOrWhiteSpace(path) || ByPath(path) is not { } space ||
+                icon["src"]?.ToString() is not { Length: > 22 and < 524288 } src ||
+                !src.StartsWith("data:image/png;base64,", StringComparison.Ordinal)) continue;
+            var item = items["local:" + space.ID] ??= new JsonObject();
+            item["icon"] ??= icon.DeepClone();
+        }
+        data["dshIconsImported"] = true;
+        TurnStore.Write(file, data);
+    }
+
+    internal Workspace? ByPath(string path) =>
+        Registered().FirstOrDefault(w => Path.TrimEndingDirectorySeparator(w.Path)
+            .Equals(Path.TrimEndingDirectorySeparator(path), Comparison));
 
     private object Register(string path, string? parent)
     {

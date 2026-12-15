@@ -259,6 +259,12 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             instructions = string.Join("\n", web.Messages.Where(m => m.Role == "system").Select(m => m.Text).Append(instructions));
         if (direct is { Workspace: not null, AdditionalRoots.Length: > 0 })
             instructions += "\n" + WorkspaceFileStore.Describe(direct.Workspace, direct.AdditionalRoots);
+        var gpt = root && browser != null && direct != null &&
+            (role.Model ?? direct.Provider.Model).StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
+        if (gpt)
+            instructions += "\nContinue across tool results without repeating tool preambles or user constraints. " +
+                "Use independent read tools together when possible. Report only meaningful progress or blockers. " +
+                "If available, use todos_get_remaining to recover task state when needed.";
         var hostTools = profile.HostAuthority ? native.Select(t => store.Bind(scope, t)) : [];
         var persist = direct != null && root;
         var history = window == null ? null : new InMemoryChatHistoryProvider();
@@ -288,6 +294,13 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             MaximumIterationsPerRequest = 32
         };
         RuntimeTools.Configure(direct, web, options, store, mcp, browser != null, profile);
+        if (gpt && !options.DisableTodoProvider)
+        {
+            // Keep the SDK tools and session state without a synthetic user message after every tool.
+            options.DisableTodoProvider = true;
+            options.AIContextProviders = [.. options.AIContextProviders ?? [],
+                new TodoProvider(new() { SuppressTodoListMessage = true })];
+        }
         if (role.AllowedTools != null)
             options.ChatOptions.Tools = options.ChatOptions.Tools!.Where(t => role.Allows(t.Name)).ToList();
         var agent = new HarnessAgent(client, options);
@@ -309,17 +322,19 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (root && browser != null) messages = browser.Input(prompt, saved == null);
         using var progress = !root && browser != null ? new ChildToolActivity(browser, id, token) : null;
         if (progress != null) client.OnCall = progress.Start;
+        var approvalCycles = 0;
         client.OnStep = incoming =>
         {
+            // A new model step starts a fresh batch of approvals. Token budgets span batches.
+            approvalCycles = 0;
             if (!root && !hosted) LimitFileResults(incoming);
             progress?.Observe(incoming);
             if (browser is BrowserRun live) live.ClaimSteering(id, incoming);
         };
         if (hosted) client.AdmitSteering = ct => WebTurn.SteerAsync(bridge, store, agent, session, ct);
         var denied = new HashSet<string>();
-        for (var step = 0; ; step++)
+        while (true)
         {
-            if (step >= 32) throw new InvalidOperationException("Too many approval cycles.");
             var pending = new List<ToolApprovalRequestContent>();
             await foreach (var update in runner.RunStreamingAsync(messages, session, cancellationToken: token))
             {
@@ -340,14 +355,21 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 messages = [];
                 continue;
             }
+            if (++approvalCycles > 32) throw new InvalidOperationException("Too many approval cycles.");
             var message = new ChatMessage(ChatRole.User, new List<AIContent>());
             messages = [message];
             foreach (var request in pending)
             {
                 var permitted = _hooks == null || await _hooks.Emit("PermissionRequest", token, id, name,
                     request.ToolCall as FunctionCallContent);
-                var approved = permitted && (web != null ? await web.ApproveAsync(bridge, store, request, child, token)
-                    : _input != null && await _input.Decide(request, child, token));
+                // Only the native worker's sandboxed shell inherits the foreground grant.
+                // External agents and MCP approvals do not pass through this tool path.
+                var grantedShell = !root && profile.WritableRole && !profile.Unattended &&
+                    browser is BrowserRun { External: false } &&
+                    direct is { FullAccess: true, Scheduled: false, ReadOnly: false } &&
+                    request.ToolCall is FunctionCallContent { Name: "run_shell" };
+                var approved = permitted && (grantedShell || (web != null ? await web.ApproveAsync(bridge, store, request, child, token)
+                    : _input != null && await _input.Decide(request, child, token)));
                 if (!approved && request.ToolCall is FunctionCallContent call)
                 {
                     progress?.Finish(call.CallId, "denied");
@@ -405,15 +427,28 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 else if (hosted) Bridge.Send(new { kind = "activity", id, title = Name, status });
                 else if (status == "running") Console.Error.WriteLine($"[MAF] {Name}");
             }
+            var run = browser as BrowserRun;
+            using var interrupt = run != null && Name != "Spawn"
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+            if (interrupt != null) run!.TrackCall(id, interrupt);
             Report("running");
             try
             {
-                var result = await base.InvokeCoreAsync(arguments, cancellationToken);
+                var result = await base.InvokeCoreAsync(arguments, interrupt?.Token ?? cancellationToken);
                 Report("completed");
                 return result;
             }
+            catch (OperationCanceledException) when (interrupt?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+            {
+                Report("interrupted");
+                return "Tool interrupted by the user. Do not retry without a new request.";
+            }
             catch { Report(cancellationToken.IsCancellationRequested ? "interrupted" : "failed"); throw; }
-            finally { ExternalCall.Value = previous; }
+            finally
+            {
+                if (interrupt != null) run!.TrackCall(id, null);
+                ExternalCall.Value = previous;
+            }
         }
     }
 }

@@ -71,8 +71,12 @@ function installModelDirectory(host) {
     return { currentValue: chat.permission ?? (chat.readOnly ? 'read-only' : 'workspace-write') }
   }
   const configure = async (id, change) => {
-    await host.api('chats/' + encodeURIComponent(id) + '/configuration', change)
-    await host.refresh()
+    const chat = await host.api('chats/' + encodeURIComponent(id) + '/configuration', change)
+    if (change.model != null || change.effort != null) {
+      host.info.defaultModel = chat.model
+      host.info.defaultEffort = chat.effort ?? null
+    }
+    host.publishChat(chat)
   }
   Object.assign(host.remote.session, {
     modelCatalog: remote(() => {
@@ -96,7 +100,11 @@ function installModelDirectory(host) {
     selectModel: remote(({ sessionId, provider, model, reasoningEffort }) => {
       const choice = host.info.models.find(m => m.provider === provider && m.model === model)
       if (!choice) throw Error('模型已不可用，请刷新后重试。')
-      return configure(sessionId, { model: choice.id, ...reasoningEffort !== undefined ? { effort: reasoningEffort } : { effort: '' } })
+      const current = host.info.chats.find(c => c.id === sessionId)
+      const sameProvider = host.info.models.some(m => m.id === current?.model && m.provider === provider)
+      const retain = current?.model !== choice.id && sameProvider &&
+        choice.reasoning?.efforts.some(e => e.id === current?.effort)
+      return configure(sessionId, { model: choice.id, effort: reasoningEffort ?? (retain ? current.effort : '') })
     }),
     selectPermission: remote(({ sessionId, preset }) => {
       if (!sessionPermissions(host).some(o => o.value === preset)) throw Error('无效的工作区权限。')
@@ -196,11 +204,16 @@ function installApproval(ctx, host) {
     active.set(chat.id, { id: pending.id, turn, controller })
     const { signal } = controller
     const answer = async () => {
+      let display = pending.arguments
+      try {
+        const args = JSON.parse(display)
+        display = typeof args?.command === 'string' ? args.command : JSON.stringify(args)
+      } catch { /* External approvals may already be plain text. */ }
       const owner = !pending.child ? '' : pending.child.id.startsWith('codex-')
         ? pending.child.name + ' · ' : pending.child.name + ' (' + pending.child.id.slice(0, 8) + ') · '
       const result = await host.emitScoped(chat.id, 'approval/request', {
         toolName: pending.tool, callId: turn + '/' + pending.callID,
-        reason: owner + pending.tool + ' · ' + pending.arguments, signal
+        reason: owner + pending.tool + ' · ' + display, signal
       }, () => 'rejected')
       if (signal.aborted) return
       if (result !== 'allowed-once' && result !== 'rejected') {

@@ -168,7 +168,7 @@ function nodeHeight(node: TasksNode): number {
  * @param cardWidth - the card's outer width (defaults to the graph's).
  */
 export function textTailLines(text: string | undefined, cardWidth: number = GRAPH_NODE_W): number {
-  if (text === undefined || text === '') return 0
+  if (typeof text !== 'string' || text === '') return 0
   // `.cardTop`'s 8px left + 10px right padding, minus the tail's own lead.
   const usable = Math.max(40, cardWidth - 18)
   // 10px font: a CJK glyph is ~10px wide, latin ~5.5px (measured against the

@@ -57,7 +57,7 @@ public partial class AiSettingsView : Grid
         _id = id;
         _openSession = openSession;
         _notify = notify;
-        RowDefinitions = new RowDefinitions("Auto,Auto,*");
+        RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
         if (id == "agent-presets")
         {
             Children.Add(_rows);
@@ -75,9 +75,8 @@ public partial class AiSettingsView : Grid
         else Children.Add(_pending);
         SetRow(feedback, 1);
         Children.Add(feedback);
-        Control content = id == "general" ? _rows : new ScrollViewer { Content = _rows };
-        SetRow(content, 2);
-        Children.Add(content);
+        SetRow(_rows, 2);
+        Children.Add(_rows);
         EffectiveViewportChanged += (_, _) =>
         {
             if (IsEffectivelyVisible && _load == null) _ = Run(Refresh);

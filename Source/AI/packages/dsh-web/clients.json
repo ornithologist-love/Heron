@@ -509,17 +509,6 @@
     ]
   },
   {
-    "id": "@deepseek-ai/dsh-client-ui-message-feedback",
-    "entry": "client-ui-message-feedback/client/index.ts",
-    "inject": [
-      "@deepseek-ai/dsh-api-remotes",
-      "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-conversation",
-      "@deepseek-ai/dsh-client-ui-renderer",
-      "@deepseek-ai/dsh-client-ui-commands"
-    ]
-  },
-  {
     "id": "@deepseek-ai/dsh-client-ui-model-selection",
     "entry": "client-ui-model-selection/client/index.ts",
     "inject": [

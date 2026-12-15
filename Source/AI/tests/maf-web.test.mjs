@@ -37,8 +37,11 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
   const model = createServer(async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += chunk
-    const step = seen.push(JSON.parse(raw))
-    const reply = await decide(seen[step - 1], step)
+    // Background titles are independent of the scripted conversation.
+    const body = JSON.parse(raw)
+    const title = body.messages?.length === 2 && body.messages[0].content?.startsWith?.('只为用户首条消息生成简短会话标题')
+    const step = title ? 0 : seen.push(body)
+    const reply = title ? 'Orchard' : await decide(body, step)
     if (reply?.error) {
       res.writeHead(400, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(reply))
@@ -315,6 +318,26 @@ test('provider context overflow retries once with an intact recent tail', webOpt
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('approval cycles reset when the model advances', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, (_, step) =>
+    step <= 34 ? ['file_access_ls', {}] : 'done', { limits: { model: 'gpt-mock' } })
+  const id = crypto.randomUUID()
+  await call(chat + '/turns', { id, text: 'inspect orchard' })
+  let state = await until(s => s.pending || !s.chat.active)
+  while (state.pending) {
+    const challenge = state.pending.id
+    assert.equal((await call(chat + '/turns/' + id + '/approve', { challenge, allow: true })).status, 204)
+    state = await until(s => !s.chat.active || (s.pending && s.pending.id !== challenge))
+  }
+  assert.equal(state.rounds[0].status, 'completed')
+  assert.equal(seen.length, 35)
+  // Only real user input may appear as a user turn between GPT tool calls.
+  assert.ok(seen.at(-1).tools.some(t => t.function.name === 'todos_get_remaining'))
+  for (const { messages } of seen)
+    assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content), ['inspect orchard'])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('interactive tool loops retain gross usage but only charge fresh input and output by default', webOptions, async t => {
   const usage = { prompt_tokens: 90000, completion_tokens: 1000, total_tokens: 91000,
     prompt_tokens_details: { cached_tokens: 80000 } }
@@ -448,7 +471,7 @@ test('fork preserves an exact turn prefix across restart and continues independe
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('draft mode controls the actual delegation tools independently of permissions', webOptions, async t => {
+test('session mode controls the actual delegation tools independently of permissions', webOptions, async t => {
   const { chat, call, restart, seen, until } = await webFixture(t, () => 'plum', { orchestrate: false })
   const change = orchestrate => call(chat + '/configuration', { orchestrate })
   const draft = (await until(() => true)).chat
@@ -469,7 +492,14 @@ test('draft mode controls the actual delegation tools independently of permissio
     assert.ok(tools.includes('file_access_read'))
     for (const name of names) assert.equal(tools.includes(name), route === chat, name)
   }
-  assert.equal((await change(false)).status, 409)
+  for (const enabled of [false, true]) {
+    const next = await (await change(enabled)).json()
+    assert.equal(next.permission, draft.permission)
+    assert.equal(next.orchestrate, enabled)
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'more fruit' })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+    for (const name of names) assert.equal(seen.at(-1).tools.some(t => t.function.name === name), enabled, name)
+  }
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -841,8 +871,8 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
       return ['Fanout', { agents: ['manager', 'implementer'], task: 'collect' }]
     return ['file_access_write', { fileName: 'sample-' + step + '.txt', content: 'plum' }, 'same']
   })
-  const permission = 'danger-full-access'
-  await call(chat + '/configuration', { permission, confirmFullAccess: true })
+  const permission = 'workspace-write'
+  await call(chat + '/configuration', { permission })
   await call(chat + '/turns', { id: crypto.randomUUID(), text: 'prepare', permission })
   await until(s => !s.chat.active)
   async function delegate() {
@@ -879,6 +909,15 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
   assert.equal(stopped.rounds.at(-1).status, 'cancelled')
   assert.equal((await call(cancelled.route + '/approve', { challenge: cancelled.first.id, allow: true })).status, 409)
   assert.ok(!existsSync(file(cancelled.first)))
+
+  const full = 'danger-full-access'
+  await call(chat + '/configuration', { permission: full, confirmFullAccess: true })
+  const before = (await readdir(workspace)).filter(name => name.startsWith('sample-')).length
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect tasks', permission: full })).status, 202)
+  const granted = await until(s => s.pending || !s.chat.active)
+  assert.ok(!granted.pending)
+  assert.equal(granted.rounds.at(-1).status, 'completed')
+  assert.equal((await readdir(workspace)).filter(name => name.startsWith('sample-')).length, before + 2)
 })
 
 test('Git suggestions send only the chosen workspace diff on request to the resolved local model', webOptions, async t => {

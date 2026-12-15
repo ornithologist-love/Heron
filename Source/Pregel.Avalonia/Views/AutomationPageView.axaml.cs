@@ -212,7 +212,7 @@ public partial class AutomationPageView : UserControl
     {
         if (e.Key != Key.Escape) return;
         // 内嵌弹窗统一接管自己的 Esc，不触发底层任务页的快捷键。
-        if (GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true }) return;
+        if (HistoryDialog.IsOpen || GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true }) return;
         if (CompactTasksOpen || CompactHistoryPopup.IsOpen)
         {
             CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
@@ -249,7 +249,7 @@ public partial class AutomationPageView : UserControl
 
     private void UpdateModalState()
     {
-        var hasModal = GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true };
+        var hasModal = HistoryDialog.IsOpen || GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true };
         if (hasModal) CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
         PageLayout.IsEnabled = !hasModal;
     }
@@ -293,6 +293,22 @@ public partial class AutomationPageView : UserControl
         if (sender is not Control { DataContext: AutomationEditorViewModel editor }
             || TopLevel.GetTopLevel(this) is not Window owner) return;
         await new AutomationParameterPreviewWindow { DataContext = editor }.ShowDialog(owner);
+    }
+
+    private void History_Click(object? sender, RoutedEventArgs e)
+    {
+        if (HistoryDialog.IsOpen || _viewModel?.Extensions.CreateHistoryPanel is not { } create) return;
+        CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
+        HistoryDialog.Content = create();
+        HistoryDialog.IsOpen = true;
+        UpdateModalState();
+    }
+
+    private void History_Closed(object? sender, EventArgs e)
+    {
+        HistoryDialog.Content = null;
+        UpdateModalState();
+        RestoreTaskActionFocus(HistoryButton);
     }
 
     private void GlobalSettings_Click(object? sender, RoutedEventArgs e)

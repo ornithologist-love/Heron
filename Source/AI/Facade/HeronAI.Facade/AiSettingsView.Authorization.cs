@@ -65,21 +65,19 @@ public partial class AiSettingsView
     {
         var buttons = Bar();
         buttons.Spacing = 2;
-        var panel = new Border { Child = buttons, CornerRadius = new Avalonia.CornerRadius(9), Padding = new Avalonia.Thickness(3) };
-        panel.Bind(Border.BackgroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("BgSurfaceBrush"));
+        var panel = new Border { Child = buttons, Classes = { "platformSwitch", "compact" }, VerticalAlignment = VerticalAlignment.Center };
         foreach (var skills in new[] { false, true })
         {
-            var tab = ActionButton(skills ? "技能" : "连接器", async () =>
+            var tab = new Button { Content = skills ? "技能" : "连接器", Classes = { "platformTab" }, Width = 84 };
+            tab.Classes.Set("selected", skills == _skills);
+            tab.Click += async (_, _) =>
             {
+                if (_busy || skills == _skills) return;
                 _skills = skills;
                 foreach (var entry in buttons.Children.OfType<Button>())
-                    if (entry == buttons.Children[_skills ? 1 : 0]) entry.ClearValue(Button.BackgroundProperty);
-                    else entry.Background = Avalonia.Media.Brushes.Transparent;
-                await Refresh();
-            });
-            tab.Width = 98;
-            tab.HorizontalContentAlignment = HorizontalAlignment.Center;
-            if (skills) tab.Background = Avalonia.Media.Brushes.Transparent;
+                    entry.Classes.Set("selected", entry == tab);
+                await Run(Refresh);
+            };
             buttons.Children.Add(tab);
         }
         return panel;

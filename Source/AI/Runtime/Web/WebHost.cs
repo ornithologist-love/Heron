@@ -11,6 +11,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 internal sealed record AutomationSource(string SessionId, string Version);
+internal sealed record InterruptTool(string CallId);
 internal sealed record CreateChat(string Model, string Workspace, bool ReadOnly = true, string? History = null,
     AutomationSource? Automation = null, bool Preview = false, string? Effort = null, bool Orchestrate = false);
 internal sealed record ScheduledTurn(string TaskID, string RunID);
@@ -69,9 +70,9 @@ internal static class WebHost
             }
             chats[doc.ID] = chat;
         }
-        // Advertise only transcript metadata in the native sidebar. Read the
-        // actual JSONL/Zstd on first open and reuse that ID after continuation.
-        var transcripts = history.ToDictionary(e => Guid.ParseExact(e.ID, "N").ToString());
+        // Ordinary history is gated by explicit membership in the DSH workspace index.
+        var membership = old.Restore(workspaces, history);
+        var transcripts = history.Where(e => membership.ContainsKey(e.Title)).ToDictionary(HistoryImport.ChatID);
         ChannelModel? HistoryModel() => settings.GatewayOnly ? null :
             models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
         IEnumerable<object> ListChats()
@@ -81,21 +82,28 @@ internal static class WebHost
             if (transcripts.Count == 0 || HistoryModel() is not { } model) yield break;
             var ids = known.Select(p => p.Key).ToHashSet();
             foreach (var (id, entry) in transcripts)
-                if (!ids.Contains(id)) yield return new { id, title = "DSH · " + entry.Title, model = model.ID,
-                    workspace = settings.Workspace, readOnly = true, entry.Updated, archived = false, blank = false };
+                if (!ids.Contains(id) && workspaces.ByPath(membership[entry.Title].Path) is { } owner) yield return new { id, title = "DSH · " + entry.Title, model = model.ID,
+                    workspace = owner.Path, readOnly = true, entry.Updated, archived = membership[entry.Title].Archived, blank = false };
         }
         WebChat OpenChat(string id)
         {
-            var result = chats.GetOrAdd(id, key =>
+            if (chats.TryGetValue(id, out var known)) return known.Deleted ? throw new KeyNotFoundException() : known;
+            if (!transcripts.TryGetValue(id, out var entry) || HistoryModel() is not { } model)
+                throw new KeyNotFoundException();
+            WebChat result;
+            lock (entry)
             {
-                if (!transcripts.TryGetValue(key, out var entry) || HistoryModel() is not { } model)
-                    throw new KeyNotFoundException();
-                var (title, rows) = old.Load(entry.ID);
-                var scope = settings.Scope(model, settings.Workspace, true, settings.Servers(settings.Workspace));
-                var doc = new ChatDocument(key, model.ID, settings.Workspace, true, scope, rows, [])
-                    { Title = title, Updated = entry.Updated };
-                return new WebChat(doc, settings);
-            });
+                if (chats.TryGetValue(id, out known)) return known.Deleted ? throw new KeyNotFoundException() : known;
+                var assignment = membership[entry.Title];
+                var owner = workspaces.ByPath(assignment.Path);
+                var path = owner?.Path ?? assignment.Path;
+                var transcript = old.Load(entry.ID);
+                var scope = settings.Scope(model, path, true, owner == null ? [] : settings.Servers(path));
+                var doc = new ChatDocument(id, model.ID, path, true, scope, transcript.Items, [])
+                    { Title = transcript.Title, Updated = entry.Updated, Archived = owner == null || assignment.Archived };
+                HistoryImport.Persist(settings, doc, transcript);
+                result = chats[id] = new WebChat(doc, settings);
+            }
             return result.Deleted ? throw new KeyNotFoundException() : result;
         }
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
@@ -390,6 +398,11 @@ internal static class WebHost
             }
             return Results.NoContent();
         });
+        app.MapPost("/api/chats/{id}/turns/{turn}/interrupt", (string id, string turn, InterruptTool input, HttpRequest request) =>
+        {
+            var run = OpenChat(id).Current(turn, request);
+            return new { accepted = run.Interrupt(input.CallId) };
+        });
         app.MapPost("/api/chats/{id}/turns/{turn}/cancel", (string id, string turn, HttpRequest request) =>
         {
             var chat = OpenChat(id);
@@ -403,6 +416,20 @@ internal static class WebHost
             startupMs = watch.ElapsedMilliseconds, hmr = hmr?.Active == true };
         if (settings.ReadyFile != null) TurnStore.Write(settings.ReadyFile, ready);
         Bridge.Send(ready);
+        // OpenChat shares a per-transcript lock with a user opening the same chat.
+        // A failed import leaves the source intact and retries on the next launch.
+        if (settings.ShellToken != null && HistoryModel() != null)
+            _ = Task.Run(() =>
+            {
+                foreach (var id in transcripts.Keys)
+                {
+                    if (app.Lifetime.ApplicationStopping.IsCancellationRequested) return;
+                    if (chats.ContainsKey(id)) continue;
+                    try { OpenChat(id); }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    { Console.Error.WriteLine($"[History] {id}: {e.GetType().Name}"); }
+                }
+            });
         _ = Task.Run(async () =>
         {
             try

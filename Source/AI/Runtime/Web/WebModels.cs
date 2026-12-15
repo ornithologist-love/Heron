@@ -152,8 +152,7 @@ internal sealed class WebModels(WebSettings settings)
                                     if (raw.Any(l => !string.Equals(l, "off", StringComparison.OrdinalIgnoreCase)))
                                     {
                                         var explicitOff = logical == "heron_ai_wire_effort" && raw.Any(l => string.Equals(l, "off", StringComparison.OrdinalIgnoreCase));
-                                        var levels = new[] { "off" }.Concat(raw)
-                                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        var levels = raw
                                             .Select(level => new CodexAgent.CodexEffort(level, char.ToUpperInvariant(level[0]) + level[1..], null))
                                             .ToArray();
                                         return (levels, explicitOff);

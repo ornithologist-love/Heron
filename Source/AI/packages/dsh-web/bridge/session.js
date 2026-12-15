@@ -336,6 +336,7 @@ export function installSessions(ctx, host) {
     for (const send of controls) send({ type: 'projection', sessionId: chat.id, seq: chat.updated,
       changes: Object.entries(row.projections.values).map(([key, val]) => ({ key, val })) })
   }
+  host.publishChat = publish
   host.subscribe(() => {
     const ids = new Set()
     const nextIds = new Set(info.models.map(model => model.id))
@@ -361,10 +362,12 @@ export function installSessions(ctx, host) {
   }
 
   function follow({ address }, signal) {
-    const id = get(address.sessionId).id
+    const child = address.kind === 'subagent' ? address.childSessionId : undefined
+    const id = get(child ? address.parentSessionId : address.sessionId).id
+    const key = child ?? id
     const journal = new Journal()
     const log = { boundaries: journal.boundaries, events: [], listeners: new Set() }
-    activity.set(id, log)
+    activity.set(key, log)
     journal.onTool = event => {
       log.events.push(event)
       if (log.events.length > 512) log.events.shift()
@@ -372,6 +375,20 @@ export function installSessions(ctx, host) {
     }
     return stream(signal, send => {
       const stop = host.follow(id, data => {
+        if (child) {
+          const round = data.rounds.find(r => r.items.some(i => i.role === 'tool' && i.id === child))
+          if (!round) return
+          const agent = round.items.find(i => i.id === child)
+          const items = round.items.filter(i => i.role === 'tool' && i.parent === child)
+          const running = round.status === 'running' && ['waiting', 'running'].includes(agent.status)
+          if (!running && agent.detail) items.push({ role: 'assistant', text: agent.detail })
+          const chat = { ...data.chat, id: child, title: agent.text, parentSessionId: id, subagentCatalog: [],
+            active: running ? round.id : null, queued: [], steering: [] }
+          const status = running ? 'running' : agent.status === 'interrupted' ? 'cancelled' :
+            agent.status === 'failed' ? 'failed' : 'completed'
+          journal.accept({ chat, from: 0, rounds: [{ ...round, status, items }] }, projections(chat), send)
+          return
+        }
         publish(data.chat)
         for (const request of data.opens ?? []) emit('sidebar/open', request)
         journal.accept(data, projections(data.chat), send)
@@ -379,10 +396,10 @@ export function installSessions(ctx, host) {
       }, () => emit('api-session/error', id, '连接中断，正在重新连接…'))
       return () => {
         stop()
-        if (activity.get(id) === log) activity.delete(id)
+        if (activity.get(key) === log) activity.delete(key)
         for (const notify of log.listeners) notify()
         const chat = chats.get(id)
-        if (chat) host.approval?.(chat, null)
+        if (!child && chat) host.approval?.(chat, null)
       }
     })
   }
@@ -466,6 +483,12 @@ export function installSessions(ctx, host) {
       const chat = await api('chats/' + get(sessionId).id, { title: title.trim() }, 'PATCH')
       publish(chat)
       return { title: chat.title, seq: chat.updated }
+    }),
+    interruptToolCall: rpc(async ({ sessionId, callId }) => {
+      const chat = get(sessionId)
+      const prefix = chat.active + '/'
+      if (!chat.active || !callId.startsWith(prefix)) return { accepted: false }
+      return api('chats/' + chat.id + '/turns/' + chat.active + '/interrupt', { callId: callId.slice(prefix.length) })
     }),
     cancel: rpc(async ({ sessionId }) => {
       const chat = get(sessionId)
