@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-internal sealed record Upload(string Name, string MediaType, string Base64)
+internal sealed record Upload(string Name, string MediaType, string Base64, int? Width = null, int? Height = null)
 {
     private object? _reference;
     // Match the browser's receipt identity. Never project the bytes into the sidebar.
@@ -142,6 +142,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             else round.Items.Add(new("reasoning", delta));
             chat.Changed();
         }
+    }
+
+    public void ReportPressure(long tokens)
+    {
+        lock (chat.Sync) chat.Document.ContextTokens = tokens;
     }
 
     public void Account(UsageDetails usage)

@@ -30,7 +30,7 @@ internal static class Quota
     private static ProtectedStore Credentials(WebSettings settings, Board board) =>
         new("quota", TurnStore.Hash(new { settings.State, board.Id, board.Endpoint }));
 
-    public static void Register(WebApplication app, WebSettings settings, Func<WebModels> current)
+    public static void Register(WebApplication app, WebSettings settings, Func<WebModels> current, Heron.AI.MAF.IWebProduct? product)
     {
         var cache = new ConcurrentDictionary<string, CachedEntry>(StringComparer.Ordinal);
         var pending = new ConcurrentDictionary<string, Lazy<Task<object>>>(StringComparer.Ordinal);
@@ -70,7 +70,7 @@ internal static class Quota
 
             var sources = new List<(string Id, Func<CancellationToken, Task<object>> Read)>();
             if (Billing(settings) is { } board)
-                sources.Add((board.Id, ct => BoardAsync(settings, board, ct)));
+                sources.Add((board.Id, ct => BoardAsync(settings, board, ct, product)));
             foreach (var model in current().Options.Where(m => m.Identity?.HasQuota == true)
                 .DistinctBy(m => m.Provider.ID))
                 sources.Add((model.Provider.ID, ct => BalanceAsync(model, ct)));
@@ -124,7 +124,8 @@ internal static class Quota
                 return Results.StatusCode(403);
             if (Billing(settings) is not { } board || board.Id != edit.Provider) return Results.NotFound();
             var store = Credentials(settings, board);
-            if (edit.Action == "clear") store.Remove();
+            // An explicit clear must survive restarts without importing the old token again.
+            if (edit.Action == "clear") await store.WriteAsync("", token);
             else if (edit.Action == "save" && edit.Values?.GetValueOrDefault("token")?.Trim() is { Length: > 0 and <= 4096 } key &&
                 key.All(c => c is > ' ' and < (char)127)) await store.WriteAsync(key, token);
             else return Results.BadRequest(new { error = "请输入有效的个人访问令牌。" });
@@ -167,7 +168,7 @@ internal static class Quota
         catch (Exception) when (!token.IsCancellationRequested) { return Error("无法读取公共模型额度，请稍后重试。"); }
     }
 
-    private static async Task<object> BoardAsync(WebSettings settings, Board board, CancellationToken token)
+    private static async Task<object> BoardAsync(WebSettings settings, Board board, CancellationToken token, Heron.AI.MAF.IWebProduct? product = null)
     {
         var config = new
         {
@@ -187,7 +188,15 @@ internal static class Quota
         };
         try
         {
-            var key = Credentials(settings, board).Read<string>();
+            var store = Credentials(settings, board);
+            var key = store.Read<string>();
+            if (key == null && product?.LegacyQuotaToken(board.Id, board.Endpoint) is { Length: > 0 and <= 4096 } legacy &&
+                legacy.All(c => c is > ' ' and < (char)127))
+            {
+                try { await store.WriteAsync(legacy, token, overwrite: false); }
+                catch (IOException) when (store.Read<string>() != null) { /* A concurrent save wins. */ }
+                key = store.Read<string>();
+            }
             if (string.IsNullOrWhiteSpace(key)) return Result("unconfigured", "请先配置个人访问令牌。");
             async Task<(int Code, string? Value)> ReadAsync(string path, string field)
             {

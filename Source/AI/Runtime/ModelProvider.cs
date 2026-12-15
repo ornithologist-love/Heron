@@ -131,14 +131,14 @@ internal sealed class ProtectedStore(string purpose, string id)
     public T? Read<T>() where T : class => File.Exists(_path)
         ? JsonSerializer.Deserialize<T>(Protector.Unprotect(File.ReadAllBytes(_path))) : null;
 
-    public async Task WriteAsync<T>(T value, CancellationToken token)
+    public async Task WriteAsync<T>(T value, CancellationToken token, bool overwrite = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var pending = _path + "." + Guid.NewGuid().ToString("N");
         try
         {
             await File.WriteAllBytesAsync(pending, Protector.Protect(JsonSerializer.SerializeToUtf8Bytes(value)), token);
-            File.Move(pending, _path, overwrite: true);
+            File.Move(pending, _path, overwrite);
         }
         finally { File.Delete(pending); }
     }

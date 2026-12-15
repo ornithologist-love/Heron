@@ -39,7 +39,7 @@ function installUploads(ctx) {
     signal?.throwIfAborted()
     const receiptId = crypto.randomUUID()
     if (receipts.size >= 64) receipts.delete(receipts.keys().next().value)
-    receipts.set(receiptId, { sessionId, file })
+    receipts.set(receiptId, { sessionId, file, ref })
     progress?.({ loaded: file.size, total: file.size })
     return { receiptId, [image ? 'image' : 'file']: ref }
   }
@@ -166,6 +166,17 @@ class Journal {
       const id = this.id + '/' + this.index
       const content = [{ type: 'text', text: item.text }]
       if (item.role === 'user') {
+        const images = this.images.get(item.id)
+        if (images?.length) {
+          const lines = item.text.split('\n')
+          for (const image of images) {
+            const i = lines.findLastIndex(line => line === '📎 ' + image.name || line === '[附件：' + image.name + ']')
+            if (i >= 0) lines.splice(i, 1)
+          }
+          content[0].text = lines.join('\n').trim()
+          if (!content[0].text) content.pop()
+          content.unshift(...images.map(attachment => ({ type: 'image', attachment })))
+        }
         const rpcId = this.index === 0 && !round.seed ? round.id : item.id
         const message = { role: 'user', id, content, source: rpcId ? { kind: 'user', rpcId } : { kind: 'user' } }
         if (item.parent) {
@@ -233,7 +244,9 @@ class Journal {
     this.boundaries.set(this.cursor, this.completed)
   }
 
+  images = new Map()
   accept(data, projections, send) {
+    for (const [id, images] of Object.entries(data.images ?? {})) this.images.set(id, images)
     const first = !this.open
     const records = []
     const frames = []
@@ -304,6 +317,7 @@ export function installSessions(ctx, host) {
     return { asOfSeq: chat.updated, values: {
       agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
+      contextPressure: { pressureTokens: chat.contextTokens ?? undefined, contextWindow: model?.window ?? undefined },
       subagentCatalog: chat.subagentCatalog ?? [],
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
       sessionListMetadata: { blank: chat.blank, lastPromptAt: chat.blank ? null : chat.updated },
@@ -322,7 +336,7 @@ export function installSessions(ctx, host) {
   function publish(chat, modelChanged = false) {
     const old = chats.get(chat.id)
     if (old && (old.updated > chat.updated || (old.updated === chat.updated && !modelChanged &&
-      old.active === chat.active && old.title === chat.title && old.model === chat.model &&
+      old.contextTokens === chat.contextTokens && old.active === chat.active && old.title === chat.title && old.model === chat.model &&
       old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
@@ -427,11 +441,11 @@ export function installSessions(ctx, host) {
     const path = 'chats/' + chat.id + '/turns'
     const text = content.filter(part => part.type === 'text').map(part => part.text).join('')
     const parts = content.filter(part => part.type !== 'text')
-    const files = await Promise.all(parts.map(part => {
+    const files = await Promise.all(parts.map(async part => {
       if (part.type === 'image') return { name: 'image', mediaType: part.mediaType, base64: part.data }
       const receipt = receipts.get(part.receiptId)
       if (receipt?.sessionId !== sessionId) throw Error('附件已失效，请重新选择。')
-      return attachment(receipt.file)
+      return { ...await attachment(receipt.file), width: receipt.ref.width, height: receipt.ref.height }
     }))
     if (chat.active && mode === 'steer')
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
@@ -442,7 +456,60 @@ export function installSessions(ctx, host) {
     return { accepted: true }
   }
 
+  async function commands(sessionId) {
+    const chat = get(sessionId)
+    if (info.models.find(m => m.id === chat.model)?.externalProtocol) return []
+    const rows = [
+      { name: 'compact', description: '压缩当前会话上下文' },
+      { name: 'permission', description: '切换权限' },
+    ]
+    if (!info.skills) return rows
+    rows.push({ name: 'skills', description: '查看可用技能' })
+    const skills = await api('skills', undefined, 'GET').catch(() => [])
+    for (const skill of skills) {
+      if (!skill.name || ['file', 'model'].includes(skill.name) || rows.some(row => row.name === skill.name)) continue
+      rows.push({ name: skill.name, description: skill.description || skill.name,
+        input: { hint: '输入技能任务', attachments: true } })
+    }
+    return rows
+  }
+  const list = rpc(commands)
+  host.remote.commands = {
+    list,
+    execute: rpc(async (sessionId, line, attachments = []) => {
+      const [name, ...args] = line.trim().slice(1).split(/\s+/)
+      const commandId = crypto.randomUUID()
+      const scope = ctx.get('sessions')?.scope(sessionId)
+      const notify = (level, text) => scope?.get('conversation')?.input.for(scope).notify(level, text)
+      if (name === 'skills') {
+        const names = (await commands(sessionId)).filter(c => c.input).map(c => '/' + c.name)
+        notify('info', names.join('  ') || '当前没有可用技能。')
+      } else if (name === 'compact') {
+        if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')
+        notify('info', '正在压缩上下文…')
+        try {
+          publish(await api('chats/' + get(sessionId).id + '/compact', {}))
+          notify('info', '上下文已压缩。')
+        } catch (error) {
+          notify('error', error.message)
+          return { commandId, result: { kind: 'error', text: error.message } }
+        }
+      } else {
+        const skill = (await commands(sessionId)).find(row => row.input && row.name === name)
+        if (!skill) return undefined
+        await prompt({ requestId: commandId, sessionId,
+          content: [{ type: 'text', text: '请加载并使用技能 ' + name + '。\n' + line.trim().slice(name.length + 1).trim() }, ...attachments] })
+      }
+      return { commandId, result: { kind: 'success' } }
+    }),
+  }
   Object.assign(host.remote.session ??= {}, {
+    commandCatalog: list,
+    attachment: rpc(async ({ sessionId, attachment }) => {
+      const path = 'chats/' + get(sessionId).id + '/images/' + encodeURIComponent(attachment.message) + '/' + attachment.index
+      const image = await api(path, undefined, 'GET')
+      return { attachment: { ...attachment, mediaType: image.mediaType }, data: image.data }
+    }),
     control, follow, create: rpc(create), prompt: rpc(prompt),
     configure: rpc(async ({ sessionId, agentPreset }) => {
       if (agentPreset !== 'solo' && agentPreset !== 'orchestrated') throw Error('未知运行模式。')

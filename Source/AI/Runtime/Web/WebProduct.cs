@@ -11,6 +11,7 @@ public sealed record WebProductContext(string StateDir, string? Integration, str
 public interface IWebProduct : IDisposable
 {
     object? Features { get; }
+    string? LegacyQuotaToken(string provider, Uri endpoint) => null;
     void Register(RouteGroupBuilder routes, WebProductContext context);
 }
 

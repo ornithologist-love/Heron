@@ -21,6 +21,7 @@ internal sealed class TurnStore : IDisposable
     private readonly string? _parent;
     public string ID { get; }
     public Conversation Previous { get; }
+    public string ManualCheckpoint => Path.Combine(_turn, "manual");
     private string? _failure;
     public string? Failure => Volatile.Read(ref _failure);
     public void Fail(string reason) => Interlocked.CompareExchange(ref _failure, reason, null);
@@ -192,6 +193,8 @@ internal sealed class TurnStore : IDisposable
             {
                 if (reportUsage) WebTurn.Account(usage);
                 browser?.Account(usage);
+                if (agentId == "main" && browser is BrowserRun live && usage.InputTokenCount is > 0)
+                    live.ReportPressure(usage.InputTokenCount.Value);
             }
             var overflowPath = path + "-overflow";
             if (compactor != null)

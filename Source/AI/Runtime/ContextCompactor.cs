@@ -39,7 +39,7 @@ internal sealed class ContextCompactor(int window, int output)
         return messages;
     }
 
-    private sealed class Tail(int threshold, int retain) : CompactionStrategy(index => index.TotalTokenCount >= threshold, null)
+    private sealed class Tail(int threshold, int retain, int keepMessages) : CompactionStrategy(index => index.TotalTokenCount >= threshold, null)
     {
         public int Kept { get; private set; }
 
@@ -47,10 +47,15 @@ internal sealed class ContextCompactor(int window, int output)
             Microsoft.Extensions.Logging.ILogger? logger, CancellationToken cancellationToken)
         {
             var changed = false;
+            var remaining = keepMessages;
             foreach (var group in index.Groups.Reverse())
             {
                 if (group.Kind == CompactionGroupKind.System) break;
-                if (Kept < retain) Kept += group.TokenCount;
+                if (remaining > 0 || Kept < retain)
+                {
+                    Kept += group.TokenCount;
+                    remaining -= group.MessageCount;
+                }
                 else
                 {
                     group.IsExcluded = true;
@@ -62,7 +67,7 @@ internal sealed class ContextCompactor(int window, int output)
     }
 
     public async Task<ChatMessage[]> PrepareAsync(ChatMessage[] messages, IChatClient client, ChatOptions? options,
-        string path, Action<UsageDetails> account, CancellationToken token, bool overflow = false)
+        string path, Action<UsageDetails> account, CancellationToken token, bool overflow = false, bool manual = false)
     {
         messages = Apply(messages);
         var available = window - output;
@@ -74,7 +79,11 @@ internal sealed class ContextCompactor(int window, int output)
             (f.JsonSchema.GetRawText().Length + f.Name.Length + (f.Description?.Length ?? 0)) / 4) ?? 0;
         for (var attempt = 0; attempt <= 1; attempt++)
         {
-            var tail = new Tail(overflow && attempt == 0 ? 0 : threshold - schema, Math.Max(1, retain));
+            // TodoProvider appends a synthetic user message after the actual request.
+            var lastUser = manual ? Array.FindLastIndex(messages, m => m.Role == ChatRole.User &&
+                !m.Text.StartsWith("### Current todo list", StringComparison.Ordinal)) : -1;
+            var tail = new Tail((overflow || manual) && attempt == 0 ? 0 : threshold - schema,
+                manual ? 1 : Math.Max(1, retain), lastUser < 0 ? 0 : messages.Length - lastUser);
             var reduced = await tail.AsChatReducer().ReduceAsync(messages, token);
             var start = Start(messages);
             var end = messages.Length - reduced.Count() + start;

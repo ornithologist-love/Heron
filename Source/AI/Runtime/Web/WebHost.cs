@@ -82,7 +82,7 @@ internal static class WebHost
             if (transcripts.Count == 0 || HistoryModel() is not { } model) yield break;
             var ids = known.Select(p => p.Key).ToHashSet();
             foreach (var (id, entry) in transcripts)
-                if (!ids.Contains(id) && workspaces.ByPath(membership[entry.Title].Path) is { } owner) yield return new { id, title = "DSH · " + entry.Title, model = model.ID,
+                if (!ids.Contains(id) && workspaces.ByPath(membership[entry.Title].Path) is { } owner) yield return new { id, title = membership[entry.Title].Title ?? "DSH · " + entry.Title, model = model.ID,
                     workspace = owner.Path, readOnly = true, entry.Updated, archived = membership[entry.Title].Archived, blank = false };
         }
         WebChat OpenChat(string id)
@@ -251,7 +251,7 @@ internal static class WebHost
             chats[id] = chat;
             return chat.Summary();
         });
-        Quota.Register(app, settings, () => models);
+        Quota.Register(app, settings, () => models, product);
         CodexHost.Register(app, settings, () => models, async token =>
         {
             await pluginGate.WaitAsync(token);
@@ -343,6 +343,12 @@ internal static class WebHost
         {
             return OpenChat(id).Edit(edit);
         });
+        app.MapGet("/api/chats/{id}/images/{message}/{index:int}", (string id, string message, int index, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var image = OpenChat(id).Image(message, index);
+            return Results.Ok(new { data = image.Base64, image.MediaType });
+        });
         app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
         // WebView's HTTP/1.1 connection pool must stay available for prompts and approvals.
         app.MapGet("/chat-stream/{id}", async (string id, HttpContext ctx) =>
@@ -364,6 +370,8 @@ internal static class WebHost
                 if (!chats.TryGetValue(id, out var chat) || chat.Deleted) throw new KeyNotFoundException();
                 await WorkspaceFiles.WatchAsync(ctx, workspaces, chat);
             });
+        app.MapPost("/api/chats/{id}/compact", (string id, HttpRequest request, CancellationToken token) =>
+            OpenChat(id).CompactAsync(models, request, token));
         app.MapPost("/api/chats/{id}/turns", (string id, WebPrompt prompt, HttpRequest request) =>
         {
             var chat = OpenChat(id);

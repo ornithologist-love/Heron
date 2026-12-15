@@ -13,7 +13,12 @@ internal sealed class HistoryImport(string state)
     private sealed record IndexState(string[] WorkspaceIds, string[]? ArchivedSessionIds, string[]? PinnedSessionIds);
     private sealed record LegacyIndex(IndexState Global, Tables Tables);
     private sealed record Metadata(string? Source);
-    public sealed record Assignment(string Path, bool Archived);
+    public sealed record Assignment(string Path, bool Archived, string? Title = null);
+    private sealed record Projection(ProjectionRecord? Record);
+    private sealed record ProjectionRecord(Identity? Identity, Rows? Rows);
+    private sealed record Identity(string? Cwd);
+    private sealed record Rows(CachedTitle? Title);
+    private sealed record CachedTitle(string? Val);
 
     // The transcript directory also contains background jobs and retired sessions.
     // Only explicit workspace membership belongs in the interactive chat list.
@@ -46,6 +51,27 @@ internal sealed class HistoryImport(string state)
         var pinned = (index.Global.PinnedSessionIds ?? []).SelectMany(id =>
             entries.Where(e => e.Title == id && result.ContainsKey(id)).Select(ChatID));
         workspaces.RestorePersonal(personal, pinned, dryRun);
+        // DSH keeps global pins even after their workspace row is removed. Recover only
+        // those explicit pins, never infer membership for unattended sessions by folder.
+        var recovered = new List<(string Path, string? Title)>();
+        var restoredPins = new List<string>();
+        foreach (var id in index.Global.PinnedSessionIds ?? [])
+        {
+            if (string.IsNullOrEmpty(id) || result.ContainsKey(id) || archived.Contains(id) ||
+                entries.FirstOrDefault(e => e.Title == id) is not { } entry) continue;
+            try
+            {
+                var cache = TurnStore.Read<Projection>(Path.Combine(root, "storages", "session_projcache", "sessions", id + ".json"));
+                if (cache?.Record?.Identity?.Cwd is not { Length: > 0 } path) continue;
+                var title = cache.Record.Rows?.Title?.Val;
+                result.Add(id, new(path, false, title));
+                recovered.Add((path, null));
+                restoredPins.Add(ChatID(entry));
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        }
+        if (restoredPins.Count > 0)
+            workspaces.RestorePersonal(recovered, restoredPins, dryRun, "dsh-global-pins-imported.json");
         if (!dryRun)
         {
             try

@@ -1,12 +1,14 @@
 using System.Text.Json;
 using System.Text;
 using Microsoft.Extensions.AI;
+using Microsoft.Agents.AI;
 using System.Net.WebSockets;
 using Microsoft.AspNetCore.Http;
 
 internal sealed record ChatDocument(string ID, string Model, string Workspace, bool ReadOnly, string Scope,
     List<WebItem> Seed, List<WebRound> Rounds)
 {
+    public long? ContextTokens { get; set; }
     public WebPrompt[] Queue { get; set; } = [];
     public WebPrompt[] NextStep { get; set; } = [];
     public string[] Withdrawn { get; set; } = [];
@@ -77,11 +79,64 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
 
+    private bool _compacting;
+
+#pragma warning disable MAAI001
+    public async Task<object> CompactAsync(WebModels models, HttpRequest request, CancellationToken token)
+    {
+        var original = document;
+        var model = models.Get(original.Model);
+        if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
+            throw new InvalidOperationException("当前会话不支持手动压缩。");
+        if (!settings.IsWorkspace(original.Workspace) ||
+            settings.Scope(model, original.Workspace, original.InitialReadOnly ?? original.ReadOnly,
+                settings.Servers(original.Workspace), original.InitialModelID) != original.Scope)
+            throw new InvalidOperationException("工作区或渠道配置已变更。");
+        var id = Guid.NewGuid().ToString();
+        lock (Sync)
+        {
+            if (Deleted || original.Archived || !ReferenceEquals(original, document) || Active || _compacting || document.Queue.Length != 0)
+                throw new InvalidOperationException("请在会话空闲时压缩。");
+            _compacting = true;
+        }
+        try
+        {
+            using var store = new TurnStore(settings.State, original.Scope, original.InitialModel ?? model.Provider.Model,
+                original.RuntimeID ?? original.ID, id, new { compact = true });
+            if (store.Previous.Session is not { } saved) throw new InvalidOperationException("当前没有可压缩的历史。");
+            using var connection = models.Connect(model, request, original.ID, id);
+            using var client = connection.CreateClient();
+            var history = new InMemoryChatHistoryProvider();
+            var agent = new HarnessAgent(client, new HarnessAgentOptions { Name = store.Previous.Owner, ChatHistoryProvider = history });
+            var session = await agent.DeserializeSessionAsync(saved, cancellationToken: token);
+            var (window, output) = model.Provider.Limits();
+            var compactor = new ContextCompactor(window, output);
+            var reduced = await compactor.PrepareAsync(history.GetMessages(session).ToArray(), client, null,
+                store.ManualCheckpoint, _ => { }, token, manual: true);
+            if (!compactor.Changed) throw new InvalidOperationException("历史较短，暂无可压缩的内容。");
+            history.SetMessages(session, reduced.ToList());
+            var updated = await agent.SerializeSessionAsync(session, cancellationToken: token);
+            lock (Sync)
+            {
+                if (Deleted || !ReferenceEquals(original, document)) throw new InvalidOperationException("会话已变更。");
+                token.ThrowIfCancellationRequested();
+                store.Stage(store.Previous with { Session = updated });
+                store.Commit();
+                document.ContextTokens = reduced.Sum(m => (Encoding.UTF8.GetByteCount(m.Text) + 2L) / 3);
+                Save();
+                Changed();
+                return Summary();
+            }
+        }
+        finally { lock (Sync) _compacting = false; }
+    }
+#pragma warning restore MAAI001
+
     public object Summary()
     {
         lock (Sync) return new { document.ID, Title = SingleLine(document.Title), document.Model, document.Workspace,
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
-            steering = _active?.Steering,
+            steering = _active?.Steering, document.ContextTokens,
             document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
             Permission, readOnly = !_fullAccess && document.ReadOnly,
             effort = document.Effort, fast = document.Fast,
@@ -347,6 +402,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         lock (Sync)
         {
             if (Deleted) throw new KeyNotFoundException();
+            if (_compacting) throw new InvalidOperationException("正在压缩上下文。");
             if (!ReferenceEquals(original, document)) throw new InvalidOperationException("会话设置已更新，请重新发送。");
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
@@ -512,10 +568,44 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, aborted);
     }
 
+    public Upload Image(string message, int index)
+    {
+        lock (Sync)
+        {
+            if (Deleted || !document.Attachments.ContainsKey(message)) throw new KeyNotFoundException();
+            var files = Replay(new WebItem("user", "", message)).Files;
+            if (files == null || (uint)index >= files.Length || !files[index].MediaType.StartsWith("image/", StringComparison.Ordinal))
+                throw new KeyNotFoundException();
+            return files[index];
+        }
+    }
+
+    // Also project pre-migration attachments. Keep image bytes behind the chat-scoped reader.
+    private object[] ImageReferences(string message)
+    {
+        try
+        {
+            var files = Replay(new WebItem("user", "", message)).Files ?? [];
+            return files.Select((file, index) => (file, index))
+                .Where(x => x.file.MediaType.StartsWith("image/", StringComparison.Ordinal))
+                .Select(x => new
+                {
+                    attachmentId = TurnStore.Hash(new { message, x.index, document.ID }),
+                    message, x.index, x.file.Name, x.file.MediaType,
+                    width = x.file.Width is > 0 and <= 16384 ? x.file.Width : 240,
+                    height = x.file.Height is > 0 and <= 16384 ? x.file.Height : 240,
+                    bytes = x.file.Base64.Length / 4 * 3 - (x.file.Base64.EndsWith("==") ? 2 : x.file.Base64.EndsWith('=') ? 1 : 0)
+                }).ToArray();
+        }
+        catch (Exception e) when (e is IOException or ArgumentException or FormatException or JsonException or InvalidDataException)
+        { return []; }
+    }
+
     private async Task PublishAsync(Func<string, Task> send, CancellationToken token)
     {
         var first = true;
         var count = 0;
+        var projected = new HashSet<string>();
         while (!token.IsCancellationRequested)
         {
             Task next;
@@ -528,6 +618,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 var from = Math.Max(0, count - 1);
                 data = JsonSerializer.Serialize(new
                 {
+                    images = document.Attachments.Keys.Where(projected.Add).ToDictionary(id => id, ImageReferences),
                     chat = Summary(), from, rounds = document.Rounds.Skip(from), opens = _opens.ToArray(),
                     seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets
                 }, Bridge.Json);

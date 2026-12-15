@@ -108,6 +108,8 @@ internal static class WebCapabilities
                 && !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
         }
 
+        app.MapGet("/api/skills", async (HttpContext context, CancellationToken token) =>
+            Local(context) ? Results.Ok(await SkillsAsync(settings, token)) : Results.StatusCode(403));
         app.MapGet("/api/capabilities", async (HttpContext context, CancellationToken token) =>
         {
             if (!Local(context)) return Results.StatusCode(403);
