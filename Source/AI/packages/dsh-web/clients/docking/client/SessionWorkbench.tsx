@@ -7,6 +7,7 @@ import type { PropsRenderFactories, PropsRenderSlots, PropsRuntime, SessionAreaP
 import type { Context } from '../context-types.ts'
 import { t } from './locales.ts'
 import { RenderBoundary } from './RenderBoundary.tsx'
+import { IconSettingsOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { PanelToggle } from './Sidebar.tsx'
 import { LayoutPresetMenu } from './sidebar/panel-toggles.tsx'
 import {
@@ -231,7 +232,15 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
           </>
         ),
         renderInspectorTopRightControls: () => (
-          <PanelToggle store={tools} side="right" />
+          <div className={css.panelToggleBar}>
+            <Tooltip label={t('settingsNav')} side="bottom" delayMs={500}>
+              <button type="button" className={css.toggleButton} aria-label={t('settingsNav')}
+                onClick={() => (ctx.get('settingsShell') as { open(id: string): void }).open('better-sidebar')}>
+                <IconSettingsOutlineRegular size={16} />
+              </button>
+            </Tooltip>
+            <PanelToggle store={tools} side="right" />
+          </div>
         ),
       })
     }, [target, rightTarget, bodyTarget, bodySize.width, bodySize.height, error, rightOpen, SessionProvider, renderSlot])

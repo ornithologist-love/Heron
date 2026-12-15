@@ -23,7 +23,10 @@ public sealed partial class AutomationPageViewModel
     public bool HasVisibleTasks => VisibleTasks.Count > 0;
     public bool HasVisibleTemplates => VisibleTemplates.Count > 0;
     public string TaskCountText => $"{VisibleTasks.Count(task => !task.IsDraft)} / {Tasks.Count(task => !task.IsDraft)} 项任务";
-    public string TaskListEmptyText => Tasks.Count == 0 ? EmptyText : "没有匹配的任务，请调整搜索或筛选。";
+    public string TaskListEmptyText => Tasks.Count == 0 ? EmptyText : "无匹配任务";
+    public string TaskListEmptyHint => Tasks.Count == 0
+        ? (Templates.Count == 0 ? "前往「脚本管理」加载脚本" : "点击右上角「新建」创建任务")
+        : "调整搜索词或筛选条件后重试";
     public string TaskOrderTip => CanReorderTasks ? "长按任务后拖动排序；未保存草稿固定置顶" : "清空搜索并选择「全部」后可拖动排序";
 
     partial void OnTaskSearchChanged(string value) => RefreshTaskList();
@@ -72,6 +75,7 @@ public sealed partial class AutomationPageViewModel
         OnPropertyChanged(nameof(HasVisibleTasks));
         OnPropertyChanged(nameof(TaskCountText));
         OnPropertyChanged(nameof(TaskListEmptyText));
+        OnPropertyChanged(nameof(TaskListEmptyHint));
         OnPropertyChanged(nameof(CanReorderTasks));
         OnPropertyChanged(nameof(TaskOrderTip));
     }

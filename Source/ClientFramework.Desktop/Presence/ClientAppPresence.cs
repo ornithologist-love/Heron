@@ -32,7 +32,7 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
 
     public void Signal(AppSignal signal) => Dispatch(() => Advance(signal, false));
 
-    public IDisposable RegisterAiChatFace(Func<IClientAppFace> factory)
+    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
         _presenter.SetAiChatFactory(factory);
@@ -102,7 +102,6 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
     private void OnWorkBenchActivated(object? sender, EventArgs e)
     {
         if (_applying) return;
-        // 收起态被激活即自动展开（否则用户会以为应用卡死）；其余形态下是空转。
         Advance(AppSignal.AppActivated, false);
     }
 

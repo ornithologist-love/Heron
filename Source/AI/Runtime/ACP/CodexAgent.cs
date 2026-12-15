@@ -12,7 +12,6 @@ internal static class CodexAgent
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static object Input(string text) => new[] { new { type = "text", text } };
 
     public sealed record CodexEffort(string Id, string Name, string? Description);
     public sealed record CodexModelInfo(string Id, string DisplayName, CodexEffort[] Efforts, string? DefaultEffort, string? FastServiceTier);
@@ -106,9 +105,9 @@ internal static class CodexAgent
 
     public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, Action<string> delta,
         Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token, string model,
-        string effort, string permission, Action<Func<string, CancellationToken, Task<bool>>?>? registerSteer = null,
+        string effort, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?>? registerSteer = null,
         Action<string>? checkpoint = null, Action<string, string, string>? activity = null, string? serviceTier = null,
-        Action<string>? reasoning = null)
+        Action<string>? reasoning = null, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
     {
         token.ThrowIfCancellationRequested();
         if (permission is not ("read-only" or "workspace-write" or "danger-full-access")) throw new UnauthorizedAccessException();
@@ -118,7 +117,7 @@ internal static class CodexAgent
         object sandboxPolicy = permission switch
         {
             "danger-full-access" => new { type = "dangerFullAccess" },
-            "workspace-write" => new { type = "workspaceWrite", writableRoots = new[] { cwd }, networkAccess = false },
+            "workspace-write" => new { type = "workspaceWrite", writableRoots = new[] { cwd }.Concat(additionalRoots ?? []).ToArray(), networkAccess = false },
             _ => new { type = "readOnly", networkAccess = false }
         };
 
@@ -141,17 +140,27 @@ internal static class CodexAgent
                 capabilities = new { experimentalApi = true }
             }, startup.Token);
             await rpc.SendAsync(new { method = "initialized" }, startup.Token);
-            var opened = resumeID == null
-                ? await rpc.RequestAsync("thread/start", new { cwd, model, sandbox = permission, approvalPolicy, approvalsReviewer = "user" }, startup.Token)
-                : await rpc.RequestAsync("thread/resume", new { threadId = resumeID, excludeTurns = true, cwd, model, sandbox = permission, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
+            var options = new Dictionary<string, object>
+            {
+                ["cwd"] = cwd, ["model"] = model, ["sandbox"] = permission,
+                ["approvalPolicy"] = approvalPolicy, ["approvalsReviewer"] = "user"
+            };
+            if (workflow != null) options["config"] = workflow.Codex;
+            if (resumeID != null)
+            {
+                options["threadId"] = resumeID;
+                options["excludeTurns"] = true;
+            }
+            var opened = await rpc.RequestAsync(resumeID == null ? "thread/start" : "thread/resume", options, startup.Token);
             threadId = Value(opened.GetProperty("thread"), "id");
             if (string.IsNullOrWhiteSpace(threadId) || resumeID != null && threadId != resumeID)
                 throw new InvalidDataException("Unexpected Codex thread.");
             // A missing start receipt must never cause the prompt to be sent to a second thread.
             checkpoint?.Invoke(threadId);
+            var input = ExternalAgent.Input(text, files, true);
             var started = await rpc.RequestAsync("turn/start", serviceTier != null
-                ? (object)new { threadId, model, effort, serviceTier, input = Input(text), sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }
-                : new { threadId, model, effort, input = Input(text), sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
+                ? (object)new { threadId, model, effort, serviceTier, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }
+                : new { threadId, model, effort, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
             turnId = Value(started.GetProperty("turn"), "id");
             if (string.IsNullOrWhiteSpace(turnId)) throw new InvalidDataException("Missing Codex turn.");
 
@@ -159,7 +168,7 @@ internal static class CodexAgent
             // Keep reading the pipe until that exact request has a receipt.
             var steering = new SemaphoreSlim(1, 1);
             var finished = false;
-            async Task<bool> Steer(string message, CancellationToken ct)
+            async Task<bool> Steer(WebPrompt message, CancellationToken ct)
             {
                 await steering.WaitAsync(ct);
                 try
@@ -168,7 +177,7 @@ internal static class CodexAgent
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
                     var receipt = await rpc.RequestAsync("turn/steer",
-                        new { threadId, expectedTurnId = turnId, input = Input(message) }, timeout.Token);
+                        new { threadId, expectedTurnId = turnId, input = ExternalAgent.Input(message.Text, message.Files, true) }, timeout.Token);
                     if (receipt.ValueKind == JsonValueKind.Undefined) return false;
                     if (Value(receipt, "turnId") != turnId) throw new InvalidDataException("Unconfirmed Codex steering.");
                     return true;

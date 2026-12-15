@@ -19,9 +19,9 @@ public sealed class AppBusinessState
     /// </summary>
     public bool IsAiChatOpen => _presence switch
     {
-        AppPresence.AiChatAlongside or AppPresence.WorkBenchFolded => true,
+        AppPresence.AiChatAlongside => true,
         AppPresence.Minimized or AppPresence.InBackground =>
-            _resumePresence is AppPresence.AiChatAlongside or AppPresence.WorkBenchFolded,
+            _resumePresence is AppPresence.AiChatAlongside,
         _ => false
     };
 
@@ -51,12 +51,12 @@ public sealed class AppBusinessState
         {
             // 启动：宿主带入 AI 面是否可用，可用时立即展开。
             (AppPresence.NotStarted, AppSignal.AppReady) => aiChatPreferredAtBoot
-                ? (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat | AppPresentation.AlignFaces)
+                ? (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat)
                 : (AppPresence.WorkBenchOnly, AppPresentation.None),
 
             // 只有工作台。
             (AppPresence.WorkBenchOnly, AppSignal.ToggleAiChat) =>
-                (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat | AppPresentation.AlignFaces),
+                (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat),
             (AppPresence.WorkBenchOnly, AppSignal.AppDeactivated) =>
                 (AppPresence.Minimized, AppPresentation.None),
             (AppPresence.WorkBenchOnly, AppSignal.CollapseToBackground) =>
@@ -67,28 +67,9 @@ public sealed class AppBusinessState
                 (AppPresence.WorkBenchOnly, AppPresentation.ConcealAiChat),
             (AppPresence.AiChatAlongside, AppSignal.CloseAiChat) =>
                 (AppPresence.WorkBenchOnly, AppPresentation.ConcealAiChat),
-            (AppPresence.AiChatAlongside, AppSignal.ToggleWorkBenchFold) =>
-                (AppPresence.WorkBenchFolded, AppPresentation.FoldWorkBench),
             (AppPresence.AiChatAlongside, AppSignal.AppDeactivated) =>
-                (AppPresence.Minimized, AppPresentation.ConcealAiChat),
+                (AppPresence.Minimized, AppPresentation.None),
             (AppPresence.AiChatAlongside, AppSignal.CollapseToBackground) =>
-                (AppPresence.InBackground, AppPresentation.SendToBackground),
-
-            // 工作台在边栏。
-            (AppPresence.WorkBenchFolded, AppSignal.ToggleWorkBenchFold) =>
-                (AppPresence.AiChatAlongside, AppPresentation.UnfoldWorkBench | AppPresentation.AlignFaces),
-            // AI 对话关掉时边栏随之消失，工作台必须先展开：展开必须发生在隐去之前，
-            // 否则展开锚点会失去参照。
-            (AppPresence.WorkBenchFolded, AppSignal.CloseAiChat) =>
-                (AppPresence.WorkBenchOnly, AppPresentation.UnfoldWorkBench | AppPresentation.ConcealAiChat),
-            (AppPresence.WorkBenchFolded, AppSignal.ToggleAiChat) =>
-                (AppPresence.WorkBenchOnly, AppPresentation.UnfoldWorkBench | AppPresentation.ConcealAiChat),
-            // 收起态被激活即自动展开，否则用户会以为应用卡死。
-            (AppPresence.WorkBenchFolded, AppSignal.AppActivated) =>
-                (AppPresence.AiChatAlongside, AppPresentation.UnfoldWorkBench | AppPresentation.AlignFaces),
-            (AppPresence.WorkBenchFolded, AppSignal.AppDeactivated) =>
-                (AppPresence.Minimized, AppPresentation.ConcealAiChat),
-            (AppPresence.WorkBenchFolded, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
 
             // 不在前台：按记忆恢复。
@@ -107,16 +88,6 @@ public sealed class AppBusinessState
 
     private static (AppPresence Next, AppPresentation Presentation) Resume(AppPresence resume)
     {
-        // 回到前台时不还原"工作台已收为边栏"：只剩一个 AI 面板可看、工作台是一根看不出
-        // 的边条，用户无法解释这个画面。业务上规范化为两个面并列。
-        var normalized = resume == AppPresence.WorkBenchFolded
-            ? AppPresence.AiChatAlongside
-            : resume;
-
-        return normalized == AppPresence.AiChatAlongside
-            ? (AppPresence.AiChatAlongside, AppPresentation.BringToForeground
-                | AppPresentation.UnfoldWorkBench | AppPresentation.PresentAiChat | AppPresentation.AlignFaces)
-            : (AppPresence.WorkBenchOnly, AppPresentation.BringToForeground
-                | AppPresentation.UnfoldWorkBench | AppPresentation.ConcealAiChat);
+        return (resume, AppPresentation.BringToForeground);
     }
 }

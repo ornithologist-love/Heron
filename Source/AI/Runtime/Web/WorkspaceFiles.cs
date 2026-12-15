@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.WebSockets;
+using System.Text.Json;
+using System.Threading.Channels;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -101,6 +104,87 @@ internal static class WorkspaceFiles
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
             catch (IOException) { return Results.NotFound(new { error = "workspace-file/not-found" }); }
         });
+    }
+
+    // One socket per visible tree. Notifications carry only paths the caller subscribed to.
+    internal static async Task WatchAsync(HttpContext context, Workspaces workspaces, WebChat chat)
+    {
+        var root = chat.Document.Workspace;
+        if (!workspaces.List().Any(w => w.Path == root)) throw new UnauthorizedAccessException();
+        using var socket = await context.WebSockets.AcceptWebSocketAsync("heron-files");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var token = stop.Token;
+        var watchers = new List<FileSystemWatcher>();
+        var changes = Channel.CreateBounded<bool>(1);
+        var dirty = new HashSet<string>();
+        async Task Send(string kind, string[] paths) => await socket.SendAsync(
+            JsonSerializer.SerializeToUtf8Bytes(new { kind, paths }), WebSocketMessageType.Text, true, token);
+        try
+        {
+            using var request = new MemoryStream();
+            var buffer = new byte[8192];
+            stop.CancelAfter(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                var frame = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                if (frame.MessageType != WebSocketMessageType.Text || request.Length + frame.Count > 1024 * 1024) return;
+                request.Write(buffer, 0, frame.Count);
+                if (frame.EndOfMessage) break;
+            }
+            stop.CancelAfter(Timeout.Infinite);
+            var paths = JsonSerializer.Deserialize<string[]>(request.GetBuffer().AsSpan(0, (int)request.Length));
+            if (paths is not { Length: > 0 and <= 64 }) return;
+            foreach (var path in paths.Distinct())
+            {
+                if (path is not { Length: <= 4096 }) return;
+                var directory = Resolve(root, path);
+                if (!Directory.Exists(directory)) continue;
+                var watcher = new FileSystemWatcher(directory)
+                {
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes
+                };
+                watchers.Add(watcher);
+                void Mark(object sender, EventArgs e)
+                {
+                    lock (dirty) dirty.Add(path);
+                    changes.Writer.TryWrite(true);
+                }
+                watcher.Created += Mark;
+                watcher.Deleted += Mark;
+                watcher.Renamed += Mark;
+                watcher.Changed += Mark;
+                watcher.Error += Mark;
+                watcher.EnableRaisingEvents = true;
+            }
+            if (watchers.Count == 0) return;
+            await Send("ready", paths);
+            var closed = socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+            try
+            {
+                while (!closed.IsCompleted)
+                {
+                    var notice = changes.Reader.ReadAsync(token).AsTask();
+                    if (await Task.WhenAny(closed, notice) == closed) break;
+                    await Task.Delay(100, token);
+                    changes.Reader.TryRead(out _);
+                    string[] batch;
+                    lock (dirty) { batch = dirty.ToArray(); dirty.Clear(); }
+                    if (chat.Deleted || !workspaces.List().Any(w => w.Path == root)) break;
+                    foreach (var path in batch) Resolve(root, path);
+                    if (batch.Length > 0) await Send("change", batch);
+                }
+                if (socket.State == WebSocketState.CloseReceived)
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, token);
+            }
+            finally
+            {
+                stop.Cancel();
+                await closed;
+            }
+        }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or IOException
+            or UnauthorizedAccessException or JsonException or ArgumentException) { }
+        finally { foreach (var watcher in watchers) watcher.Dispose(); }
     }
 
     // An absolute DSH resource address is accepted only under the chat's current

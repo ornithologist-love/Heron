@@ -116,8 +116,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
             skills.Except((await ReadSkillsAsync(token)).Select(s => s.Name)).Any())
             throw new InvalidOperationException("Requested skill unavailable.");
         var provider = selected.Provider;
-        var window = provider.Window ?? 131072;
-        var output = Math.Min(provider.Output ?? 8192, window / 2);
+        var (window, output) = provider.Limits();
         var orchestrate = !synthesisOnly && !restricted && settings.AllowAgentOrchestration;
         var workspace = access == "none" || restricted || synthesisOnly ? null : Workspace;
         var config = new Headless(provider, settings.State, sessionID, turnID, true, workspace != null, access == "none",

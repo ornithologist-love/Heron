@@ -11,12 +11,12 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="ListBox.sidebar ListBoxItem">
-        <Setter Property="Height" Value="42" />
-        <Setter Property="Padding" Value="6,4" />
-        <Setter Property="Margin" Value="5,2" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="Margin" Value="6,1" />
+        <Setter Property="CornerRadius" Value="7" />
         <Setter Property="Foreground" Value="{DynamicResource NavItemTextBrush}" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontSize" Value="13.5" />
         <Setter Property="FontWeight" Value="{DynamicResource NavItemWeight}" />
         <Setter Property="Cursor" Value="Hand" />
     </Style>
@@ -43,6 +43,20 @@
     <Style Selector="ListBox.sidebar ListBoxItem:selected fi|FluentIcon.nav-icon">
         <Setter Property="Foreground" Value="{DynamicResource NavSelectedIconBrush}" />
         <Setter Property="IconVariant" Value="Filled" />
+    </Style>
+    <Style Selector="ListBox.sidebar PathIcon.nav-svg-regular">
+        <Setter Property="Foreground" Value="{DynamicResource NavIconBrush}" />
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="ListBox.sidebar ListBoxItem:selected PathIcon.nav-svg-regular">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="ListBox.sidebar PathIcon.nav-svg-filled">
+        <Setter Property="Foreground" Value="{DynamicResource NavSelectedIconBrush}" />
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="ListBox.sidebar ListBoxItem:selected PathIcon.nav-svg-filled">
+        <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="ListBox.sidebar Border.nav-indicator">
         <Setter Property="Opacity" Value="0" />

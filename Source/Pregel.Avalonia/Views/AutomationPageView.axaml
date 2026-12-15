@@ -7,6 +7,7 @@
              xmlns:dialogs="using:Heron.ClientControls.Dialogs"
              xmlns:views="using:Heron.Pregel.Avalonia.Views"
              xmlns:graphs="using:Heron.ClientControls.Graphs"
+             xmlns:layout="using:Heron.ClientControls.Layout"
              x:Class="Heron.Pregel.Avalonia.Views.AutomationPageView"
              x:Name="AutomationPage"
              x:DataType="vm:AutomationPageViewModel"
@@ -149,6 +150,23 @@
     </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
+    <!-- Keep the list in the page grid. Only the compact layout slides over the detail pane. -->
+    <Style Selector="Border#TaskCard.drawer">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,1,0" />
+      <Setter Property="RenderTransform" Value="translateX(-340px)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22">
+            <TransformOperationsTransition.Easing><CubicEaseOut /></TransformOperationsTransition.Easing>
+          </TransformOperationsTransition>
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border#TaskCard.drawer.open">
+      <Setter Property="RenderTransform" Value="translateX(0px)" />
+    </Style>
     <StyleInclude Source="avares://Heron.ClientControls/Themes/AutomationWorkspace.axaml" />
     <Style Selector="TextBlock.groupTitle">
       <Setter Property="FontSize" Value="12" />
@@ -309,15 +327,19 @@
     </Style>
   </UserControl.Styles>
 
+  <layout:ResponsivePage x:Name="PageRoot" CompactBreakpoint="900" WideBreakpoint="1360">
   <DockPanel>
     <TextBlock DockPanel.Dock="Top" Margin="20,12,20,0" TextWrapping="Wrap"
                IsVisible="{Binding IsSchedulingPaused}"
                Text="此实例的自动化定时调度已暂停。" />
   <Grid>
-<Border Classes="mockShell" Margin="12">
-<Grid x:Name="PageLayout" ColumnDefinitions="272,1,*" RowDefinitions="Auto,*">
-<Grid x:Name="CompactNavigation" Grid.Column="2" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8"
-          Margin="0,0,0,10" IsVisible="False">
+<Border Classes="mockShell">
+<Grid x:Name="PageLayout" ColumnDefinitions="264,1,*" RowDefinitions="Auto,*">
+<Grid x:Name="CompactNavigation" Grid.Column="2" IsVisible="False">
+<Border Background="{DynamicResource BgSurfaceSubtleBrush}"
+        BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
+        Padding="14,8">
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
       <buttons:IconButton x:Name="CompactTaskButton" Classes="contentButton buttonSecondary buttonSmall" Text="任务列表"
                           Click="OpenCompactTasks">
         <buttons:IconButton.Icon><fi:FluentIcon Icon="CalendarClock" IconSize="Size16" /></buttons:IconButton.Icon>
@@ -327,12 +349,18 @@
         <buttons:IconButton.Icon><fi:FluentIcon Icon="History" IconSize="Size16" /></buttons:IconButton.Icon>
       </buttons:IconButton>
       <TextBlock Grid.Column="2" Classes="textMeta" Text="{Binding TaskCountText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-      <Popup x:Name="CompactTaskPopup" PlacementTarget="{Binding #CompactTaskButton}" Placement="BottomEdgeAlignedLeft"
-             IsLightDismissEnabled="True" />
+      <buttons:IconButton Grid.Column="3" Classes="contentButton buttonPrimary buttonSmall" Text="新建"
+                          IsEnabled="{Binding Templates.Count}" Click="NewTaskButton_Click">
+        <buttons:IconButton.Icon><fi:FluentIcon Icon="Add" IconSize="Size16" /></buttons:IconButton.Icon>
+      </buttons:IconButton>
       <Popup x:Name="CompactHistoryPopup" PlacementTarget="{Binding #CompactHistoryButton}" Placement="BottomEdgeAlignedLeft"
              IsLightDismissEnabled="True" />
     </Grid>
-<Border x:Name="TaskCard" Grid.Row="1" Grid.Column="0" Classes="sidePane" DataContext="{Binding #AutomationPage.((vm:AutomationPageViewModel)DataContext)}">
+</Border>
+</Grid>
+<Border x:Name="TaskDismissArea" Grid.Row="1" Grid.Column="2" ZIndex="1" Background="Transparent"
+        IsVisible="False" PointerPressed="DismissCompactTasks" />
+<Border x:Name="TaskCard" Grid.Row="1" Grid.Column="0" ZIndex="2" Classes="sidePane" DataContext="{Binding #AutomationPage.((vm:AutomationPageViewModel)DataContext)}">
                 <DockPanel Margin="12,14,12,12">
                   <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="4,0,0,12">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -400,23 +428,23 @@
                         </DataTemplate>
                       </ListBox.ItemTemplate>
                     </ListBox>
-                    <StackPanel IsVisible="{Binding !HasVisibleTasks}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="5" Margin="14">
-                      <TextBlock Classes="sectionLabel" HorizontalAlignment="Center" Text="{Binding TaskListEmptyText}" TextWrapping="Wrap" />
-                      <TextBlock Classes="meta" TextAlignment="Center" TextWrapping="Wrap" Text="调整搜索词或筛选条件后重试。" />
+                    <StackPanel IsVisible="{Binding !HasVisibleTasks}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="4" Margin="16">
+                      <TextBlock Classes="sectionLabel" HorizontalAlignment="Center" Text="{Binding TaskListEmptyText}" TextAlignment="Center" TextWrapping="Wrap" />
+                      <TextBlock Classes="meta" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding TaskListEmptyHint}" />
                     </StackPanel>
                   </Grid>
                 </DockPanel>
               </Border>
 <Border Grid.Row="1" Grid.Column="1" Classes="vline" />
 <Panel Grid.Row="1" Grid.Column="2">
-<Border Classes="card" IsVisible="{Binding ShowTaskEmpty}">
-        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8" MaxWidth="520">
-          <fi:FluentIcon Icon="CalendarClock" IconSize="Size48" Foreground="#94A3B8" HorizontalAlignment="Center" />
-          <TextBlock Classes="textSectionTitle" Text="选择任务查看设置和运行记录" HorizontalAlignment="Center" TextWrapping="Wrap" />
-          <TextBlock Classes="textSecondary" TextWrapping="Wrap" TextAlignment="Center"
-                     Text="每次运行都按步骤显示：哪一步在跑、哪一步失败、为什么失败。失败时可以直接打开运行日志。" />
+      <Grid Background="Transparent" IsVisible="{Binding ShowTaskEmpty}">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6" MaxWidth="360">
+          <fi:FluentIcon Icon="Flowchart" IconSize="Size28" Foreground="{DynamicResource FgMetaBrush}" Opacity="0.55" HorizontalAlignment="Center" Margin="0,0,0,4" />
+          <TextBlock FontSize="14" FontWeight="Medium" Foreground="{DynamicResource FgSecondaryBrush}" Text="选择或新建一个任务" HorizontalAlignment="Center" />
+          <TextBlock Classes="meta" TextWrapping="Wrap" TextAlignment="Center"
+                     Text="在此查看流程编排、定时配置与运行记录" />
         </StackPanel>
-      </Border>
+      </Grid>
 <DockPanel IsVisible="{Binding ShowTaskDetails}">
 <Grid x:Name="TaskHeaderGrid" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto"
                       ColumnSpacing="10" RowSpacing="3" Margin="20,12,20,0">
@@ -809,7 +837,7 @@
 <Border IsVisible="{Binding ShowRunArea}" Padding="0">
             <Grid x:Name="RunGrid" ColumnDefinitions="188,*">
               <Border x:Name="RunHistoryPanel" DataContext="{Binding #AutomationPage.((vm:AutomationPageViewModel)DataContext)}"
-                      Background="{DynamicResource BgSurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
+                      Background="{DynamicResource BgSurfaceSubtleBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0">
                 <ContentControl x:Name="HistoryHost" Content="{Binding HistoryContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
@@ -1199,4 +1227,5 @@
     </dialogs:ModalDialog>
   </Grid>
   </DockPanel>
+  </layout:ResponsivePage>
 </UserControl>

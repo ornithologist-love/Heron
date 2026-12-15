@@ -15,10 +15,12 @@ namespace Heron.ClientFramework.Shell;
 ///     banner, user menu entries, chip accessories, footer items and overlays. Sign-in, product copy and brand
 ///     stay in the host; plugins add footer statuses through <c>ClientPluginStatus</c>.
 /// </summary>
-public class ShellWindow : Window
+public partial class ShellWindow : Window
 {
     public static readonly StyledProperty<ShellState> StateProperty =
-        AvaloniaProperty.Register<ShellWindow, ShellState>(nameof(State));
+        // HotAvalonia unsets the previous binding before installing its replacement.
+        AvaloniaProperty.Register<ShellWindow, ShellState>(nameof(State),
+            coerce: static (owner, value) => value ?? ((ShellWindow)owner)._defaultState);
 
     public static readonly StyledProperty<IImage?> TitleIconProperty =
         AvaloniaProperty.Register<ShellWindow, IImage?>(nameof(TitleIcon));
@@ -207,6 +209,7 @@ public class ShellWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _layout.DetachState();
         base.OnClosed(e);
         _layout.ClearCachedPages();
         _defaultState.Dispose();

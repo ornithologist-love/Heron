@@ -40,7 +40,7 @@ import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, workspaceParents, workspaceChildren,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
-import { desktopSidebar } from './desktop-sidebar.ts'
+import { desktopCatalog } from './desktop-sidebar.ts'
 import { abbreviateHomePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { sessionStatuses as rowStatuses, hoverTimeLabel, createdLabel, displayTitle, timeLabel, LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem, type WorkspaceRowDecoration } from './Rows.tsx'
 import { ExternalGroups } from './ExternalGroups.tsx'
@@ -1153,14 +1153,6 @@ export function WorkspaceBrowser({
   const [revealSessionId, setRevealSessionId] = useState<SessionId | undefined>(undefined)
   const normalizedQuery = sanitizeSearchQuery(query).trim()
   const remoteSearch = useHistorySearch(normalizedQuery, searchSessions)
-  const [desktopQuery, setDesktopQuery] = useState('')
-  const desktopHistory = useHistorySearch(desktopQuery, searchSessions)
-  useEffect(() => {
-    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
-    const search = (event: Event) => setDesktopQuery(sanitizeSearchQuery((event as CustomEvent<string>).detail).trim())
-    window.addEventListener('heron-sidebar-search', search)
-    return () => window.removeEventListener('heron-sidebar-search', search)
-  }, [])
   const searchRoot = useRef<HTMLDivElement | null>(null)
   const searchInput = useRef<HTMLInputElement | null>(null)
   // The list area is this section's own vertical scroller; the sidebar hands wheel
@@ -1257,8 +1249,6 @@ export function WorkspaceBrowser({
     onArchivedFilterPick: actions.setArchivedFilter,
   }), [groupBy, orderBy, archivedFilter, t, actions, activeSessionOrders])
   const schedules = useSessionSchedules()
-  const [desktopReveal, setDesktopReveal] = useState<SessionNode['id']>()
-  const [desktopLimits, setDesktopLimits] = useState<Record<string, number>>({})
   const lastDesktopRows = useRef('')
   useEffect(() => {
     if (globalThis.location?.hash !== '#heron-ai-view=hosted' || !workspaceReady || list.phase !== 'ready') return
@@ -1276,12 +1266,8 @@ export function WorkspaceBrowser({
         ...(primary.trailingLabel ? { time: primary.trailingLabel } : {}) }
     }
     const folders = new Map<string, GroupNode>()
-    const { rows, groups, accounts, parents, overflow } = desktopSidebar({
-      reveal: desktopReveal, limits: desktopLimits, flatKey: FLAT_SESSION_ORDER_KEY,
-      searchActions: item => {
-        return { ...statusFields(item),
-          archiveTitle: item.archived && sessionTools(item.id, false, true).archive ? t('actions.unarchive') : undefined }
-      },
+    const { catalog, groups, accounts, parents } = desktopCatalog({
+      flatKey: FLAT_SESSION_ORDER_KEY,
       sessionActions: node => {
         sessions.set(node.id, node)
         const tools = sessionTools(node.id, node.pinned, node.archived)
@@ -1292,8 +1278,8 @@ export function WorkspaceBrowser({
           hoverState: [...rowStatuses(node, t)
             .filter(status => !node.archived || (status.state !== 'idle' && status.state !== 'done'))
             .map(status => status.label), ...(!node.archived && schedules?.[node.id] ? [scheduleTitle(schedules[node.id])] : []), ...(node.archived ? [t('row.archived')] : [])].join(' · '),
-          pinTitle: tools.pin && t(node.pinned ? 'actions.unpin' : 'actions.pin'),
-          pinned: node.pinned, archiveTitle: tools.archive && t(node.archived ? 'actions.unarchive' : 'actions.archive'),
+          pinTitle: tools.pin ? t(node.pinned ? 'actions.unpin' : 'actions.pin') : undefined,
+          pinned: node.pinned, archiveTitle: tools.archive ? t(node.archived ? 'actions.unarchive' : 'actions.archive') : undefined,
           moreTitle: t('actions.session.aria', { name: displayTitle(node, t) }),
           renamable: tools.rename, draggable: tools.reorder,
         }
@@ -1320,37 +1306,18 @@ export function WorkspaceBrowser({
         options: options.items.map(item => ({ id: item.id, label: item.label ?? item.text,
           type: item.type, selected: options.selectedIds.some(id => id === item.id) })),
       },
-      query: desktopQuery, history: desktopHistory, limit: searchResultLimit,
+      limit: searchResultLimit,
       presentation, cards, groupExpansion, selected: panelActive ? undefined : mainSessionId, flat: groupBy === 'flat',
       t, title: node => displayTitle(node, t), time: at => timeLabel(at, now, t),
     })
-    if (desktopReveal && !desktopQuery) {
-      setDesktopReveal(undefined)
-      const key = owningGroupKey(orderedWorkspaces, desktopReveal)
-      const members = accounts.get(key)
-      if (members && members.length > SESSION_WATERMARK_BASE) {
-        setDesktopLimits(marks => ({ ...marks, [key]: Math.max(marks[key] ?? 0, members.length) }))
-      }
-    }
-    const payload = JSON.stringify({ event: 'heron-ai-sidebar', rows })
+    const payload = JSON.stringify({ event: 'heron-ai-sidebar', catalog })
     if (payload !== lastDesktopRows.current) {
       Reflect.get(window, 'chrome')?.webview?.postMessage(payload)
       lastDesktopRows.current = payload
     }
     const toggle = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail
-      if (groups.has(id)) {
-        if (groups.get(id)) setDesktopLimits(marks => {
-          const next = { ...marks }
-          for (const key of Object.keys(next)) {
-            for (let owner: string | undefined = key; owner !== undefined; owner = parents.get(owner)) {
-              if (owner === id) { delete next[key]; break }
-            }
-          }
-          return next
-        })
-        actions.setGroupExpanded(id, !groups.get(id))
-      }
+      const { id, expanded } = (event as CustomEvent).detail
+      if (groups.has(id)) actions.setGroupExpanded(id, expanded)
     }
     const rename = (event: Event) => {
       const detail = (event as CustomEvent).detail
@@ -1383,12 +1350,9 @@ export function WorkspaceBrowser({
         else {
           const owner = owningGroupKey(orderedWorkspaces, value.id)
           for (let key: string | undefined = owner; key !== undefined; key = parents.get(key)) actions.setGroupExpanded(key, true)
-          setDesktopReveal(value.id)
           open(value.id)
         }
       }
-      if (action === 'sidebar-overflow' && overflow.has(value))
-        setDesktopLimits(marks => ({ ...marks, [value]: overflow.get(value)! }))
       if (action === 'sidebar-drop') {
         const { kind, id, target, half } = value
         if (half !== 'before' && half !== 'after') return
@@ -1443,7 +1407,7 @@ export function WorkspaceBrowser({
       window.removeEventListener('heron-sidebar-command', command)
     }
   }, [workspaceReady, list, mainSessionId, panelActive, activePanel, connectors, groupBy, orderedFlatSessionIds, orderedWorkspaces,
-    orderedUngroupedSessionIds, rowState, sessionStatuses, presentation, groupExpansion, archivedFilter, cards, actions, t, desktopQuery, desktopHistory, searchResultLimit, options, directoryFlowAvailable, requestAddWorkspace, canStartSession, startSession, sessionTools, canReorderWorkspace, workspaces, registeredWorkspaces, renameSession, renameWorkspace, canRenameWorkspace, desktopReveal, home, archivedSessionIds, open, notifyArchivedNotOpenable, schedules, desktopLimits, activeSessionOrders, insertWorkspaceBefore])
+    orderedUngroupedSessionIds, rowState, sessionStatuses, presentation, groupExpansion, archivedFilter, cards, actions, t, searchResultLimit, options, directoryFlowAvailable, requestAddWorkspace, canStartSession, startSession, sessionTools, canReorderWorkspace, workspaces, registeredWorkspaces, renameSession, renameWorkspace, canRenameWorkspace, home, archivedSessionIds, open, notifyArchivedNotOpenable, schedules, activeSessionOrders, insertWorkspaceBefore])
   const viewOptions = <ViewOptionsMenu options={options} t={t} />
   const onAddRemote = machines ? setRemoteAddHost : undefined
 

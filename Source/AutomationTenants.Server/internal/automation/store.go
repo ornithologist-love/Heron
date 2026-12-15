@@ -78,6 +78,21 @@ func openStore(c config) (*store, error) {
 			lock.Close()
 			return nil, err
 		}
+		if len(tenant.MachineResourceKeys) > 0 && state.Resources == nil {
+			state.Resources = &resourceLedger{}
+		}
+		if ledger := state.Resources; ledger != nil {
+			ledger.machineKeys = make(map[string]bool)
+			for _, key := range tenant.MachineResourceKeys {
+				ledger.machineKeys[foldResourceKey(key)] = true
+			}
+			for id, entry := range ledger.Entries {
+				if entry.active() && entry.Request.ParentContext != nil {
+					entry.Claims = ledger.claimsFor(entry)
+					ledger.Entries[id] = entry
+				}
+			}
+		}
 		for id, run := range state.Runs {
 			if run.Source == "" {
 				run.Source = "cloud"
@@ -129,6 +144,10 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 	var next tenantState
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
+	}
+	// The JSON transaction copy deliberately excludes runtime configuration.
+	if next.Resources != nil {
+		next.Resources.machineKeys = s.states[tenant].Resources.machineKeys
 	}
 	if err := apply(&next); err != nil {
 		if err == errNoStoreChange {

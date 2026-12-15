@@ -136,6 +136,7 @@ public sealed partial class AiProductView : UserControl
     public NativeWebView Browser => _browser;
     public bool IsReady => !_browserReleased && !_resumingBrowser && _presentationReady.Task.IsCompletedSuccessfully;
     public event Action? PresentationReady;
+    public event Action? ClosePanelRequested;
     public event Action<JsonElement>? SidebarChanged;
     public event Action? LoadStateChanged;
     public bool HasLoadFailed { get; private set; }
@@ -235,6 +236,8 @@ public sealed partial class AiProductView : UserControl
             if (_inputDiagnostics != null) await _inputDiagnostics.PrepareAsync();
         }
         if (_view == "hosted") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=hosted" }.Uri;
+        if (_view == "session" && ClosePanelRequested != null)
+            uri = new UriBuilder(uri) { Query = uri.Query.TrimStart('?') + "&sidePanel=1" }.Uri;
         if (!_disposed) _browser.Navigate(uri);
     }
 
@@ -511,13 +514,16 @@ public sealed partial class AiProductView : UserControl
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("event", out var eventType) || eventType.ValueKind != JsonValueKind.String) return;
             switch (eventType.GetString())
             {
+                case "heron-ai-close-panel" when _view == "session":
+                    ClosePanelRequested?.Invoke();
+                    break;
                 case "heron-ai-external-link-click":
                     var scheme = root.TryGetProperty("scheme", out var linkScheme) && linkScheme.ValueKind == JsonValueKind.String
                         && linkScheme.GetString() is "http" or "https" ? linkScheme.GetString() : "other";
                     ReportBrowserDiagnostic("link-click", $"scheme={scheme} targetBlank={root.TryGetProperty("targetBlank", out var blank) && blank.ValueKind == JsonValueKind.True} trusted={root.TryGetProperty("trusted", out var trusted) && trusted.ValueKind == JsonValueKind.True} prevented={root.TryGetProperty("prevented", out var prevented) && prevented.ValueKind == JsonValueKind.True}");
                     break;
                 case "heron-ai-sidebar" when _view == "hosted":
-                    SidebarChanged?.Invoke(root.GetProperty("rows").Clone());
+                    SidebarChanged?.Invoke(root.GetProperty("catalog").Clone());
                     if (!_sidebarReady)
                     {
                         _sidebarReady = true;

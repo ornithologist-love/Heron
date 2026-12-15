@@ -201,9 +201,11 @@ export function apply(ctx: Context): void {
   const compatibility = createSidebarRightCompatibility(ctx, service, sidebarStore)
   const workbenchMount = compatibility?.mount ?? registerNativeTabSlots(ctx, false)
   ctx.provide('betterSidebar', service)
-  // Embedded chat still requires DSH's sidebar services. Its parent owns
-  // the actual workbench, saved tabs, settings and local file services.
-  if (window.parent !== window && '__HERON_AI_EMBEDDED__' in window) {
+  // Chat-only views need the service contracts but must never mount docks,
+  // restore workspace panels or register their shortcuts.
+  if ((window.parent !== window && '__HERON_AI_EMBEDDED__' in window)
+    || (Reflect.get(window, '__HERON_AI_SESSION_VIEW__') === true
+      && new URLSearchParams(window.location.search).get('sidePanel') === '1')) {
     if (compatibility !== undefined) {
       ctx.provide('sidebarRightTabs', compatibility.tabs)
       ctx.provide('sidebarRight', compatibility.right)

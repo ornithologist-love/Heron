@@ -97,6 +97,11 @@ export async function apply(ctx) {
   })
   ctx.effect(() => ctx.workspacePresentation.register({ subscribe, getSnapshot: () => presentation }))
   ctx.effect(() => ctx.workspaces.list.subscribe(publish))
+  ctx.effect(() => {
+    const reload = () => { writes = writes.then(load).then(publish) }
+    window.addEventListener('heron-workspaces-changed', reload)
+    return () => window.removeEventListener('heron-workspaces-changed', reload)
+  })
 
   function Icon({ kind, ...props }) {
     const paths = kind === 'close' ? ['m6 6 12 12', 'M18 6 6 18']

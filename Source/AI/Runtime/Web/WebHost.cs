@@ -155,15 +155,20 @@ internal static class WebHost
         app.MapGet("/heron-ai-host/workspaces", () => new { items = workspaces.List(), errors = Array.Empty<string>() });
         app.MapPut("/heron-ai-host/workspaces/{source}", (string source, ProjectList input) => workspaces.Replace(source, input));
         if (!settings.GatewayOnly)
+        {
             app.MapPost("/heron-ai-host/workspaces/selected", (WorkspaceSelection input) => workspaces.Select(input.Path));
+            app.MapPost("/heron-ai-host/workspaces/folders", (WorkspaceFolders input) => workspaces.ChangeFolders(input, chats.Values));
+        }
         using var product = Heron.AI.MAF.WebProduct.Attach(app, settings);
         HostFeatures.Register(app, settings);
         Docking.Register(app, settings, OpenChat, workspaces, () => models);
         WebTerminals.Register(app, settings, OpenChat, workspaces);
         DockingSessions.Register(app, settings, OpenChat, workspaces, chats, () => models);
         WebCapabilities.Register(app, settings);
+        app.MapGet("/api/models/pending", () => models.Pending);
         app.MapGet("/api/bootstrap", () => new
         {
+            pendingLocalModels = models.Discover(),
             runtime = "maf", hmr = hmr?.Active == true, localPicker = settings.ShellToken != null && !settings.GatewayOnly, theme = settings.HostTheme, settings.HostIntegration, models = models.List(), defaultModel = models.Default, defaultEffort = models.DefaultEffort, channels = models.Channels(), models.Notice, settings.GatewayOnly,
             team = product?.Features, settings.AllowAgentOrchestration,
             terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !settings.GatewayOnly,
@@ -215,7 +220,7 @@ internal static class WebHost
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
                 throw new ArgumentException("请选择有效工作区。");
             var model = models.Get(input.Model);
-            if (input.Orchestrate && (model.Agent != null || !settings.AllowAgentOrchestration))
+            if (input.Orchestrate && (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration))
                 throw new InvalidOperationException("当前会话不支持编排模式。");
             if (model.Agent != null && (input.History != null || input.Automation != null))
                 throw new ArgumentException("外部 Agent 暂不支持导入历史。");
@@ -254,7 +259,7 @@ internal static class WebHost
         if (!settings.GatewayOnly) WorkspaceFiles.Register(app, workspaces, chats);
         // Only the desktop control token can supply a task identity. Keep user batches intact.
         if (settings.Desktop != null)
-            app.MapPost("/heron-ai-host/scheduled-turn", (ScheduledPrompt input, HttpRequest request) =>
+            app.MapPost("/heron-ai-host/scheduled-turn", async (ScheduledPrompt input, HttpRequest request, CancellationToken token) =>
             {
                 if (input.Permission is not ("read-only" or "workspace-write") ||
                     string.IsNullOrWhiteSpace(input.TaskID) || string.IsNullOrWhiteSpace(input.RunID) ||
@@ -263,6 +268,7 @@ internal static class WebHost
                 var origin = new ScheduledTurn(input.TaskID, input.RunID);
                 var turn = Guid.ParseExact(TurnStore.Hash(origin)[..32], "N").ToString();
                 var id = input.SessionID ?? Guid.ParseExact(TurnStore.Hash(new { origin, kind = "chat" })[..32], "N").ToString();
+                await models.DiscoverScheduledAsync(chats.TryGetValue(id, out var existing) ? existing.Document.Model : input.Model, token);
                 lock (workspaces.Sync)
                 {
                     if (!chats.TryGetValue(id, out var chat))
@@ -271,7 +277,7 @@ internal static class WebHost
                         var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace)
                             ?? throw new ArgumentException("工作区不可用。");
                         var model = models.Get(input.Model ?? "");
-                        if (model.Agent != null) throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("此模型不支持无人值守执行。");
                         var readOnly = input.Permission == "read-only";
                         var scope = settings.Scope(model, workspace.Path, readOnly, settings.Servers(workspace.Path));
                         chat = new WebChat(new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, [], [])
@@ -282,7 +288,7 @@ internal static class WebHost
                         var doc = chat.Document;
                         if (doc.Deleted || doc.Archived || doc.ParentSessionId != null) return Results.NotFound();
                         var current = models.Get(doc.Model);
-                        if (current.Agent != null) throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        if (current.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("此模型不支持无人值守执行。");
                         if (!chat.Received(turn))
                         {
                             if (chat.Active || doc.Queue.Length != 0) return Results.Conflict(new { busy = true });
@@ -312,6 +318,10 @@ internal static class WebHost
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope,
                     [.. doc.Seed], [.. doc.Rounds.Take(count)])
                 {
+                    ForkSessions = doc.PrefixSessions(count, model.Provider.Model),
+                    Attachments = doc.Rounds.Take(count).SelectMany(r => r.Items)
+                        .Where(i => i.Role == "user" && i.ID != null && doc.Attachments.ContainsKey(i.ID))
+                        .Select(i => i.ID!).Distinct().ToDictionary(key => key, key => doc.Attachments[key]),
                     Title = doc.Title, ForkRounds = count, Effort = doc.Effort, Fast = doc.Fast,
                     Orchestrate = doc.Orchestrate
                 };
@@ -336,6 +346,16 @@ internal static class WebHost
             using var socket = await ws.AcceptWebSocketAsync("heron-chat");
             await chat.FollowAsync(socket, ctx.RequestAborted);
         });
+        if (!settings.GatewayOnly)
+            app.MapGet("/file-stream/{id:guid}", async (string id, HttpContext ctx) =>
+            {
+                WorkspaceFiles.Local(ctx);
+                var ws = ctx.WebSockets;
+                if (!ws.IsWebSocketRequest || ws.WebSocketRequestedProtocols is not ["heron-files", var key] ||
+                    !Same(key, secret)) throw new UnauthorizedAccessException();
+                if (!chats.TryGetValue(id, out var chat) || chat.Deleted) throw new KeyNotFoundException();
+                await WorkspaceFiles.WatchAsync(ctx, workspaces, chat);
+            });
         app.MapPost("/api/chats/{id}/turns", (string id, WebPrompt prompt, HttpRequest request) =>
         {
             var chat = OpenChat(id);

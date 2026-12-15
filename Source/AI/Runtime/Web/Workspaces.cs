@@ -1,10 +1,11 @@
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 
-internal sealed record RootFolder(string Label, string Path);
+internal sealed record RootFolder(string Label, string Path, bool UserAdded = false);
 internal sealed record Candidate(string ID, string Name, bool Ready, RootFolder[] Roots, string? ProjectFile = null);
 internal sealed record ProjectList(Candidate[] Candidates);
 internal sealed record WorkspaceSelection(string Path);
+internal sealed record WorkspaceFolders(string ID, string[] Add, string? Remove = null);
 internal sealed record WorkspaceRename(string Title);
 internal sealed record Workspace(string ID, string Name, string Path, RootFolder[] Roots, string? Source = null,
     string? Parent = null, long Created = 0);
@@ -18,10 +19,53 @@ internal sealed class Workspaces(WebSettings settings)
     private readonly string _path = Path.Combine(settings.WebState, "workspaces.json");
     private readonly string _defaultName = Path.Combine(settings.WebState, "workspace-title.json");
     private Workspace[]? _items;
+    private readonly string _membersPath = Path.Combine(settings.WebState, "workspace-members.json");
+    private Dictionary<string, string[]>? _members;
     private static readonly StringComparison Comparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    // Keep user selections separate from project roots refreshed by the desktop host.
+    private static string Key(Workspace item) => TurnStore.Hash(new { item.ID, item.Path });
+    private Dictionary<string, string[]> Members =>
+        _members ??= TurnStore.Read<Dictionary<string, string[]>>(_membersPath) ?? [];
+
     public Workspace[] List()
+    {
+        lock (Sync)
+            return Registered().Select(item => Members.TryGetValue(Key(item), out var paths)
+                ? item with { Roots = [.. item.Roots, .. paths.Where(path => !item.Roots.Any(r => path.Equals(r.Path, Comparison)))
+                    .Select(path => new RootFolder(Path.GetFileName(path), path, true))] }
+                : item).ToArray();
+    }
+
+    public Workspace ChangeFolders(WorkspaceFolders input, IEnumerable<WebChat> chats)
+    {
+        lock (Sync)
+        {
+            var item = Registered().SingleOrDefault(w => w.ID == input.ID) ?? throw new KeyNotFoundException();
+            if (chats.Any(c => c.Document.Workspace == item.Path && c.Active))
+                throw new InvalidOperationException("请先停止工作区内正在运行的回合。");
+            var key = Key(item);
+            var paths = (Members.GetValueOrDefault(key) ?? []).Where(p => !p.Equals(input.Remove, Comparison)).ToList();
+            foreach (var path in input.Add)
+            {
+                if (!Path.IsPathFullyQualified(path) || !settings.IsWorkspace(path))
+                    throw new ArgumentException("目录不可用。");
+                var target = WorkspaceFiles.Resolve(path, path);
+                if (!item.Roots.Any(r => r.Path.Equals(target, Comparison)) && !paths.Any(p => p.Equals(target, Comparison)))
+                    paths.Add(target);
+            }
+            if (paths.Count + item.Roots.Length > 8) throw new ArgumentException("一个工作区最多包含 8 个目录。");
+            var next = new Dictionary<string, string[]>(Members);
+            if (paths.Count == 0) next.Remove(key);
+            else next[key] = paths.ToArray();
+            TurnStore.Write(_membersPath, next);
+            _members = next;
+            return List().Single(w => w.ID == item.ID);
+        }
+    }
+
+    private Workspace[] Registered()
     {
         lock (Sync)
         {
@@ -104,7 +148,7 @@ internal sealed class Workspaces(WebSettings settings)
 
     private object Register(string path, string? parent)
     {
-        var all = List();
+        var all = Registered();
         var existing = all.FirstOrDefault(w => Path.TrimEndingDirectorySeparator(w.Path).Equals(path, Comparison));
         if (existing != null) return new { workspace = existing, created = false };
         if (!settings.IsWorkspace(path) || all.Count(w => w.Source == Local) >= 200)
@@ -121,7 +165,7 @@ internal sealed class Workspaces(WebSettings settings)
             throw new ArgumentException("请输入 1 到 160 个字符的工作区名称。");
         lock (Sync)
         {
-            var all = List();
+            var all = Registered();
             var item = all.SingleOrDefault(w => w.ID == id) ?? throw new KeyNotFoundException();
             if (item.Source is not (null or Local)) throw new InvalidOperationException("此工作区由宿主管理。");
             if (id == "default") TurnStore.Write(_defaultName, title.Trim());
@@ -133,13 +177,20 @@ internal sealed class Workspaces(WebSettings settings)
     {
         lock (Sync)
         {
-            var all = List();
+            var all = Registered();
             var item = all.SingleOrDefault(w => w.ID == id) ?? throw new KeyNotFoundException();
             if (item.Source != Local) throw new InvalidOperationException("默认工作区和宿主管理的工作区无法在此移除。");
             // Only registrations are removed. Sessions keep their directory and become ungrouped.
             var revoked = all.Where(w => w.ID == id || w.Parent == id).Select(w => w.Path).ToHashSet();
             if (chats.Any(c => revoked.Contains(c.Document.Workspace) && c.Active))
                 throw new InvalidOperationException("请先停止此工作区及子工作区中运行的回合。");
+            var next = new Dictionary<string, string[]>(Members);
+            foreach (var removed in all.Where(w => w.ID == id || w.Parent == id)) next.Remove(Key(removed));
+            if (next.Count != Members.Count)
+            {
+                TurnStore.Write(_membersPath, next);
+                _members = next;
+            }
             Save(all.Skip(1).Where(w => w.ID != id && w.Parent != id).ToArray());
         }
     }
@@ -149,7 +200,7 @@ internal sealed class Workspaces(WebSettings settings)
         if (list.Candidates.Length > 200 || !Regex.IsMatch(source, @"\A[a-z0-9][a-z0-9-]{0,63}\z")) throw new ArgumentException("工作区列表无效。");
         lock (Sync)
         {
-            var next = List().Where(w => w.Source != null && w.Source != source).ToList();
+            var next = Registered().Where(w => w.Source != null && w.Source != source).ToList();
             var errors = new List<string>();
             foreach (var candidate in list.Candidates.Where(c => c.Ready))
             {

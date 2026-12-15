@@ -140,15 +140,15 @@ export function installFacade(ctx, host) {
           : request.action === 'open' ? await open(request.value)
           : ['sidebar-rename', 'sidebar-icon', 'sidebar-confirm'].includes(request.action) ? await sidebarForm(request.action, request.value)
           : request.action === 'sidebar-menu' ? await resolveMenu(request.value)
-          : ['sidebar-open', 'sidebar-drop', 'sidebar-overflow', 'sidebar-row', 'sidebar-connectors', 'sidebar-view', 'sidebar-add', 'sidebar-create'].includes(request.action)
+          : ['sidebar-open', 'sidebar-drop', 'sidebar-row', 'sidebar-connectors', 'sidebar-view', 'sidebar-add', 'sidebar-create'].includes(request.action)
             ? window.dispatchEvent(new CustomEvent('heron-sidebar-command', { detail: request }))
-          : request.action === 'sidebar-search' ? window.dispatchEvent(new CustomEvent('heron-sidebar-search', { detail: request.value }))
           : request.action === 'sidebar-command' ? (menuKey === request.value.key && menu?.select(request.value.id), true)
           : request.action === 'sidebar-dismiss' ? (menuKey === request.value.key && menu?.dispose(), true)
           : request.action === 'select-session' ? (ctx.uiWorkspace.openSession(request.value), true)
           : request.action === 'toggle-workspace' ? window.dispatchEvent(new CustomEvent('heron-toggle-workspace', { detail: request.value }))
           : request.action === 'new-session' ? (ctx.uiWorkspace.startSession(), true)
-          : request.action === 'settings' ? (ctx.settingsShell.open(), true)
+          : request.action === 'settings-refresh' ? (await host.refresh(), await host.reloadPreferences(), host.emit('plugin-manager/changed'), true)
+          : request.action === 'settings' ? (ctx.settingsShell.open(request.value?.section), true)
           : request.action === 'capture' ? capture()
           : request.action === 'restore' ? await restore(request.value) : (() => { throw Error('未知的会话视图操作。') })()
         post({ event: 'heron-ai-presentation-result', id: request.id, ok: true, value })
@@ -160,7 +160,7 @@ export function installFacade(ctx, host) {
         window.heronSessionSchedules = event.detail
         window.dispatchEvent(new Event('heron-schedules-changed'))
       }
-      void host.refresh().catch(error => console.warn('Workspace refresh failed', error))
+      void host.reloadLayout().then(() => host.refresh()).catch(error => console.warn('Workspace refresh failed', error))
     }, { signal: lifetime.signal })
     window.heronAiOpenAutomationSession = transfer
     window.heronAiCancelAutomationSession = cancel

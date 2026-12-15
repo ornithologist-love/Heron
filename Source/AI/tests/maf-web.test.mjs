@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,21 +15,35 @@ const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist
 
 const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
 
-async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = true } = {}) {
+async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop = false, orchestrate = true, peer } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'maf-browser-'))
   const workspace = path.join(dir, 'workspace')
   await mkdir(workspace)
+  const config = path.join(dir, 'peers.json')
+  if (peer) await writeFile(config, JSON.stringify({ discoverLocalAgents: false,
+    externalAgents: ['acp', 'codex'].map(protocol => ({ id: protocol, protocol, model: 'fixture', effort: 'low',
+      command: process.execPath, args: ['--input-type=module', '-e', 'await (' + peer.toString() + ')()'] })) }))
   const seen = []
   if (mcp) {
     const file = path.join(dir, 'fruit-mcp.json')
     await writeFile(file, JSON.stringify({ mcpServers: { fruit: { url: mcp, failOnStartupError: true } } }))
     env = { HERON_MAF_MCP_CONFIG: file }
   }
+  if (roles) {
+    const file = path.join(dir, 'agent-roles.json')
+    await writeFile(file, JSON.stringify(roles))
+    env = { ...env, HERON_MAF_ROLES: file }
+  }
   const model = createServer(async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += chunk
     const step = seen.push(JSON.parse(raw))
     const reply = await decide(seen[step - 1], step)
+    if (reply?.error) {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(reply))
+      return
+    }
     const call = Array.isArray(reply) && reply
     const delta = call ? { tool_calls: [{ index: 0, id: call[2] ?? 'call-' + step, type: 'function',
       function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { content: reply ?? 'plum' }
@@ -37,13 +51,16 @@ async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = 
     const emit = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
       object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
     // Both empty and null finish reasons denote an unfinished stream.
-    emit({ role: 'assistant' }, ''); emit(delta); emit({}, call ? 'tool_calls' : 'stop'); res.end('data: [DONE]\n\n')
+    emit({ role: 'assistant' }, ''); emit(delta); emit({}, call ? 'tool_calls' : 'stop')
+    if (usage) res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
+      object: 'chat.completion.chunk', choices: [], usage }) + '\n\n')
+    res.end('data: [DONE]\n\n')
   })
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
   const shellToken = crypto.randomUUID().replaceAll("-", "")
   const requests = []
-  let scheduled
+  let scheduled, watch
   let child, closed
   async function shutdown() {
     child?.stdin.end()
@@ -56,7 +73,8 @@ async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = 
     await rm(dir, { recursive: true, force: true })
   })
   const launch = async () => {
-    child = spawn('dotnet', [dll, '--web', '--state-dir', dir, '--workspace', workspace, ...(desktop ? ['--token', shellToken] : [])], {
+    child = spawn('dotnet', [dll, '--web', '--state-dir', dir, '--workspace', workspace,
+      ...(peer ? ['--config', config] : []), ...(desktop ? ['--token', shellToken] : [])], {
       windowsHide: true, signal: t.signal, env: { ...Object.fromEntries(Object.entries(process.env)
         .filter(([k]) => !/HERON_|PROXY|TOKEN|API_KEY/i.test(k))), HOME: dir, USERPROFILE: dir, LOCALAPPDATA: dir, ...(desktop && { HERON_DESKTOP_AUTOMATION: "1" }), ...env }
     })
@@ -73,9 +91,14 @@ async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = 
     assert.equal(ready.runtime, 'maf')
     assert.equal(ready.pid, child.pid)
     const url = new URL(ready.url)
+    watch = (id, ...directories) => {
+      const socket = new WebSocket('ws://' + url.host + '/file-stream/' + id, ['heron-files', url.searchParams.get('auth')])
+      socket.onopen = () => socket.send(JSON.stringify(directories))
+      return socket
+    }
     const headers = { authorization: 'Bearer ' + url.searchParams.get('auth'), 'content-type': 'application/json' }
     assert.equal((await fetch(url.origin + '/api/bootstrap')).status, 401)
-    scheduled = (body, trusted = true) => fetch(url.origin + '/heron-ai-host/scheduled-turn', {
+    scheduled = (body, trusted = true, route = 'scheduled-turn') => fetch(url.origin + '/heron-ai-host/' + route, {
       method: 'POST', headers: trusted ? { ...headers, authorization: 'Bearer ' + shellToken } : headers,
       body: JSON.stringify(body), signal: t.signal
     })
@@ -84,7 +107,7 @@ async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = 
     })
   }
   let call = await launch()
-  const { id: key } = await (await call('models', { provider: 'fixture', model: 'sample', api: 'openai-completions',
+  const { id: key } = await (await call('models', { provider: 'fixture', model: 'sample', api: 'openai-completions', ...limits,
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' })).json()
   const { id } = await (await call('chats', { model: key, workspace: 'default', readOnly: false, orchestrate })).json()
   const chat = 'chats/' + id
@@ -106,9 +129,212 @@ async function webFixture(t, decide, { mcp, env, desktop = false, orchestrate = 
     await shutdown()
     call = await launch()
   }
-  return { requests, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
+  return { requests, watch, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('extra directories survive restart, respect revocation and full access skips file prompts', webOptions, async t => {
+  let prefix
+  const { chat, call, scheduled, seen, workspace, restart, until } = await webFixture(t, (messages, step) => {
+    prefix ??= JSON.stringify(messages).match(/@root-[a-f0-9]+/i)?.[0]
+    if (step === 1) return ['file_access_ls', {}]
+    if (step === 2) return ['file_access_read', { fileName: prefix + '/pear.txt' }]
+    if (step === 3) return ['file_access_write', { fileName: prefix + '/fig.txt', content: 'apple' }]
+    if (step === 5) return ['file_access_read', { fileName: prefix + '/pear.txt' }]
+    return 'done'
+  }, { desktop: true, orchestrate: false })
+  const extra = path.join(workspace, '..', 'fruit')
+  await mkdir(extra)
+  await writeFile(path.join(extra, 'pear.txt'), 'yellow-pear')
+  const folders = (add, remove, trusted = true) => scheduled({ id: 'default', add, remove }, trusted, 'workspaces/folders')
+  assert.equal((await folders([extra], null, false)).status, 401)
+  assert.equal((await folders([extra, extra])).status, 200)
+  await restart()
+  const permission = 'danger-full-access'
+  assert.equal((await call(chat + '/configuration', { permission, confirmFullAccess: true })).status, 200)
+  async function run() {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect', permission })).status, 202)
+    const s = await until(s => s.pending || !s.chat.active)
+    assert.ok(!s.pending)
+    assert.equal(s.rounds.at(-1).status, 'completed')
+  }
+  await run()
+  assert.match(JSON.stringify(seen[2].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
+  assert.equal((await readFile(path.join(extra, 'fig.txt'), 'utf8')).replace(/^\uFEFF/, ''), 'apple')
+  assert.equal((await (await folders([], extra)).json()).roots.length, 1)
+  await run()
+  assert.doesNotMatch(JSON.stringify(seen[5].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
+})
+
+test('directory watch invalidates on disk changes and rejects traversal', webOptions, async t => {
+  const { watch, workspace, until } = await webFixture(t, () => 'ok')
+  const { chat } = await until(() => true)
+  const nested = path.join(workspace, 'tree')
+  await mkdir(nested)
+  const socket = watch(chat.id, workspace, nested)
+  t.after(() => socket.close())
+  const next = async () => JSON.parse((await once(socket, 'message', { signal: AbortSignal.timeout(4000) }))[0].data)
+  assert.deepEqual(await next(), { kind: 'ready', paths: [workspace, nested] })
+  const a = path.join(nested, 'pear'), b = path.join(nested, 'lime')
+  for (const edit of [() => mkdir(a), () => rename(a, b), () => rm(b, { recursive: true })]) {
+    const dirty = next()
+    await edit()
+    assert.deepEqual(await dirty, { kind: 'change', paths: [nested] })
+  }
+  socket.close()
+  await once(socket, 'close')
+  const outside = watch(chat.id, '../')
+  await new Promise((resolve, reject) => {
+    outside.onclose = resolve
+    outside.onmessage = () => reject(Error('outside watch'))
+  })
+})
+
+async function routePeer() {
+  const { createInterface } = await import('node:readline')
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  let pending
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params, result } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+    if (method === 'session/new' || method === 'session/load')
+      reply({ sessionId: 's', models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    if (method === 'session/prompt') {
+      pending = id
+      send({ id: 'grant', method: 'session/request_permission', params: { sessionId: 's', toolCall: { kind: 'read', title: 'sample' },
+        options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }] } })
+    }
+    if (id === 'grant') {
+      send({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: result.outcome.optionId } } } })
+      send({ id: pending, result: { stopReason: 'end_turn' } })
+    }
+    if (method === 'thread/start') reply({ thread: { id: 't' } })
+    if (method === 'turn/start') {
+      reply({ turn: { id: 'step' } })
+      const emit = (method, extra) => send({ method, params: { threadId: 't', turnId: 'step', ...extra } })
+      emit('item/agentMessage/delta', { itemId: 'm', delta: params.sandboxPolicy.type + (params.input[0].text.includes('peach') ? '-seen' : '') })
+      emit('turn/completed', { turn: { id: 'step', status: 'completed' } })
+    }
+  }
+}
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('provider switches replay the visible prefix without restoring a stale thread or inheriting interactive grants in schedules', webOptions, async t => {
+  const { chat, call, scheduled, until, seen, restart } = await webFixture(t, () => 'peach',
+    { desktop: true, orchestrate: false, peer: routePeer })
+  const initial = (await until(() => true)).chat
+  const { models } = await (await call('bootstrap')).json()
+  const route = protocol => models.find(m => m.externalProtocol === protocol).id
+  const configure = async body => {
+    const res = await call(chat + '/configuration', body)
+    assert.equal(res.status, 200)
+    return res.json()
+  }
+  const submit = async text => {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    return until(s => !s.chat.active)
+  }
+  await submit('apple')
+  await configure({ permission: 'danger-full-access', confirmFullAccess: true })
+  const switched = await configure({ model: route('codex') })
+  assert.equal(switched.permission, 'danger-full-access')
+  const task = { taskID: 'fruit', runID: 'a', sessionID: initial.id, text: 'pear', permission: 'read-only' }
+  assert.equal((await scheduled(task)).status, 200)
+  const state = await until(s => !s.chat.active)
+  assert.equal(state.rounds.at(-1).items.at(-1).text, 'readOnly-seen')
+  await configure({ model: route('acp') })
+  assert.equal((await scheduled({ ...task, runID: 'b' })).status, 200)
+  const result = await until(s => s.pending || !s.chat.active)
+  assert.ok(!result.pending)
+  assert.equal(result.rounds.at(-1).items.at(-1).text, 'no')
+  const fresh = await (await scheduled({ ...task, sessionID: null, workspace: 'default', model: route('codex'), runID: 'fresh' })).json()
+  assert.ok(fresh.sessionID && fresh.sessionID !== initial.id)
+  const freshState = await until(s => !s.chat.active, 'chats/' + fresh.sessionID)
+  assert.equal(freshState.rounds[0].items.at(-1).text, 'readOnly')
+  await configure({ model: initial.model })
+  await restart()
+  const resumed = await submit('plum')
+  assert.equal(resumed.chat.id, initial.id)
+  const history = JSON.stringify(seen.at(-1).messages)
+  assert.match(history, /apple.*peach.*pear.*readOnly-seen.*pear.*no.*plum/)
+  assert.equal(history.split('apple').length, 2)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('model output above half the window survives compaction and checkpoint restore', webOptions, async t => {
+  const summary = request => request.messages.at(-1).content.includes('structured checkpoint')
+  const { call, chat, until, seen, restart } = await webFixture(t, request => summary(request) ? 'saved-pear' : 'apple',
+    { limits: { window: 60000, output: 36000 }, orchestrate: false })
+  const send = async text => {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const round = (await until(s => !s.chat.active)).rounds.at(-1)
+    assert.equal(round.status, 'completed', JSON.stringify(round.items.filter(i => i.role === 'error')))
+    assert.ok(!round.items.some(i => i.text === 'saved-pear'))
+  }
+  await send('old-pear ' + 'a'.repeat(46000))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].max_completion_tokens ?? seen[0].max_tokens, 36000)
+  await send('fresh-plum ' + 'b'.repeat(36000))
+  assert.equal(seen.filter(summary).length, 1)
+  assert.equal(seen.find(summary).tool_choice, 'none')
+  await restart()
+  await send('continue')
+  assert.equal(seen.filter(summary).length, 1)
+  const recent = JSON.stringify(seen.at(-1).messages)
+  assert.match(recent, /saved-pear/)
+  assert.match(recent, /fresh-plum/)
+  assert.doesNotMatch(recent, /old-pear/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('provider context overflow retries once with an intact recent tail', webOptions, async t => {
+  const { call, chat, until, seen, workspace } = await webFixture(t, (_, step) => {
+    if (step === 2) return ['file_access_read', { fileName: 'fruit.txt' }, 'read-fruit']
+    if (step === 3) return { error: { code: 'context_length_exceeded', message: 'maximum context length' } }
+    return step === 4 ? 'saved-peach' : 'plum'
+  }, { limits: { window: 60000, output: 36000 }, orchestrate: false })
+  await writeFile(path.join(workspace, 'fruit.txt'), 'new-plum ' + 'b'.repeat(17000))
+  for (const text of ['pear', 'inspect']) {
+    const id = crypto.randomUUID()
+    await call(chat + '/turns', { id, text })
+    let state = await until(s => s.pending || !s.chat.active)
+    if (state.pending) {
+      await call(chat + '/turns/' + id + '/approve', { challenge: state.pending.id, allow: true })
+      state = await until(s => !s.chat.active)
+    }
+    assert.equal(state.rounds.at(-1).status, 'completed')
+  }
+  assert.equal(seen.length, 5)
+  const recent = seen.at(-1).messages
+  assert.match(JSON.stringify(recent), /saved-peach/)
+  assert.equal(recent.flatMap(m => m.tool_calls ?? []).at(-1).id, 'read-fruit')
+  assert.equal(recent.find(m => m.role === 'tool').tool_call_id, 'read-fruit')
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('interactive tool loops retain gross usage but only charge fresh input and output by default', webOptions, async t => {
+  const usage = { prompt_tokens: 90000, completion_tokens: 1000, total_tokens: 91000,
+    prompt_tokens_details: { cached_tokens: 80000 } }
+  const { call, chat, workspace, until } = await webFixture(t, (_, step) => step < 3
+    ? ['file_access_read', { fileName: 'fruit.txt' }] : 'apple', { usage })
+  await writeFile(path.join(workspace, 'fruit.txt'), 'pear')
+  const id = crypto.randomUUID()
+  await call(chat + '/turns', { id, text: 'inspect' })
+  let state = await until(s => s.pending || !s.chat.active)
+  while (state.pending) {
+    const challenge = state.pending.id
+    assert.equal((await call(chat + '/turns/' + id + '/approve', { challenge, allow: true })).status, 204)
+    state = await until(s => !s.chat.active || (s.pending && s.pending.id !== challenge))
+  }
+  assert.equal(state.rounds[0].status, 'completed')
+  assert.equal(state.rounds[0].tokens, 273000)
+  const sessions = path.join(workspace, '..', 'maf', 'sessions')
+  const journal = (await readdir(sessions, { recursive: true })).find(f => path.basename(f) === 'usage')
+  assert.equal(JSON.parse(await readFile(path.join(sessions, journal), 'utf8')).tokens, 33000)
+})
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('scheduled turns wait for foreground approval and never join its queue', webOptions, async t => {
@@ -169,6 +395,29 @@ test('scheduled turns isolate authority, preserve history and deduplicate after 
   assert.equal(fresh.chat.createdByTaskID, 'fruit')
   assert.equal(fresh.rounds.length, 1)
   assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /apple/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('fork restores attachment content and paired tool results without executing the tool again', webOptions, async t => {
+  const { call, chat, until, seen, restart, workspace } = await webFixture(t, (_, step) =>
+    step === 1 ? ['file_access_read', { fileName: 'fruit.txt' }, 'read-fruit'] : 'done')
+  await writeFile(path.join(workspace, 'fruit.txt'), 'violet')
+  const files = [{ name: 'note', mediaType: 'text/plain', base64: Buffer.from('orchid').toString('base64') }]
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text: 'inspect', files })).status, 202)
+  const { pending } = await until(s => s.pending || !s.chat.active)
+  if (pending) await call(chat + '/turns/' + id + '/approve', { challenge: pending.id, allow: true })
+  await until(s => !s.chat.active)
+  const branch = 'chats/' + (await (await call(chat + '/fork', {})).json()).id
+  await restart()
+  assert.equal((await call(branch + '/turns', { id: crypto.randomUUID(), text: 'continue' })).status, 202)
+  await until(s => !s.chat.active, branch)
+  const history = seen.at(-1).messages
+  assert.match(JSON.stringify(history), /orchid/)
+  assert.match(JSON.stringify(history), /violet/)
+  assert.equal(history.filter(m => m.tool_calls?.some(c => c.id === 'read-fruit')).length, 1)
+  assert.equal(history.filter(m => m.tool_call_id === 'read-fruit').length, 1)
+  assert.equal(seen.length, 3)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -529,17 +778,58 @@ test('root reserve stops new child requests while the parent can finish', webOpt
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('group chat charges successive rounds to one speaker budget', webOptions, async t => {
-  const { call, chat, until, seen } = await webFixture(t, ({ messages }, step) => {
-    if (step === 1) return ['GroupChat', { agents: ['researcher'], topic: 'inspect', rounds: 3 }]
+test('oversized file output retains a marked prefix and the child can finish', webOptions, async t => {
+  const { call, chat, workspace, until, seen } = await webFixture(t, ({ messages }, step) => {
+    if (step === 1) return ['Fanout', { agents: ['researcher'], task: 'inspect fruit.txt' }]
+    if (messages.at(-1).role === 'user') return ['file_access_read', { fileName: 'fruit.txt' }]
+    return 'finished'
+  })
+  await writeFile(path.join(workspace, 'fruit.txt'), 'nectarine-' + 'a'.repeat(100000) + '-apricot')
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect' })).status, 202)
+  const state = await until(s => !s.chat.active)
+  assert.equal(state.rounds.at(-1).status, 'completed')
+  const result = JSON.stringify(seen[2].messages.at(-1))
+  assert.match(result, /nectarine-.*Partial file result/)
+  assert.doesNotMatch(result, /-apricot/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('same-role workers share the declared Pregel lock but charge independent budgets', webOptions, async t => {
+  let active = 0, peak = 0
+  const { call, chat, workspace, until } = await webFixture(t, async ({ messages }, step) => {
+    if (step === 1) return ['Fanout', { agents: Array(4).fill('reviewer'), task: 'inspect' }]
     if (messages.at(-1).role === 'tool') return 'summary'
-    return 'a'.repeat(3000)
-  }, { env: { HERON_MAF_CHILD_MAX_TOKENS: '2000' } })
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    active--
+    return 'pear'
+  }, {
+    roles: [{ name: 'reviewer', mutexRules: [{ key: 'orchard', maxConcurrency: 1 }] }],
+    usage: { prompt_tokens: 70000, completion_tokens: 1000, total_tokens: 71000, prompt_tokens_details: { cached_tokens: 65000 } }
+  })
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect' })).status, 202)
+  const state = await until(s => !s.chat.active)
+  assert.equal(state.rounds.at(-1).items.filter(i => i.text === 'reviewer' && i.status === 'completed').length, 4)
+  assert.equal(peak, 1)
+  const sessions = path.join(workspace, '..', 'maf', 'sessions')
+  const journal = (await readdir(sessions, { recursive: true })).find(f => path.basename(f) === 'usage')
+  const charges = JSON.parse(await readFile(path.join(sessions, journal), 'utf8'))
+  assert.deepEqual(Object.values(charges.children), Array(4).fill(6000))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('group chat charges successive rounds by seat even for identical roles', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, ({ messages }, step) => {
+    if (step === 1) return ['GroupChat', { agents: ['researcher', 'researcher'], topic: 'inspect', rounds: 3 }]
+    if (messages.at(-1).role === 'tool') return 'summary'
+    return 'apple'
+  }, { env: { HERON_MAF_CHILD_MAX_TOKENS: '2000' },
+    usage: { prompt_tokens: 700, completion_tokens: 300, total_tokens: 1000 } })
   assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect' })).status, 202)
   const state = await until(s => !s.chat.active)
   assert.equal(state.rounds.at(-1).status, 'completed')
   assert.match(JSON.stringify(seen.at(-1).messages.at(-1)), /child_budget/)
-  assert.equal(seen.length, 4)
+  assert.equal(seen.length, 6) // manager twice, each seat twice before its quota runs out
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

@@ -7,6 +7,9 @@ export async function installWorkspaces(ctx, host) {
   const fail = (message, code = 'gateway/internal', details = {}) => ({ ok: false, error: new RemoteError(code, message, details) })
   // The loopback port changes on each launch. Keep the layout with its host profile.
   let layout = info.gatewayOnly ? {} : await api('workspace-layout')
+  host.reloadLayout = () => update(async () => {
+    if (!info.gatewayOnly) layout = await api('workspace-layout')
+  })
   const read = name => Array.isArray(layout[name]) ? layout[name] : []
   // Pinning and reordering both write the full layout. Compute each change after
   // the previous write settles so a failed update cannot leak into later saves.

@@ -217,9 +217,8 @@ internal sealed class AIChatTemplate(AiProductRuntime runtime, AutomationHost ho
         if (key == "workspace")
             return data.GetProperty("workspaces").EnumerateArray()
                 .Select(w => new AutomationChoice(Text(w, "id")!, Text(w, "name")!)).ToArray();
-        // External processes have their own permission policies and cannot promise read-only execution.
         return data.GetProperty("models").EnumerateArray()
-            .Where(m => Text(m, "externalProtocol") == null && !data.GetProperty("gatewayOnly").GetBoolean())
+            .Where(m => Text(m, "externalProtocol") != "ag-ui" && !data.GetProperty("gatewayOnly").GetBoolean())
             .Select(m => new AutomationChoice(Text(m, "id")!, (Text(m, "providerName") ?? Text(m, "provider"))
                 + " / " + (Text(m, "modelName") ?? Text(m, "model")))).ToArray();
     }

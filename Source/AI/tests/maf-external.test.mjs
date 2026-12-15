@@ -106,8 +106,8 @@ async function launch(t, protocol, fixture) {
   assert.ok(model)
   const { id } = await (await call('chats', { model: model.id, workspace: 'default', readOnly: false })).json()
   const chat = 'chats/' + id
-  async function until(predicate, allowFailure = false) {
-    const stream = await call(chat + '/events')
+  async function until(predicate, allowFailure = false, target = chat) {
+    const stream = await call(target + '/events')
     let buffer = ''
     for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
       const frames = (buffer + chunk).split('\n\n')
@@ -122,6 +122,78 @@ async function launch(t, protocol, fixture) {
   }
   return { chat, call, until, workspace }
 }
+
+// The mock manager speaks real MCP to the product bridge. Workers have no orchestration server.
+async function managerPeer() {
+  const { spawn } = await import('node:child_process')
+  const { createInterface } = await import('node:readline')
+  const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }))
+  let server
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } })
+    if (method === 'thread/start' || method === 'session/new') {
+      server = params.config?.mcp_servers.heron ?? params.mcpServers?.[0]
+      reply({ thread: { id: 'a' }, sessionId: 'a', models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    }
+    if (method !== 'session/prompt' && method !== 'turn/start') continue
+    const blocks = params.input ?? params.prompt
+    let text = 'worker'
+    if (server) {
+      const relay = spawn(server.command, server.args, { windowsHide: true })
+      const lines = createInterface({ input: relay.stdout })[Symbol.asyncIterator]()
+      const rpc = async (id, method, params) => {
+        relay.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+        if (!id) return
+        for (;;) {
+          const msg = JSON.parse((await lines.next()).value)
+          if (msg.id === id) return msg.result
+        }
+      }
+      await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+      await rpc(undefined, 'notifications/initialized', {})
+      const { tools } = await rpc(2, 'tools/list', {})
+      const result = await rpc(3, 'tools/call', { name: 'Fanout', arguments: { agents: ['researcher', 'researcher'], task: 'mock' } })
+      relay.stdin.end()
+      text = JSON.stringify({ names: tools.map(t => t.name), ok: JSON.stringify(result).includes('worker'),
+        history: blocks[0].text.includes('Historical tool activity'), doc: blocks.some(b => b.text?.includes('orchid')),
+        picture: blocks.some(b => b.type === 'image' && (params.input ? b.url === 'data:image/png;base64,AQID' : b.data === 'AQID' && b.mimeType === 'image/png')) })
+    }
+    if (params.input) {
+      reply({ turn: { id: 't' } })
+      const event = (method, data) => send({ method, params: { threadId: 'a', turnId: 't', ...data } })
+      event('item/agentMessage/delta', { itemId: 'm', delta: text })
+      event('turn/completed', { turn: { id: 't', status: 'completed' } })
+    } else {
+      send({ method: 'session/update', params: { sessionId: 'a', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+      reply({ stopReason: 'end_turn' })
+    }
+  }
+}
+
+for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via MCP and forks with attachments and tool evidence', {
+  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+}, async t => {
+  const { call, chat, until } = await launch(t, protocol, managerPeer)
+  assert.ok((await call(chat + '/configuration', { orchestrate: true })).ok)
+  const files = [{ name: 'sample', mediaType: 'image/png', base64: 'AQID' },
+    { name: 'note', mediaType: 'text/plain', base64: Buffer.from('orchid').toString('base64') }]
+  async function check(target, fork) {
+    assert.equal((await call(target + '/turns', { id: crypto.randomUUID(), text: 'sample', files: fork ? [] : files })).status, 202)
+    const state = await until(s => !s.chat.active, true, target)
+    const round = state.rounds.at(-1)
+    assert.equal(round.status, 'completed', JSON.stringify(round.items))
+    const answer = JSON.parse(round.items.find(i => i.role === 'assistant').text)
+    assert.deepEqual(answer.names.sort(), ['Fanout', 'GroupChat', 'Handoff', 'Spawn', 'Wait'])
+    assert.deepEqual([answer.ok, answer.history, answer.doc, answer.picture], [true, fork, true, true])
+    assert.equal(round.items.filter(i => i.text === 'researcher' && i.status === 'completed').length, 2)
+    assert.ok(!JSON.stringify(state).includes('AQID'))
+  }
+  await check(chat, false)
+  const fork = await (await call(chat + '/fork', {})).json()
+  await check('chats/' + fork.id, true)
+})
 
 test('Codex scopes child approvals, acknowledges concurrent steering and resumes the exact thread for cancellation', {
   skip: !existsSync(dll) && 'requires npm run build', timeout: 30000

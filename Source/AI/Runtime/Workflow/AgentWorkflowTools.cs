@@ -6,6 +6,7 @@ namespace Heron.AI.Workflow;
 public sealed record AgentMessage(string Agent, string Text)
 {
     public string? Error { get; init; }
+    public int? Seat { get; init; }
 }
 
 // Only an explicitly classified local failure can cross the barrier as a reply.
@@ -14,7 +15,10 @@ public sealed class AgentTaskException(string code, string safeMessage) : Except
     public string Code { get; } = code;
 }
 public sealed record AgentWorkflowResult(string Owner, IReadOnlyList<AgentMessage> Messages);
-public sealed record AgentTurn(string Agent, string Task, IReadOnlyList<AgentMessage> History, PregelNodeContext Context);
+public sealed record AgentTurn(string Agent, string Task, IReadOnlyList<AgentMessage> History, PregelNodeContext Context)
+{
+    public int? SpeakerSeat { get; init; }
+}
 public delegate Task<string> AgentHandler(AgentTurn turn, CancellationToken token);
 
 /// <summary>One manager invocation. Register only Functions with the model and drain spawns before leaving the node.</summary>
@@ -93,11 +97,11 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
         finally { if (task.IsCompleted) lock (_pending) _pending.Remove(taskId); }
     }
 
-    [Description("Ask several approved agents the same question independently. Returns replies in participant order.")]
+    [Description("Run approved agents in parallel. Roles may repeat: put numbered assignments in task, one per array position. Returns replies in participant order.")]
     public Task<AgentWorkflowResult> Fanout(string[] agents, string task, CancellationToken cancellationToken) =>
         ExecuteAsync(_callId(), Create(Operation.Fanout, agents, task), cancellationToken);
 
-    [Description("Reconcile conflicting evidence in participant order, at most 64 turns. Each speaker sees earlier replies.")]
+    [Description("Discuss in participant order for 1 to 6 rounds, at most 64 turns. Roles may repeat with numbered assignments in topic. Each speaker sees earlier replies.")]
     public Task<AgentWorkflowResult> GroupChat(string[] agents, string topic, int rounds, CancellationToken cancellationToken) =>
         ExecuteAsync(_callId(), Create(Operation.GroupChat, agents, topic, rounds), cancellationToken);
 
@@ -136,9 +140,10 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
         if (rounds is < 1 or > MaxGroupChatRounds || agents.Length * rounds > 64)
             throw new ArgumentOutOfRangeException(nameof(rounds), $"A discussion allows 1 to {MaxGroupChatRounds} rounds and at most 64 turns.");
         var names = agents.ToArray();
-        if (names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
-            names.Any(name => string.IsNullOrWhiteSpace(name) || !_agents.ContainsKey(name)))
-            throw new ArgumentException("Participants must be distinct approved agents.", nameof(agents));
+        if (names.Any(name => string.IsNullOrWhiteSpace(name) || !_agents.ContainsKey(name)))
+            throw new ArgumentException("Participants must be approved agents.", nameof(agents));
+        if (names.Where(_graphs.Contains).Distinct().Count() != names.Count(_graphs.Contains))
+            throw new ArgumentException("Graph participants must be distinct.", nameof(agents));
         if (kind is Operation.Handoff or Operation.GroupChat && names.Any(_graphs.Contains))
             throw new ArgumentException("Graph agents support Spawn and Fanout only.");
         if (kind == Operation.Handoff && names[0] == _owner)
@@ -171,13 +176,21 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
 
         // All fanout branches have exactly one step, so the next BSP barrier joins all replies.
         var previous = start;
+        var numbered = plan.Agents.Distinct().Count() != plan.Agents.Length;
         for (var i = 0; i < plan.Rounds * plan.Agents.Length; i++)
         {
             var name = plan.Agents[i % plan.Agents.Length];
             var handler = _agents[name];
+            var seat = i % plan.Agents.Length + 1;
+            var round = i / plan.Agents.Length + 1;
+            var assignment = numbered
+                ? $"You are participant {seat} of {plan.Agents.Length}. If there are numbered assignments, take assignment {seat}.\n{plan.Task}"
+                : plan.Task;
+            if (plan.Kind == Operation.GroupChat) assignment = $"Round {round} of {plan.Rounds}. " + assignment;
             var speaker = graph.Node($"turn-{i:D3}", async (context, token) =>
             {
-                var turn = new AgentTurn(name, plan.Task, context.Read(history), context);
+                var turn = new AgentTurn(name, assignment, context.Read(history), context)
+                { SpeakerSeat = plan.Kind == Operation.GroupChat ? seat : null };
                 AgentMessage reply;
                 try { reply = new(name, await handler(turn, token).ConfigureAwait(false)); }
                 catch (AgentTaskException error) when (!token.IsCancellationRequested)
@@ -185,7 +198,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
                     reply = new(name, error.Message) { Error = error.Code };
                 }
                 token.ThrowIfCancellationRequested();
-                context.Write(history, reply);
+                context.Write(history, numbered ? reply with { Seat = seat } : reply);
             });
             graph.AddEdge(previous, speaker);
             if (plan.Kind == Operation.Fanout) graph.AddEdge(speaker, join);

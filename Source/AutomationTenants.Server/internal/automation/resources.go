@@ -106,10 +106,21 @@ type resourceEntry struct {
 func (e resourceEntry) active() bool     { return e.State == "pending" || e.holdsSlots() }
 func (e resourceEntry) holdsSlots() bool { return e.State == "granted" || e.State == "releasing" }
 
+// Scope is configured by the tenant, never by the requester. Wire keys stay unchanged.
+type resourceSlot struct{ key, machine string }
+
+func (l *resourceLedger) slot(owner, key string) resourceSlot {
+	if l.machineKeys[key] {
+		return resourceSlot{key, foldResourceKey(owner)}
+	}
+	return resourceSlot{key: key}
+}
+
 type resourceLedger struct {
-	ID       string                   `json:"id"`
-	Sequence uint64                   `json:"sequence"`
-	Entries  map[string]resourceEntry `json:"entries"`
+	machineKeys map[string]bool
+	ID          string                   `json:"id"`
+	Sequence    uint64                   `json:"sequence"`
+	Entries     map[string]resourceEntry `json:"entries"`
 }
 
 func (l resourceLedger) clone() resourceLedger {
@@ -267,13 +278,13 @@ func (l *resourceLedger) advance(now time.Time) bool {
 		}
 	}
 	used := l.usedSlots()
-	ahead := make(map[string]bool)
+	ahead := make(map[resourceSlot]bool)
 	for _, entry := range l.ordered(func(e resourceEntry) bool { return e.State == "pending" }) {
 		if slices.ContainsFunc(entry.Claims, func(rule resourceRule) bool {
-			return ahead[rule.Key] || used[rule.Key] >= rule.MaxConcurrency
+			return ahead[l.slot(entry.Owner, rule.Key)] || used[l.slot(entry.Owner, rule.Key)] >= rule.MaxConcurrency
 		}) {
 			for _, rule := range entry.Claims {
-				ahead[rule.Key] = true
+				ahead[l.slot(entry.Owner, rule.Key)] = true
 			}
 			continue
 		}
@@ -281,18 +292,18 @@ func (l *resourceLedger) advance(now time.Time) bool {
 		l.Entries[entry.Request.RequestID] = entry
 		changed = true
 		for _, rule := range entry.Claims {
-			used[rule.Key]++
+			used[l.slot(entry.Owner, rule.Key)]++
 		}
 	}
 	return changed
 }
 
-func (l *resourceLedger) usedSlots() map[string]int {
-	used := make(map[string]int)
+func (l *resourceLedger) usedSlots() map[resourceSlot]int {
+	used := make(map[resourceSlot]int)
 	for _, entry := range l.Entries {
 		if entry.holdsSlots() {
 			for _, rule := range entry.Claims {
-				used[rule.Key]++
+				used[l.slot(entry.Owner, rule.Key)]++
 			}
 		}
 	}
@@ -408,7 +419,6 @@ func (l *resourceLedger) admit(state *tenantState, message resourceMessage, now 
 		l.finish(l.add(entry), "timed_out", &resourceTimedOut)
 		return true, nil
 	}
-	inherited := make(map[string]bool)
 	if request.ParentContext != nil {
 		parent, found := l.parentIdentity(request.ParentContext)
 		if found && parent.State == "pending" {
@@ -420,35 +430,43 @@ func (l *resourceLedger) admit(state *tenantState, message resourceMessage, now 
 		if !strings.EqualFold(parent.Owner, entry.Owner) && !delegatedResourceParent(state, entry, parent, *request.ParentContext) {
 			return false, mutexFault("mutex_delegation_missing", "跨机器继承缺少已登记父子图调用的授权。")
 		}
-		for current := parent; ; {
-			for _, rule := range current.Claims {
-				inherited[rule.Key] = true
-			}
-			ancestor, found := l.parentIdentity(current.Request.ParentContext)
-			if !found {
-				break
-			}
-			current = ancestor
-		}
 	}
-	limits := make(map[string]int)
+	limits := make(map[resourceSlot]int)
 	for _, active := range l.Entries {
 		if active.active() {
 			for _, rule := range active.Claims {
-				limits[rule.Key] = rule.MaxConcurrency
+				limits[l.slot(active.Owner, rule.Key)] = rule.MaxConcurrency
 			}
 		}
 	}
 	for _, rule := range rules {
-		if limit, exists := limits[rule.Key]; exists && limit != rule.MaxConcurrency {
+		if limit, exists := limits[l.slot(entry.Owner, rule.Key)]; exists && limit != rule.MaxConcurrency {
 			return false, resourceLimitConflict(rule.Key, limit, rule.MaxConcurrency)
 		}
-		if !inherited[rule.Key] {
-			entry.Claims = append(entry.Claims, rule)
-		}
 	}
+	entry.Claims = l.claimsFor(entry)
 	l.add(entry)
 	return true, nil
+}
+
+// Derive inheritance from the original requests, including after a scope change on restart.
+func (l *resourceLedger) claimsFor(entry resourceEntry) []resourceRule {
+	if entry.Request.ParentContext == nil {
+		return entry.Request.Rules
+	}
+	inherited := make(map[resourceSlot]bool)
+	for parent, ok := l.parentIdentity(entry.Request.ParentContext); ok; parent, ok = l.parentIdentity(parent.Request.ParentContext) {
+		for _, rule := range parent.Request.Rules {
+			inherited[l.slot(parent.Owner, rule.Key)] = true
+		}
+	}
+	var claims []resourceRule
+	for _, rule := range entry.Request.Rules {
+		if !inherited[l.slot(entry.Owner, rule.Key)] {
+			claims = append(claims, rule)
+		}
+	}
+	return claims
 }
 
 // Cross-machine inheritance requires the exact context from a child delivery already accepted by its owner.
@@ -562,17 +580,17 @@ func (l *resourceLedger) reply(action string, message resourceMessage) resourceR
 	}
 	if entry.State == "pending" {
 		used := l.usedSlots()
-		ahead := make(map[string]bool)
+		ahead := make(map[resourceSlot]bool)
 		for _, older := range l.Entries {
 			if older.State == "pending" && older.Sequence < entry.Sequence {
 				for _, rule := range older.Claims {
-					ahead[rule.Key] = true
+					ahead[l.slot(older.Owner, rule.Key)] = true
 				}
 			}
 		}
 		for _, rule := range entry.Claims {
-			if used[rule.Key] >= rule.MaxConcurrency || ahead[rule.Key] {
-				reply.Waiting = append(reply.Waiting, resourceWait{rule, used[rule.Key], ahead[rule.Key]})
+			if used[l.slot(entry.Owner, rule.Key)] >= rule.MaxConcurrency || ahead[l.slot(entry.Owner, rule.Key)] {
+				reply.Waiting = append(reply.Waiting, resourceWait{rule, used[l.slot(entry.Owner, rule.Key)], ahead[l.slot(entry.Owner, rule.Key)]})
 			}
 		}
 	}

@@ -158,7 +158,7 @@ internal static class WebCapabilities
         {
             if (!Local(context) || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
                 return Results.StatusCode(403);
-            if (!await checks.WaitAsync(0, token)) return Results.StatusCode(429);
+            if (!await checks.WaitAsync(0, token)) return Results.Json(new { error = "已有连接器正在授权或检查，请稍后重试。" }, statusCode: 429);
             try
             {
                 var configured = MCPServer.Load(settings.Workspace, settings.McpConfigFile).Concat(CustomServers(settings))
@@ -168,7 +168,8 @@ internal static class WebCapabilities
                     || !Allowed(settings, url)) return Results.NotFound();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, app.Lifetime.ApplicationStopping);
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
-                await MCPServer.LoginAsync(server, timeout.Token, AuthorizeAsync);
+                void Progress(string stage) => Bridge.Send(new { @event = "connector-login", name = server.ServerName, stage });
+                await MCPServer.LoginAsync(server, timeout.Token, OncePerLogin((flow, ct) => AuthorizeAsync(flow, ct, Progress)));
                 timeout.Token.ThrowIfCancellationRequested();
                 if (configured == null)
                 {
@@ -178,7 +179,12 @@ internal static class WebCapabilities
                 return Results.NoContent();
             }
             catch (KeyNotFoundException) { return Results.NotFound(); }
-            catch (Exception) when (!token.IsCancellationRequested) { return Results.StatusCode(502); }
+            catch (RepeatAuthorizationException)
+            { return Results.Json(new { error = "服务再次请求授权，请检查账号权限后重试。" }, statusCode: 502); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            { return Results.Json(new { error = "等待授权超时，请重新连接。" }, statusCode: 504); }
+            catch (Exception) when (!token.IsCancellationRequested)
+            { return Results.Json(new { error = "连接未完成，请检查浏览器授权结果或网络后重试。" }, statusCode: 502); }
             finally { checks.Release(); }
         });
 
@@ -205,9 +211,22 @@ internal static class WebCapabilities
 
     private static bool UsesOAuth(MCPServer server) => server.AuthType == "oauth" || server.AuthType == null && server.OAuth != null;
 
+    private sealed class RepeatAuthorizationException : Exception { }
+
+    // A new SDK challenge has a different state and PKCE verifier. Never replay
+    // a previous code, or silently launch a second tab for the same click.
+    internal static Func<AuthorizationCallbackContext, CancellationToken, Task<AuthorizationResult?>> OncePerLogin(
+        Func<AuthorizationCallbackContext, CancellationToken, Task<AuthorizationResult?>> authorize)
+    {
+        int started = 0;
+        return (flow, token) => Interlocked.Exchange(ref started, 1) == 0
+            ? authorize(flow, token)
+            : Task.FromException<AuthorizationResult?>(new RepeatAuthorizationException());
+    }
+
     // The SDK's default callback reads stdin. Web owns a short-lived loopback listener
     // instead, and passes the authorization response back to the SDK for validation.
-    private static async Task<AuthorizationResult?> AuthorizeAsync(AuthorizationCallbackContext flow, CancellationToken token)
+    private static async Task<AuthorizationResult?> AuthorizeAsync(AuthorizationCallbackContext flow, CancellationToken token, Action<string> progress)
     {
         var redirect = flow.RedirectUri;
         var authorize = flow.AuthorizationUri;
@@ -253,7 +272,10 @@ internal static class WebCapabilities
         {
             token.ThrowIfCancellationRequested();
             using var browser = Process.Start(new ProcessStartInfo(authorize.AbsoluteUri) { UseShellExecute = true });
-            return await completion.Task.WaitAsync(token);
+            progress("browser");
+            var result = await completion.Task.WaitAsync(token);
+            if (result != null) progress("verifying");
+            return result;
         }
         finally
         {

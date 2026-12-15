@@ -22,7 +22,7 @@ const schemas = {
   'ui-chat': ChatSettingsSchema,
   'ui-conversation': ConversationSettingsSchema,
   'ui-settings': z.object({ enabled: z.boolean().default(false) }),
-  'ui-permission': z.object({ fullAccessAcknowledged: z.boolean().default(false).volatile() }),
+  'ui-permission': z.object({ fullAccessAcknowledged: z.boolean().default(false) }),
   permission: z.object({ defaultPreset: z.union(permissionOptions.map(o => o.value)).default('read-only') }),
   [profileNamespace]: z.object({ providers: z.dict(z.object({
     baseURL: z.string(), apiKeyEnv: z.string(), api: z.union(['openai-completions', 'openai-responses']),
@@ -46,15 +46,14 @@ function profiles(host) {
     return [provider, {
       ...first.endpoint ? {baseURL: first.endpoint} : {}, api: first.api,
       ...first.hasKey || first.needsKey ? { apiKeyEnv: keyRef(provider) } : {},
-      models: rows.filter(m => m.model).map(m => ({ id: m.model, contextWindow: m.window ?? 131072, maxTokens: m.output ?? 8192 }))
+      models: rows.filter(m => m.model).map(m => ({ id: m.model, contextWindow: m.window, maxTokens: m.output }))
     }]
   }))
 }
 
 function setup(provider, profile, model) {
-  const window = model.contextWindow ?? 131072
   return { provider, endpoint: profile.baseURL, api: profile.api, model: model.id,
-    window, output: model.maxTokens ?? Math.min(8192, Math.floor(window / 2)) }
+    window: model.contextWindow, output: model.maxTokens }
 }
 
 function installModelDirectory(host) {
@@ -240,6 +239,11 @@ export async function installSettings(ctx, host) {
     credentialOnlyProviders: [...new Set(options(host).filter(m => !m.custom).map(m => m.provider))]
   }
   let preferences = await host.api('preferences')
+  host.reloadPreferences = async () => {
+    preferences = await host.api('preferences')
+    host.emit('settings/document-updated')
+    host.emit('permission-presets/catalog-changed')
+  }
   const hostLabel = globalThis.__HERON_HOST_THEMES__?.[host.info.hostIntegration]
   let theme = host.info.theme === 'dark' ? 'dark' : 'light'
   function applyTheme(next) {

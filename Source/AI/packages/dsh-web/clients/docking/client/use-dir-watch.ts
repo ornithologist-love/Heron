@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useMemo, useRef, useSyncExternalStore } from 'react'
 import { FS_TREES_MAX_PATHS } from '../fs-batch.ts'
 import { api, type FsLevel } from './api.ts'
 import { usePolling } from './use-polling.ts'
@@ -17,7 +17,7 @@ function subscribeVisibility(notify: () => void): () => void {
 }
 const pageVisible = (): boolean => document.visibilityState !== 'hidden'
 
-// A tree may remember descendants of a collapsed directory. Poll only the
+// A tree may remember descendants of a collapsed directory. Watch only the
 // visible branches, with the same one-batch budget as the original watcher.
 function visiblePaths(root: string, dirs: readonly string[]): string[] {
   const paths = new Set([root])
@@ -36,8 +36,7 @@ function signature(level: FsLevel): string {
     [entry.name, entry.isDir, entry.hidden, entry.compact, entry.isSymlink, entry.broken])])
 }
 
-/** Poll the authenticated MAF tree endpoint. It resolves the session and
- * revalidates every listed path against the current workspace on each call. */
+/** Subscribe to visible levels. Fall back to batch polling on disconnect. */
 export function useDirectoryWatch({ sessionId, root, dirs, visible = true, onStale }: DirectoryWatchOptions): void {
   const active = useSyncExternalStore(subscribeVisibility, pageVisible, () => false)
   const armed = visible && active && !!sessionId && !!root
@@ -63,8 +62,29 @@ export function useDirectoryWatch({ sessionId, root, dirs, visible = true, onSta
     if (changed.length) stale.current(changed)
   }, [sessionId, root, paths])
 
-  // The shared scheduler aborts the outstanding request when a tab is
-  // parked, a branch collapses, or its session changes. Reopening compares
-  // immediately against the last visible snapshot, including missed changes.
-  usePolling(armed, refresh, { intervalMs: 2500, mode: 'self-scheduling', immediate: true })
+  const [fallback, setFallback] = useState(false)
+  useEffect(() => {
+    if (!armed || !sessionId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setFallback(false)
+    async function follow(id: string) {
+      try {
+        for await (const frame of api.directoryChanges(id, paths, signal)) {
+          if (signal.aborted) return
+          stale.current(frame.paths)
+        }
+      } catch {
+        // The authenticated batch reader remains available on hosts without a watcher.
+      }
+      if (!signal.aborted) {
+        previous.current.clear()
+        stale.current(paths)
+        setFallback(true)
+      }
+    }
+    void follow(sessionId)
+    return () => controller.abort()
+  }, [armed, sessionId, paths])
+  usePolling(armed && fallback, refresh, { intervalMs: 2500, mode: 'self-scheduling', immediate: true })
 }

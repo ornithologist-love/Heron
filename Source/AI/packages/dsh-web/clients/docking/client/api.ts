@@ -247,6 +247,7 @@ async function readEnvelope<T>(response: Response): Promise<T> {
 }
 
 export interface ManagedHost {
+  directoryChanges(id: string, paths: readonly string[], signal: AbortSignal): AsyncIterable<{ kind: 'ready' | 'change'; paths: string[] }>
   refresh(): Promise<unknown>
   toolEvents(id: string, after?: number, signal?: AbortSignal, wait?: boolean):
     Promise<{ events: SidebarSessionEvent[]; lastSeq: number }>
@@ -403,6 +404,8 @@ function openExternal(payload: OpenExternalPayload): Promise<OpenExternalResult>
 
 /** The sidebar API surface (session scope threaded through every call). */
 export const api = {
+  directoryChanges: (id: string, paths: readonly string[], signal: AbortSignal) =>
+    managedHost.directoryChanges(id, paths, signal),
   sessionCwd: (scope: SessionScope, signal?: AbortSignal) =>
     call<{ sessionId: string; cwd: string; root: string; parent: string | null }>('session.cwd', scopePayload(scope, {}), signal),
   fsTree: (scope: SessionScope, path: string, exclude?: readonly string[], signal?: AbortSignal) =>

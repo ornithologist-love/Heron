@@ -284,8 +284,8 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
     public bool IsDraft => SelectedTask is { IsDraft: true };
 
     public string EmptyText => Templates.Count == 0
-        ? "暂无已注册的任务模板。可在「脚本管理」加载兼容本机的脚本，或启用支持当前平台的功能插件。"
-        : "还没有自动化任务。点击右上角「新建任务」，选择要自动做的事和运行频率、时间。同一流程可以保存多条启动配置，使用不同参数与定时规则。";
+        ? "暂无可用模板"
+        : "暂无自动化任务";
 
     /// <summary>
     /// Shell entry. A task id selects that task. Otherwise the first task of the template (and matching parameters, when given)

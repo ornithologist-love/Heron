@@ -9,6 +9,7 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
     public string[] ExtraSkills { get; init; } = [];
     public string[]? SelectedSkills { get; init; }
     public bool Restricted { get; init; }
+    public string[] AdditionalRoots { get; init; } = [];
     public bool FullAccess { get; init; }
     public string? ReasoningEffort { get; init; }
     public bool ExplicitOffEffort { get; init; }
@@ -51,15 +52,13 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
             provider = ModelProvider.Resolve(directory.RootElement, args[0], args[1]);
         }
         else provider = await ModelProvider.ResolveAsync(args[0], args[1], token);
-        static int Limit(string name, int fallback) => Environment.GetEnvironmentVariable(name) is { } value
-            ? int.TryParse(value, out var n) && n > 0 ? n : throw new ArgumentException($"Invalid {name}.") : fallback;
+        static int? Limit(string name) => Environment.GetEnvironmentVariable(name) is { } value
+            ? int.TryParse(value, out var n) && n > 0 ? n : throw new ArgumentException($"Invalid {name}.") : null;
         var workspace = Root("HERON_MAF_WORKSPACE");
         if (shell && workspace == null) throw new ArgumentException("--sandbox requires HERON_MAF_WORKSPACE.");
         var mcp = live ? MCPServer.Load(workspace).Concat(profile?.Plugins.Servers() ?? [])
             .DistinctBy(s => s.ServerName, StringComparer.OrdinalIgnoreCase).ToArray() : [];
-        var window = Limit("HERON_MAF_CONTEXT_TOKENS", provider.Window ?? 8192);
-        var output = Limit("HERON_MAF_OUTPUT_TOKENS", Math.Min(provider.Output ?? 2048, Math.Max(1, window / 2)));
-        if (output >= window) throw new ArgumentException("Output limit must be smaller than the context window.");
+        var (window, output) = provider.Limits(Limit("HERON_MAF_CONTEXT_TOKENS"), Limit("HERON_MAF_OUTPUT_TOKENS"));
         var state = profile?.State ?? args.ElementAtOrDefault(2) ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heron.AI", "maf");
         return new(provider, Path.GetFullPath(state),
@@ -93,7 +92,6 @@ internal static class RuntimeTools
         var root = profile.HostAuthority;
         var unrestricted = root && config is { Restricted: false };
         options.DisableTodoProvider = !unrestricted;
-        options.DisableAgentModeProvider = !unrestricted;
         if (unrestricted || root && web?.Memory == true)
         {
             options.DisableFileMemory = false;
@@ -108,13 +106,17 @@ internal static class RuntimeTools
         // Only the SDK's scoped file and skill providers qualify. MCP calls retain their own approval.
         options.ToolApprovalAgentOptions = new()
         {
-            AutoApprovalRules = !profile.WritableRole
+            AutoApprovalRules = browser && root && config is { FullAccess: true, Scheduled: false, ReadOnly: false }
+                ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.AllToolsAutoApprovalRule]
+                : !profile.WritableRole
                 ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.ReadOnlyToolsAutoApprovalRule]
                 : [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule]
         };
         if (config?.Workspace != null && (!profile.Root || config.Interactive))
         {
-            options.FileAccessStore = new FileSystemAgentFileStore(config.Workspace);
+            options.FileAccessStore = config.AdditionalRoots.Length == 0
+                ? new FileSystemAgentFileStore(config.Workspace)
+                : new WorkspaceFileStore(config.Workspace, config.AdditionalRoots);
             options.FileAccessProviderOptions = new() { DisableWriteTools = !profile.WritableRole || config.ReadOnly };
         }
         if (profile.Unattended) return;
@@ -130,7 +132,7 @@ internal static class RuntimeTools
                 : $"Run a sandboxed {shell} command in the {(config.ReadOnly ? "read-only" : "writable")} workspace. No network. Timeout 30 seconds.";
             Func<string, CancellationToken, Task<string>> run = local
                 ? new LocalShell(config.Workspace).RunShellAsync
-                : new MXCSandbox(config.Workspace, config.ReadOnly).RunShellAsync;
+                : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync;
             tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: "run_shell", description: description)));
         }
         if ((config?.MCP ?? web?.Servers) is { Length: > 0 })

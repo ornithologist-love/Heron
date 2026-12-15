@@ -12,6 +12,9 @@ internal sealed class RunBudget : IDisposable
     private readonly TurnStore _store;
     private readonly object _accounting = new();
     private readonly int _limit;
+    private bool DiscountCachedInput { get; init; }
+    private bool DiscountChildCache { get; init; }
+    private TaskCompletionSource? _settled;
     private readonly Dictionary<string, long> _roles;
     private readonly Dictionary<string, long> _children;
     private readonly Dictionary<string, long> _roleHolds = [];
@@ -32,7 +35,7 @@ internal sealed class RunBudget : IDisposable
         _limit = tokens;
     }
 
-    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store)
+    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store, bool interactiveChat = false, int orchestrationWindow = 0)
     {
         static int Read(string name, int fallback)
         {
@@ -41,16 +44,41 @@ internal sealed class RunBudget : IDisposable
             return int.TryParse(value, out var count) && count > 0 ? count :
                 throw new ArgumentException($"{name} must be a positive integer.");
         }
-        var limit = Read("HERON_MAF_MAX_TOKENS", 262144);
+        var limit = Read("HERON_MAF_MAX_TOKENS", Math.Clamp(orchestrationWindow, 262144, 1_000_000));
         return new(lifetime, store, Read("HERON_MAF_MAX_CONCURRENCY", 4), limit,
             Read("HERON_MAF_ROOT_RESERVE_TOKENS", Math.Clamp(limit / 10, 1, 16384)),
-            Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp(limit / 4, 1, 65536)));
+            Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp(limit / 4, 1, orchestrationWindow > 0 ? 250000 : 65536)))
+        {
+            DiscountCachedInput = interactiveChat && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_MAX_TOKENS")),
+            DiscountChildCache = orchestrationWindow > 0 && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_CHILD_MAX_TOKENS"))
+        };
     }
 
     public string? Failure => Volatile.Read(ref _failure);
     public Action<string, string, long, long, bool>? Charged { get; set; }
     public IChatClient Wrap(IChatClient client, AgentRoleDefinition role, string scope, string? child) => new MeteredClient(client, this, role, scope, child);
     public void Dispose() => _slots.Dispose();
+
+    // External CLIs expose their final text but not every internal inference.
+    public async Task<string> ExternalAsync(AgentRoleDefinition role, string scope, string child, string task,
+        Func<CancellationToken, Task<string>> execute, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+        await _slots.WaitAsync(linked.Token);
+        try
+        {
+            long cost = (Encoding.UTF8.GetByteCount(task) + 2L) / 3;
+            var held = await AdmitAsync(role, child, cost, new() { MaxOutputTokens = 4096 }, linked.Token);
+            try
+            {
+                var answer = await execute(linked.Token);
+                cost += (Encoding.UTF8.GetByteCount(answer) + 2L) / 3;
+                return answer;
+            }
+            finally { Settle(role, scope, child, held, cost, true); }
+        }
+        finally { _slots.Release(); }
+    }
 
     private void Exhausted()
     {
@@ -61,31 +89,49 @@ internal sealed class RunBudget : IDisposable
 
     // Reserve the estimated prompt and requested output atomically across parallel workers.
     // A reservation is held only during a model call, never while awaiting a tool or child.
-    private long Admit(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls)
+    // A sibling's in-flight reservation is not spent tokens. Wait for settlement before
+    // refusing a request that cannot fit beside it. No permit is held across tool calls.
+    private async ValueTask<long> AdmitAsync(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls, CancellationToken token)
     {
-        lock (_accounting)
+        while (true)
         {
-            if (_used >= _limit) Exhausted();
-            var available = _limit - _used - _held;
-            if (child != null)
+            Task wait;
+            lock (_accounting)
             {
-                if (available - _reserve <= prompt)
-                    throw new AgentTaskException("child_budget", "Remaining tokens reserved for the parent.");
-                available = Math.Min(available - _reserve, _childLimit - _children.GetValueOrDefault(child));
-                if (available <= 0) throw new AgentTaskException("child_budget", "Child token budget exhausted.");
+                var roleHeld = _roleHolds.GetValueOrDefault(role.Name);
+                var waitForRole = role.TokenQuota is int quota && roleHeld > 0 &&
+                    quota - _roles.GetValueOrDefault(role.Name) - roleHeld <= prompt;
+                var waitForTurn = _held > 0 && _limit - _used - _held <= prompt + (child == null ? 0 : _reserve);
+                if (!waitForRole && !waitForTurn)
+                    return AdmitLocked(role, child, prompt, controls);
+                wait = (_settled ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             }
-            if (role.TokenQuota is int quota)
-                available = Math.Min(available, quota - _roles.GetValueOrDefault(role.Name) - _roleHolds.GetValueOrDefault(role.Name));
-            if (available <= 0) throw new AgentTaskException("role_budget", "Role token quota exhausted.");
-            var ceiling = child == null ? available : Math.Max(1, available - prompt);
-            if (controls.MaxOutputTokens > ceiling || controls.MaxOutputTokens == null &&
-                (child != null || role.TokenQuota != null || ceiling < 4096))
-                controls.MaxOutputTokens = (int)ceiling;
-            var held = Math.Min(available, prompt + (controls.MaxOutputTokens ?? 4096));
-            _held += held;
-            _roleHolds[role.Name] = _roleHolds.GetValueOrDefault(role.Name) + held;
-            return held;
+            await wait.WaitAsync(token);
         }
+    }
+
+    private long AdmitLocked(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls)
+    {
+        if (_used >= _limit) Exhausted();
+        var available = _limit - _used - _held;
+        if (child != null)
+        {
+            if (available - _reserve <= prompt)
+                throw new AgentTaskException("child_budget", "Remaining tokens reserved for the parent.");
+            available = Math.Min(available - _reserve, _childLimit - _children.GetValueOrDefault(child));
+            if (available <= 0) throw new AgentTaskException("child_budget", "Child token budget exhausted.");
+        }
+        if (role.TokenQuota is int quota)
+            available = Math.Min(available, quota - _roles.GetValueOrDefault(role.Name) - _roleHolds.GetValueOrDefault(role.Name));
+        if (available <= 0) throw new AgentTaskException("role_budget", "Role token quota exhausted.");
+        var ceiling = child == null ? available : Math.Max(1, available - prompt);
+        if (controls.MaxOutputTokens > ceiling || controls.MaxOutputTokens == null &&
+            (child != null || role.TokenQuota != null || ceiling < 4096))
+            controls.MaxOutputTokens = (int)ceiling;
+        var held = Math.Min(available, prompt + (controls.MaxOutputTokens ?? 4096));
+        _held += held;
+        _roleHolds[role.Name] = _roleHolds.GetValueOrDefault(role.Name) + held;
+        return held;
     }
 
     private void Settle(AgentRoleDefinition role, string scope, string? child, long held, long cost, bool estimated)
@@ -93,6 +139,8 @@ internal sealed class RunBudget : IDisposable
         lock (_accounting)
         {
             _held -= held;
+            _settled?.TrySetResult();
+            _settled = null;
             _roleHolds[role.Name] -= held;
             if (cost == 0) return;
             _used += cost;
@@ -128,8 +176,8 @@ internal sealed class RunBudget : IDisposable
                 var inputBytes = request.SelectMany(m => m.Contents).Sum(Size);
                 // The hosted adapter sends opaque history indices and meters its own prompt.
                 var prompt = InnerClient.GetService<ModelClient>() != null ? 0 : (inputBytes + 2) / 3;
-                var held = budget.Admit(role, child, prompt, controls);
-                long reported = 0, outputBytes = 0;
+                var held = await budget.AdmitAsync(role, child, prompt, controls, linked.Token);
+                long reported = 0, cached = 0, outputBytes = 0;
                 try
                 {
                     await using var stream = InnerClient.GetStreamingResponseAsync(request, controls, linked.Token)
@@ -149,6 +197,9 @@ internal sealed class RunBudget : IDisposable
                             if (content is UsageContent usage)
                             {
                                 var detail = usage.Details;
+                                // Explicit limits and raw usage events retain gross accounting.
+                                if (budget.DiscountCachedInput && (child == null || budget.DiscountChildCache) && role.TokenQuota == null)
+                                    cached += Math.Clamp(detail.CachedInputTokenCount ?? 0, 0, Math.Max(0, detail.InputTokenCount ?? 0));
                                 reported += Math.Max(detail.TotalTokenCount ?? 0,
                                     (detail.InputTokenCount ?? 0) + (detail.OutputTokenCount ?? 0));
                             }
@@ -159,7 +210,7 @@ internal sealed class RunBudget : IDisposable
                 }
                 finally
                 {
-                    var cost = reported > 0 ? reported : outputBytes == 0 ? 0 : (inputBytes + outputBytes + 2) / 3;
+                    var cost = reported > 0 ? reported - cached : outputBytes == 0 ? 0 : (inputBytes + outputBytes + 2) / 3;
                     budget.Settle(role, scope, child, held, cost, reported == 0);
                 }
             }

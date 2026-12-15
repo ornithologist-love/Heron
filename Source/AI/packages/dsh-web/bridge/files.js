@@ -1,4 +1,5 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { directoryChanges, remoteHost } from './api.js'
 
 // WorkspaceFiles receives the DSH session identifier, which is the Web chat ID.
 // The server resolves (and reauthorizes) its workspace on every request.
@@ -22,8 +23,11 @@ export function installFiles(ctx, host) {
     list: (id, path, signal) => request(id, 'list', path, signal),
     stat: (id, path, signal) => request(id, 'stat', path, signal),
     read: (id, path, range, signal) => request(id, 'read', path, signal, range),
-    // The upstream navigator handles this code by taking a snapshot and enabling manual refresh.
-    async *changes(id, path) {
+    async *changes(id, path, signal) {
+      if (!remoteHost && !host.info.gatewayOnly && host.info.chats.some(chat => chat.id === id)) {
+        yield* directoryChanges(id, [path], signal)
+        if (signal.aborted) return
+      }
       throw new RemoteError('workspace-file/watch-unsupported', '请手动刷新目录。', { path })
     },
   }

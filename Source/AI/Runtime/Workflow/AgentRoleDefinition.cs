@@ -7,7 +7,7 @@ namespace Heron.AI.Workflow;
 public enum AgentAccess { ReadOnly, WorkspaceWrite }
 
 public sealed record AgentRoleDefinition(string Name, string Instructions, AgentAccess Access = AgentAccess.ReadOnly,
-    string[]? AllowedTools = null, string? Model = null, int? TokenQuota = null)
+    string[]? AllowedTools = null, string? Model = null, int? TokenQuota = null, PregelMutexRule[]? MutexRules = null)
 {
     public bool Writable => Access == AgentAccess.WorkspaceWrite;
     public bool Allows(string tool) => AllowedTools == null || AllowedTools.Contains(tool, StringComparer.Ordinal);

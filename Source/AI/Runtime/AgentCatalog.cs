@@ -43,7 +43,11 @@ internal sealed class AgentCatalog
         {
             if (plugin && (role.Writable || role.Model != null))
                 throw new InvalidDataException("Plugin roles must use the current model and read-only access.");
-            Add(role);
+            if (role.MutexRules?.Any(rule => rule == null || string.IsNullOrWhiteSpace(rule.Key) || rule.MaxConcurrency < 1) == true)
+                throw new InvalidDataException("Invalid role resource rule.");
+            if (!plugin && IsBuiltIn(role.Name) && role.Instructions == null && role.MutexRules != null)
+                Roles[role.Name] = Roles[role.Name] with { MutexRules = role.MutexRules };
+            else Add(role);
         }
     }
 

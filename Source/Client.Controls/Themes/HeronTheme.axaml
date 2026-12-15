@@ -10,6 +10,7 @@
       样式与页面继续用 {DynamicResource 键名} 引用，随 RequestedThemeVariant 自动切换。
     -->
     <Styles.Resources />
+    <StyleInclude Source="avares://Heron.ClientControls/Themes/LayoutTokens.axaml" />
 
     <!-- Semi changes the template border fill on hover/press even when a page sets
          TextBox.Background. Keep that surface stable, including white/transparent

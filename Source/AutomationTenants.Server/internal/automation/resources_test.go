@@ -61,6 +61,54 @@ func requireResourceError(t *testing.T, reply resourceReply, code string) {
 }
 
 // Anchor: Docs/automation-tenants-server.md#tenant-resource-pools
+func TestMachineResourceQueueAndDelegation(t *testing.T) {
+	s := mockService(t)
+	s.config.assignments["child-box"] = assignment{"orchard", "pool"}
+	local, global := resourceRule{"fixture.local", 1}, resourceRule{"fixture.global", 1}
+	parent := resourceAcquire("parent", local, global)
+	parent.RemoteRunID = seedRun(t, s, "orchard")
+	grant := postResource(t, s, "acquire", parent, 200)
+	requireResourceState(t, grant, "granted")
+	waiter := resourceAcquire("waiter", local)
+	requireResourceState(t, postResource(t, s, "acquire", waiter, 200), "pending")
+	other := resourceAcquire("other", local)
+	other.MachineName = "child-box"
+	requireResourceState(t, postResource(t, s, "acquire", other, 200), "pending")
+
+	// Existing queue, new scope. Only the other machine should progress.
+	s.config.Tenants[0].MachineResourceKeys = []string{"FIXTURE.local"}
+	if err := s.store.lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openStore(s.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.store = reopened
+	requireResourceState(t, postResource(t, s, "state", resourceAction(other), 200), "granted")
+	waiting := postResource(t, s, "state", resourceAction(waiter), 200)
+	requireResourceState(t, waiting, "pending")
+	if len(waiting.Waiting) != 1 || waiting.Waiting[0].Used != 1 {
+		t.Fatalf("wrong machine usage: %+v", waiting)
+	}
+	shared := resourceAcquire("shared", global)
+	shared.MachineName = other.MachineName
+	requireResourceState(t, postResource(t, s, "acquire", shared, 200), "pending")
+	child := resourceAcquire("child", local, global)
+	child.MachineName = other.MachineName
+	child.Request.ParentContext = grant.Context
+	child.RemoteRunID = seedResourceChild(t, s, parent.RemoteRunID, parent, child, grant.Context).ID
+	blocked := postResource(t, s, "acquire", child, 200)
+	requireResourceState(t, blocked, "pending")
+	if len(blocked.Waiting) != 1 || blocked.Waiting[0].Key != local.Key {
+		t.Fatalf("child must inherit only global rule: %+v", blocked)
+	}
+	requireResourceState(t, postResource(t, s, "release", resourceAction(other), 200), "released")
+	requireResourceState(t, postResource(t, s, "state", resourceAction(child), 200), "granted")
+	requireResourceState(t, postResource(t, s, "state", resourceAction(waiter), 200), "pending")
+}
+
+// Anchor: Docs/automation-tenants-server.md#tenant-resource-pools
 func TestNamedChildTimeoutPersistsRunAndResourceBeforeLateAcquire(t *testing.T) {
 	s := mockService(t)
 	deadline := time.Now().Add(-time.Minute)

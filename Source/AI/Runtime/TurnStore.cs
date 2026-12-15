@@ -151,7 +151,7 @@ internal sealed class TurnStore : IDisposable
     // Replaying the same model decisions restores MAF's function call IDs. Workflow tools
     // run against Pregel checkpoints again so the pending Spawn table and Handoff are rebuilt.
     internal sealed class JournalClient(IChatClient inner, TurnStore store, string scope, RunBudget budget, AgentRoleDefinition role, string agentId, string? childBudget, MCPHost mcp,
-        Bridge? host, bool reportUsage, ITurnChannel? browser)
+        Bridge? host, bool reportUsage, ITurnChannel? browser, ContextCompactor? compactor)
         : DelegatingChatClient(budget.Wrap(inner, role, agentId, childBudget))
     {
         private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
@@ -188,6 +188,18 @@ internal sealed class TurnStore : IDisposable
                 results = m.Contents.OfType<FunctionResultContent>().Select(r => new { r.CallId, r.Result }) }));
             var path = store.ModelPath(scope, _step++);
             var model = inner.GetService<ModelClient>();
+            void Account(UsageDetails usage)
+            {
+                if (reportUsage) WebTurn.Account(usage);
+                browser?.Account(usage);
+            }
+            var overflowPath = path + "-overflow";
+            if (compactor != null)
+            {
+                history = await compactor.PrepareAsync(history, InnerClient, options, path, Account, cancellationToken);
+                if (File.Exists(overflowPath + "-summary-0"))
+                    history = await compactor.PrepareAsync(history, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
+            }
             // Some providers end an error stream without throwing. Do not commit
             // metadata-only frames, but allow tool-only steps (including handoff).
             var hasReply = false;
@@ -217,14 +229,39 @@ internal sealed class TurnStore : IDisposable
                 yield break;
             }
 
-            var updates = new List<JsonElement>();
-            await foreach (var update in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+            // A provider may count more tokens than MAF estimates. Retry once, only before
+            // the first streamed frame, and never replay a partially emitted tool call.
+            async IAsyncEnumerable<ChatResponseUpdate> Stream()
             {
-                foreach (var usage in update.Contents.OfType<UsageContent>())
+                await using var stream = InnerClient.GetStreamingResponseAsync(history, options, cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken);
+                bool hasNext;
+                var retry = false;
+                try { hasNext = await stream.MoveNextAsync(); }
+                catch (System.ClientModel.ClientResultException error) when (compactor != null &&
+                    error.Status is 400 or 413 or 422 &&
+                    (error.Message.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase) ||
+                     error.Message.Contains("maximum context length", StringComparison.OrdinalIgnoreCase)) &&
+                    !File.Exists(overflowPath + "-summary-0"))
                 {
-                    if (reportUsage) WebTurn.Account(usage.Details);
-                    browser?.Account(usage.Details);
+                    var reduced = await compactor.PrepareAsync(history, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
+                    if (ReferenceEquals(reduced, history)) throw;
+                    history = reduced;
+                    hasNext = false;
+                    retry = true;
                 }
+                if (hasNext)
+                {
+                    do { yield return stream.Current; } while (await stream.MoveNextAsync());
+                }
+                if (retry)
+                    await foreach (var frame in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+                        yield return frame;
+            }
+            var updates = new List<JsonElement>();
+            await foreach (var update in Stream())
+            {
+                foreach (var usage in update.Contents.OfType<UsageContent>()) Account(usage.Details);
                 // The Harness writes its local conversation ID and author into the yielded
                 // object. Persist the provider frame before that mutation.
                 CheckCalls(update, false);

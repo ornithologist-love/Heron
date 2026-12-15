@@ -35,7 +35,7 @@ public sealed class PluginPresentation(string owner, ClientPluginRegistry regist
             presence.Signal(signal);
     }
 
-    public IDisposable RegisterAiChatFace(Func<IClientAppFace> factory)
+    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory)
     {
         var registration = presence.RegisterAiChatFace(factory);
         _faces++;

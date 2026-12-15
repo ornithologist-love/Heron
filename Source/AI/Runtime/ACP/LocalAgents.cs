@@ -1,80 +1,44 @@
 using System.Runtime.InteropServices;
 
-// Discovery only locates installed launchers. Never spawn a CLI on startup, scan a
-// workspace for binaries, or interpolate model / user input into a shell command.
+// Only model metadata is cached. Launch commands always come from the installed launcher.
 internal static class LocalAgents
 {
-    internal static IEnumerable<ExternalAgent> Resolve(WebSettings settings)
+    internal sealed record Source(string Name, ExternalAgent Template)
     {
-        foreach (var agent in settings.ExternalAgents) yield return agent;
-        if (!settings.DiscoverLocalAgents) yield break;
+        public CodexAgent.CodexModelInfo[] Probe() => Name == "codex"
+            ? CodexAgent.ListModels(Template.Command!) : ExternalAgent.ListAcpModels(Template);
 
+        public IEnumerable<ExternalAgent> Bind(CodexAgent.CodexModelInfo[] catalog)
+        {
+            if (catalog.Length == 0)
+                yield return Name switch
+                {
+                    "cursor" => Template with { Model = "grok-4.7", DisplayLabel = "grok-4.7" },
+                    "agy" => Template with { DisplayLabel = "Antigravity" },
+                    _ => Template
+                };
+            foreach (var entry in catalog)
+                yield return Template with
+                {
+                    ID = entry.Id, Model = entry.Id, DisplayLabel = entry.DisplayName,
+                    Effort = entry.DefaultEffort ?? (Name == "codex" ? "medium" : null),
+                    Efforts = entry.Efforts, FastServiceTier = entry.FastServiceTier
+                };
+        }
+    }
+
+    internal static IEnumerable<Source> Sources(WebSettings settings)
+    {
+        if (!settings.DiscoverLocalAgents || settings.GatewayOnly) yield break;
         bool Missing(string id) => !settings.ExternalAgents.Any(a => string.Equals(a.ID, id, StringComparison.OrdinalIgnoreCase));
-        var codexExe = Missing("codex") ? FindCodex() : null;
-        var cursorBase = Missing("cursor") ? FindCursor() : null;
-        var agyExe = Missing("agy") ? FindAgy() : null;
-
-        var codexTask = codexExe != null ? Task.Run(() => CodexAgent.ListModels(codexExe)) : Task.FromResult(Array.Empty<CodexAgent.CodexModelInfo>());
-        var cursorTemplate = cursorBase != null ? cursorBase with { Installed = true, ProviderGroup = "cursor" } : null;
-        var cursorTask = cursorTemplate != null ? Task.Run(() => ExternalAgent.ListAcpModels(cursorTemplate)) : Task.FromResult(Array.Empty<CodexAgent.CodexModelInfo>());
-        var agyTemplate = agyExe != null
-            ? new ExternalAgent("agy", agyExe, ["acp"], Env: new() { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }, ProviderGroup: "agy") { Installed = true }
-            : null;
-        var agyTask = agyTemplate != null ? Task.Run(() => ExternalAgent.ListAcpModels(agyTemplate)) : Task.FromResult(Array.Empty<CodexAgent.CodexModelInfo>());
-
-        Task.WaitAll(codexTask, cursorTask, agyTask);
-
-        if (codexExe != null)
-        {
-            var catalog = codexTask.Result;
-            if (catalog.Length > 0)
-            {
-                foreach (var entry in catalog)
-                    yield return new ExternalAgent(entry.Id, codexExe, ["app-server", "--stdio"],
-                        Protocol: "codex", Model: entry.Id, Effort: entry.DefaultEffort ?? "medium",
-                        DisplayLabel: entry.DisplayName, Efforts: entry.Efforts, FastServiceTier: entry.FastServiceTier,
-                        ProviderGroup: "codex") { Installed = true };
-            }
-            else
-            {
-                yield return new ExternalAgent("codex", codexExe, ["app-server", "--stdio"],
-                    Protocol: "codex", Model: "gpt-6-luna", Effort: "medium", ProviderGroup: "codex") { Installed = true };
-            }
-        }
-        if (cursorTemplate != null)
-        {
-            var catalog = cursorTask.Result;
-            if (catalog.Length > 0)
-            {
-                foreach (var entry in catalog)
-                    yield return cursorTemplate with
-                    {
-                        ID = entry.Id, Model = entry.Id, DisplayLabel = entry.DisplayName,
-                        Effort = entry.DefaultEffort, Efforts = entry.Efforts
-                    };
-            }
-            else
-            {
-                yield return cursorTemplate with { Model = "grok-4.7", DisplayLabel = "grok-4.7" };
-            }
-        }
-        if (agyTemplate != null)
-        {
-            var catalog = agyTask.Result;
-            if (catalog.Length > 0)
-            {
-                foreach (var entry in catalog)
-                    yield return agyTemplate with
-                    {
-                        ID = entry.Id, Model = entry.Id, DisplayLabel = entry.DisplayName,
-                        Effort = entry.DefaultEffort, Efforts = entry.Efforts
-                    };
-            }
-            else
-            {
-                yield return agyTemplate with { DisplayLabel = "Antigravity" };
-            }
-        }
+        if (Missing("codex") && FindCodex() is { } codex)
+            yield return new("codex", new ExternalAgent("codex", codex, ["app-server", "--stdio"],
+                Protocol: "codex", Model: "gpt-6-luna", Effort: "medium", ProviderGroup: "codex") { Installed = true });
+        if (Missing("cursor") && FindCursor() is { } cursor)
+            yield return new("cursor", cursor with { Installed = true, ProviderGroup = "cursor" });
+        if (Missing("agy") && FindAgy() is { } agy)
+            yield return new("agy", new ExternalAgent("agy", agy, ["acp"],
+                Env: new() { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }, ProviderGroup: "agy") { Installed = true });
     }
 
     private static IEnumerable<string> Folders()

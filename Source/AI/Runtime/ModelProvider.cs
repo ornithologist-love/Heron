@@ -6,6 +6,22 @@ using System.ClientModel;
 // Same directory contract as the Web ProviderRegistry. Only the host selects a catalog and channel.
 internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string Model, int? Window = null, int? Output = null)
 {
+    // DSH's direct DeepSeek and OpenAI-compatible adapters have different fallbacks.
+    // A routed model's explicit output limit always wins, even above half the window.
+    public const int DefaultWindow = 1_000_000;
+    public (int Window, int Output) Limits(int? context = null, int? completion = null)
+    {
+        var window = context ?? Window ?? DefaultWindow;
+        var fallback = Endpoint.Host == "api.deepseek.com" ? 256_000 : 128_000;
+        var output = completion ?? Output ?? Math.Min(fallback, window / 2);
+        if (output <= 0 || output >= window)
+            throw new ArgumentException("Output limit must be smaller than the context window.");
+        return (window, output);
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, (int Window, int Output)>? ModelLimits { get; init; }
+
     public static Uri Server(string value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         (uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback) &&
@@ -31,7 +47,8 @@ internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string
             : await http.GetByteArrayAsync(Server(source), token));
     }
 
-    public static ModelProvider Resolve(JsonElement root, string id, string model, Uri? boundEndpoint = null)
+    public static ModelProvider Resolve(JsonElement root, string id, string model, Uri? boundEndpoint = null,
+        Dictionary<string, (int Window, int Output)>? limits = null)
     {
         if (id == "default") id = root.GetProperty("default_provider").GetString()!;
         if (root.GetProperty("schema_version").GetInt32() != 1 ||
@@ -47,9 +64,26 @@ internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string
         if (selected.ValueKind != JsonValueKind.Object ||
             selected.TryGetProperty("heron_ai_agent_unsupported", out var unsupported) && unsupported.GetBoolean())
             throw new ArgumentException("Model unavailable for this provider.");
-        int? Limit(string field) => selected.TryGetProperty(field, out var value) && value.TryGetInt32(out var n) &&
-            n is > 0 and <= 10_000_000 ? n : null;
-        return new(id, endpoint, api, model, Limit("context_window"), Limit("max_tokens"));
+        static int? LimitOf(JsonElement entry, string field) =>
+            entry.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt32(out var n) && n is > 0 and <= 10_000_000 ? n : null;
+        ModelProvider Route(JsonElement row, string name) => new(id, endpoint, api, name,
+            LimitOf(row, "context_window") ?? LimitOf(channel, "context_window"),
+            LimitOf(row, "max_tokens") ?? LimitOf(channel, "max_tokens"));
+        var provider = Route(selected, model);
+        if (limits == null)
+        {
+            limits = new();
+            foreach (var row in channel.GetProperty("models").EnumerateArray())
+            {
+                var name = row.GetProperty("id").GetString()!;
+                var route = Route(row, name);
+                if (route.Output < (route.Window ?? DefaultWindow) || route.Output == null)
+                    limits[name] = route.Limits();
+            }
+        }
+        limits[model] = provider.Limits();
+        return provider with { ModelLimits = limits };
     }
 
     // Never send a stored provider key to a different endpoint after a catalog change.

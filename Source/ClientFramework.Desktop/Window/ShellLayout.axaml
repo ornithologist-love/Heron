@@ -65,7 +65,9 @@
             </Grid>
         </Border>
         <Panel Grid.Row="1">
-            <Grid IsVisible="{Binding $parent[shell:ShellWindow].IsWorkspaceVisible}" RowDefinitions="Auto,*,34"
+            <Grid x:Name="WorkspaceColumns" ColumnDefinitions="*,Auto,0"
+                  IsVisible="{Binding $parent[shell:ShellWindow].IsWorkspaceVisible}">
+            <Grid RowDefinitions="Auto,*,34"
                   Background="{DynamicResource NavBgBrush}">
                 <!-- A real layout row keeps banners outside native page airspace. -->
                 <ContentPresenter Grid.Row="0" Content="{Binding $parent[shell:ShellWindow].BannerContent}" />
@@ -82,12 +84,12 @@
                     <DockPanel>
                         <Border DockPanel.Dock="Bottom" Padding="8,0,8,6" Margin="0,2,0,0"
                                 IsVisible="{Binding $parent[shell:ShellWindow].User, Converter={x:Static ObjectConverters.IsNotNull}}">
-                            <Border x:Name="UserChipPanel" Background="{DynamicResource NavSelectedBgBrush}"
-                                    CornerRadius="8" Height="34" Padding="4,0">
+                            <Border x:Name="UserChipPanel" Height="34">
                                 <Panel>
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4"
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"
                                           IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}">
                                         <Button x:Name="UserMenuButton" Grid.Column="0" Classes="user-chip"
+                                                Height="34" Padding="6,0" CornerRadius="8"
                                                 ToolTip.Tip="{Binding $parent[shell:ShellWindow].User.Description}">
                                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                                 <chrome:Avatar Initials="{Binding $parent[shell:ShellWindow].User.Initials}"
@@ -138,35 +140,43 @@
                             </Border>
                         </Border>
                         <ContentPresenter DockPanel.Dock="Top" Content="{Binding $parent[shell:ShellWindow].SidebarHeader}" />
-                        <Button DockPanel.Dock="Top" Margin="6,6,6,0" Padding="12,0" Height="32" CornerRadius="8"
+                        <Button DockPanel.Dock="Top" Margin="6,4,6,0" Padding="10,0" Height="28" CornerRadius="7"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                Background="Transparent" Foreground="{DynamicResource NavItemTextBrush}" Cursor="Hand"
+                                Background="Transparent" Foreground="{DynamicResource FgMetaBrush}" Cursor="Hand"
                                 IsVisible="{Binding $parent[shell:ShellWindow].State.HasNavigationGroup}"
                                 Command="{Binding $parent[shell:ShellWindow].State.ToggleNavigationCommand}">
                             <Grid ColumnDefinitions="*,Auto">
                                 <TextBlock Text="{Binding $parent[shell:ShellWindow].State.Text.NavigationGroupTitle}"
-                                           FontSize="13" VerticalAlignment="Center" />
+                                           FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
                                 <fi:FluentIcon Grid.Column="1" Icon="{Binding $parent[shell:ShellWindow].State.NavigationChevron}"
                                                IconSize="Size16" FontSize="12" VerticalAlignment="Center" />
                             </Grid>
                         </Button>
-                        <ListBox DockPanel.Dock="Top" x:Name="NavigationList" Classes="sidebar" Margin="0,4,0,0"
+                        <ListBox DockPanel.Dock="Top" x:Name="NavigationList" Classes="sidebar" Margin="0,2,0,4"
                                  IsVisible="{Binding $parent[shell:ShellWindow].State.IsNavigationVisible}"
                                  ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.Text.NavigationReorderHint}"
                                  ItemsSource="{Binding $parent[shell:ShellWindow].NavigationItems}"
                                  SelectedItem="{Binding $parent[shell:ShellWindow].SelectedNavigationItem}">
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="shell:NavigationItemViewModel">
-                                    <Grid ColumnDefinitions="36,*" ColumnSpacing="7" VerticalAlignment="Center">
-                                        <Border Classes="nav-indicator" Width="3" Height="16" CornerRadius="1.5"
+                                    <Grid ColumnDefinitions="30,*" ColumnSpacing="6" VerticalAlignment="Center">
+                                        <Border Classes="nav-indicator" Width="3" Height="14" CornerRadius="1.5"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-3,0,0,0"
                                                 IsHitTestVisible="False" Background="{DynamicResource NavIndicatorBrush}" />
                                         <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}"
-                                                       IconSize="Size20" FontSize="22" Width="22" Height="22"
+                                                       IconSize="Size20" FontSize="18" Width="18" Height="18"
+                                                       IsVisible="{Binding !HasCustomIcon}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Panel Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               IsVisible="{Binding HasCustomIcon}">
+                                            <PathIcon Classes="nav-svg-regular" Data="{Binding IconGeometry}"
+                                                      Width="18" Height="18" />
+                                            <PathIcon Classes="nav-svg-filled" Data="{Binding ActiveIconGeometry}"
+                                                      Width="18" Height="18" />
+                                        </Panel>
                                         <TextBlock Grid.Column="1" Classes="sidebar-label"
                                                    Opacity="{Binding $parent[shell:ShellWindow].State.SidebarTextOpacity}"
-                                                   Text="{Binding Title}" LineHeight="20" VerticalAlignment="Center" />
+                                                   Text="{Binding Title}" LineHeight="18" VerticalAlignment="Center" />
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -236,6 +246,25 @@
                         </StackPanel>
                     </Grid>
                 </Border>
+            </Grid>
+                <GridSplitter x:Name="SideDivider" Grid.Column="1" IsVisible="False"
+                              Width="9" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Cursor="SizeWestEast" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext">
+                    <GridSplitter.Template>
+                        <ControlTemplate>
+                            <Grid Background="{DynamicResource NavBgBrush}">
+                                <Border Name="Line" Width="1" Background="{DynamicResource ContentSplitterBrush}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </GridSplitter.Template>
+                    <GridSplitter.Styles>
+                        <Style Selector="GridSplitter:pointerover /template/ Border#Line, GridSplitter:pressed /template/ Border#Line">
+                            <Setter Property="Width" Value="3" />
+                            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                        </Style>
+                    </GridSplitter.Styles>
+                </GridSplitter>
+                <Border x:Name="SideHost" Grid.Column="2" IsVisible="False" ClipToBounds="True" />
             </Grid>
             <ContentPresenter Content="{Binding $parent[shell:ShellWindow].OverlayContent}" />
         </Panel>

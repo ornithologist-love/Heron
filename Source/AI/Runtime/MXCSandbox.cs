@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Mxc.Sdk.V1;
 
 // Policy comes from the host. The tool exposes only the command.
-internal sealed class MXCSandbox(string workspace, bool readOnly)
+internal sealed class MXCSandbox(string workspace, bool readOnly, string[]? additionalRoots = null)
 {
     public static bool ReadOnly(string mode) => mode switch
     {
@@ -79,11 +79,15 @@ internal sealed class MXCSandbox(string workspace, bool readOnly)
             throw new ArgumentException("Expected a workspace directory containing the working directory.");
 
         var files = new FilesystemPolicy();
-        (readOnly ? files.ReadonlyPaths : files.ReadwritePaths).Add(root);
-        foreach (var name in new[] { ".git", ".agents", ".codex" })
+        var roots = new[] { root }.Concat(additionalRoots ?? []).ToArray();
+        foreach (var directory in roots)
         {
-            var path = Path.Combine(root, name);
-            if (Path.Exists(path)) files.DeniedPaths.Add(path);
+            (readOnly ? files.ReadonlyPaths : files.ReadwritePaths).Add(directory);
+            foreach (var name in new[] { ".git", ".agents", ".codex" })
+            {
+                var path = Path.Combine(directory, name);
+                if (Path.Exists(path)) files.DeniedPaths.Add(path);
+            }
         }
         var env = new Dictionary<string, string>();
         Containment backend;
@@ -96,7 +100,7 @@ internal sealed class MXCSandbox(string workspace, bool readOnly)
             required = ContainmentBackend.ProcessContainer;
             // PowerShell's FileSystem provider initializes drives by enumerating the volume root.
             var drives = new ProcessContainerFilesystemPolicy();
-            drives.EnumeratePaths.AddRange(new[] { Path.GetPathRoot(root)!, Path.GetPathRoot(WindowsRoot)! }
+            drives.EnumeratePaths.AddRange(roots.Append(WindowsRoot).Select(path => Path.GetPathRoot(path)!)
                 .Distinct(StringComparer.OrdinalIgnoreCase));
             backend = new Containment.ProcessContainer
             {

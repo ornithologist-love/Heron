@@ -50,13 +50,42 @@ test('native new session delegates once to workspace navigation without preselec
   assert.equal(window.heronAiPresentation, undefined)
 })
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md
+test('hosted frame keeps workspace bindings without a Web rail or drawer', async t => {
+  const { render } = await sidebarModule(`
+    import { createElement } from 'react'
+    import { renderToStaticMarkup } from 'react-dom/server.browser'
+    import { AppFrame } from '../../client-ui-layout/client/AppFrame.tsx'
+    export const render = (viewportWidth, sidebarHidden = false) => renderToStaticMarkup(createElement(AppFrame, {
+      documentTitle: 'fixture', t: key => key, actions: {},
+      useStore: select => select({ layoutInfo: { viewportWidth, sidebar: 280, sidebarHidden } }),
+      usePanelInfo: select => select({ activePanelId: null }),
+      useFoldedLandscape: () => false, renderSlot: name => name
+    }))
+  `)
+  globalThis.document = { documentElement: { dataset: {}, hasAttribute: () => false } }
+  globalThis.location = { hash: '#heron-ai-view=hosted' }
+  t.after(() => { delete globalThis.document; delete globalThis.location })
+  for (const width of [420, 1300]) {
+    const html = render(width)
+    assert.match(html, /grid-template-columns:0px /)
+    assert.match(html, /hidden="">sidebar<\/div>/)
+    assert.doesNotMatch(html, /data-sidebar-mask|data-shell-leading/)
+    assert.match(html, />main<\/div>/)
+  }
+  globalThis.location.hash = ''
+  assert.match(render(1300), /grid-template-columns:280px /)
+  assert.doesNotMatch(render(1300, true), />sidebar<\/div>/)
+})
+
 async function sidebarModule(entry = "export * from './rows/desktop-sidebar.ts'; export * from './tree.ts'; export * from './session-actions/desktop-confirmations.ts'") {
   const root = path.join(import.meta.dirname, '../packages/dsh-web')
   const result = await build({
     stdin: { contents: entry,
       resolveDir: path.join(root, 'clients/client-ui-workspace/client') },
     alias: Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, path.join(root, file)])),
-    bundle: true, format: 'esm', write: false,
+    bundle: true, format: 'esm', write: false, jsx: 'automatic', loader: { '.module.css': 'text' },
+    define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'no-browser-uploads', setup(builder) {
       builder.onLoad({ filter: /bridge[\\\\/]api\.js$/ }, () => ({ contents: 'export const attachment = null' }))
     } }],
@@ -100,7 +129,7 @@ test('native confirmations are single use, cancellable and checked against live 
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md
 test('desktop workspace projection follows Web selection, visibility and pin order', async () => {
-  const { desktopSidebar, sessionDragOrder, moveWorkspace } = await sidebarModule()
+  const { desktopCatalog, sessionDragOrder, moveWorkspace } = await sidebarModule()
   const ids = ['old', 'active', 'child', 'draft', 'pinned']
   const byId = Object.fromEntries(ids.map(id => [id, { id, title: id, retainedBy: {} }]))
   byId.child.origin = 'subagent'
@@ -113,17 +142,15 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
     presentation: { layout: 'cards', items: [] }, cards: [{ id: 'pinned', title: 'Pinned', status: { running: false }, workspaceTitle: 'Example' }],
     groupExpansion: {}, selected: 'active', t: key => key, title: row => row.title, time: () => '',
   }
-  const sessions = options => desktopSidebar({ ...input, ...options }).rows.filter(row => row.kind === 'session')
-  const members = Array.from({ length: 8 }, (_, i) => 'row' + i)
-  const long = limits => desktopSidebar({ ...input, limits, selected: undefined, cards: [],
-    list: { projectionsBySession: {}, ids: members, byId: Object.fromEntries(members.map(id => [id, { id, title: id, retainedBy: {} }])) },
-    groupExpansion: { sample: true }, orderedWorkspaces: [{ workspaceId: 'sample', sessionIds: members }] })
-  const folded = long({})
-  assert.equal(folded.accounts.get('sample').length, 5)
-  assert.equal(long(Object.fromEntries(folded.overflow)).accounts.get('sample').length, 8)
-  const order = sessionDragOrder(members, folded.accounts.get('sample'), { sessionId: 'row0', pinned: false }, { id: 'row1', half: 'after' })
-  assert.deepEqual(order, ['row1', 'row0', ...members.slice(2)])
-  assert.equal(sessions()[0].detail, 'Example')
+  const { catalog, accounts } = desktopCatalog(input)
+  assert.deepEqual(catalog.cards.map(c => c.workspace), ['Example'])
+  assert.deepEqual(catalog.sessions.map(s => s.row.id), ['pinned', 'active'])
+  assert.equal(catalog.sessions.find(s => s.row.selected).row.id, 'active')
+  assert.deepEqual(accounts.get('sample').map(s => s.id), ['active'])
+  assert.equal(desktopCatalog({ ...input, groupExpansion: { sample: false } }).catalog.folders[0].expanded, false)
+  assert.equal(desktopCatalog({ ...input, flat: true }).catalog.cards.length, 0)
+  const order = sessionDragOrder(ids, catalog.sessions.map(s => s.row), { sessionId: 'active', pinned: false }, { id: 'pinned', half: 'after' })
+  assert.equal(order, undefined)
   const folders = [
     { workspaceId: 'root', path: '/example', sessionIds: [] },
     { workspaceId: 'leaf', path: '/example/sub', sessionIds: ids },
@@ -134,17 +161,11 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.deepEqual(moves, [])
   moveWorkspace(folders, new Map(), 'leaf', { id: 'root', half: 'before' }, insert)
   assert.deepEqual(moves, [['leaf', 'root']])
-  const grouped = expanded => desktopSidebar({ ...input, nestWorkspaces: true, orderedWorkspaces: folders,
-    groupExpansion: { root: expanded }, canStartSession: id => id === 'leaf' }).rows.filter(row => row.kind === 'workspace')
-  assert.deepEqual(grouped(true).map(row => [row.id, row.depth, !!row.createTitle]), [['root', 0, false], ['leaf', 1, true]])
-  assert.deepEqual(grouped(false).map(row => row.id), ['root'])
-  const history = { query: 'active', status: 'ready', items: [], hasMore: false }
-  assert.deepEqual(sessions({ query: 'active', history, limit: 20 }).map(row => row.id), ['active'])
-  assert.deepEqual(sessions().map(row => row.id), ['pinned', 'active'])
-  assert.deepEqual(sessions().filter(row => row.selected).map(row => row.id), ['active'])
-  assert.deepEqual(sessions({ groupExpansion: { sample: false } }).map(row => row.id), ['pinned'])
-  assert.deepEqual(sessions({ flat: true, selected: 'pinned' }).filter(row => row.selected).map(row => row.id), ['pinned'])
-  assert.deepEqual(sessions({ presentation: { external: { hideLocalWorkspaces: true } } }), [])
+  const nested = desktopCatalog({ ...input, nestWorkspaces: true, orderedWorkspaces: folders,
+    groupExpansion: { root: false }, canStartSession: id => id === 'leaf' }).catalog
+  assert.equal(nested.parents.leaf, 'root')
+  assert.equal(nested.folders.find(g => g.row.id === 'leaf').row.createTitle, 'actions.newSession')
+  assert.equal(desktopCatalog({ ...input, presentation: { external: { hideLocalWorkspaces: true }, items: [] } }).catalog.hidden, true)
 })
 
 test('sidebar forks the latest prefix and chat forks only at a recorded turn end', async () => {

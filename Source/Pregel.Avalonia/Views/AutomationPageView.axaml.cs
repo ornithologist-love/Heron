@@ -8,6 +8,7 @@ using global::Avalonia.Interactivity;
 using global::Avalonia.Platform.Storage;
 using global::Avalonia.Threading;
 using global::Avalonia.VisualTree;
+using Heron.ClientControls.Layout;
 using Heron.Pregel.Avalonia.ViewModels;
 
 namespace Heron.Pregel.Avalonia.Views;
@@ -19,7 +20,6 @@ public partial class AutomationPageView : UserControl
     private bool _compactLayout;
     private bool _initialized;
     private string? _parameterTaskId;
-    private const double CompactWidth = 900;
 
     public AutomationPageView()
     {
@@ -32,10 +32,11 @@ public partial class AutomationPageView : UserControl
             if (e.Property == BoundsProperty)
                 UpdateRunLogHeight();
         };
-        // 窄窗口判断看整个页面的可用宽度；设置展开时改为浮层，不挤压图。
-        PropertyChanged += (_, e) =>
+        // 由 ResponsivePage 的容器宽度决定任务列表和历史记录的布局。
+        PageRoot.PropertyChanged += (_, e) =>
         {
-            if (e.Property == BoundsProperty) UpdateNarrowLayout();
+            if (e.Property == ResponsivePage.SizeModeProperty || e.Property == BoundsProperty)
+                UpdateNarrowLayout();
         };
         AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
     }
@@ -64,30 +65,33 @@ public partial class AutomationPageView : UserControl
     private void UpdateNarrowLayout()
     {
         if (Bounds.Width <= 0) return;
+        var mode = PageRoot.SizeMode;
+        var compact = mode == LayoutSizeMode.Compact;
+        var wide = mode == LayoutSizeMode.Wide;
         if (_viewModel != null) _viewModel.IsNarrowLayout = Bounds.Width < AutomationPageViewModel.NarrowWidth;
-        var compact = Bounds.Width < CompactWidth;
-        RunGrid.ColumnDefinitions[0].Width = new GridLength(!compact && _viewModel?.IsRunsTab == true ? 188 : 0);
+        var historyWidth = wide ? 210 : 188;
+        RunGrid.ColumnDefinitions[0].Width = new GridLength(!compact && _viewModel?.IsRunsTab == true ? historyWidth : 0);
         RunHistoryPanel.IsVisible = _viewModel?.IsRunsTab == true;
-        CompactTaskPopup.Width = Math.Min(340, Math.Max(240, Bounds.Width - 32));
+        TaskCard.Width = compact ? Math.Clamp(Bounds.Width - 32, 0, 340) : double.NaN;
         CompactHistoryPopup.Width = Math.Min(300, Math.Max(220, Bounds.Width - 32));
-        CompactTaskPopup.Height = CompactHistoryPopup.Height = Math.Max(160, Math.Min(520, Bounds.Height - 64));
+        CompactHistoryPopup.Height = Math.Max(160, Math.Min(520, Bounds.Height - 64));
+        if (!compact) PageLayout.ColumnDefinitions[0].Width = new GridLength(wide ? 300 : 264);
         if (compact == _compactLayout) return;
         _compactLayout = compact;
-        CompactTaskPopup.IsOpen = CompactHistoryPopup.IsOpen = false;
+        CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
+        Grid.SetColumn(TaskCard, compact ? 2 : 0);
+        TaskCard.Classes.Set("drawer", compact);
         if (compact)
         {
-            PageLayout.Children.Remove(TaskCard);
             RunGrid.Children.Remove(RunHistoryPanel);
-            CompactTaskPopup.Child = TaskCard;
             CompactHistoryPopup.Child = RunHistoryPanel;
         }
         else
         {
-            CompactTaskPopup.Child = CompactHistoryPopup.Child = null;
-            PageLayout.Children.Add(TaskCard);
+            CompactHistoryPopup.Child = null;
             RunGrid.Children.Add(RunHistoryPanel);
         }
-        PageLayout.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : 272);
+        PageLayout.ColumnDefinitions[0].Width = new GridLength(compact ? 0 : (wide ? 300 : 264));
         PageLayout.ColumnDefinitions[1].Width = new GridLength(compact ? 0 : 1);
         PageLayout.Margin = new Thickness(0);
         RunHistoryPanel.BorderThickness = compact ? new Thickness(1) : new Thickness(0, 0, 1, 0);
@@ -101,16 +105,33 @@ public partial class AutomationPageView : UserControl
         Grid.SetColumnSpan(TaskHeaderIdentity, compact ? 2 : 1);
     }
 
+    private bool CompactTasksOpen
+    {
+        get => TaskDismissArea.IsVisible;
+        set
+        {
+            TaskDismissArea.IsVisible = value;
+            TaskCard.Classes.Set("open", value);
+            TaskCard.IsEnabled = TaskCard.IsHitTestVisible = !_compactLayout || value;
+        }
+    }
+
+    private void DismissCompactTasks(object? sender, PointerPressedEventArgs e)
+    {
+        CompactTasksOpen = false;
+        e.Handled = true;
+    }
+
     private void OpenCompactTasks(object? sender, RoutedEventArgs e)
     {
         CompactHistoryPopup.IsOpen = false;
-        CompactTaskPopup.IsOpen = !CompactTaskPopup.IsOpen;
+        CompactTasksOpen = !CompactTasksOpen;
     }
 
     private void OpenCompactHistory(object? sender, RoutedEventArgs e)
     {
         _viewModel?.ViewHistoryCommand.Execute(null);
-        CompactTaskPopup.IsOpen = false;
+        CompactTasksOpen = false;
         CompactHistoryPopup.IsOpen = !CompactHistoryPopup.IsOpen;
     }
 
@@ -133,7 +154,7 @@ public partial class AutomationPageView : UserControl
                     ? NewTaskButton : ScriptBrowserButton);
         }
         if (e.PropertyName == nameof(AutomationPageViewModel.SelectedTask))
-            CompactTaskPopup.IsOpen = CompactHistoryPopup.IsOpen = false;
+            CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
         else if (e.PropertyName == nameof(AutomationPageViewModel.SelectedRun))
             CompactHistoryPopup.IsOpen = false;
         if (e.PropertyName != nameof(AutomationPageViewModel.SettingsFocusGroup)
@@ -192,9 +213,10 @@ public partial class AutomationPageView : UserControl
         if (e.Key != Key.Escape) return;
         // 内嵌弹窗统一接管自己的 Esc，不触发底层任务页的快捷键。
         if (GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true }) return;
-        if (CompactTaskPopup.IsOpen || CompactHistoryPopup.IsOpen)
+        if (CompactTasksOpen || CompactHistoryPopup.IsOpen)
         {
-            CompactTaskPopup.IsOpen = CompactHistoryPopup.IsOpen = false;
+            CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
+            CompactTaskButton.Focus();
             e.Handled = true;
             return;
         }
@@ -228,7 +250,7 @@ public partial class AutomationPageView : UserControl
     private void UpdateModalState()
     {
         var hasModal = GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true };
-        if (hasModal) CompactTaskPopup.IsOpen = CompactHistoryPopup.IsOpen = false;
+        if (hasModal) CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
         PageLayout.IsEnabled = !hasModal;
     }
 
@@ -276,7 +298,7 @@ public partial class AutomationPageView : UserControl
     private void GlobalSettings_Click(object? sender, RoutedEventArgs e)
     {
         if (GlobalSettingsDialog.IsOpen || _viewModel?.Extensions.CreateSettingsPanel is not { } create) return;
-        CompactTaskPopup.IsOpen = CompactHistoryPopup.IsOpen = false;
+        CompactTasksOpen = CompactHistoryPopup.IsOpen = false;
         var settings = _settingsPanel = create();
         settings.CloseRequested += CloseGlobalSettings;
         GlobalSettingsDialog.Content = settings.Content;

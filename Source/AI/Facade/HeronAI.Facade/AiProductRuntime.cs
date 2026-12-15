@@ -59,7 +59,7 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
     public event Action<Process>? ProcessStarted;
     public event Action<string>? DiagnosticReceived;
     public event Action<Exception>? StartupFailed;
-    internal event Action? WorkspacesChanged;
+    public event Action? WorkspacesChanged;
     private string _sessionSchedules = "{}";
     internal string SessionSchedules => Volatile.Read(ref _sessionSchedules);
     public void UpdateSessionSchedules(object schedules)
@@ -277,14 +277,24 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
         }
     }
 
-    internal async Task RegisterPickedWorkspaceAsync(string path)
+    public async Task<string> RegisterPickedWorkspaceAsync(string path) =>
+        (await PostWorkspaceAsync("selected", new { path })).GetProperty("workspace").GetProperty("id").GetString()!;
+
+    public Task ChangeWorkspaceFoldersAsync(string id, string[] add, string? remove = null) =>
+        PostWorkspaceAsync("folders", new { id, add, remove });
+
+    private async Task<JsonElement> PostWorkspaceAsync(string route, object body)
     {
-        var ready = await _ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{ready.Port}/heron-ai-host/workspaces/selected")
-        { Content = JsonContent.Create(new { path }) };
+        var ready = await StartAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{ready.Port}/heron-ai-host/workspaces/{route}")
+        { Content = JsonContent.Create(body) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _hostToken);
         using var response = await HostClient.SendAsync(request);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        if (!response.IsSuccessStatusCode && result.TryGetProperty("error", out var error))
+            throw new InvalidOperationException(error.GetString());
         response.EnsureSuccessStatusCode();
+        return result;
     }
 
     /// <summary>Replace every preset workspace of one host source on the running sidecar.</summary>

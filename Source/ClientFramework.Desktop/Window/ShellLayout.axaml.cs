@@ -60,8 +60,10 @@ public sealed partial class ShellLayout : UserControl
 
     private void AttachState()
     {
-        if (_attached != null) _attached.PropertyChanged -= StateChanged;
-        _attached = _window.State;
+        var state = _window.State;
+        if (ReferenceEquals(_attached, state)) return;
+        DetachState();
+        _attached = state;
         _attached.PropertyChanged += StateChanged;
         _themeMenu.SystemLabel = _attached.Text.ThemeSystem;
         _themeMenu.LightLabel = _attached.Text.ThemeLight;
@@ -69,6 +71,15 @@ public sealed partial class ShellLayout : UserControl
         _themeMenu.Mode = _attached.ThemeMode;
         Avalonia.Automation.AutomationProperties.SetName(ThemeButton, _attached.Text.ThemeMenuName);
         _themeEntry?.Attach(_attached);
+    }
+
+    internal void DetachState()
+    {
+        if (_attached == null) return;
+        ResetDrag();
+        _attached.PropertyChanged -= StateChanged;
+        _attached = null;
+        _themeEntry?.Detach();
     }
 
     private void StateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -79,6 +90,7 @@ public sealed partial class ShellLayout : UserControl
 
     private void ComposeUserMenu()
     {
+        _themeEntry?.Detach();
         UserMenuEntries.Children.Clear();
         var entries = ShellMenuSlots.Compose<Control>(_window.UserMenuItems,
             entry => entry is ShellThemeMenuItem, () => new ShellThemeMenuItem());

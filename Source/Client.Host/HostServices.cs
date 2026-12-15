@@ -26,7 +26,7 @@ internal sealed class HostEnvironment : IClientEnvironment, IClientPageNavigatio
     public AppPresence Presence => AppPresence.WorkBenchOnly;
     public bool IsAiChatOpen => false;
     public void Signal(AppSignal signal) { }
-    public IDisposable RegisterAiChatFace(Func<IClientAppFace> factory) => new Nothing();
+    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory) => new Nothing();
 
     private sealed class Nothing : IDisposable { public void Dispose() { } }
 }

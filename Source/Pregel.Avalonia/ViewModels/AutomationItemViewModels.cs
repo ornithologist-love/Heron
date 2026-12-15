@@ -781,7 +781,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
     public bool IsNew => _original == null;
     public string Heading => IsNew ? $"新建 · {_template.Title}" : _template.Title;
     public IReadOnlyList<AutomationFieldViewModel> Fields { get; }
-    public IEnumerable<AutomationFieldViewModel> VisibleFields => Fields.Where(field => field.IsVisible);
+    public IEnumerable<AutomationFieldViewModel> VisibleFields => Fields.Where(item => item.IsVisible);
     public IReadOnlyList<AutomationParameterGroupViewModel> ParameterGroups { get; }
     public IEnumerable<AutomationParameterGroupViewModel> VisibleParameterGroups => ParameterGroups.Where(group => group.HasVisibleFields);
 
@@ -1095,8 +1095,8 @@ public sealed class AutomationParameterGroupViewModel(string title, IReadOnlyLis
     public string Title { get; } = title;
     public bool HasTitle => Title.Length > 0;
     public IReadOnlyList<AutomationFieldViewModel> Fields { get; } = fields;
-    public IEnumerable<AutomationFieldViewModel> VisibleFields => Fields.Where(field => field.IsVisible);
-    public bool HasVisibleFields => Fields.Any(field => field.IsVisible);
+    public IEnumerable<AutomationFieldViewModel> VisibleFields => Fields.Where(item => item.IsVisible);
+    public bool HasVisibleFields => Fields.Any(item => item.IsVisible);
 
     internal void RefreshVisibility()
     {

@@ -2,7 +2,7 @@
 // The renderer, Slots, SessionController and their generation-aware streams are upstream.
 import { RemoteStream } from '@gateway/remote-stream.ts'
 import { remoteErrorOf, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { api, follow, remoteHost } from './api.js'
+import { api, directoryChanges, follow, remoteHost } from './api.js'
 import { installSessions } from './session.js'
 import { installSettings } from './settings.js'
 import { installWorkspaces } from './workspaces.js'
@@ -141,10 +141,34 @@ export async function apply(ctx) {
   installFiles(ctx, host)
   await installSessions(ctx, host)
   await installSettings(ctx, host)
-  ctx.provide('managedHost', { api, toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
+  ctx.provide('managedHost', { api, directoryChanges, toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
   installCapabilities(ctx, host)
   if (host.info.terminalSupported) installTerminal(ctx, host)
   host.publish()
+  if (!remoteHost) ctx.effect(() => {
+    let timer, checking = false
+    const controller = new AbortController()
+    function schedule() {
+      if (!controller.signal.aborted && host.info.pendingLocalModels > 0 && !timer && !checking)
+        timer = setTimeout(check, 500)
+    }
+    async function check() {
+      timer = undefined
+      checking = true
+      try {
+        const pending = await api('models/pending', undefined, 'GET', controller.signal)
+        if (!controller.signal.aborted && pending !== host.info.pendingLocalModels) await host.refresh()
+      } catch (error) {
+        if (!controller.signal.aborted) console.warn('Local model discovery', error)
+      } finally {
+        checking = false
+        schedule()
+      }
+    }
+    const unsubscribe = host.subscribe(schedule)
+    schedule()
+    return () => { controller.abort(); clearTimeout(timer); unsubscribe() }
+  }, 'Local model discovery')
   if (!remoteHost && host.info.hmr) ctx.inject(['modules'], scope => {
     const controller = new AbortController()
     const seen = new Map()
@@ -168,7 +192,7 @@ export async function apply(ctx) {
       return () => { controller.abort(); clearTimeout(timer) }
     }, 'Development Web HMR')
   })
-  if (!host.info.models.length && !host.info.gatewayOnly)
+  if (!host.info.models.length && !host.info.gatewayOnly && !host.info.pendingLocalModels)
     ctx.inject(['settingsShell'], shell => { shell.settingsShell.open('models') })
   if (!remoteHost) {
     const services = ['uiWorkspace', 'conversation', 'sessions']

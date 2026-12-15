@@ -51,6 +51,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     private readonly Dictionary<string, (string Name, LiveInput Input)> _agents = [];
     private sealed record Challenge(Approval Request, TaskCompletionSource<bool> Reply);
     private readonly List<Challenge> _requests = [];
+    internal string[] AdditionalRoots { get; init; } = [];
     internal DesktopAutomation? Desktop { get; init; }
     public AIFunction? OpenTool => allowOpen ? AIFunctionFactory.Create((string path) => chat.OpenInSidebar(path),
         name: "sidebar_open", description: "Open an existing workspace file or folder in the user's workbench. Use a workspace-relative path.") : null;
@@ -90,7 +91,13 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public ChatMessage[] Input(string text, bool first)
     {
         var messages = batch.Select(p => p.Message());
-        return first ? [.. chat.Document.InitialMessages().Select(item => new ChatMessage(new ChatRole(item.Role), item.Text)), ..messages]
+        return first ? [.. chat.Document.InitialMessages().Select(item =>
+        {
+            var message = chat.Replay(item).Message();
+            message.Role = item.Role == "assistant" ? ChatRole.Assistant : ChatRole.User;
+            message.MessageId = null;
+            return message;
+        }), ..messages]
             : messages.ToArray();
     }
 
@@ -146,14 +153,15 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     private readonly SemaphoreSlim _steerGate = new(1, 1);
     private readonly List<WebItem> _steering = [];
     private readonly HashSet<string> _closed = [];
-    private Func<string, CancellationToken, Task<bool>>? _externalSteer;
+    private Func<WebPrompt, CancellationToken, Task<bool>>? _externalSteer;
     public WebItem[] Steering => _steering.ToArray();
     public string? Promoting { get; private set; }
 
-    public void RegisterExternalSteer(Func<string, CancellationToken, Task<bool>>? steer)
+    public void RegisterExternalSteer(Func<WebPrompt, CancellationToken, Task<bool>>? steer)
     {
         lock (chat.Sync)
         {
+            if (round.Schedule != null) return;
             _externalSteer = steer;
             if (steer != null) round.SupportsSteering = true;
             chat.Changed();
@@ -165,7 +173,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         await _steerGate.WaitAsync();
         try
         {
-            Func<string, CancellationToken, Task<bool>>? external;
+            Func<WebPrompt, CancellationToken, Task<bool>>? external;
             LiveInput? input;
             lock (chat.Sync)
             {
@@ -177,7 +185,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 external = target == "main" ? _externalSteer : null;
                 input = _agents.GetValueOrDefault(target).Input;
                 if (input == null && external == null) return false;
-                if (external != null && item.Files?.Length > 0) throw new ArgumentException("外部 Agent 仅支持文本。");
+                if (external != null) Files(item.Files);
                 if (promote) Promoting = item.ID;
                 if (input != null) _steering.Add(item.Item(target));
             }
@@ -186,7 +194,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             {
                 accepted = input != null
                     ? await input.SteerAsync(target, item.Message())
-                    : await external!(item.Text, Lifetime.Token);
+                    : await external!(item, Lifetime.Token);
             }
             catch when (external != null)
             {
@@ -204,6 +212,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             lock (chat.Sync)
             {
                 if (!accepted) { _steering.RemoveAll(m => m.ID == item.ID); return false; }
+                chat.Remember(item);
                 if (external != null) round.Items.Add(item.Item(target));
                 if (promote) chat.Document.Queue = chat.Document.Queue.Where(p => p.ID != item.ID).ToArray();
                 if (target == "main" && _steering.Any(m => m.ID == item.ID))
@@ -260,6 +269,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public async Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? child, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (round.Schedule != null && External)
+        {
+            Activity(call.CallId, call.Name, "denied", child?.ID);
+            return false;
+        }
         // A local shell grant is scoped to the foreground agent, never delegated to workers or ACP.
         if (round.Schedule == null && child == null && connection.Agent == null && call.Name == "run_shell" && chat.Permission == WebChat.FullAccess)
             return true;
@@ -301,37 +315,55 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             _requests[0].Reply.TrySetResult(allow);
     }
 
+    public ExternalAgent? Agent => connection.Agent;
+    public JsonElement? ForkHistory() => chat.ForkHistory();
+
+    public async Task<string> RunExternalAsync(string instructions, AIFunction[] functions, CancellationToken token, bool writable = true)
+    {
+        await using var workflow = functions.Length == 0 ? null : new WorkflowMCP(functions, token);
+        if (chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
+            throw new InvalidOperationException("External agents require a plain text conversation.");
+        var text = workflow == null ? prompt.Text : instructions + "\nUse the heron MCP tools for delegation.\n\n" + prompt.Text;
+        var uploads = prompt.Files;
+        if (chat.Document.ExternalSession == null && chat.Document.ForkRounds != null)
+        {
+            var replay = chat.Document.InitialMessages().Select(i => (i.Role, Input: chat.Replay(i))).ToArray();
+            var history = string.Join("\n", replay.Select(i => $"{i.Role}: {i.Input.Text}"));
+            uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
+            text = $"Previous conversation for reference:\n{history}\n\nCurrent user request:\n{text}";
+        }
+        var permission = !writable ? "read-only" : prompt.Schedule == null ? chat.Permission :
+            chat.Document.ReadOnly || prompt.Permission != "workspace-write" ? "read-only" : "workspace-write";
+        if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
+            text = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + "\n" + text;
+        await connection.Agent!.RunAsync(chat.Document.Workspace, chat.Document.ExternalSession, text,
+            this, token, permission, RegisterExternalSteer, id =>
+            {
+                lock (chat.Sync)
+                {
+                    chat.Document.ExternalSession = id;
+                    chat.Save();
+                }
+            }, chat.Document.Effort, chat.Document.Fast, uploads, workflow, AdditionalRoots);
+        lock (chat.Sync) return string.Concat(round.Items.Where(i => i.Role == "assistant").Select(i => i.Text));
+    }
+
     public async Task ExecuteAsync(Headless setup, bool orchestrate)
     {
         var token = Lifetime.Token;
         string status = "failed";
         try
         {
-            if (connection.Agent is { } external)
+            if (External && !orchestrate)
             {
-                if (prompt.Files?.Length > 0 || chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
-                    throw new InvalidOperationException("External agents require a plain text conversation.");
-                var text = prompt.Text;
-                if (chat.Document.ExternalSession == null && chat.Document.ForkRounds != null)
-                {
-                    var history = string.Join("\n", chat.Document.InitialMessages().Select(i => $"{i.Role}: {i.Text}"));
-                    text = $"Previous conversation for reference:\n{history}\n\nCurrent user request:\n{text}";
-                }
-                await external.RunAsync(chat.Document.Workspace, chat.Document.ExternalSession, text,
-                    this, token, chat.Permission, RegisterExternalSteer, id =>
-                    {
-                        lock (chat.Sync)
-                        {
-                            chat.Document.ExternalSession = id;
-                            chat.Save();
-                        }
-                    }, chat.Document.Effort, chat.Document.Fast);
+                await RunExternalAsync("", [], token);
                 status = "completed";
                 return;
             }
             using var store = new TurnStore(setup.State, chat.Document.Scope, chat.Document.InitialModel ?? setup.Provider.Model,
-                chat.Document.ID, prompt.ID, new { prompt, orchestrate, setup.Window, setup.Output, setup.ReadOnly, setup.FullAccess });
-            using var budget = RunBudget.FromEnvironment(Lifetime, store);
+                chat.Document.RuntimeID ?? chat.Document.ID, prompt.ID, new { prompt, orchestrate, setup.Window, setup.Output, setup.ReadOnly, setup.FullAccess });
+            using var budget = RunBudget.FromEnvironment(Lifetime, store, interactiveChat: prompt.Schedule == null,
+                orchestrationWindow: orchestrate && prompt.Schedule == null ? setup.Window : 0);
             var runtime = new TurnRuntime(setup, null, new Bridge(), setup.Provider.Model, [], store, budget, this);
             try
             {

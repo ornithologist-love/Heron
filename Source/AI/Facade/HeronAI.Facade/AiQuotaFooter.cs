@@ -149,7 +149,7 @@ public sealed partial class AiQuotaFooter : StackPanel
         return new Bitmap(stream);
     }
 
-    private static Geometry Logo(string name)
+    internal static Geometry Logo(string name)
     {
         using var stream = typeof(AiQuotaFooter).Assembly.GetManifestResourceStream($"Quota.{name}.svg")!;
         var path = XElement.Load(stream).Elements().Single(e => e.Name.LocalName == "path");

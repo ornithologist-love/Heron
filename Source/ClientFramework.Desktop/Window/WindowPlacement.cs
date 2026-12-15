@@ -66,6 +66,7 @@ public sealed class WindowPlacement
     /// <summary>Saves normal-state bounds and maximized flag; IO errors are logged and never block close.</summary>
     public void Save()
     {
+        CaptureNormalBounds();
         if (_normalSize.Width <= 0 || _normalSize.Height <= 0) return;
         try
         {
@@ -76,6 +77,7 @@ public sealed class WindowPlacement
                 Width = Math.Round(_normalSize.Width),
                 Height = Math.Round(_normalSize.Height),
                 Maximized = _window.WindowState == WindowState.Maximized,
+                PanelWidth = (_window as ShellWindow)?.PanelWidth,
             };
             Directory.CreateDirectory(Path.GetDirectoryName(_stateFile)!);
             var temporary = _stateFile + ".tmp";
@@ -121,6 +123,8 @@ public sealed class WindowPlacement
         double width, height;
         if (saved != null)
         {
+            if (_window is ShellWindow shell && saved.PanelWidth is > 0)
+                shell.PanelWidth = saved.PanelWidth.Value;
             width = Math.Clamp(saved.Width, _window.MinWidth, areaWidth);
             height = Math.Clamp(saved.Height, _window.MinHeight, areaHeight);
         }
@@ -155,7 +159,8 @@ public sealed class WindowPlacement
         if (_window.WindowState != WindowState.Normal) return;
         _normalPosition = _window.Position;
         var clientSize = _window.ClientSize;
-        if (clientSize.Width > 0 && clientSize.Height > 0) _normalSize = clientSize;
+        if (clientSize.Width > 0 && clientSize.Height > 0)
+            _normalSize = new Size((_window as ShellWindow)?.WorkspaceWidth ?? clientSize.Width, clientSize.Height);
     }
 
     private SavedPlacement? Load()
@@ -180,5 +185,6 @@ public sealed class WindowPlacement
         public double Width { get; set; }
         public double Height { get; set; }
         public bool Maximized { get; set; }
+        public double? PanelWidth { get; set; }
     }
 }

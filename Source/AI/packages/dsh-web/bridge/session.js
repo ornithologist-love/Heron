@@ -302,7 +302,7 @@ export function installSessions(ctx, host) {
   function projections(chat) {
     const model = info.models.find(m => m.id === chat.model)
     return { asOfSeq: chat.updated, values: {
-      agentPreset: info.allowAgentOrchestration && model && !model.externalProtocol
+      agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
       subagentCatalog: chat.subagentCatalog ?? [],
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
@@ -318,9 +318,10 @@ export function installSessions(ctx, host) {
       projections: { kind: 'sequenced', ...projections(chat) },
     }
   }
-  function publish(chat) {
+  let modelIds = new Set(info.models.map(model => model.id))
+  function publish(chat, modelChanged = false) {
     const old = chats.get(chat.id)
-    if (old && (old.updated > chat.updated || (old.updated === chat.updated &&
+    if (old && (old.updated > chat.updated || (old.updated === chat.updated && !modelChanged &&
       old.active === chat.active && old.title === chat.title && old.model === chat.model &&
       old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
@@ -337,10 +338,12 @@ export function installSessions(ctx, host) {
   }
   host.subscribe(() => {
     const ids = new Set()
+    const nextIds = new Set(info.models.map(model => model.id))
     for (const chat of info.chats) {
       ids.add(chat.id)
-      publish(chat)
+      publish(chat, modelIds.has(chat.model) !== nextIds.has(chat.model))
     }
+    modelIds = nextIds
     for (const id of chats.keys()) if (!ids.has(id)) {
       chats.delete(id)
       emit('api-session/removed', id)

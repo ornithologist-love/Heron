@@ -5,6 +5,19 @@ using Microsoft.Extensions.AI;
 
 // Browser requests select a registered route, never a URL, process or credential.
 internal sealed class ExternalAgentException(string message) : Exception(message);
+internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child) : ITurnChannel
+{
+    private readonly StringBuilder _answer = new();
+    public string Answer => _answer.ToString();
+    public void Text(string delta) => _answer.Append(delta);
+    public void Activity(string id, string title, string status, string? owner = null, string? detail = null) =>
+        parent.Activity(child.ID + ":" + id, title, status, child.ID, detail);
+    public Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? target, CancellationToken token) =>
+        parent.ApproveAsync(call, child, token);
+    public string Instructions => parent.Instructions;
+    public IChatClient CreateClient(string? model) => parent.CreateClient(model);
+    public ChatMessage[] Input(string text, bool first) => [new(ChatRole.User, text)];
+}
 internal sealed record ExternalAgent(string ID, string? Command = null, string[]? Args = null, Dictionary<string, string>? Env = null,
     string Protocol = "acp", string? Model = null, string? Effort = null, string? Endpoint = null, string? Credential = null,
     string? DisplayLabel = null, CodexAgent.CodexEffort[]? Efforts = null, string? FastServiceTier = null, string? ProviderGroup = null)
@@ -160,9 +173,27 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         catch { return []; }
     }
 
+    internal static object[] Input(string text, Upload[]? files, bool codex, bool images = true)
+    {
+        var blocks = new List<object>();
+        if (text.Length != 0) blocks.Add(new { type = "text", text });
+        foreach (var file in files ?? [])
+        {
+            if (file.MediaType == "text/plain")
+            {
+                var document = (TextContent)BrowserRun.Files([file]).Single();
+                blocks.Add(new { type = "text", text = document.Text });
+            }
+            else if (!images) throw new ExternalAgentException("当前 ACP 模型未声明图片输入能力，请切换模型或移除图片。");
+            else if (codex) blocks.Add(new { type = "image", url = $"data:{file.MediaType};base64,{file.Base64}" });
+            else blocks.Add(new { type = "image", mimeType = file.MediaType, data = file.Base64 });
+        }
+        return blocks.ToArray();
+    }
+
     public async Task<string> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
-        CancellationToken token, string permission, Action<Func<string, CancellationToken, Task<bool>>?> registerSteer,
-        Action<string> checkpoint, string? effortOverride = null, bool fast = false)
+        CancellationToken token, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?> registerSteer,
+        Action<string> checkpoint, string? effortOverride = null, bool fast = false, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
     {
         token.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(ID);
@@ -191,13 +222,14 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             var effectiveEffort = string.IsNullOrWhiteSpace(effortOverride) ? (Effort ?? "medium") : effortOverride;
             var tier = FastServiceTier != null ? (fast ? FastServiceTier : "default") : null;
             return await CodexAgent.RunAsync(start, resumeID, text, channel.Text, channel.ApproveAsync, token, Model!, effectiveEffort,
-                permission, registerSteer, checkpoint, (key, title, status) => channel.Activity(key, title, status), tier, channel.Reasoning);
+                permission, registerSteer, checkpoint, (key, title, status) => channel.Activity(key, title, status), tier, channel.Reasoning, files, workflow, additionalRoots);
         }
 
         using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");
         _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
         peer.StandardInput.NewLine = "\n";
         var sequence = 0;
+        bool images = false;
         var receivedText = false;
         var tools = new Dictionary<string, string>();
         string? sessionId = null;
@@ -215,7 +247,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         }
 
         // The DSH ACP extension is opt-in. A second session/prompt is never a steer.
-        async Task<bool> Steer(string message, CancellationToken ct)
+        async Task<bool> Steer(WebPrompt message, CancellationToken ct)
         {
             if (promptLifetime.IsCancellationRequested) return false;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, promptLifetime.Token);
@@ -226,7 +258,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             try
             {
                 await Send(new { jsonrpc = "2.0", id, method = "_session/steering",
-                    @params = new { sessionId, prompt = new[] { new { type = "text", text = message } } } }, timeout.Token);
+                    @params = new { sessionId, prompt = Input(message.Text, message.Files, false, images) } }, timeout.Token);
                 return await receipt.Task.WaitAsync(timeout.Token);
             }
             finally { steerReplies.TryRemove(id, out _); }
@@ -347,7 +379,11 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             canSteer = init.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
                 meta.TryGetProperty("steering", out var steering) && StringField(steering, "idleBehavior") == "promptRequired" &&
                 steering.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.True;
-            var mcpServers = Array.Empty<object>();
+            images = init.TryGetProperty("agentCapabilities", out var caps) &&
+                caps.TryGetProperty("promptCapabilities", out var prompts) &&
+                prompts.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.True;
+            var blocks = Input(text, files, false, images);
+            object[] mcpServers = workflow == null ? [] : [workflow.ACP];
             JsonElement session;
             if (resumeID == null)
             {
@@ -398,7 +434,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 }
             }
             checkpoint(sessionId);
-            var completed = await Request("session/prompt", new { sessionId, prompt = new[] { new { type = "text", text } } }, promptLifetime.Token);
+            var completed = await Request("session/prompt", new { sessionId, prompt = blocks }, promptLifetime.Token);
             if (StringField(completed, "stopReason") == "cancelled") throw new OperationCanceledException(token);
             token.ThrowIfCancellationRequested();
             if (StringField(completed, "stopReason") is not ("end_turn" or "max_tokens"))

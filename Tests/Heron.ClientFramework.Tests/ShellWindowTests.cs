@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -35,6 +36,107 @@ internal static class HeadlessAppSupport
 [Collection(nameof(ShellWindowTests))]
 public sealed class ShellWindowTests
 {
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
+    public void ReplacingAndDisposingShellBindingsKeepsNavigationAndThemeAttached()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        using var first = new ShellState(pinned: false);
+        using var second = new ShellState(pinned: true);
+        var pages = new[] { new NavigationItemViewModel { Title = "One" }, new NavigationItemViewModel { Title = "Two" } };
+        var window = new ShellWindow { Width = 900, Height = 640, NavigationItems = pages };
+        var fallback = window.State;
+        var theme = new ShellThemeMenuItem();
+        window.UserMenuItems.Add(theme);
+        window.NavigationItemMoved += (_, _) => { };
+        window.Show();
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                using var old = window.Bind(ShellWindow.StateProperty, new Avalonia.Data.Binding { Source = first });
+                window.State.Should().BeSameAs(first);
+                using (window.Bind(ShellWindow.StateProperty, new Avalonia.Data.Binding { Source = second }))
+                {
+                    window.State.Should().BeSameAs(second);
+                    window.State.IsSidebarPinnedExpanded.Should().BeTrue();
+                    theme.Text.Should().Be(second.ThemeText);
+                }
+                window.State.Should().BeSameAs(fallback);
+                window.UpdateLayout();
+                var index = i % pages.Length;
+                var list = ((ShellLayout)window.Content!).FindControl<ListBox>("NavigationList")!;
+                var item = list.ContainerFromIndex(index)!;
+                var point = item.TranslatePoint(new Point(12, item.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                window.SelectedNavigationItem.Should().BeSameAs(pages[index]);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
+    public void SidePanelSharesTheWindowAndPreservesItsContentAcrossToggles()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var window = new ShellWindow { Width = 800, Height = 620 };
+        var panel = new Border();
+        var presenter = new FacePresenter(Microsoft.Extensions.Logging.Abstractions.NullLogger<FacePresenter>.Instance);
+        presenter.AttachWorkBench(window);
+        presenter.SetAiChatFactory(() => panel);
+        window.Show();
+        try
+        {
+            var original = (window.Position, window.ClientSize);
+            presenter.Apply(AppPresentation.PresentAiChat);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            TopLevel.GetTopLevel(panel).Should().BeSameAs(window);
+            panel.Bounds.Width.Should().BePositive();
+            window.ClientSize.Width.Should().BeGreaterThanOrEqualTo(original.ClientSize.Width);
+            presenter.Apply(AppPresentation.ConcealAiChat);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            panel.IsEffectivelyVisible.Should().BeFalse();
+            (window.Position, window.ClientSize).Should().Be(original);
+            presenter.SetAiChatFactory(() => throw new InvalidOperationException("Panel recreated"));
+            presenter.Apply(AppPresentation.PresentAiChat);
+            panel.IsEffectivelyVisible.Should().BeTrue();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var columns = ((ShellLayout)window.Content!).FindControl<Grid>("WorkspaceColumns")!.ColumnDefinitions;
+            var total = window.ClientSize.Width;
+            columns[0].ActualWidth.Should().BeApproximately(original.ClientSize.Width, 1);
+            var previous = panel.Bounds.Width;
+            columns[2].Width = new GridLength(previous - 80);
+            window.UpdateLayout();
+            var body = columns[0].ActualWidth;
+            var side = panel.Bounds.Width;
+            side.Should().BeApproximately(previous - 80, 1);
+            window.ClientSize.Width.Should().Be(total);
+            presenter.Apply(AppPresentation.ConcealAiChat);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            window.ClientSize.Width.Should().BeApproximately(body, 1);
+            presenter.Apply(AppPresentation.PresentAiChat);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            window.ClientSize.Width.Should().BeApproximately(total, 1);
+            panel.Bounds.Width.Should().BeApproximately(side, 1);
+            columns[2].Width = new GridLength(previous + 40);
+            window.UpdateLayout();
+            window.ClientSize.Width.Should().BeApproximately(total, 1);
+            presenter.Apply(AppPresentation.ConcealAiChat);
+            Dispatcher.UIThread.RunJobs();
+            window.ClientSize.Width.Should().BeApproximately(original.ClientSize.Width - 40, 1);
+            presenter.Apply(AppPresentation.TearDown);
+            TopLevel.GetTopLevel(panel).Should().BeNull();
+        }
+        finally { window.Close(); }
+    }
+
     [Fact]
     [Anchor("Docs/client-framework.md")]
     public void SidebarTogglePersistsAndKeepsContentAlignedWithNavigation()

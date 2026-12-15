@@ -180,13 +180,15 @@ export function AppFrame({
   }, [actions])
 
   const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
-  const sidebarHidden = layoutInfo.sidebarHidden
+  // The desktop draws the rail. Keep its workspace controller and settings portals mounted.
+  const nativeSidebar = globalThis.location?.hash === '#heron-ai-view=hosted'
+  const sidebarHidden = nativeSidebar || layoutInfo.sidebarHidden
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   // An embedder-selected single column replaces the drawer and centred presentations.
   const singleColumn = layoutInfo.singleColumn && !sidebarHidden
   const sidebarPage = singleColumn && layoutInfo.narrowExpanded
   const drawer = !singleColumn && viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar && !sidebarHidden
-  const centeredSidebar = !singleColumn && foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
+  const centeredSidebar = !sidebarHidden && !singleColumn && foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
   const sidebarCollapsed = sidebarHidden || (!singleColumn && (narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0))
   const drawerOpen = drawer && !sidebarCollapsed
   // Entering drawer mode from a collapsed rail hides the backing immediately.
@@ -334,10 +336,10 @@ export function AppFrame({
       />}
       {drawer && <div className={css.drawerMask} data-sidebar-mask aria-hidden="true"
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
-      <div className={css.sidebarCol}
+      <div className={css.sidebarCol} hidden={nativeSidebar}
         style={drawer ? { width: sidebarWidth } : undefined}
         {...{ inert: drawer && sidebarCollapsed ? '' : undefined }}>
-        {!sidebarHidden && sidebar}
+        {!layoutInfo.sidebarHidden && sidebar}
       </div>
       <>
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>

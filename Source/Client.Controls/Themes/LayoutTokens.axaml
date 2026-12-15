@@ -1,0 +1,110 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:layout="using:Heron.ClientControls.Layout">
+    <!--
+      Heron Desktop Responsive Layout Standard (DIP-anchored, never monitor-scaled):
+      1. Typography and control heights remain anchored to OS DIP.
+      2. Forms / detail cards cap width at LayoutReadableMaxWidth (1040 DIP) via ReadableContent.
+      3. Container-width breakpoints (Compact < 820, Standard 820..1360, Wide >= 1360) are exposed
+         via ResponsivePage (:compact / :standard / :wide) for column/spacing adjustments.
+    -->
+    <Styles.Resources>
+        <x:Double x:Key="LayoutCompactBreakpoint">820</x:Double>
+        <x:Double x:Key="LayoutWideBreakpoint">1360</x:Double>
+        <x:Double x:Key="LayoutReadableMaxWidth">1040</x:Double>
+        <x:Double x:Key="LayoutWideReadableMaxWidth">1800</x:Double>
+        <x:Double x:Key="LayoutMasterListMinWidth">250</x:Double>
+        <x:Double x:Key="LayoutMasterListMaxWidth">330</x:Double>
+        <Thickness x:Key="LayoutPagePadding">16,14</Thickness>
+        <Thickness x:Key="LayoutPagePaddingWide">24,18</Thickness>
+    </Styles.Resources>
+
+    <Style Selector="layout|ReadableContent">
+        <Setter Property="ContentMaxWidth" Value="{DynamicResource LayoutReadableMaxWidth}" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="ContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="layout|ReadableContent.centered">
+        <Setter Property="ContentAlignment" Value="Center" />
+    </Style>
+
+    <!-- ===== 共享无卡片工作台原语（对齐自动化 / RDP / 一键下包） ===== -->
+    <Style Selector="Border.workbenchVLine">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
+    </Style>
+    <Style Selector="Border.workbenchHLine">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
+    </Style>
+    <Style Selector="Border.workbenchSidePane">
+        <Setter Property="Background" Value="{DynamicResource BgSurfaceSubtleBrush}" />
+    </Style>
+    <Style Selector="Border.workbenchSelBar">
+        <Setter Property="Width" Value="3" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="CornerRadius" Value="1.5" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource NavIndicatorBrush}" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+
+    <!-- ===== 无卡片折叠分组（左对齐零内缩，与页面标题同一左轴） ===== -->
+    <Style Selector="Expander.flatExpander">
+        <Style.Resources>
+            <Thickness x:Key="ExpanderHeaderPadding">0,8</Thickness>
+            <Thickness x:Key="ExpanderContentPadding">0,0,0,8</Thickness>
+        </Style.Resources>
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Expander.flatExpander /template/ ToggleButton#ExpanderHeader">
+        <Setter Property="Padding" Value="0,8" />
+    </Style>
+    <Style Selector="Expander.flatExpander /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Padding" Value="0,0,0,8" />
+    </Style>
+    <Style Selector="Border.flatSection">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Margin" Value="0,0,0,4" />
+        <Setter Property="Padding" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="ToggleButton.flatExpanderHeader">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="0,6" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="ToggleButton.flatExpanderHeader /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="0,6" />
+    </Style>
+    <Style Selector="ToggleButton.flatExpanderHeader:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.flatExpanderHeader:checked /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.flatExpanderHeader:checked:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
+    <Style Selector="Border.flatExpanderBody">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0,6,0,10" />
+    </Style>
+</Styles>

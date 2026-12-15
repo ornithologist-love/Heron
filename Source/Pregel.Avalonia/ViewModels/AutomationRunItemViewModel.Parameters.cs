@@ -27,8 +27,8 @@ public sealed partial class AutomationRunItemViewModel
         {
             var values = Record.Launch?.Parameters ?? Record.TaskSnapshot?.Parameters;
             if (values == null) return [];
-            var fields = Record.Launch?.Fields.ToDictionary(field => field.Key);
-            var keys = (Record.Launch?.Fields.Select(field => field.Key) ?? [])
+            var fields = Record.Launch?.Fields.ToDictionary(item => item.Key);
+            var keys = (Record.Launch?.Fields.Select(item => item.Key) ?? [])
                 .Concat(values.Keys).Distinct().Where(values.ContainsKey);
             return keys.Select(key => new AutomationLaunchParameterRow(key,
                 fields?.GetValueOrDefault(key)?.Label ?? key, values[key])).ToArray();

@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 
 internal sealed record ModelSetup(string Provider, string Endpoint, string API, string Model,
-    string? Key = null, int Window = 131072, int Output = 8192);
+    string? Key = null, int Window = ModelProvider.DefaultWindow, int? Output = null);
 internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool Custom, ExternalAgent? Agent = null,
     HostedIdentity? Identity = null, string? ProviderName = null, string? ModelName = null,
     string? KeyLabel = null, string? HelpUrl = null, bool Picked = false, string? Offer = null, ProviderLogin? Login = null,
@@ -16,10 +16,12 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
     public bool Personal => !Gateway && Agent == null && Identity == null;
     public object Describe(bool hasKey)
     {
+        var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
             externalProtocol = Agent?.Protocol, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
-            Provider.Window, Provider.Output, Custom, Gateway, hasKey,
+            Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,
+            Custom, Gateway, hasKey,
             providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, KeyLabel, HelpUrl, Picked, Credits, Offer,
             loginLabel = Login?.Label, signedIn = Login?.SignedIn == true,
             hosted = Identity != null, notice = Identity is { Available: false } ? Identity.Hint : null,
@@ -67,7 +69,23 @@ internal sealed class WebModels(WebSettings settings)
         throw new InvalidOperationException("请先选择可用模型。");
 
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
-        Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl);
+        Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels);
+
+    private string[] _titleModels = [];
+
+    public IEnumerable<ChannelModel> TitleCandidates(ChannelModel current)
+    {
+        if (_titleModels.Length == 0) yield break;
+        var options = Options;
+        var seen = new HashSet<string>();
+        foreach (var route in _titleModels)
+        {
+            var candidate = options.FirstOrDefault(m => m.Identity != null && !m.Gateway &&
+                $"{m.Provider.ID}/{m.Provider.Model}" == route);
+            if (candidate != null && seen.Add(candidate.ID)) yield return candidate;
+        }
+        if (current.Agent == null && !current.Gateway && seen.Add(current.ID)) yield return current;
+    }
 
     private static string? Value(JsonElement item, string field) =>
         item.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -103,6 +121,7 @@ internal sealed class WebModels(WebSettings settings)
             var login = !gateway && binding?.Login != null && Value(channel, "api") == "openai-completions" &&
                 Uri.TryCreate(Value(channel, "base_url"), UriKind.Absolute, out var endpoint) &&
                 endpoint == ModelProvider.Server(binding.Login.Endpoint) ? new ProviderLogin(entry.Name, binding.Login) : null;
+            var limits = new Dictionary<string, (int Window, int Output)>();
             foreach (var row in models.EnumerateArray())
             {
                 bool Flag(string field)
@@ -115,7 +134,7 @@ internal sealed class WebModels(WebSettings settings)
                 if (Flag("heron_ai_agent_unsupported") || Value(row, "id") is not { Length: > 0 } id) continue;
                 try
                 {
-                    var provider = ModelProvider.Resolve(root, entry.Name, id, identity?.Endpoint);
+                    var provider = ModelProvider.Resolve(root, entry.Name, id, identity?.Endpoint, limits);
                     (CodexAgent.CodexEffort[]? Efforts, bool ExplicitOff) ReadEfforts()
                     {
                         foreach (var logical in new[] { "heron_ai_wire_effort", "heron_ai_effort" })
@@ -215,6 +234,7 @@ internal sealed class WebModels(WebSettings settings)
                 }
             }
             AddCatalog(directory, product, Path.GetFileName(folder));
+            _titleModels = product?.TitleModels ?? [];
             if (!settings.GatewayOnly && product?.ProviderBindings != null)
                 foreach (var (id, binding) in product.ProviderBindings)
                     if (binding is { Auth: "api-key", Discover: not null } && Regex.IsMatch(id, @"\A[a-z0-9-]{1,64}\z"))
@@ -248,31 +268,105 @@ internal sealed class WebModels(WebSettings settings)
                 _models.TryAdd(item.ID, item);
             }
         if (!settings.GatewayOnly)
-            foreach (var candidate in LocalAgents.Resolve(settings))
+            foreach (var candidate in settings.ExternalAgents)
             {
-                var external = candidate;
-                if (!Regex.IsMatch(candidate.ID, @"\A[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}\z"))
-                {
-                    // CLI model identifiers are opaque. Only the local route needs a restricted ID.
-                    if (!candidate.Installed || string.IsNullOrWhiteSpace(candidate.Model))
-                        throw new ArgumentException("Invalid external agent.");
-                    external = candidate with { ID = "local-" + TurnStore.Hash(candidate.ID) };
-                }
-                if (external.Protocol is not ("acp" or "codex" or "ag-ui") ||
-                    external.Protocol != "acp" && string.IsNullOrWhiteSpace(external.Model))
-                    throw new ArgumentException("Invalid external agent.");
-                var endpoint = external.Protocol == "ag-ui" ? AGUIAgent.Endpoint(external)
-                    : external is { Endpoint: null, Credential: null, Command: { } cmd } &&
-                        Path.IsPathFullyQualified(cmd) && File.Exists(cmd) ? new Uri("http://127.0.0.1")
-                    : throw new ArgumentException("Invalid external agent command.");
-                var providerId = external.ProviderGroup ?? external.Protocol;
-                var title = providerId switch { "codex" => "Codex · ChatGPT", "cursor" => "Cursor", "agy" => "Antigravity", "ag-ui" => "AG-UI", _ => "ACP" };
-                var item = new ChannelModel(new(providerId, endpoint, external.Protocol, external.ID),
-                    false, false, external, ProviderName: title, ModelName: external.DisplayName,
-                    Picked: external.Protocol is "codex" or "acp");
-                if (_models.Values.Any(row => row.Provider.ID == providerId && row.Agent?.ID == external.ID) || !_models.TryAdd(item.ID, item))
+                var item = External(candidate);
+                if (_models.Values.Any(row => row.Provider.ID == item.Provider.ID && row.Agent?.ID == item.Agent!.ID) || !_models.TryAdd(item.ID, item))
                     throw new ArgumentException("Duplicate external agent.");
             }
+        RestoreDefault();
+    }
+
+    private static ChannelModel External(ExternalAgent candidate)
+    {
+        var external = candidate;
+        if (!Regex.IsMatch(candidate.ID, @"\A[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}\z"))
+        {
+            // CLI model identifiers are opaque. Only the local route needs a restricted ID.
+            if (!candidate.Installed || string.IsNullOrWhiteSpace(candidate.Model))
+                throw new ArgumentException("Invalid external agent.");
+            external = candidate with { ID = "local-" + TurnStore.Hash(candidate.ID) };
+        }
+        if (external.Protocol is not ("acp" or "codex" or "ag-ui") ||
+            external.Protocol != "acp" && string.IsNullOrWhiteSpace(external.Model))
+            throw new ArgumentException("Invalid external agent.");
+        var endpoint = external.Protocol == "ag-ui" ? AGUIAgent.Endpoint(external)
+            : external is { Endpoint: null, Credential: null, Command: { } cmd } &&
+                Path.IsPathFullyQualified(cmd) && File.Exists(cmd) ? new Uri("http://127.0.0.1")
+            : throw new ArgumentException("Invalid external agent command.");
+        var providerId = external.ProviderGroup ?? external.Protocol;
+        var title = providerId switch { "codex" => "Codex · ChatGPT", "cursor" => "Cursor", "agy" => "Antigravity", "ag-ui" => "AG-UI", _ => "ACP" };
+        var item = new ChannelModel(new(providerId, endpoint, external.Protocol, external.ID),
+            false, false, external, ProviderName: title, ModelName: external.DisplayName,
+            Picked: external.Protocol is "codex" or "acp");
+        return item;
+    }
+
+    private readonly object _discoveryGate = new();
+    private int _pending = -1;
+    public int Pending => Volatile.Read(ref _pending);
+
+    private readonly TaskCompletionSource _discovered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // A schedule may run before the WebView's first bootstrap. Only wait for a missing route.
+    public async Task DiscoverScheduledAsync(string? model, CancellationToken token)
+    {
+        if (model == null || _models.ContainsKey(model)) return;
+        if (Discover() > 0 && !_models.ContainsKey(model)) await _discovered.Task.WaitAsync(token);
+    }
+
+    public int Discover()
+    {
+        lock (_discoveryGate)
+        {
+            if (_pending >= 0) return _pending;
+            var sources = LocalAgents.Sources(settings).ToArray();
+            _pending = sources.Length;
+            foreach (var source in sources)
+            {
+                var file = Path.Combine(settings.WebState, "local-models-" + source.Name + ".json");
+                var cached = Array.Empty<CodexAgent.CodexModelInfo>();
+                try
+                {
+                    cached = TurnStore.Read<CodexAgent.CodexModelInfo[]>(file) ?? [];
+                    if (cached.Length > 0) Publish(source, cached);
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or UnauthorizedAccessException)
+                { cached = []; }
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        var catalog = source.Probe();
+                        if (catalog.Length == 0 && cached.Length > 0) return;
+                        lock (_discoveryGate)
+                        {
+                            Publish(source, catalog);
+                            RestoreDefault();
+                        }
+                        if (catalog.Length > 0) TurnStore.Write(file, catalog);
+                    }
+                    catch (Exception error) { Console.Error.WriteLine($"Model discovery {source.Name}: {error.GetType().Name}"); }
+                    finally { if (Interlocked.Decrement(ref _pending) == 0) _discovered.TrySetResult(); }
+                });
+            }
+            RestoreDefault();
+            return _pending;
+        }
+    }
+
+    private void Publish(LocalAgents.Source source, CodexAgent.CodexModelInfo[] catalog)
+    {
+        var rows = source.Bind(catalog).Select(External).ToArray();
+        var ids = rows.Select(row => row.ID).ToHashSet();
+        foreach (var row in rows) _models[row.ID] = row;
+        foreach (var row in _models.Values)
+            if (row.Agent is { Installed: true } && row.Provider.ID == source.Name && !ids.Contains(row.ID))
+                _models.TryRemove(row.ID, out _);
+    }
+
+    private void RestoreDefault()
+    {
         var defaultPath = Path.Combine(settings.WebState, "default-model.json");
         if (File.Exists(defaultPath))
         {
@@ -296,6 +390,11 @@ internal sealed class WebModels(WebSettings settings)
     }
 
     public void SaveDefault(string modelId, string? effort)
+    {
+        lock (_discoveryGate) SaveSelection(modelId, effort);
+    }
+
+    private void SaveSelection(string modelId, string? effort)
     {
         if (!_models.ContainsKey(modelId)) return;
         Default = modelId;
@@ -373,6 +472,12 @@ internal sealed class WebModels(WebSettings settings)
         await _edit.WaitAsync(token);
         try
         {
+            foreach (var row in _models.Values.Where(row => row.Provider.ID == input.Provider))
+            {
+                if (!row.Custom) throw new InvalidOperationException("内置渠道由宿主提供，请通过独立渠道添加模型。");
+                if (row.Provider.Endpoint != model.Endpoint || row.Provider.API != model.API)
+                    throw new InvalidOperationException("请保留现有模型及其地址，或添加新渠道。");
+            }
             if (!string.IsNullOrWhiteSpace(input.Key)) await model.SetKeyAsync(input.Key, token);
             if (!_models.TryGetValue(item.ID, out var existing) || existing.Custom)
             {

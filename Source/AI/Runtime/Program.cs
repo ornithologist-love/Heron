@@ -3,6 +3,11 @@ using System.Text.Json;
 
 Console.InputEncoding = new UTF8Encoding(false);
 Console.OutputEncoding = new UTF8Encoding(false);
+if (args is ["--workflow-mcp", var pipeName])
+{
+    await WorkflowMCP.RelayAsync(pipeName);
+    return;
+}
 if (args.FirstOrDefault() == "--agent-plugin")
 {
     Environment.ExitCode = await PluginCommand.RunAsync(args[1..]);

@@ -18,9 +18,16 @@ public sealed class ShellThemeMenuItem : MenuCardItem
         _menu.ModeSelected += (_, mode) => _state?.SelectTheme(mode);
     }
 
-    internal void Attach(ShellState state)
+    internal void Detach()
     {
         if (_state != null) _state.PropertyChanged -= StateChanged;
+        _state = null;
+    }
+
+    internal void Attach(ShellState state)
+    {
+        if (ReferenceEquals(_state, state)) return;
+        Detach();
         _state = state;
         _menu.SystemLabel = state.Text.ThemeSystem;
         _menu.LightLabel = state.Text.ThemeLight;

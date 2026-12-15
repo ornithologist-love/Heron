@@ -4,8 +4,6 @@ namespace Heron.ClientFramework.Infrastructure;
 
 /// <summary>
 ///    应用在用户侧的在场形态：用户能感知的"应用现在是什么样子"。
-///    采用扁平枚举而非"工作台可见性 + AI 开关"两个正交字段：可达的业务组合远少于
-///    笛卡尔积（边栏只可能在 AI 对话打开时出现），扁平枚举让不存在的业务场景不可表达。
 /// </summary>
 public enum AppPresence
 {
@@ -18,11 +16,8 @@ public enum AppPresence
     /// <summary>工作台与 AI 对话并列。</summary>
     AiChatAlongside,
 
-    /// <summary>工作台收为边栏，AI 对话独占视野。</summary>
-    WorkBenchFolded,
-
     /// <summary>让出前台。</summary>
-    Minimized,
+    Minimized = 4,
 
     /// <summary>后台驻留，只剩托盘图标。</summary>
     InBackground,
@@ -43,11 +38,8 @@ public enum AppSignal
     /// <summary>关闭 AI 对话面板。</summary>
     CloseAiChat,
 
-    /// <summary>收起/展开工作台。</summary>
-    ToggleWorkBenchFold,
-
     /// <summary>收起应用到后台。</summary>
-    CollapseToBackground,
+    CollapseToBackground = 4,
 
     /// <summary>从后台唤起应用。</summary>
     ActivateApp,
@@ -76,15 +68,6 @@ public enum AppPresentation
 
     /// <summary>AI 对话应当隐去。</summary>
     ConcealAiChat = 1 << 1,
-
-    /// <summary>工作台应当收为边栏。</summary>
-    FoldWorkBench = 1 << 2,
-
-    /// <summary>工作台应当展开。</summary>
-    UnfoldWorkBench = 1 << 3,
-
-    /// <summary>两个面应当并列贴合。</summary>
-    AlignFaces = 1 << 4,
 
     /// <summary>应用应当退到后台驻留。</summary>
     SendToBackground = 1 << 5,
@@ -115,21 +98,5 @@ public interface IClientAppPresence
     ///     登记 AI 面。工厂在 UI 线程上首次需要呈现该面时调用一次；返回的句柄撤销登记，
     ///     插件停止时用它摘掉自己的面。
     /// </summary>
-    IDisposable RegisterAiChatFace(Func<IClientAppFace> factory);
-}
-
-/// <summary>应用的一个面。窗口词汇只出现在这一层。</summary>
-public interface IClientAppFace
-{
-    /// <summary>该面所属的顶层窗口。</summary>
-    Window Face { get; }
-
-    /// <summary>呈现该面。<paramref name="owner" /> 为实体主面，用于让系统保证单一任务栏身份。</summary>
-    void Present(Window? owner);
-
-    /// <summary>隐去该面。隐去不等于拆解。</summary>
-    void Conceal();
-
-    /// <summary>同步"工作台是否已收为边栏"，供该面自己的服饰（如边栏按钮图标）取用。</summary>
-    void SetWorkBenchFolded(bool folded);
+    IDisposable RegisterAiChatFace(Func<Control> factory);
 }
