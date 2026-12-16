@@ -98,7 +98,7 @@ internal static class WebHost
                 var owner = workspaces.ByPath(assignment.Path);
                 var path = owner?.Path ?? assignment.Path;
                 var transcript = old.Load(entry.ID);
-                var scope = settings.Scope(model, path, true, owner == null ? [] : settings.Servers(path));
+                var scope = settings.ChatScope(model, path);
                 var doc = new ChatDocument(id, model.ID, path, true, scope, transcript.Items, [])
                     { Title = transcript.Title, Updated = entry.Updated, Archived = owner == null || assignment.Archived };
                 HistoryImport.Persist(settings, doc, transcript);
@@ -241,8 +241,7 @@ internal static class WebHost
                     throw new InvalidOperationException("自动化会话已更新，请重新打开后继续。");
             }
             else seed = input.History == null ? [] : old.Load(input.History).Items;
-            var servers = settings.Servers(workspace.Path);
-            var scope = settings.Scope(model, workspace.Path, input.ReadOnly, servers);
+            var scope = settings.ChatScope(model, workspace.Path);
             var id = Guid.NewGuid().ToString();
             var doc = new ChatDocument(id, model.ID, workspace.Path, input.ReadOnly, scope, seed, [])
                 { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate };
@@ -287,7 +286,7 @@ internal static class WebHost
                         var model = models.Get(input.Model ?? "");
                         if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("此模型不支持无人值守执行。");
                         var readOnly = input.Permission == "read-only";
-                        var scope = settings.Scope(model, workspace.Path, readOnly, settings.Servers(workspace.Path));
+                        var scope = settings.ChatScope(model, workspace.Path);
                         chat = new WebChat(new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, [], [])
                             { Orchestrate = input.Orchestrate, CreatedByTaskID = input.TaskID }, settings);
                     }
@@ -322,7 +321,7 @@ internal static class WebHost
                     return Results.Ok(new { unavailable = true });
                 var model = models.Get(doc.Model);
                 var readOnly = doc.ReadOnly || source.Permission == WebChat.FullAccess;
-                var scope = settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace));
+                var scope = settings.ChatScope(model, doc.Workspace);
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope,
                     [.. doc.Seed], [.. doc.Rounds.Take(count)])
                 {

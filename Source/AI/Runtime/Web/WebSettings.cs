@@ -116,9 +116,21 @@ internal sealed record WebSettings
             ModelGatewayMode, AllowAgentOrchestration, servers = servers.Where(s => includeLogins || !s.ActivatedByLogin).Select(s =>
                 new { s.ServerName, s.Transport, s.Command, s.Args, s.Cwd, s.Url }) });
 
-    // A login activates a tool for the next turn. It must not change the key of the
-    // existing TurnStore. Older chats included already connected plugins in that key.
-    public bool MatchesScope(ChatDocument chat, ChannelModel model, MCPServer[] servers)
+    public string ChatScope(ChannelModel model, string workspace) =>
+        "chat:" + TurnStore.Hash(new { workspace, model.Gateway, ModelGatewayUrl, ModelGatewayMode });
+
+    public void ValidateChatScope(ChatDocument chat, ChannelModel model, MCPServer[]? servers = null)
+    {
+        var expected = ChatScope(model, chat.Workspace);
+        if ((chat.MigratedScope ?? chat.Scope) == expected) return;
+        // Old hashes also key the turn store. Validate once before pinning the smaller binding.
+        if (chat.MigratedScope != null || chat.Scope.StartsWith("chat:", StringComparison.Ordinal) ||
+            !MatchesLegacyScope(chat, model, servers ?? Servers(chat.Workspace)))
+            throw new InvalidOperationException("工作区或模型网关配置已变更，请新建会话。");
+        chat.MigratedScope = expected;
+    }
+
+    private bool MatchesLegacyScope(ChatDocument chat, ChannelModel model, MCPServer[] servers)
     {
         bool Matches(MCPServer[] list, bool includeLogins) =>
             Scope(model, chat.Workspace, chat.InitialReadOnly ?? chat.ReadOnly, list,

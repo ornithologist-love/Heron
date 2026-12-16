@@ -136,6 +136,22 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
 
+// Anchor: Docs/architecture/extensions.md
+test('removing an MCP server preserves chat history across restart', webOptions, async t => {
+  const { workspace, call, chat, until, restart, seen } = await webFixture(t, () => 'pear',
+    { mcp: 'http://127.0.0.1:1/fruit', orchestrate: false })
+  const config = path.join(workspace, '..', 'fruit-mcp.json')
+  const send = async text => {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+  }
+  await writeFile(config, JSON.stringify({ mcpServers: {} }))
+  await send('old-apple')
+  await restart()
+  await send('new-plum')
+  assert.match(JSON.stringify(seen.at(-1).messages), /old-apple/)
+})
+
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('extra directories survive restart, respect revocation and full access skips file prompts', webOptions, async t => {
   let prefix

@@ -31,7 +31,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 - `managed.brand` 提供 `label` 和包内 PNG 路径 `logo`。未提供时使用 Heron。模型图标用 `managed.providerIcons` 按渠道标识映射到 PNG、ICO 或 SVG。
 - `managed.entrypoints` 仅支持唯一的 `automation` 入口，由 [C# 自动化进程](HOST-INTEGRATION.md#h9-原生自动化进程接口)执行。提供入口的包不可停用。
 
-构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AiHost/maf/plugins.json`，包文件位于 `<安装目录>/AiHost/maf/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。运行时按启用集合计算工具范围和会话指纹，避免把原有授权沿用到改变后的工具集合。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
+构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AiHost/maf/plugins.json`，包文件位于 `<安装目录>/AiHost/maf/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
 
 ### 随包页面和宿主服务
 

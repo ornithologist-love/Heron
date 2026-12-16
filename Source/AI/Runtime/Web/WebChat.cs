@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 internal sealed record ChatDocument(string ID, string Model, string Workspace, bool ReadOnly, string Scope,
     List<WebItem> Seed, List<WebRound> Rounds)
 {
+    public string? MigratedScope { get; set; }
     public long? ContextTokens { get; set; }
     public WebPrompt[] Queue { get; set; } = [];
     public WebPrompt[] NextStep { get; set; } = [];
@@ -89,14 +90,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var model = models.Get(original.Model);
         if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
             throw new InvalidOperationException("当前会话不支持手动压缩。");
-        if (!settings.IsWorkspace(original.Workspace) ||
-            !settings.MatchesScope(original, model, settings.Servers(original.Workspace)))
-            throw new InvalidOperationException("工作区或渠道配置已变更。");
+        if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
         var id = Guid.NewGuid().ToString();
         lock (Sync)
         {
             if (Deleted || original.Archived || !ReferenceEquals(original, document) || Active || _compacting || document.Queue.Length != 0)
                 throw new InvalidOperationException("请在会话空闲时压缩。");
+            settings.ValidateChatScope(original, model);
             _compacting = true;
         }
         try
@@ -186,7 +186,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
         var reset = switchRoute || previous.Rounds.Count == 0;
-        document = previous with { Model = model, ReadOnly = readOnly, Scope = scope, ConfirmedFullAccess = fullAccess,
+        document = previous with { Model = model, ReadOnly = readOnly, Scope = scope, MigratedScope = scope == previous.Scope ? previous.MigratedScope : null,
+            ConfirmedFullAccess = fullAccess,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
             Orchestrate = orchestrate ?? previous.Orchestrate,
@@ -398,13 +399,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var (window, output) = provider.Limits();
         if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException("工作区不可用。");
         var servers = settings.Servers(document.Workspace);
-        if (!settings.MatchesScope(original, item, servers))
-            throw new InvalidOperationException("模型网关或工具配置已变更，请新建会话。");
         lock (Sync)
         {
             if (Deleted) throw new KeyNotFoundException();
             if (_compacting) throw new InvalidOperationException("正在压缩上下文。");
             if (!ReferenceEquals(original, document)) throw new InvalidOperationException("会话设置已更新，请重新发送。");
+            settings.ValidateChatScope(original, item, servers);
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException("当前会话已归档。");

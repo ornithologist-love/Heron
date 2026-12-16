@@ -152,7 +152,7 @@ internal static class ModelSettings
                     _ => throw new ArgumentException("无效的工作区权限。")
                 };
                 var scope = switchRoute || (doc.Rounds.Count == 0 && (modelChanged || input.Permission != null))
-                    ? settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace))
+                    ? settings.ChatScope(model, doc.Workspace)
                     : doc.Scope;
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);

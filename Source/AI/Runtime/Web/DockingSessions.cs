@@ -44,7 +44,7 @@ internal static class DockingSessions
                     .Where(i => i.Role is "user" or "assistant" && i.Parent == null)
                     .Select(i => new WebItem(i.Role, i.Text)).ToList();
                 var readOnly = doc.ReadOnly || parent.Permission == WebChat.FullAccess;
-                var scope = settings.Scope(model, doc.Workspace, readOnly, settings.Servers(doc.Workspace));
+                var scope = settings.ChatScope(model, doc.Workspace);
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope, seed, [])
                     { Title = "Side: New thread", ParentSessionId = doc.ID, Orchestrate = doc.Orchestrate };
             }
