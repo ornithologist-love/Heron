@@ -141,7 +141,8 @@ export async function apply(ctx) {
   installFiles(ctx, host)
   await installSessions(ctx, host)
   await installSettings(ctx, host)
-  ctx.provide('managedHost', { api, directoryChanges, toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
+  ctx.provide('managedHost', { api, directoryChanges, unboundWorkspaceId: host.unboundWorkspaceId,
+    toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
   installCapabilities(ctx, host)
   if (host.info.terminalSupported) installTerminal(ctx, host)
   host.publish()

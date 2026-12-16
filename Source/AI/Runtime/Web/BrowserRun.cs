@@ -52,7 +52,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     private sealed record Challenge(Approval Request, TaskCompletionSource<bool> Reply);
     private readonly List<Challenge> _requests = [];
     internal string[] AdditionalRoots { get; init; } = [];
+    internal bool SharedFullAccess { get; init; }
+    internal bool FullAccess => round.Schedule == null && (SharedFullAccess || chat.Permission == WebChat.FullAccess);
+    internal bool AllowsControl(Microsoft.AspNetCore.Http.HttpContext context) => connection.AllowsControl(context);
     internal DesktopAutomation? Desktop { get; init; }
+    internal ProviderWeb? Web => connection.Web;
     public AIFunction? OpenTool => allowOpen ? AIFunctionFactory.Create((string path) => chat.OpenInSidebar(path),
         name: "sidebar_open", description: "Open an existing workspace file or folder in the user's workbench. Use a workspace-relative path.") : null;
     // Each worker owns its own waiter. The original composer presents the oldest live request.
@@ -300,9 +304,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             Activity(call.CallId, call.Name, "denied", child?.ID);
             return false;
         }
-        // A local shell grant is scoped to the foreground agent, never delegated to workers or ACP.
-        if (round.Schedule == null && child == null && connection.Agent == null && call.Name == "run_shell" && chat.Permission == WebChat.FullAccess)
-            return true;
+        if (FullAccess) return true;
         // Provider call IDs can repeat across agents. Keep the display ID separate from the secret challenge.
         var callID = child == null ? call.CallId : $"{child.ID}/{call.CallId}";
         var request = new Approval(Guid.NewGuid().ToString("N"), call.Name,

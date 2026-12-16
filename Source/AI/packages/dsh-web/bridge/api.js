@@ -1,13 +1,16 @@
 const url = new URL(location.href)
-export const remoteHost = window.parent !== window ? url.searchParams.get('remoteHost') : null
+const mounted = /\/machines\/[a-f0-9]{32}\/$/.test(url.pathname)
+export const remoteHost = !mounted && window.parent !== window ? url.searchParams.get('remoteHost') : null
 if (remoteHost !== null && !/^[a-zA-Z0-9_-]{1,64}$/.test(remoteHost)) throw Error('无效的远程机器。')
-const base = remoteHost ? '/api/team/ksf-remotes/' + remoteHost + '/native/' : '/api/'
-const key = url.searchParams.get('auth') || sessionStorage.getItem('heron-key')
+const base = mounted ? './api/' : remoteHost ? '/api/team/ksf-remotes/' + remoteHost + '/native/' : '/api/'
+const key = !mounted && (url.searchParams.get('auth') || sessionStorage.getItem('heron-key'))
 if (key) sessionStorage.setItem('heron-key', key)
 url.searchParams.delete('auth')
-document.documentElement.toggleAttribute('data-mobile', url.searchParams.has('mobile'))
+document.documentElement.toggleAttribute('data-mobile', url.searchParams.has('mobile') || (mounted && matchMedia('(max-width: 760px)').matches))
 history.replaceState(null, '', url)
-const headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }
+const headers = { 'Content-Type': 'application/json' }
+if (mounted || remoteHost) headers['X-Heron-Tab'] = crypto.randomUUID()
+if (key) headers.Authorization = 'Bearer ' + key
 export const single = location.hash === '#heron-ai-view=session' || url.searchParams.get('view') === 'session'
 
 export async function api(path, data, method = data ? 'POST' : 'GET', signal) {
@@ -20,13 +23,13 @@ export async function api(path, data, method = data ? 'POST' : 'GET', signal) {
   return r.status !== 204 ? r.json() : undefined
 }
 
-const frame = remoteHost ? new AbortController() : undefined
+const frame = remoteHost || mounted ? new AbortController() : undefined
 if (frame) window.addEventListener('pagehide', event => {
   if (!event.persisted) frame.abort()
 })
 
 export async function* directoryChanges(id, paths, signal) {
-  if (signal.aborted || remoteHost) return
+  if (signal.aborted || frame) return
   const url = new URL('/file-stream/' + encodeURIComponent(id), location.href)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const socket = new WebSocket(url, ['heron-files', key])
@@ -99,7 +102,7 @@ export function follow(id, update, offline) {
   async function remoteStream(retry) {
     // The host can close the stream before the parent's next catalog
     // refresh removes the frame. Check the local switch before reopening.
-    if (retry) {
+    if (retry && remoteHost) {
       const control = await fetch('/api/team/ksf-remotes/control', { headers, signal })
       if (!control.ok) throw Error('无法确认远程连接状态。')
       if (!(await control.json()).enabled) return stop.abort()

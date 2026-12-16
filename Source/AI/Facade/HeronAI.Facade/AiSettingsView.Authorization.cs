@@ -1,3 +1,4 @@
+using Avalonia.Platform.Storage;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
@@ -59,76 +60,138 @@ public partial class AiSettingsView
         while (!Flag(await _runtime.SettingsAsync(poll, token, HttpMethod.Post, new { }), "signedIn"));
     });
 
-    private bool _skills;
+    private readonly HashSet<string> _expanded = [];
 
-    private Control ConnectorTabs()
+    private async Task ExportPlugin(string package)
     {
-        var buttons = Bar();
-        buttons.Spacing = 2;
-        var panel = new Border { Child = buttons, Classes = { "platformSwitch", "compact" }, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var skills in new[] { false, true })
+        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage?.CanSave != true) throw new InvalidOperationException("当前环境无法保存文件。");
+        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            var tab = new Button { Content = skills ? "技能" : "连接器", Classes = { "platformTab" }, Width = 84 };
-            tab.Classes.Set("selected", skills == _skills);
-            tab.Click += async (_, _) =>
-            {
-                if (_busy || skills == _skills) return;
-                _skills = skills;
-                foreach (var entry in buttons.Children.OfType<Button>())
-                    entry.Classes.Set("selected", entry == tab);
-                await Run(Refresh);
-            };
-            buttons.Children.Add(tab);
+            Title = "导出插件 ZIP", SuggestedFileName = package + ".zip", DefaultExtension = "zip",
+            ShowOverwritePrompt = true, FileTypeChoices = [new FilePickerFileType("ZIP") { Patterns = ["*.zip"] }]
+        });
+        if (file == null) return;
+        using (file)
+        {
+            var path = file.TryGetLocalPath();
+            if (path == null || !path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("请选择本地 .zip 文件。");
+            await _runtime.ExportPluginAsync(package, path);
         }
-        return panel;
+    }
+
+    private static Grid Line(Control label, Control actions)
+    {
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+        line.Children.Add(label);
+        SetColumn(actions, 1);
+        line.Children.Add(actions);
+        return line;
     }
 
     private void Connectors(JsonNode data)
     {
         _loginButtons.Clear();
-        if (_skills)
-        {
-            foreach (var skill in Items(data, "skills")) Row(Text(skill, "name"), Text(skill, "description"));
-            return;
-        }
         var plugins = Items(data, "plugins").ToDictionary(p => Text(p, "name"));
-        var grid = CardGrid();
-        _rows.Children.Add(grid);
-        foreach (var group in Items(data, "servers"))
-        {
-            var servers = Items(group, "servers").ToArray();
-            if (servers.Length == 0) continue;
-            Control footer;
-            if (servers.Length == 1)
-            {
-                var server = servers[0];
-                footer = Connector(server, plugins.GetValueOrDefault(Text(server, "package")), Text(group, "title"));
-            }
-            else
-            {
-                var count = servers.Count(s => Flag(s, "active"));
-                footer = Footer($"已启用 {count}/{servers.Length} 项", count > 0, ActionButton("配置 ›", () =>
-                {
-                    _rows.Children.Clear();
-                    _rows.Children.Add(Bar(ActionButton("返回", Refresh), ConnectorMark(Text(group, "icon")), NameLabel(Text(group, "title"))));
-                    foreach (var server in servers)
-                        Row(Text(server, "name"), right: Connector(server, plugins.GetValueOrDefault(Text(server, "package"))));
-                    return Task.CompletedTask;
-                }));
-            }
-            grid.Children.Add(ConnectorCard(group, footer));
-        }
-        var add = ActionButton("＋ 添加服务", AddServer);
-        var customHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Avalonia.Thickness(0, 8, 0, 0) };
-        customHeader.Children.Add(NameLabel("自定义 MCP 服务"));
-        SetColumn(add, 1);
-        customHeader.Children.Add(add);
-        _rows.Children.Add(customHeader);
-        foreach (var server in Items(data, "personal"))
-            Row(Text(server, "name"), Text(server, "origin"), Connector(server, null));
-    }
+        var cards = Items(data, "servers").ToArray();
+        var skills = Items(data, "skills").ToArray();
+        // A bundled presentation can include MCP services provided by a host content package.
+        // Keep that source's skills alongside its services when it belongs to a single suite.
+        var owners = cards.SelectMany(card => Items(card, "servers").Select(server =>
+                (Source: Text(server, "package"), Owner: Text(card, "package"))))
+            .GroupBy(pair => pair.Source)
+            .Where(g => Text(plugins.GetValueOrDefault(g.Key), "kind") == "content" &&
+                        g.Select(pair => pair.Owner).Distinct().Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First().Owner);
+        string Owner(JsonNode skill) => owners.GetValueOrDefault(Text(skill, "package"), Text(skill, "package"));
 
-    private static Control Footer(string label, bool active, Control actions) => Footer(Hint(label), active, actions);
+        foreach (var key in cards.Select(c => Text(c, "package")).Concat(skills.Select(Owner))
+                     .Concat(plugins.Keys.Where(k => Flag(plugins[k], "skills") && !owners.ContainsKey(k))).Distinct())
+        {
+            var plugin = plugins.GetValueOrDefault(key);
+            var groups = cards.Where(c => Text(c, "package") == key).ToArray();
+            var title = plugin == null ? "本地技能" : Text(plugin, "title");
+            var main = groups.FirstOrDefault(c => Text(c, "title") == title) ?? groups.FirstOrDefault();
+            var servers = groups.SelectMany(c => Items(c, "servers")).ToArray();
+            var members = skills.Where(s => Owner(s) == key).ToArray();
+            var body = new StackPanel { Spacing = 10, Margin = new Avalonia.Thickness(8, 4, 8, 12) };
+            var summary = new List<string>();
+            Control Identity(string label, JsonNode item)
+            {
+                var text = NameLabel(label);
+                return Text(item, "package") == key ? text : Bar(text, Hint("仅宿主"));
+            }
+            if (servers.Length > 0)
+            {
+                summary.Add($"{servers.Length} 个 MCP");
+                body.Children.Add(NameLabel("MCP 服务"));
+                foreach (var group in groups)
+                {
+                    var entries = Items(group, "servers").ToArray();
+                    foreach (var server in entries)
+                    {
+                        var source = plugins.GetValueOrDefault(Text(server, "package"));
+                        var label = entries.Length == 1 ? Text(group, "title") : Text(server, "name");
+                        var identity = Identity(label, server);
+                        if (entries.Length == 1 && group != main)
+                            identity = Bar(ConnectorMark(Text(group, "icon")), identity);
+                        ToolTip.SetTip(identity, Text(server, "name"));
+                        body.Children.Add(Line(identity, Connector(server, source, label)));
+                    }
+                }
+            }
+            if (members.Length > 0)
+            {
+                summary.Add($"{members.Length} 个技能");
+                body.Children.Add(NameLabel("技能"));
+                foreach (var skill in members)
+                {
+                    var description = Hint(Text(skill, "description"));
+                    description.MaxLines = 2;
+                    description.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+                    ToolTip.SetTip(description, description.Text);
+                    body.Children.Add(new StackPanel { Spacing = 2, Children = { Identity(Text(skill, "name"), skill), description } });
+                }
+            }
+            foreach (var id in servers.Concat(members).Select(item => Text(item, "package")).Prepend(key).Distinct())
+            {
+                if (!plugins.TryGetValue(id, out var source) || Flag(source, "required")) continue;
+                var enabled = Flag(source, "enabled");
+                var caption = id == key ? "来源 · " + id : "来源 · " + id + "（仅宿主，不随 ZIP 导出）";
+                body.Children.Add(Line(Hint(caption), ActionButton(enabled ? "停用" : "启用", () =>
+                    Save("plugins/" + Uri.EscapeDataString(id) + (enabled ? "/disable" : "/enable"), HttpMethod.Post, new { }))));
+            }
+            if (plugin != null && !Flag(plugin, "enabled")) summary.Add("已停用");
+            var name = new StackPanel { Children = { NameLabel(title), Hint(string.Join(" · ", summary)) } };
+            ToolTip.SetTip(name, Text(main, "zh"));
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
+            header.Children.Add(ConnectorMark(Text(main, "icon")));
+            SetColumn(name, 1);
+            header.Children.Add(name);
+            var section = new Expander
+            {
+                Classes = { "flatExpander" }, Header = header, Content = body, IsExpanded = _expanded.Contains(key),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            section.PropertyChanged += (_, e) =>
+            {
+                if (e.Property != Expander.IsExpandedProperty) return;
+                if (section.IsExpanded) _expanded.Add(key); else _expanded.Remove(key);
+            };
+            if (Text(plugin, "kind") == "agent")
+            {
+                var export = ActionButton("导出 ZIP", () => ExportPlugin(key));
+                export.VerticalAlignment = VerticalAlignment.Top;
+                export.Margin = new Avalonia.Thickness(0, 12, 0, 0);
+                _rows.Children.Add(Line(section, export));
+            }
+            else _rows.Children.Add(section);
+        }
+        _rows.Children.Add(Line(NameLabel("自定义 MCP 服务"), ActionButton("＋ 添加服务", AddServer)));
+        foreach (var server in Items(data, "personal"))
+            _rows.Children.Add(Line(Hint(Text(server, "name") + "  " + Text(server, "origin")), Connector(server, null)));
+    }
 
     private static Control Footer(TextBlock status, bool active, Control actions)
     {
@@ -223,7 +286,7 @@ public partial class AiSettingsView
         _pending.Children.Add(Hint(title + (connected ? " · 已连接" : " · 已取消")));
         if (connected)
         {
-            if (!_skills && _loginButtons.TryGetValue(name, out var row) && row.Button.IsEffectivelyVisible)
+            if (_loginButtons.TryGetValue(name, out var row) && row.Button.IsEffectivelyVisible)
                 await Run(Refresh);
             try { await _notify(); }
             catch (Exception) { /* The next canvas bootstrap reads the saved connector state. */ }
@@ -258,20 +321,6 @@ public partial class AiSettingsView
                 }
                 catch (Exception e) when (e is HttpRequestException or InvalidOperationException) { status.Text = "连接异常"; }
             }));
-        if (plugin != null && !Flag(plugin, "required"))
-        {
-            var on = Flag(plugin, "enabled");
-            actions.Children.Add(ActionButton("来源", () =>
-            {
-                _rows.Children.Clear();
-                var toggle = new ToggleSwitch { IsChecked = on };
-                toggle.IsCheckedChanged += async (_, _) => await Run(() => Save("plugins/" +
-                    Uri.EscapeDataString(Text(plugin, "name")) + (on ? "/disable" : "/enable"), HttpMethod.Post, new { }));
-                Row(Text(plugin, "title"), Text(plugin, "name"), toggle);
-                _rows.Children.Add(ActionButton("返回", Refresh));
-                return Task.CompletedTask;
-            }));
-        }
         if (Flag(server, "custom"))
         {
             Task Change(string action) => Save("capabilities/custom/" + action, HttpMethod.Post,

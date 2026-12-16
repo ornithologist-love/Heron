@@ -61,6 +61,7 @@ export interface WorkspacePickFlowProps {
   side?: 'bottom' | 'top' | 'right'
   /** Currently active workspace (trailing check in the picker list). */
   selectedId?: WorkspaceId | undefined
+  unboundWorkspaceId?: WorkspaceId | undefined
 }
 
 /**
@@ -85,6 +86,7 @@ export function WorkspacePickFlow({
   onBusyChange,
   side = 'bottom',
   selectedId,
+  unboundWorkspaceId,
 }: WorkspacePickFlowProps) {
   // Without an owner-provided anchor, the menu remains hidden.
   const absentAnchor = useRef<HTMLElement>(null)
@@ -118,6 +120,13 @@ export function WorkspacePickFlow({
   const addEntries: MenuEntry[] = flowAvailable
     ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
     : []
+  if (unboundWorkspaceId && !addOnly) addEntries.push({
+    id: unboundWorkspaceId, label: t('menu.noWorkspace'), disabled: flowBusy,
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 3l18 18M7 4h2l3 3h8a2 2 0 0 1 2 2v8M2 6v12a2 2 0 0 0 2 2h13" />
+    </svg>,
+  })
   // With workspaces listed, the add action pins below the scroll region
   // (divider + always visible); otherwise it IS the menu.
   const pinAdd = !addOnly && workspaces.length > 0
@@ -195,7 +204,7 @@ export function WorkspacePickFlow({
   // loading status instead of jumping into a flow the arriving list would have
   // made unnecessary; the add-only surface lists nothing and never waits.
   const listSettled = addOnly || workspaceSnapshot.phase === 'ready'
-  const addIsTheOnlyEntry = !pinAdd && listSettled && addEntries.length === 1
+  const addIsTheOnlyEntry = !pinAdd && listSettled && flowAvailable && addEntries.length === 1
   // `flowBusy` gates this exactly as it disables the equivalent menu entry: a
   // pick still being adopted owns the surface until it settles.
   useEffect(() => {
@@ -277,8 +286,11 @@ type PickerSurfaceProps = Pick<
 function surfaceFlow(
   { t, open, anchorRef, useWorkspaces, useWorkspacePresentation, createWorkspace, useDirectoryFlow, renderFactorySlot, selectedId, onPick, onClose }: PickerSurfaceProps,
   renderDirectoryFlow: WorkspacePickFlowProps['renderDirectoryFlow'],
+  conversation = false,
 ): ReactElement {
   const presentation = useWorkspacePresentation(state => state)
+  const unbound = conversation && !presentation.external?.activeKey && !presentation.external?.hideLocalWorkspaces
+    ? presentation.unboundWorkspaceId : undefined
   return (
     <WorkspacePickFlow
       t={t}
@@ -291,7 +303,8 @@ function surfaceFlow(
       createWorkspace={createWorkspace}
       useDirectoryFlow={useDirectoryFlow}
       renderDirectoryFlow={renderDirectoryFlow}
-      selectedId={selectedId}
+      selectedId={selectedId ?? unbound}
+      unboundWorkspaceId={unbound}
       onPick={onPick}
       onClose={onClose}
     />
@@ -306,7 +319,7 @@ function surfaceFlow(
  */
 export function WorkspacePicker(props: WorkspacePickerProps) {
   const { renderSlot } = props
-  return surfaceFlow(props, owner => renderSlot('conversation.hero.workspace.directoryFlow', owner))
+  return surfaceFlow(props, owner => renderSlot('conversation.hero.workspace.directoryFlow', owner), true)
 }
 
 /**

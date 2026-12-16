@@ -190,6 +190,8 @@ window.heronAiPresentation.request({ id, action, value })
 
 页面在当前浏览器会话中保存手动选择的亮暗主题。
 
+嵌入式宿主可用 `SharedDesktopFontDirectory` 提供随应用发布的桌面字面，并用 `ApplyDesktopFontStyleAsync` 同步本地视图的正文设置。MAF 仅对直连回环的桌面会话提供固定字面文件；不会为独立运行时启用，也不会读取请求指定的任意文件。
+
 ### H5.4 ADE 原生 Browser Tab
 
 Windows Facade 只在自己的顶层应用文档注入 `dshDesktop.nativeBrowser`（版本 1）。`packages/dsh-web/clients/browser/` 仅在提供桌面浏览器桥接时向工作台注册 Browser Tab，纯 Web 会话按链接原本的浏览器打开行为处理。Browser Tab 报告占位区的 CSS 视口矩形、DPR 和可见性，再把导航命令发给宿主。工作台浮窗在遮挡占位区时隐藏原生浏览器。Facade 用 `DPR / RenderScaling` 将 CSS 坐标转为 Avalonia DIP，并在窗口失焦或最小化时立即隐藏原生层。Tab 暂时卸载只隐藏页面，关闭 Tab、主文档导航或宿主脱离时释放控制器。

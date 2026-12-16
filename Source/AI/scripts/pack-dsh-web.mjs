@@ -99,7 +99,7 @@ export async function packDshWeb(www, webClients, profile, icons) {
   await fs.writeFile(path.join(www, 'dsh-brand.js'),
     'window.__HERON_PROVIDER_ICONS__ = ' + JSON.stringify(icons) + ';\n' +
     'window.__DSH_BRAND__ = ' + JSON.stringify(preset) + ';\n' +
-    'window.__DSH_CONVERSATION_OPTIONS__ = { showHeroText: false, unboundWorkspaceLabel: "临时会话" };\n' +
+    'window.__DSH_CONVERSATION_OPTIONS__ = { showHeroText: false, unboundWorkspaceLabel: "无工作区" };\n' +
     'window.__DSH_LAYOUT_OPTIONS__ = { documentTitle: window.__DSH_BRAND__.profile.label };\n')
   tags.push('<script src="./dsh-brand.js"></script>', ...heads)
   // The Web manifest describes the actual product PNG, which varies by edition.

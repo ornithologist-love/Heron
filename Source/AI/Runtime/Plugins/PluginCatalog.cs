@@ -17,7 +17,7 @@ internal sealed class PluginCatalog
     internal sealed record ServerInfo(string Name, [property: JsonPropertyName("oauth")] bool OAuth, bool Enabled);
     internal sealed record Summary(string Name, string Kind, string Title, string Version, bool Bundled, bool Enabled,
         bool Required, bool Skills, ServerInfo[] Servers);
-    internal sealed record Card(string Title, string[] Servers, string? Icon, string? Zh, string? En);
+    internal sealed record Card(string Package, string Title, string[] Servers, string? Icon, string? Zh, string? En);
     private readonly List<Card> _cards = [];
     public IReadOnlyList<Card> Cards => _cards;
     public bool HasServer(string name) => _servers.ContainsKey(name);
@@ -136,7 +136,7 @@ internal sealed class PluginCatalog
                         : "data:image/svg+xml," + Uri.EscapeDataString(File.ReadAllText(file.FullName));
             }
             card.TryGetProperty("description", out var description);
-            _cards.Add(new(Text(card, "title") ?? item.Title, servers, icon, Text(description, "zh"), Text(description, "en")));
+            _cards.Add(new(item.Package.Name, Text(card, "title") ?? item.Title, servers, icon, Text(description, "zh"), Text(description, "en")));
         }
     }
 

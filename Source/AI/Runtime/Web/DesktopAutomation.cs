@@ -22,12 +22,13 @@ internal sealed class DesktopAutomation(Bridge bridge, Workspaces workspaces, We
         yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(ScheduleAsync, name: "create_schedule",
             description: "Schedule a read-only AI prompt. mode: existing or new. frequency: interval (minutes), once (local yyyy-MM-dd and HH:mm), daily, weekly (ISO weekday 1..7), monthly (day 1..31)."));
         yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(UpdateAsync, name: "update_schedule",
-            description: "Update a schedule's prompt, enabled state or interval in minutes. Requires approval."));
+            description: "Update a schedule's prompt, enabled state or interval in minutes."));
         yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string taskID, CancellationToken token) =>
             ChangeAsync(taskID, false, null, null, token), name: "cancel_schedule",
             description: "Disable this AI schedule without removing its history."));
-        yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(ListAsync, name: "list_automations",
-            description: "List desktop task IDs, titles and run states. No scripts or parameters."));
+        var list = AIFunctionFactory.Create(ListAsync, name: "list_automations",
+            description: "List desktop automation task IDs, titles and run states. No scripts or parameters. This does not discover tools or search the web.");
+        yield return chat.Permission == WebChat.FullAccess ? list : new ApprovalRequiredAIFunction(list);
         if (chat.Permission == "read-only") yield break;
         yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(CreateAsync, name: "create_ai_task",
             description: "Save a manual read-only AI task using this session's workspace and model. Does not start it."));

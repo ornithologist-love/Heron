@@ -136,16 +136,17 @@ public sealed partial class AiProductRuntime
                         : chats.Select(c => spaces.FirstOrDefault(w => w["path"]?.ToString() == c["workspace"]?.ToString()))
                             .FirstOrDefault(w => w != null) ?? spaces.FirstOrDefault(w => w["id"]?.ToString() == "default");
                     if (space == null) throw new InvalidOperationException("请选择已授权的工作区。");
+                    var prefs = await Get("preferences");
+                    var preset = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() ?? "workspace-write";
                     var draft = chats.FirstOrDefault(c => c["blank"]?.GetValue<bool>() == true && c["active"] == null &&
-                        c["permission"]?.ToString() != "danger-full-access" && c["workspace"]?.ToString() == space["path"]?.ToString());
+                        preset != "danger-full-access" && c["permission"]?.ToString() == preset && c["workspace"]?.ToString() == space["path"]?.ToString());
                     if (draft != null && args?["fresh"]?.GetValue<bool>() != true) return Result(draft["id"]);
                     var options = Rows(data, "models").Select(m => m["id"]!.ToString()).ToArray();
                     var model = data["defaultModel"]?.ToString();
                     if (model == null || !options.Contains(model)) model = options.FirstOrDefault();
                     if (model == null) throw new InvalidOperationException("请先在设置中添加模型。");
-                    var prefs = await Get("preferences");
                     var chat = await Write("chats", HttpMethod.Post, new { workspace = space["id"], model,
-                        readOnly = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() == "read-only",
+                        useDefaultPermission = true,
                         effort = data["defaultEffort"] });
                     result = Result(chat["id"]);
                     break;

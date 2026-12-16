@@ -8,13 +8,17 @@ public partial class AiSettingsView
 {
     private string? _agentWorkspace;
 
-    private Task ConfirmRemoval(JsonNode chat)
+    public Func<Window, string, Task<bool>>? ConfirmArchivedSessionDeletion { get; init; }
+
+    private async Task ConfirmRemoval(JsonNode chat)
     {
-        _rows.Children.Clear();
-        _rows.Children.Add(Hint($"删除“{Text(chat, "title")}”的本地会话记录？此操作无法撤销。原 DSH 历史和运行检查点会保留。"));
-        _rows.Children.Add(Bar(ActionButton("取消", Refresh), ActionButton("确认删除", () =>
-            Save("chats/" + Uri.EscapeDataString(Text(chat, "id")), HttpMethod.Delete, null))));
-        return Task.CompletedTask;
+        if (TopLevel.GetTopLevel(this) is not Window owner || ConfirmArchivedSessionDeletion is not { } confirm)
+            return;
+
+        var token = Token;
+        var message = $"删除“{Text(chat, "title")}”的本地会话记录？此操作无法撤销。原 DSH 历史和运行检查点会保留。";
+        if (await confirm(owner, message) && !token.IsCancellationRequested && TopLevel.GetTopLevel(this) == owner)
+            await Save("chats/" + Uri.EscapeDataString(Text(chat, "id")), HttpMethod.Delete, null);
     }
 
     private void ProviderEditor(StackPanel parent, JsonNode? entry)

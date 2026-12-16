@@ -45,7 +45,7 @@ export function FontSettingsGroup({ setFontFamily, setFontSize, ...shared }: Fon
       {size('text', { open, controls: regionId, onToggle: () => { setOpen(value => !value) } })}
       {open && (
         <div id={regionId}>
-          {family('text')}
+          <div data-heron-text-font-setting style={{ display: 'contents' }}>{family('text')}</div>
           {family('code')}
           {size('code')}
           {family('terminal')}

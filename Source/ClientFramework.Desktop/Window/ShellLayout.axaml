@@ -153,6 +153,7 @@
                             </Grid>
                         </Button>
                         <ListBox DockPanel.Dock="Top" x:Name="NavigationList" Classes="sidebar" Margin="0,2,0,4"
+                                 Classes.rail="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}"
                                  IsVisible="{Binding $parent[shell:ShellWindow].State.IsNavigationVisible}"
                                  ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.Text.NavigationReorderHint}"
                                  ItemsSource="{Binding $parent[shell:ShellWindow].NavigationItems}"
@@ -163,16 +164,18 @@
                                         <Border Classes="nav-indicator" Width="3" Height="14" CornerRadius="1.5"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-3,0,0,0"
                                                 IsHitTestVisible="False" Background="{DynamicResource NavIndicatorBrush}" />
-                                        <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}"
-                                                       IconSize="Size20" FontSize="18" Width="18" Height="18"
-                                                       IsVisible="{Binding !HasCustomIcon}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Panel Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               IsVisible="{Binding HasCustomIcon}">
-                                            <PathIcon Classes="nav-svg-regular" Data="{Binding IconGeometry}"
-                                                      Width="18" Height="18" />
-                                            <PathIcon Classes="nav-svg-filled" Data="{Binding ActiveIconGeometry}"
-                                                      Width="18" Height="18" />
+                                        <Panel Classes="nav-icon-slot">
+                                            <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}"
+                                                           IconSize="Size20" FontSize="18" Width="18" Height="18"
+                                                           IsVisible="{Binding !HasCustomIcon}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Panel Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   IsVisible="{Binding HasCustomIcon}">
+                                                <PathIcon Classes="nav-svg-regular" Data="{Binding IconGeometry}"
+                                                          Width="18" Height="18" />
+                                                <PathIcon Classes="nav-svg-filled" Data="{Binding ActiveIconGeometry}"
+                                                          Width="18" Height="18" />
+                                            </Panel>
                                         </Panel>
                                         <TextBlock Grid.Column="1" Classes="sidebar-label"
                                                    Opacity="{Binding $parent[shell:ShellWindow].State.SidebarTextOpacity}"

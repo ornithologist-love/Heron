@@ -8,7 +8,7 @@ internal sealed record ModelBinding(string Auth, string? Path = null, string? Id
     string? Header = null, string? Field = null, string[]? HostIntegrations = null,
     string[]? MachineEditions = null, string? EditionHeader = null, string? MachineHeader = null,
     string? LoginHint = null, string? Offer = null, LoginConfig? Login = null,
-    string? Name = null, string? Discover = null, string? HelpUrl = null, string? QuotaPath = null);
+    string? Name = null, string? Discover = null, string? HelpUrl = null, string? QuotaPath = null, string? WebPath = null);
 
 internal sealed class HostedIdentity
 {
@@ -18,6 +18,7 @@ internal sealed class HostedIdentity
     private readonly bool _machine;
     public string Hint => _binding.LoginHint ?? "请先登录宿主账户。";
     public bool Available => _machine || Token() != null;
+    public bool UsesMachineIdentity => _machine;
 
     public HostedIdentity(WebSettings settings, ModelBinding binding, Uri server)
     {
@@ -55,7 +56,10 @@ internal sealed class HostedIdentity
     {
         if (provider.API != "openai-completions" || provider.Endpoint != Endpoint || !Available)
             throw new InvalidOperationException(Hint);
-        return new(provider, "host", new HttpClient(new IdentityHandler(this)));
+        return new(provider, "host", new HttpClient(new IdentityHandler(this)))
+        {
+            Web = ProviderWeb.Create(Endpoint, _binding.WebPath, uri => new IdentityHandler(this, web: uri))
+        };
     }
 
     public bool HasQuota => _binding.QuotaPath != null;
@@ -78,12 +82,12 @@ internal sealed class HostedIdentity
         return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
     }
 
-    private sealed class IdentityHandler(HostedIdentity identity, bool quota = false) : DelegatingHandler(
+    private sealed class IdentityHandler(HostedIdentity identity, bool quota = false, Uri? web = null) : DelegatingHandler(
         new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var expected = quota ? identity.QuotaEndpoint : new Uri(identity.Endpoint.AbsoluteUri.TrimEnd('/') + "/chat/completions");
+            var expected = quota ? identity.QuotaEndpoint : web ?? new Uri(identity.Endpoint.AbsoluteUri.TrimEnd('/') + "/chat/completions");
             if (request.Method != (quota ? HttpMethod.Get : HttpMethod.Post) || request.RequestUri != expected) throw new UnauthorizedAccessException();
             request.Headers.Authorization = null;
             if (identity._machine)

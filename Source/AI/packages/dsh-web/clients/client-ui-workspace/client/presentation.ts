@@ -120,6 +120,7 @@ export interface WorkspacePresentationSnapshot {
    * absent keeps pinned rows leading their own group.
    */
   readonly layout?: 'rows' | 'cards'
+  readonly unboundWorkspaceId?: WorkspaceId
   /** When present, Workspace rows without a locked pin offer a pin toggle that calls this. */
   readonly setWorkspacePinned?: (target: WorkspaceDecorationTarget, pinned: boolean) => void
   /** When present, Workspace rows offer an icon action that calls this with the row's display title. */

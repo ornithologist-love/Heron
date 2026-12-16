@@ -103,7 +103,7 @@ internal static class RuntimeTools
             options.DisableAgentSkillsProvider = false;
             options.AgentSkillsSource = Skills(roots, config?.SelectedSkills);
         }
-        // Only the SDK's scoped file and skill providers qualify. MCP calls retain their own approval.
+        // Other approval requests use the active conversation's permission in BrowserRun.
         options.ToolApprovalAgentOptions = new()
         {
             AutoApprovalRules = browser && (root || (!profile.Root && profile.WritableRole && !profile.Unattended)) && config is { FullAccess: true, Scheduled: false, ReadOnly: false }
@@ -135,7 +135,7 @@ internal static class RuntimeTools
                 : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync;
             tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: "run_shell", description: description)));
         }
-        if ((config?.MCP ?? web?.Servers) is { Length: > 0 })
+        if ((config?.MCP ?? web?.Servers) is { Length: > 0 } || mcp.DesktopTools.Length > 0)
         {
             if (browser) tools.Add(mcp.EnableSearch());
             options.AIContextProviders = [mcp];

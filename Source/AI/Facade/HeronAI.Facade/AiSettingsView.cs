@@ -40,23 +40,32 @@ public sealed partial class AiProductRuntime
 
 public partial class AiSettingsView : Grid
 {
+    public bool UseHostTextFonts { get; init; }
     private readonly AiProductRuntime _runtime;
     private readonly string _id;
     private readonly Func<string, Task> _openSession;
     protected readonly Func<Task> _notify;
     protected readonly StackPanel _rows = new() { Spacing = 10, Margin = new Thickness(0, 0, 12, 8) };
     private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap };
+    private Button? _retry;
     private CancellationTokenSource? _load;
     protected readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
     private readonly StackPanel _pending = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     protected bool _busy;
 
+    private readonly Func<Button>? _createRefreshButton;
+
     public AiSettingsView(AiProductRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify)
+        : this(runtime, id, openSession, notify, null) { }
+
+    public AiSettingsView(AiProductRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify,
+        Func<Button>? createRefreshButton)
     {
         _runtime = runtime;
         _id = id;
         _openSession = openSession;
         _notify = notify;
+        _createRefreshButton = createRefreshButton;
         RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
         if (id == "agent-presets")
         {
@@ -65,12 +74,17 @@ public partial class AiSettingsView : Grid
             Row("编排模式", "允许当前 Agent 委派子任务、并行执行和交接。");
             return;
         }
-        if (id == "plugins") _actions.Children.Add(ConnectorTabs());
-        if (id == "models") _actions.HorizontalAlignment = HorizontalAlignment.Right;
-        _actions.Children.Add(ActionButton("刷新", Refresh));
+        _actions.HorizontalAlignment = HorizontalAlignment.Right;
+        if (id != "general") _actions.Children.Add(RefreshButton(Refresh));
         Children.Add(_actions);
         _error.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("DangerFgBrush"));
-        var feedback = new StackPanel { Children = { _error } };
+        var feedback = new StackPanel { Spacing = 6, Children = { _error } };
+        if (id == "general")
+        {
+            _retry = ActionButton("重新加载", Refresh);
+            _retry.IsVisible = false;
+            feedback.Children.Add(_retry);
+        }
         if (id == "plugins") feedback.Children.Add(_pending);
         else Children.Add(_pending);
         SetRow(feedback, 1);
@@ -92,15 +106,31 @@ public partial class AiSettingsView : Grid
         _actions.IsEnabled = _rows.IsEnabled = false;
         _error.Text = null;
         _error.IsVisible = false;
+        if (_retry != null) _retry.IsVisible = false;
         try { await work(); }
         catch (OperationCanceledException) when (_load == null) { }
         catch (Exception e) { _error.Text = e is InvalidOperationException ? e.Message : "无法完成操作，请刷新后重试。"; }
         finally
         {
             _error.IsVisible = !string.IsNullOrEmpty(_error.Text);
+            if (_retry != null) _retry.IsVisible = _error.IsVisible;
             _actions.IsEnabled = _rows.IsEnabled = true;
             _busy = false;
         }
+    }
+
+    public Control? TakeHeaderActions()
+    {
+        if (_actions.Children.Count == 0 || !Children.Remove(_actions)) return null;
+        _actions.Margin = default;
+        return _actions;
+    }
+
+    protected Button RefreshButton(Func<Task> action)
+    {
+        var button = _createRefreshButton?.Invoke() ?? SmallButton("刷新");
+        button.Click += async (_, _) => await Run(action);
+        return button;
     }
 
     protected Button ActionButton(string label, Func<Task> action)
@@ -178,67 +208,6 @@ public partial class AiSettingsView : Grid
         _load = new CancellationTokenSource();
         _rows.Children.Clear();
         await LoadSection(Token);
-    }
-
-    private void General(JsonNode data)
-    {
-        void Choice(string title, string ns, string field, string fallback, params (string Key, string Label)[] choices)
-        {
-            var current = data["values"]?[ns];
-            var value = Text(current, field);
-            var list = new ComboBox { MinWidth = 150, ItemsSource = choices.Select(x => x.Label).ToArray(),
-                SelectedIndex = Array.FindIndex(choices, x => x.Key == (value.Length == 0 ? fallback : value)) };
-            list.SelectionChanged += async (_, _) =>
-            {
-                if (list.SelectedIndex < 0 || _busy) return;
-                var updated = current?.DeepClone() ?? new JsonObject();
-                updated[field] = choices[list.SelectedIndex].Key;
-                await Run(() => Save("preferences", HttpMethod.Post, new { revision = data["revision"], @namespace = ns, value = updated }));
-            };
-            Row(title, right: list);
-        }
-        void Font(string title, string field)
-        {
-            var current = data["values"]?["ui-theme"];
-            var box = new TextBox { Text = Text(current, field), Width = 180 };
-            Row(title, right: Bar(box, ActionButton("保存", () =>
-            {
-                var updated = current?.DeepClone() ?? new JsonObject();
-                if (string.IsNullOrWhiteSpace(box.Text)) updated.AsObject().Remove(field);
-                else updated[field] = box.Text.Trim();
-                return Save("preferences", HttpMethod.Post, new { revision = data["revision"], @namespace = "ui-theme", value = updated });
-            })));
-        }
-        Choice("新会话默认权限", "permission", "defaultPreset", "workspace-write", ("read-only","仅可查看"), ("workspace-write","工作区内修改"));
-        Choice("语言", "locale", "preference", "zh", ("zh","中文"), ("en","English"), ("ja","日本語"), ("es","Español"), ("fr","Français"), ("de","Deutsch"), ("ru","Русский"), ("pt","Português"));
-        Choice("外观", "ui-theme", "preference", "host", ("system","跟随系统"), ("light","浅色"), ("dark","深色"),
-            ("host","跟随宿主"), ("heron-ai-warm-jade","Heron.AI · 暖玉"), ("heron-ai-ink-jade","Heron.AI · 墨玉"));
-        void Size(string label, string field, int max, int fallback)
-        {
-            var current = data["values"]?["ui-theme"];
-            var list = new ComboBox { MinWidth = 150, ItemsSource = Enumerable.Range(10, max - 9).ToArray(),
-                SelectedItem = current?[field]?.GetValue<int>() ?? fallback };
-            list.SelectionChanged += async (_, _) =>
-            {
-                if (list.SelectedItem is not int size || _busy) return;
-                var updated = current?.DeepClone() ?? new JsonObject();
-                updated[field] = size;
-                await Run(() => Save("preferences", HttpMethod.Post, new { revision = data["revision"], @namespace = "ui-theme", value = updated }));
-            };
-            Row(label, right: list);
-        }
-        Font("正文字体", "textFontFamily");
-        Font("代码字体", "codeFontFamily");
-        Font("终端字体", "terminalFontFamily");
-        Size("正文字号", "fontSize", 22, 14);
-        Size("代码字号", "codeFontSize", 16, 11);
-        Size("终端字号", "terminalFontSize", 20, 13);
-        Choice("工作详情", "ui-chat", "transcriptView", "detailed", ("compact","精简"), ("standard","标准"), ("detailed","详细"), ("verbose","完整"));
-        Choice("打开链接", "ui-chat", "linkOpening", "sidebar", ("sidebar","侧边栏"), ("new-tab","新标签页"));
-        Choice("工作步骤收起时机", "ui-chat", "collapseTiming", "completion", ("completion","回答结束后"), ("next-input","下次输入时"));
-        Choice("收起后显示的回复", "ui-chat", "foldedReplies", "all", ("all","全部回复"), ("final","仅最终回复"));
-        Choice("繁忙时的发送行为", "ui-conversation", "busyEnter", "queue", ("queue","排队"), ("steer","引导"));
-        Choice("用量显示", "ui-chat", "performanceUsage", "detailed", ("compact","精简"), ("detailed","详细"));
     }
 
     private void Models(JsonNode data)
@@ -337,9 +306,11 @@ public partial class AiSettingsView : Grid
         foreach (var chat in Items(data, "chats").Where(c => Flag(c, "archived")).OrderByDescending(c => c["updated"]?.GetValue<long>()))
         {
             var id = Uri.EscapeDataString(Text(chat, "id"));
+            var delete = ActionButton("删除本地会话", () => ConfirmRemoval(chat));
+            delete.IsVisible = ConfirmArchivedSessionDeletion != null;
             Row(Text(chat, "title"), Text(chat, "workspace"), Bar(
                 ActionButton("恢复", () => Save("chats/" + id, HttpMethod.Patch, new { archived = false })),
-                ActionButton("删除本地会话", () => ConfirmRemoval(chat))));
+                delete));
         }
         if (_rows.Children.Count == 0) Row("暂无已归档的会话");
     }
@@ -365,7 +336,7 @@ public partial class AiSettingsView : Grid
             var first = group.First();
             var info = quota.Providers?.FirstOrDefault(p => p.Id == group.Key);
             var summary = string.Join(" · ", (info?.Metrics ?? []).Where(m => m.Percent != null).Select(m => $"{m.Label} {m.Percent:0}%"));
-            var tools = Bar(ActionButton("刷新", async () =>
+            var tools = Bar(RefreshButton(async () =>
             {
                 await _runtime.ReadQuotaAsync(Token, refresh: true, provider: group.Key);
                 await Refresh();
@@ -378,9 +349,8 @@ public partial class AiSettingsView : Grid
                 if (recent != null) tools.Children.Add(ActionButton("继续最近会话", () => _openSession(Text(recent, "id"))));
                 tools.Children.Add(ActionButton("新建会话", async () =>
                 {
-                    var prefs = await Request("preferences");
                     var chat = await Request("chats", new { workspace = Text(target, "id"), model = Text(first, "id"),
-                        readOnly = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() == "read-only" });
+                        useDefaultPermission = true });
                     _runtime.NotifySessionsChanged();
                     await _openSession(Text(chat, "id"));
                 }));

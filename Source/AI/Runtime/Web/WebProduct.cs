@@ -16,6 +16,12 @@ public delegate Task<string> ProductTool(string server, string tool, object argu
 public interface IWebProduct : IDisposable
 {
     object? Features { get; }
+    void Started(int loopbackPort) { }
+    bool AcceptRemote(HttpRequest request) => false;
+    bool PersonalRemote => false;
+    bool SharedRemote => false;
+    string? RemoteLoginOwner(HttpContext context, string provider) => null;
+    Uri? RemoteModelGateway => null;
     string? LegacyQuotaToken(string provider, Uri endpoint) => null;
     Task<int> RunAsync(string[] args, ProductTool call) => throw new NotSupportedException();
     void Register(RouteGroupBuilder routes, WebProductContext context);

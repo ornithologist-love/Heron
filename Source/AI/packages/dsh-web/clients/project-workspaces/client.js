@@ -59,6 +59,7 @@ export async function apply(ctx) {
     const classified = [...sessionSections].map(source => source.getSnapshot().classifiedSessionIds).filter(Array.isArray)
     return {
       ungrouped: hostPresentation?.ungrouped ?? 'group',
+      unboundWorkspaceId: ctx.managedHost.unboundWorkspaceId,
       newSession: info.models.length ? hostPresentation?.newSession ?? 'inherit' : 'inherit',
       machineExpansion: { local: settings.localMachineExpanded !== false, hosts: settings.expandedMachines ?? {}, setExpanded: setMachineExpanded },
       excludedSessionIds: [...new Set([...sessionSections].flatMap(source => source.getSnapshot().excludedSessionIds))],

@@ -20,6 +20,7 @@ public sealed record AiProductOptions(string ProductRoot, string StateDirectory,
     public string? HostVersion { get; init; }
     public string? ConfigurationFile { get; init; }
     public bool DesktopAutomation { get; init; }
+    public string? SharedDesktopFontDirectory { get; init; }
 }
 
 /// <summary>Owns the independent HeronAI Web runtime and its ready/stdin/stdout protocol.</summary>
@@ -108,18 +109,11 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
             }
             startup.Token.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var productRoot = Path.GetFullPath(_productRoot);
-            var host = Path.Combine(productRoot, "AiHost", "maf", "Heron.AI.MAF.dll");
-            if (!File.Exists(host)) throw new FileNotFoundException("HeronAI runtime is missing; build the product first.", host);
-            Directory.CreateDirectory(StateDirectory);
-            var app = OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(_options.DotnetExecutable)
-                ? Path.Combine(Path.GetDirectoryName(host)!, _options.WindowsRuntimeExecutable) : null;
-            var start = new ProcessStartInfo { FileName = app ?? ResolveDotnet(), WorkingDirectory = productRoot,
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
-            if (app == null) start.ArgumentList.Add(host);
+            var start = RuntimeCommand();
             start.ArgumentList.Add("--web");
+            if (_options.SharedDesktopFontDirectory is { } fontDirectory)
+                start.Environment["HERON_DESKTOP_FONT_DIRECTORY"] = Path.GetFullPath(fontDirectory);
+            else start.Environment.Remove("HERON_DESKTOP_FONT_DIRECTORY");
             if (_options.DesktopAutomation) start.Environment["HERON_DESKTOP_AUTOMATION"] = "1";
             else start.Environment.Remove("HERON_DESKTOP_AUTOMATION");
             if (_options.ConfigurationFile is { } configurationFile)
@@ -169,6 +163,39 @@ public sealed partial class AiProductRuntime : IAsyncDisposable
             await StopCoreAsync();
             throw;
         }
+    }
+
+    private ProcessStartInfo RuntimeCommand()
+    {
+        var productRoot = Path.GetFullPath(_productRoot);
+        var host = Path.Combine(productRoot, "AiHost", "maf", "Heron.AI.MAF.dll");
+        if (!File.Exists(host)) throw new FileNotFoundException("HeronAI runtime is missing; build the product first.", host);
+        Directory.CreateDirectory(StateDirectory);
+        var app = OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(_options.DotnetExecutable)
+            ? Path.Combine(Path.GetDirectoryName(host)!, _options.WindowsRuntimeExecutable) : null;
+        var start = new ProcessStartInfo { FileName = app ?? ResolveDotnet(), WorkingDirectory = productRoot,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
+        if (app == null) start.ArgumentList.Add(host);
+        return start;
+    }
+
+    internal async Task ExportPluginAsync(string name, string destination)
+    {
+        var start = RuntimeCommand();
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.zip");
+        foreach (var arg in new[] { "--agent-plugin", "export", name, "--state-dir", StateDirectory, "--output", temporary })
+            start.ArgumentList.Add(arg);
+        try
+        {
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动插件导出。");
+            process.StandardInput.Close();
+            await Task.WhenAll(process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync(), process.WaitForExitAsync());
+            if (process.ExitCode != 0) throw new InvalidOperationException("插件导出失败，请检查插件文件及保存位置。");
+            File.Move(temporary, destination, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private string ResolveDotnet()

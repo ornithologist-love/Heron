@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -87,46 +86,5 @@ public partial class AiSettingsView
         else tile.Background = Brushes.White;
         tile.Child = mark;
         return tile;
-    }
-
-    private static Grid CardGrid()
-    {
-        var grid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-        grid.SizeChanged += (_, e) =>
-        {
-            var columns = Math.Min(grid.Children.Count, Math.Max(1, (int)((e.NewSize.Width + 12) / 272)));
-            if (columns == 0 || columns == grid.ColumnDefinitions.Count) return;
-            grid.ColumnDefinitions = new ColumnDefinitions(string.Join(",", Enumerable.Repeat("*", columns)));
-            grid.RowDefinitions = new RowDefinitions(string.Join(",", Enumerable.Repeat("Auto", (grid.Children.Count + columns - 1) / columns)));
-            for (int i = 0; i < grid.Children.Count; i++)
-            {
-                SetColumn(grid.Children[i], i % columns);
-                SetRow(grid.Children[i], i / columns);
-            }
-        };
-        return grid;
-    }
-
-    private static Control ConnectorCard(JsonNode group, Control footer)
-    {
-        var content = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 14 };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 11 };
-        header.Children.Add(ConnectorMark(Text(group, "icon")));
-        var identity = new StackPanel { Spacing = 2 };
-        var name = NameLabel(Text(group, "title"));
-        name.FontSize = 15;
-        identity.Children.Add(name);
-        var hint = Hint(Text(group, "zh"));
-        hint.MaxLines = 2;
-        hint.TextTrimming = TextTrimming.CharacterEllipsis;
-        identity.Children.Add(hint);
-        SetColumn(identity, 1);
-        header.Children.Add(identity);
-        content.Children.Add(header);
-        SetRow(footer, 1);
-        content.Children.Add(footer);
-        var card = Card(content, new Thickness(14));
-        card.MinHeight = 124;
-        return card;
     }
 }

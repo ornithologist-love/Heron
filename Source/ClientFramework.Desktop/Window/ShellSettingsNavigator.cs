@@ -43,7 +43,10 @@ public sealed class ShellSettingsNavigator : Grid
         return label;
     }
 
-    public void Add(string id, string title, Control content, bool separate = false)
+    public void Add(string id, string title, Control content, bool separate = false) =>
+        Add(id, title, content, separate, null);
+
+    public void Add(string id, string title, Control content, bool separate, Control? headerActions)
     {
         var button = new Button { Content = title, HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 9),
@@ -52,7 +55,17 @@ public sealed class ShellSettingsNavigator : Grid
         button.Click += (_, _) => Select(id);
         _menu.Children.Add(button);
         var section = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
-        section.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold });
+        var heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center };
+        if (headerActions == null) section.Children.Add(heading);
+        else
+        {
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+            SetColumn(headerActions, 1);
+            header.Children.Add(heading);
+            header.Children.Add(headerActions);
+            section.Children.Add(header);
+        }
         SetRow(content, 1);
         section.Children.Add(content);
         _items.Add(id, (button, section, separate));

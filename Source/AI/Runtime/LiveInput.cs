@@ -98,7 +98,8 @@ internal sealed class LiveInput(TurnStore store, CancellationToken token, ITurnC
     public async Task<bool> Decide(ToolApprovalRequestContent request, TargetAgent? child, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (request.ToolCall is not FunctionCallContent call || call.Name == "run_skill_script") return false;
+        if (request.ToolCall is not FunctionCallContent call ||
+            call.Name == "run_skill_script" && browser is not BrowserRun { FullAccess: true }) return false;
         if (browser != null)
         {
             var granted = await browser.ApproveAsync(call, child, cancellationToken);

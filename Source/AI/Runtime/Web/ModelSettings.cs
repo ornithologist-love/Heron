@@ -9,7 +9,7 @@ internal sealed record ChatConfiguration(string? Model = null, string? Permissio
 internal sealed record SessionOptionUpdate(string Session, string Provider, string Model, string Option, JsonElement Value);
 
 internal sealed record Preferences(int Revision, Dictionary<string, JsonElement> Values);
-internal sealed record PreferenceChange(string Namespace, JsonElement Value, int Revision);
+internal sealed record PreferenceChange(string Namespace, JsonElement Value, int Revision, bool ConfirmFullAccess = false);
 
 internal static class ModelSettings
 {
@@ -24,6 +24,9 @@ internal static class ModelSettings
         ["ui-permission"] = ["fullAccessAcknowledged"],
         ["permission"] = ["defaultPreset"]
     };
+
+    internal static bool AllowsFullAccess(ChannelModel model) =>
+        !model.Gateway && model.Agent is null or { Protocol: "codex" or "acp" };
 
     internal static async Task<string[]> Discover(ModelProbe draft, CancellationToken token)
     {
@@ -44,7 +47,7 @@ internal static class ModelSettings
         throw new InvalidOperationException("获取模型列表失败，请检查地址和密钥，或手动填写模型 ID。");
     }
 
-    public static void Register(WebApplication app, WebSettings settings, Func<string, WebChat> openChat,
+    public static Func<string?> Register(WebApplication app, WebSettings settings, Func<string, WebChat> openChat,
         Func<WebModels> models)
     {
         app.MapPost("/api/models/discover", async (HttpRequest request, ModelProbe draft, CancellationToken token) =>
@@ -75,15 +78,23 @@ internal static class ModelSettings
         var preferences = TurnStore.Read<Preferences>(file) ?? new Preferences(0, []);
         var gate = new object();
         app.MapGet("/api/preferences", () => { lock (gate) return preferences; });
-        app.MapPost("/api/preferences", (PreferenceChange update) =>
+        app.MapPost("/api/preferences", (PreferenceChange update, HttpRequest request) =>
         {
             if (!Fields.TryGetValue(update.Namespace, out var allowed) || update.Value.ValueKind != JsonValueKind.Object ||
                 update.Value.GetRawText().Length > 8192 || update.Value.EnumerateObject().Any(field =>
                     !allowed.Contains(field.Name) || field.Value.ValueKind is JsonValueKind.Array or JsonValueKind.Object))
                 throw new ArgumentException("无效的偏好设置。");
-            if (update.Namespace == "permission" && update.Value.TryGetProperty("defaultPreset", out var preset)
-                && preset.GetString() is not ("read-only" or "workspace-write"))
-                throw new ArgumentException("无效的权限设置。");
+            if (update.Namespace == "permission" && update.Value.TryGetProperty("defaultPreset", out var preset))
+            {
+                if (preset.ValueKind != JsonValueKind.String || preset.GetString() is not ("read-only" or "workspace-write" or WebChat.FullAccess))
+                    throw new ArgumentException("无效的权限设置。");
+                if (preset.GetString() == WebChat.FullAccess)
+                {
+                    HostFeatures.Local(settings, request);
+                    WorkspaceFiles.Local(request.HttpContext);
+                    if (WebHost.Remote(request.HttpContext) || !update.ConfirmFullAccess) throw new UnauthorizedAccessException();
+                }
+            }
             lock (gate)
             {
                 if (preferences.Revision != update.Revision)
@@ -105,6 +116,8 @@ internal static class ModelSettings
                 if (input.Model == null && input.Permission == null && input.Effort == null && input.Fast == null && input.Orchestrate == null)
                     throw new ArgumentException("请指定会话配置。");
                 var model = models().Get(input.Model ?? doc.Model);
+                if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
+                    throw new InvalidOperationException("此会话使用了仅本机可用的模型，请先切换到远程可用模型。");
                 if (input.Orchestrate != null)
                 {
                     if (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration)
@@ -137,12 +150,15 @@ internal static class ModelSettings
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
                 if (input.Permission != null && model.Agent?.Protocol is "ag-ui")
                     throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
-                var fullAllowed = model.Agent is null or { Protocol: "codex" or "acp" } && !model.Gateway;
+                var fullAllowed = AllowsFullAccess(model);
                 var full = input.Permission == WebChat.FullAccess ||
                     (input.Permission == null && chat.Permission == WebChat.FullAccess && fullAllowed);
-                if (full || chat.Permission == WebChat.FullAccess) HostFeatures.Local(settings, request);
+                var sharedFull = full && WebHost.SharedRemote(request.HttpContext);
+                if ((full || chat.Permission == WebChat.FullAccess) && !sharedFull && !WebHost.PersonalRemote(request.HttpContext))
+                    HostFeatures.Local(settings, request);
                 if (input.Permission == WebChat.FullAccess && (!input.ConfirmFullAccess || !fullAllowed))
                     throw new UnauthorizedAccessException();
+                Guid? tab = sharedFull ? WebChat.SharedTab(request) : null;
                 // Keep the fallback read-only for unattended runs and forks.
                 var readOnly = input.Permission switch
                 {
@@ -156,8 +172,9 @@ internal static class ModelSettings
                     : doc.Scope;
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);
-                chat.Configure(model.ID, readOnly, scope, full, effort, input.Fast ?? (switchRoute ? false : null), clearEffort,
+                chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast ?? (switchRoute ? false : null), clearEffort,
                     previousModel?.Provider.Model, previousModel?.ID, input.Orchestrate, switchRoute);
+                if (input.Permission != null) chat.SetSharedTab(tab);
                 if (input.Model != null || input.Effort != null)
                     models().SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
                 return chat.Summary();
@@ -204,5 +221,12 @@ internal static class ModelSettings
             }
             return Results.Ok(SessionOptionsReply(input.Session, input.Provider, input.Model));
         });
+        return () =>
+        {
+            lock (gate)
+                return preferences.Values.TryGetValue("permission", out var value) &&
+                    value.ValueKind == JsonValueKind.Object && value.TryGetProperty("defaultPreset", out var preset) &&
+                    preset.ValueKind == JsonValueKind.String ? preset.GetString() : null;
+        };
     }
 }

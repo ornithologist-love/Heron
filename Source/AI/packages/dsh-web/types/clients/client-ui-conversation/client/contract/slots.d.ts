@@ -332,6 +332,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
             scope: 'root';
             owner: HeroBrandMarkOwnerProps;
         };
+        'conversation.hero.footer': {
+            kind: 'list';
+            scope: 'root';
+            owner: { children?: never };
+        };
         /** Agent-preset control staged for a New Session. */
         'conversation.hero.agentPreset': {
             kind: 'single';
@@ -486,6 +491,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
                 };
                 'conversation.hero.workspace.icon': {
                     kind: 'single';
+                    scope: 'root';
+                };
+                'conversation.hero.footer': {
+                    kind: 'list';
                     scope: 'root';
                 };
                 'conversation.hero.agentPreset': {

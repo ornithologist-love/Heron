@@ -47,7 +47,7 @@ internal static class WebCapabilities
     private sealed record Connector(string Name, bool Active, [property: JsonPropertyName("oauth")] bool OAuth,
         string? Transport = null, string? Package = null, bool NeedsLogin = false,
         bool Custom = false, bool? Enabled = null, string? Origin = null);
-    private sealed record Group(string Title, Connector[] Servers, string? Icon = null, string? Zh = null, string? En = null);
+    private sealed record Group(string Package, string Title, Connector[] Servers, string? Icon = null, string? Zh = null, string? En = null);
 
     // The browser never reconciles MCP sources. Resolve once using the same precedence and
     // reserved endpoint filter as a turn. Project only display metadata, never an MCPServer.
@@ -89,10 +89,10 @@ internal static class WebCapabilities
             var members = new List<Connector>();
             foreach (var name in card.Servers)
                 if (packages.Remove(name, out var member)) members.Add(member);
-            if (members.Count != 0) groups.Add(new(card.Title, members.ToArray(), card.Icon, card.Zh, card.En));
+            if (members.Count != 0) groups.Add(new(card.Package, card.Title, members.ToArray(), card.Icon, card.Zh, card.En));
         }
         foreach (var member in packages.Values)
-            groups.Add(new(plugins.First(p => p.Name == member.Package).Title, [member]));
+            groups.Add(new(member.Package!, plugins.First(p => p.Name == member.Package).Title, [member]));
         return (groups.ToArray(), personal.ToArray());
     }
 

@@ -118,7 +118,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 }
             }
             if (_catalog.IsHost(owner) && browser is BrowserRun { External: false, OpenTool: { } open }) functions = [.. functions, open];
-            if (_catalog.IsHost(owner) && browser is BrowserRun { Desktop: { } desktop }) functions = [.. functions, .. desktop.Tools()];
+            if (direct?.Scheduled == true && _catalog.IsHost(owner) && browser is BrowserRun { Desktop: { } desktop })
+                functions = [.. functions, .. desktop.Tools()];
             answer = await Run(context, owner, instructions, prompt, functions, true, token, workflow: tools);
             if (tools.Transfer is { } transfer)
             {
@@ -251,6 +252,11 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             ? new ContextCompactor(window.Value, output!.Value) : null;
         var profile = CapabilityProfile.Resolve(role, _catalog.Roles[store.Previous.Owner], root, _catalog.IsBuiltIn(name), direct);
         var mcp = _mcp.ForAgent();
+        if (browser is BrowserRun { Web: { } providerWeb } && direct?.NoTools != true && !profile.Unattended)
+            functions = [.. functions, .. providerWeb.Tools()];
+        if (root && _catalog.IsHost(name) && browser is BrowserRun { Desktop: { } desktop } &&
+            direct is { Scheduled: false, NoTools: false })
+            mcp.DesktopTools = desktop.Tools().Where(t => role.Allows(t.Name)).ToArray();
         var hosted = root && web != null;
         var id = root ? "main" : ChildID(scope);
         using var client = new TurnStore.JournalClient(transport, store, scope, budget, role, id, childBudget, mcp,
@@ -362,14 +368,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             {
                 var permitted = _hooks == null || await _hooks.Emit("PermissionRequest", token, id, name,
                     request.ToolCall as FunctionCallContent);
-                // Only the native worker's sandboxed shell inherits the foreground grant.
-                // External agents and MCP approvals do not pass through this tool path.
-                var grantedShell = !root && profile.WritableRole && !profile.Unattended &&
-                    browser is BrowserRun { External: false } &&
-                    direct is { FullAccess: true, Scheduled: false, ReadOnly: false } &&
-                    request.ToolCall is FunctionCallContent { Name: "run_shell" };
-                var approved = permitted && (grantedShell || (web != null ? await web.ApproveAsync(bridge, store, request, child, token)
-                    : _input != null && await _input.Decide(request, child, token)));
+                var approved = permitted && (web != null ? await web.ApproveAsync(bridge, store, request, child, token)
+                    : _input != null && await _input.Decide(request, child, token));
                 if (!approved && request.ToolCall is FunctionCallContent call)
                 {
                     progress?.Finish(call.CallId, "denied");

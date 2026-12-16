@@ -376,6 +376,45 @@ test('interactive tool loops retain gross usage but only charge fresh input and 
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('full access skips desktop task listing approval but not starting a task', webOptions, async t => {
+  let tool = ['list_automations', {}]
+  const { call, until, requests, chat } = await webFixture(t, ({ messages }) =>
+    messages.at(-1).role === 'user' ? tool : 'done', { desktop: true, orchestrate: false })
+  async function send(permission) {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text: 'desktop automation', permission })).status, 202)
+    return id
+  }
+
+  const restricted = await send('workspace-write')
+  const restrictedState = await until(s => s.pending || !s.chat.active)
+  assert.equal(restrictedState.pending?.tool, 'list_automations')
+  assert.deepEqual(requests, [])
+  assert.equal((await call(chat + '/turns/' + restricted + '/approve', {
+    challenge: restrictedState.pending.id, allow: false,
+  })).status, 204)
+  await until(s => !s.chat.active)
+
+  const permission = 'danger-full-access'
+  assert.equal((await call(chat + '/configuration', { permission, confirmFullAccess: true })).status, 200)
+  await send(permission)
+  const listed = await until(s => s.pending || !s.chat.active)
+  assert.ok(!listed.pending)
+  assert.equal(listed.rounds.at(-1).status, 'completed')
+  assert.deepEqual(requests, [{ action: 'list' }])
+
+  tool = ['run_automation', { taskId: 'fixture', name: 'Fixture' }]
+  const start = await send(permission)
+  const startState = await until(s => s.pending || !s.chat.active)
+  assert.equal(startState.pending?.tool, 'run_automation')
+  assert.deepEqual(requests, [{ action: 'list' }])
+  assert.equal((await call(chat + '/turns/' + start + '/approve', {
+    challenge: startState.pending.id, allow: false,
+  })).status, 204)
+  await until(s => !s.chat.active)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('scheduled turns wait for foreground approval and never join its queue', webOptions, async t => {
   const { call, until, requests, scheduled, chat } = await webFixture(t, (_, step) => step === 1
     ? ['create_schedule', { name: 'fruit', prompt: 'pear', mode: 'existing', frequency: 'interval', minutes: 30 }]
@@ -516,6 +555,27 @@ test('session mode controls the actual delegation tools independently of permiss
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
     for (const name of names) assert.equal(seen.at(-1).tools.some(t => t.function.name === name), enabled, name)
   }
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('confirmed default full access applies only to new local interactive sessions', webOptions, async t => {
+  const { call, restart, until } = await webFixture(t, () => 'ok')
+  const preexisting = (await until(() => true)).chat
+  const { revision } = await (await call('preferences')).json()
+  const value = { defaultPreset: 'danger-full-access' }
+  const change = { namespace: 'permission', value, revision }
+  assert.equal((await call('preferences', change)).status, 403)
+  assert.equal((await call('preferences', { ...change, confirmFullAccess: true })).status, 200)
+  await restart()
+  const create = async extra => {
+    const response = await call('chats', { model: preexisting.model, workspace: 'default', ...extra })
+    assert.equal(response.status, 200)
+    return (await response.json()).permission
+  }
+  assert.equal(await create({ useDefaultPermission: true }), value.defaultPreset)
+  assert.equal(await create({ useDefaultPermission: true, preview: true }), 'read-only')
+  assert.equal(await create({}), 'read-only')
+  assert.equal((await until(() => true)).chat.permission, preexisting.permission)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

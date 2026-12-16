@@ -20,6 +20,13 @@
         <Setter Property="FontWeight" Value="{DynamicResource NavItemWeight}" />
         <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <!-- In the rail, center icons across the entire row, not the expanded icon column. -->
+    <Style Selector="ListBox.sidebar.rail ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ListBox.sidebar.rail Panel.nav-icon-slot">
+        <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
     <Style Selector="ListBox.sidebar ListBoxItem.reordering">
         <Setter Property="Opacity" Value="0.6" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSelectedBrush}" />

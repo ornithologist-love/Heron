@@ -12,7 +12,7 @@ const remote = handler => async (...args) => {
 }
 const permissionOptions = ['read-only', 'workspace-write'].map(value => ({ value, name: value }))
 const fullAccess = 'danger-full-access'
-const sessionPermissions = host => host.info.gatewayOnly ? permissionOptions :
+const sessionPermissions = host => host.info.gatewayOnly && !host.info.personalRemote && !host.info.sharedRemote ? permissionOptions :
   [...permissionOptions, { value: fullAccess, name: fullAccess }]
 const profileNamespace = 'llm-pi-ai'
 const schemas = {
@@ -23,7 +23,7 @@ const schemas = {
   'ui-conversation': ConversationSettingsSchema,
   'ui-settings': z.object({ enabled: z.boolean().default(false) }),
   'ui-permission': z.object({ fullAccessAcknowledged: z.boolean().default(false) }),
-  permission: z.object({ defaultPreset: z.union(permissionOptions.map(o => o.value)).default('workspace-write') }),
+  permission: z.object({ defaultPreset: z.union([...permissionOptions.map(o => o.value), fullAccess]).default('workspace-write') }),
   [profileNamespace]: z.object({ providers: z.dict(z.object({
     baseURL: z.string(), apiKeyEnv: z.string(), api: z.union(['openai-completions', 'openai-responses']),
     models: z.array(z.object({ id: z.string(), contextWindow: z.number(), maxTokens: z.number() }))
@@ -65,10 +65,12 @@ function installModelDirectory(host) {
     const next = base && chat.effort ? { ...base, reasoningEffort: chat.effort } : base
     return { lastUsed: chat.blank ? null : next, next }
   }
+  const sharedFull = new Set()
   host.permissionSelection = chat => {
     const protocol = host.info.models.find(m => m.id === chat.model)?.externalProtocol
     if (protocol === 'ag-ui') return undefined
-    return { currentValue: chat.permission ?? (chat.readOnly ? 'read-only' : 'workspace-write') }
+    if (chat.archived) sharedFull.delete(chat.id)
+    return { currentValue: sharedFull.has(chat.id) ? fullAccess : chat.permission ?? (chat.readOnly ? 'read-only' : 'workspace-write') }
   }
   const configure = async (id, change) => {
     const chat = await host.api('chats/' + encodeURIComponent(id) + '/configuration', change)
@@ -76,7 +78,9 @@ function installModelDirectory(host) {
       host.info.defaultModel = chat.model
       host.info.defaultEffort = chat.effort ?? null
     }
-    host.publishChat(chat)
+    if (host.info.sharedRemote && change.permission)
+      change.permission === fullAccess ? sharedFull.add(id) : sharedFull.delete(id)
+    host.publishChat(chat, Boolean(host.info.sharedRemote && change.permission))
   }
   Object.assign(host.remote.session, {
     modelCatalog: remote(() => {
@@ -109,7 +113,15 @@ function installModelDirectory(host) {
     selectPermission: remote(({ sessionId, preset }) => {
       if (!sessionPermissions(host).some(o => o.value === preset)) throw Error('无效的工作区权限。')
       // Both the DSH picker and the slash-command popup require explicit risk acknowledgement.
-      return configure(sessionId, { permission: preset, confirmFullAccess: preset === fullAccess })
+      const current = host.info.chats.find(c => c.id === sessionId)
+      const change = { permission: preset, confirmFullAccess: preset === fullAccess }
+      if (host.info.gatewayOnly && current?.blank && !host.info.models.some(m => m.id === current.model)) {
+        const model = host.defaultModel()
+        if (!model) throw Error('暂无远程可用模型。')
+        change.model = model
+        change.effort = host.defaultEffort() ?? ''
+      }
+      return configure(sessionId, change)
     })
   })
   host.remote.llm = {
@@ -274,14 +286,15 @@ export async function installSettings(ctx, host) {
     const base = isModel ? { providers: profiles(host) } : ns === 'locale' ? { preference: 'zh' }
       : ns === 'common-brand' ? { profile: globalThis.__DSH_BRAND__.profile }
       : ns === 'ui-theme' ? { preference: hostLabel ? 'host' : theme, hostLabel: hostLabel || '', hostMode: theme } : {}
-    const user = isModel ? base : preferences.values[ns] || {}
+    const stored = isModel ? base : preferences.values[ns] || {}
+    const user = ns === 'permission' && host.info.gatewayOnly && stored.defaultPreset === fullAccess ? {} : stored
     return { ns, revision: isModel ? generation : preferences.revision, autoGenerate: false, applies: 'live',
       schema: schemas[ns].toJSON(), value: schemas[ns]({ ...base, ...user }), user, base, secrets: [] }
   }
-  host.defaultReadOnly = () => read('permission').value.defaultPreset === 'read-only'
+  host.defaultPermission = () => read('permission').value.defaultPreset
   globalThis.__DSH_PERMISSION_PRESET_OPTIONS__ = { colors: { [fullAccess]: '#eb8d55' }, rememberFullAccess: !host.info.gatewayOnly }
   services.permissionPresets = { catalog: remote(() => ({
-    options: sessionPermissions(host), defaultOptions: permissionOptions, defaultPreset: read('permission').value.defaultPreset
+    options: sessionPermissions(host), defaultOptions: host.info.gatewayOnly ? permissionOptions : sessionPermissions(host), defaultPreset: host.defaultPermission()
   })) }
   services.settings = {
     describe: remote(() => ({
@@ -316,7 +329,8 @@ export async function installSettings(ctx, host) {
         for (const model of profile.models) await host.api('models', setup(provider, profile, model))
         await host.refresh()
       } else {
-        try { preferences = await host.api('preferences', { namespace: ns, value: next, revision: preferences.revision }) }
+        try { preferences = await host.api('preferences', { namespace: ns, value: next, revision: preferences.revision,
+          confirmFullAccess: ns === 'permission' && !host.info.gatewayOnly && next.defaultPreset === fullAccess }) }
         catch (error) { preferences = await host.api('preferences'); throw error }
         if (ns === 'permission') host.emit('permission-presets/catalog-changed')
       }

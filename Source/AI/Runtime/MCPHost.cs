@@ -104,10 +104,12 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     private readonly HashSet<string> _searches = [];
 
     private HashSet<string>? _visible;
+    public AIFunction[] DesktopTools { get; set; } = [];
+    private IEnumerable<AITool> Searchable => DesktopTools.Concat(Catalog);
     private AITool[] PublishedTools()
     {
         if (_visible == null) return _connections.SelectMany(c => c.Tools).ToArray();
-        lock (_visible) return _connections.SelectMany(c => c.Tools).Where(t => _visible.Contains(t.Name)).ToArray();
+        lock (_visible) return Searchable.Where(t => _visible.Contains(t.Name)).ToArray();
     }
 
     public AIFunction EnableSearch()
@@ -116,19 +118,22 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
         string Search(string query)
         {
             var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var matches = _connections.SelectMany(c => c.Tools)
+            if (terms.Length == 0) return "Enter tool keywords.";
+            var matches = Searchable
                 .Where(t => terms.All(word => (t.Name + " " + t.Description).Contains(word, StringComparison.OrdinalIgnoreCase)))
-                .Take(12).ToArray();
+                .Take(6).ToArray();
             lock (_visible) _visible.UnionWith(matches.Select(t => t.Name));
             return System.Text.Json.JsonSerializer.Serialize(matches.Select(t => new { t.Name, t.Description }), Bridge.Json);
         }
         return AIFunctionFactory.Create(Search, name: "search_mcp_tools",
-            description: "Search configured MCP tool names and descriptions by keywords. Matching tools become available on the next model step. Calling them requires user approval.");
+            description: "Discover connector tools by keyword." +
+                (DesktopTools.Length > 0 ? " For desktop tasks use automation or schedule." : "") +
+                " Matches become callable next step. This does not search the public web.");
     }
 
     public void Bind(AIAgent agent, bool discovery)
     {
-        if (_connections.Length == 0 && !discovery) return;
+        if (_connections.Length == 0 && DesktopTools.Length == 0 && !discovery) return;
         _dispatcher = agent.GetService<FunctionInvokingChatClient>()
             ?? throw new InvalidOperationException("MAF tool dispatcher unavailable.");
         _otherTools = [.. _dispatcher.AdditionalTools ?? []];

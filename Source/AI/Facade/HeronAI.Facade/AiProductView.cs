@@ -27,6 +27,8 @@ public sealed partial class AiProductView : UserControl
     private bool _hasNavigation;
     private IDisposable? _readyTimeout;
     private readonly string? _view;
+    private string? _desktopFontOrigin;
+    private string? _desktopFontStyle;
     private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _pending = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _chatTransferGate = new(1, 1);
     private readonly Dictionary<string, TaskCompletionSource> _chatTransfers = new(StringComparer.Ordinal);
@@ -238,6 +240,7 @@ public sealed partial class AiProductView : UserControl
         if (_view == "hosted") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=hosted" }.Uri;
         if (_view == "session" && ClosePanelRequested != null)
             uri = new UriBuilder(uri) { Query = uri.Query.TrimStart('?') + "&sidePanel=1" }.Uri;
+        _desktopFontOrigin = uri.GetLeftPart(UriPartial.Authority);
         if (!_disposed) _browser.Navigate(uri);
     }
 
@@ -287,6 +290,26 @@ public sealed partial class AiProductView : UserControl
         try { await _browser.InvokeScript("window.dispatchEvent(new CustomEvent('heron-workspaces-changed',{detail:" + _runtime.SessionSchedules + "}))"); }
         catch (Exception error) { _runtime.Logger.LogDebug(error, "Workspace refresh interrupted"); }
     });
+
+    public Task ApplyDesktopFontStyleAsync(string style)
+    {
+        _desktopFontStyle = style;
+        return UpdateDesktopFontsAsync();
+    }
+
+    private async Task UpdateDesktopFontsAsync()
+    {
+        if (_disposed || _browserReleased || !_presentationReady.Task.IsCompletedSuccessfully ||
+            _desktopFontOrigin == null || _desktopFontStyle == null) return;
+        try
+        {
+            await _browser.InvokeScript("(() => { if (location.origin !== " + JsonSerializer.Serialize(_desktopFontOrigin) +
+                ") return; let el = document.getElementById('heron-desktop-fonts'); " +
+                "if (!el) { el = document.createElement('style'); el.id = 'heron-desktop-fonts'; document.head.append(el); } " +
+                "el.textContent = " + JsonSerializer.Serialize(_desktopFontStyle) + "; })()");
+        }
+        catch (Exception error) { _runtime.Logger.LogDebug(error, "Desktop font appearance could not be applied to this WebView"); }
+    }
 
     public async Task ApplyThemeAsync(string mode)
     {
@@ -550,6 +573,7 @@ public sealed partial class AiProductView : UserControl
                     _readyTimeout = null;
                     HasLoadFailed = false;
                     _presentationReady.TrySetResult();
+                    _ = UpdateDesktopFontsAsync();
                     if (_pendingWorkspaceRefresh || _runtime.SessionSchedules != "{}") OnWorkspacesChanged();
                     if (_resumingBrowser) break;
                     if (_manageBrowserVisibility) _browser.IsVisible = true;

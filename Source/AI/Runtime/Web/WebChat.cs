@@ -77,6 +77,17 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         Terminals.CloseAll();
     }
     public string Permission => _fullAccess ? FullAccess : document.ReadOnly ? "read-only" : "workspace-write";
+
+    // A shared machine must never persist a browser's elevation in its chat document.
+    private Guid? _sharedTab;
+    internal static Guid SharedTab(HttpRequest request) =>
+        Guid.TryParseExact(request.Headers["X-Heron-Tab"].ToString(), "D", out var tab) && tab != Guid.Empty
+            ? tab : throw new UnauthorizedAccessException();
+    internal void SetSharedTab(Guid? tab) => _sharedTab = tab;
+    internal string RequestPermission(HttpRequest? request) =>
+        _sharedTab is { } tab && request != null && WebHost.SharedRemote(request.HttpContext) &&
+        Guid.TryParseExact(request.Headers["X-Heron-Tab"].ToString(), "D", out var candidate) && candidate == tab
+            ? FullAccess : Permission;
     private BrowserRun? _active;
     private TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
@@ -159,7 +170,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 ConfirmedFullAccess = edit.Archived != true && previous.ConfirmedFullAccess };
             try { Save(); }
             catch { document = previous; throw; }
-            if (document.Archived) RevokeFullAccess();
+            if (document.Archived) { RevokeFullAccess(); _sharedTab = null; }
             if (document.Archived && !previous.Archived && settings.Desktop != null)
                 Bridge.Send(new { @event = "session-archived", sessionID = document.ID });
             Changed();
@@ -366,7 +377,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         lock (Sync)
         {
-            if (_fullAccess || _active?.External == true) HostFeatures.Local(settings, request);
+            if (_active?.AllowsControl(request.HttpContext) == false ||
+                (_active?.SharedFullAccess == true && RequestPermission(request) != FullAccess))
+                throw new UnauthorizedAccessException();
+            if (_active?.External == true || (_fullAccess && !WebHost.PersonalRemote(request.HttpContext)))
+                HostFeatures.Local(settings, request);
             return _active != null && _active.ID == id ? _active :
                 throw new InvalidOperationException("该回合已结束。");
         }
@@ -408,22 +423,24 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException("当前会话已归档。");
+            var permission = RequestPermission(request);
             if (fallbackTurn != null)
             {
                 if (document.Rounds.LastOrDefault() is not { Status: "running" or "completed" } last ||
-                    last.ID != fallbackTurn || incoming?.Permission != Permission)
+                    last.ID != fallbackTurn || incoming?.Permission != permission)
                     throw new InvalidOperationException("会话已切换回合或权限，请核对后重新发送。");
                 if (!last.SupportsSteering)
                     throw new InvalidOperationException("当前外部 Agent 未声明插话能力，请使用排队发送。");
             }
             // Deferred execution may never retain a request, bearer token or remote model grant.
-            if (document.Queue.Length != 0 || _active != null || _fullAccess)
+            if (document.Queue.Length != 0 || _active != null ||
+                (_fullAccess && (request == null || !WebHost.PersonalRemote(request.HttpContext))))
             {
                 if (request != null) HostFeatures.Local(settings, request);
                 else if (settings.GatewayOnly) throw new UnauthorizedAccessException();
             }
-            if (_fullAccess && (item.Agent is { Protocol: not ("codex" or "acp") } || item.Gateway)) throw new UnauthorizedAccessException();
-            if (incoming != null && incoming.Schedule == null && (_fullAccess || incoming.Permission != null) && incoming.Permission != Permission)
+            if (permission == FullAccess && (item.Agent is { Protocol: not ("codex" or "acp") } || item.Gateway)) throw new UnauthorizedAccessException();
+            if (incoming != null && incoming.Schedule == null && (permission == FullAccess || incoming.Permission != null) && incoming.Permission != permission)
                 throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
             if (_active != null)
             {
@@ -443,7 +460,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             };
             if (prompt.Text.Length > 500_000) throw new ArgumentException("本轮消息过长。");
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
-            var fullAccess = prompt.Schedule == null && _fullAccess;
+            var fullAccess = prompt.Schedule == null && permission == FullAccess;
             var readOnly = prompt.Schedule != null ? document.ReadOnly || prompt.Permission != "workspace-write" : document.ReadOnly && !fullAccess;
             var members = workspaces.List().First(w => w.Path == document.Workspace).Roots.Skip(1)
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
@@ -479,6 +496,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var run = _active = new(this, round, prompt, connection, prompt.Schedule == null && local && DockingSessions.CanOpen(settings),
                 batch, status => workspaces.Finish(this, models, round, status))
             {
+                SharedFullAccess = fullAccess && !_fullAccess,
                 AdditionalRoots = members,
                 Desktop = local && request != null && item.Agent == null && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null

@@ -6,7 +6,8 @@ export async function installWorkspaces(ctx, host) {
   const ok = value => ({ ok: true, value })
   const fail = (message, code = 'gateway/internal', details = {}) => ({ ok: false, error: new RemoteError(code, message, details) })
   // The loopback port changes on each launch. Keep the layout with its host profile.
-  let layout = info.gatewayOnly ? {} : await api('workspace-layout')
+  let layout = info.gatewayOnly ? { pins: info.pinnedSessionIds } : await api('workspace-layout')
+  if (info.personalRemote) host.subscribe(() => { layout.pins = info.pinnedSessionIds })
   host.reloadLayout = () => update(async () => {
     if (!info.gatewayOnly) layout = await api('workspace-layout')
   })
@@ -34,6 +35,8 @@ export async function installWorkspaces(ctx, host) {
     return next
   }
   host.workspaceId = path => info.workspaces.find(w => w.path === path)?.id
+  host.unboundWorkspaceId = info.hostIntegration === 'ksf' && info.workspaces.some(w => w.id === 'default')
+    ? 'default' : undefined
   host.defaultWorkspace = () => info.chats.filter(c => !c.archived && host.workspaceId(c.workspace))
     .sort((a, b) => b.updated - a.updated).map(c => host.workspaceId(c.workspace))[0] ?? 'default'
   const row = id => {
@@ -46,7 +49,9 @@ export async function installWorkspaces(ctx, host) {
       updatedAt: new Date(sessions[0]?.updated || w.created || 0).toISOString() }
   }
   const baseline = () => ({
-    items: sortBy(info.workspaces.map(w => w.id), 'workspaces').map(row),
+    // Keep the default root available to session creation, but let its chats
+    // fall through to the same ungrouped section as the desktop catalog.
+    items: sortBy(info.workspaces.filter(w => w.id !== host.unboundWorkspaceId).map(w => w.id), 'workspaces').map(row),
     archivedSessionIds: info.chats.filter(c => c.archived).map(c => c.id),
     pinnedSessionIds: read('pins').filter(id => info.chats.some(c => c.id === id && !c.archived)),
   })
@@ -75,7 +80,10 @@ export async function installWorkspaces(ctx, host) {
   }
   host.remote.workspace = {
     follow: signal => host.snapshots(signal, first => ({ type: first ? 'baseline' : 'replace', value: baseline() })),
-    initializeDefault: async () => ok({workspace: row(host.defaultWorkspace())}),
+    initializeDefault: async () => {
+      const id = host.defaultWorkspace()
+      return ok(id === host.unboundWorkspaceId ? undefined : {workspace: row(id)})
+    },
     async create({path}) {
       const id = host.workspaceId(path)
       if (id) return ok({workspace: row(id), created: false})

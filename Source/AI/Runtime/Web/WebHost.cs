@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 internal sealed record AutomationSource(string SessionId, string Version);
 internal sealed record InterruptTool(string CallId);
 internal sealed record CreateChat(string Model, string Workspace, bool ReadOnly = true, string? History = null,
-    AutomationSource? Automation = null, bool Preview = false, string? Effort = null, bool Orchestrate = false);
+    AutomationSource? Automation = null, bool Preview = false, string? Effort = null, bool Orchestrate = false, bool UseDefaultPermission = false);
 internal sealed record ScheduledTurn(string TaskID, string RunID);
 internal sealed record ScheduledPrompt(string TaskID, string RunID, string? SessionID, string? Model, string? Workspace,
     string Text, string Permission, bool Orchestrate);
@@ -26,6 +26,11 @@ internal sealed record QueueEdit(string Kind, string? Text);
 
 internal static class WebHost
 {
+    internal static bool Remote(HttpContext ctx) => ctx.Items.ContainsKey(typeof(Heron.AI.MAF.WebProductContext));
+    internal static bool PersonalRemote(HttpContext ctx) =>
+        ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { PersonalRemote: true };
+    internal static bool SharedRemote(HttpContext ctx) =>
+        ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { SharedRemote: true };
     private static readonly object ActivityLock = new();
     private static int _running;
 
@@ -75,10 +80,28 @@ internal static class WebHost
         var transcripts = history.Where(e => membership.ContainsKey(e.Title)).ToDictionary(HistoryImport.ChatID);
         ChannelModel? HistoryModel() => settings.GatewayOnly ? null :
             models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
-        IEnumerable<object> ListChats()
+        string[] RemotePins()
+        {
+            try
+            {
+                var layout = TurnStore.Read<System.Text.Json.Nodes.JsonObject>(Path.Combine(settings.WebState, "workspace-layout.json"));
+                if (layout?["pins"] is System.Text.Json.Nodes.JsonArray pins)
+                    return pins.Select(p => p?.ToString()).OfType<string>().Where(id =>
+                        chats.TryGetValue(id, out var chat) ? !chat.Deleted && !chat.Document.Archived &&
+                            chat.Document.ParentSessionId == null : transcripts.TryGetValue(id, out var entry) &&
+                            !membership[entry.Title].Archived && workspaces.ByPath(membership[entry.Title].Path) != null)
+                        .Distinct().ToArray();
+            }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+            { /* A missing or unreadable layout must not block chat history. */ }
+            return [];
+        }
+
+        IEnumerable<object> ListChats(bool remote)
         {
             var known = chats.ToArray();
-            foreach (var chat in known.Where(p => !p.Value.Deleted).OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary();
+            foreach (var chat in known.Where(p => !p.Value.Deleted && (!remote || p.Value.Permission != WebChat.FullAccess))
+                .OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary();
             if (transcripts.Count == 0 || HistoryModel() is not { } model) yield break;
             var ids = known.Select(p => p.Key).ToHashSet();
             foreach (var (id, entry) in transcripts)
@@ -123,6 +146,7 @@ internal static class WebHost
         using var hmr = settings.DevelopmentHmr ? DevelopmentHmr.Start(root) : null;
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         app.UseWebSockets();
+        using var product = Heron.AI.MAF.WebProduct.Attach(app, settings);
         static bool Same(string a, string b) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
         app.Use(async (context, next) =>
         {
@@ -133,10 +157,20 @@ internal static class WebHost
             res.Headers["X-Content-Type-Options"] = "nosniff";
             var frameOrigin = req.Path == "/" && req.Query.ContainsKey("remoteHost") ? "'self'" : "'none'";
             res.Headers["Content-Security-Policy"] = $"default-src 'self'; connect-src 'self' ws://127.0.0.1:{context.Connection.LocalPort}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors {frameOrigin}; base-uri 'none'; object-src 'none'; form-action 'self'";
-            if (req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" ||
+            if (product?.AcceptRemote(req) == true)
+            {
+                req.Headers.Remove("Authorization");
+                req.Headers["X-Dsh-Model-Remote"] = "1";
+                context.Items[typeof(Heron.AI.MAF.WebProductContext)] = product;
+                if (req.Path.StartsWithSegments("/api/chats") && req.RouteValues["id"] is string chatId &&
+                    chats.TryGetValue(chatId, out var target) && target.Permission == WebChat.FullAccess &&
+                    !product.PersonalRemote)
+                { res.StatusCode = 403; return; }
+            }
+            else if (req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" ||
                 req.Headers.Origin.Count != 0 && req.Headers.Origin.ToString() != $"http://{req.Host}")
             { res.StatusCode = 403; return; }
-            if (req.Path.StartsWithSegments("/heron-ai-host"))
+            else if (req.Path.StartsWithSegments("/heron-ai-host"))
             {
                 if (settings.ShellToken == null) { res.StatusCode = 404; return; }
                 if (!Same(req.Headers.Authorization.ToString(), "Bearer " + settings.ShellToken)) { res.StatusCode = 401; return; }
@@ -160,6 +194,9 @@ internal static class WebHost
         hmr?.Map(app);
         app.UseDefaultFiles();
         app.UseStaticFiles();
+        if (product?.RemoteModelGateway != null)
+            app.MapGet("/heron-ai-acp/model-gateway", (HttpContext ctx) =>
+                Remote(ctx) ? Results.Ok(new { enabled = true }) : Results.NotFound());
         app.MapGet("/heron-ai-host/workspaces", () => new { items = workspaces.List(), errors = Array.Empty<string>() });
         app.MapPut("/heron-ai-host/workspaces/{source}", (string source, ProjectList input) => workspaces.Replace(source, input));
         if (!settings.GatewayOnly)
@@ -167,23 +204,55 @@ internal static class WebHost
             app.MapPost("/heron-ai-host/workspaces/selected", (WorkspaceSelection input) => workspaces.Select(input.Path));
             app.MapPost("/heron-ai-host/workspaces/folders", (WorkspaceFolders input) => workspaces.ChangeFolders(input, chats.Values));
         }
-        using var product = Heron.AI.MAF.WebProduct.Attach(app, settings);
+        // Desktop-only, same-origin access to the packaged faces owned by the host. Never serve arbitrary paths.
+        if (settings.ShellToken != null && !settings.GatewayOnly &&
+            Environment.GetEnvironmentVariable("HERON_DESKTOP_FONT_DIRECTORY") is { Length: > 0 } fontDirectory &&
+            Path.IsPathFullyQualified(fontDirectory))
+        {
+            var faces = (from family in new[] { "GoogleSans", "NotoSansSC" }
+                         from weight in new[] { 400, 500, 600, 700 }
+                         select $"{family}-{weight}.ttf").ToHashSet(StringComparer.Ordinal);
+            app.MapGet("/desktop-fonts/{file}", (string file, HttpContext context) =>
+            {
+                WorkspaceFiles.Local(context);
+                if (!faces.Contains(file)) return Results.NotFound();
+                var path = Path.Combine(fontDirectory, file);
+                if (!File.Exists(path)) return Results.NotFound();
+                context.Response.Headers.CacheControl = "private, max-age=86400";
+                return Results.File(path, "font/ttf");
+            });
+        }
         HostFeatures.Register(app, settings);
         Docking.Register(app, settings, OpenChat, workspaces, () => models);
         WebTerminals.Register(app, settings, OpenChat, workspaces);
         DockingSessions.Register(app, settings, OpenChat, workspaces, chats, () => models);
         WebCapabilities.Register(app, settings);
-        app.MapGet("/api/models/pending", () => models.Pending);
-        app.MapGet("/api/bootstrap", () => new
+        app.MapGet("/api/models/pending", (HttpContext ctx) => Remote(ctx) ? 0 : models.Pending);
+        app.MapGet("/api/bootstrap", (HttpContext ctx) =>
         {
-            pendingLocalModels = models.Discover(),
-            runtime = "maf", hmr = hmr?.Active == true, localPicker = settings.ShellToken != null && !settings.GatewayOnly, theme = settings.HostTheme, settings.HostIntegration, models = models.List(), defaultModel = models.Default, defaultEffort = models.DefaultEffort, channels = models.Channels(), models.Notice, settings.GatewayOnly,
-            team = product?.Features, settings.AllowAgentOrchestration,
-            terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !settings.GatewayOnly,
-            workspaces = workspaces.List(), chats = ListChats(),
-            history, plugins = settings.Plugins.Describe(), skills = settings.SkillRoots.Length > 0,
-            mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
-                Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
+            var remote = Remote(ctx);
+            var personal = remote && product?.PersonalRemote == true;
+            var gatewayOnly = settings.GatewayOnly || remote;
+            var catalog = models;
+            var available = remote ? catalog.Options.Where(m => m.RemoteAvailable(ctx, settings))
+                .OrderByDescending(m => m.RemoteMachine(ctx)).ThenByDescending(m => m.ID == catalog.MachineDefault).ToArray() : [];
+            var selected = remote ? available.FirstOrDefault()?.ID : catalog.Default;
+            return new
+            {
+                pendingLocalModels = remote ? 0 : catalog.Discover(),
+                runtime = "maf", hmr = !remote && hmr?.Active == true,
+                localPicker = settings.ShellToken != null && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
+                models = remote ? available.Select(m => (m with { Gateway = true, Login = null }).Describe(false)).ToArray() : catalog.List(),
+                defaultModel = selected, defaultEffort = selected == catalog.Default ? catalog.DefaultEffort : null,
+                channels = remote ? [] : catalog.Channels(), catalog.Notice, gatewayOnly,
+                team = remote ? null : product?.Features, settings.AllowAgentOrchestration,
+                terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !gatewayOnly,
+                workspaces = workspaces.List(), chats = ListChats(remote && !personal),
+                personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins() : null,
+                history = remote ? [] : history, plugins = settings.Plugins.Describe(), skills = !remote && settings.SkillRoots.Length > 0,
+                mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
+                    Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
+            };
         });
         var pluginGate = new SemaphoreSlim(1, 1);
         app.MapPost("/api/plugins/{name}/{action}", async (string name, string action, CancellationToken token) =>
@@ -223,11 +292,15 @@ internal static class WebHost
             return new { rows = source.Messages, automation = new AutomationSource(id, TurnStore.Hash(source.Messages)),
                 model = model?.ID, workspace = workspace?.ID };
         });
+        var defaultPermission = ModelSettings.Register(app, settings, OpenChat, () => models);
         app.MapPost("/api/chats", (CreateChat input, HttpRequest request) =>
         {
+            if (Remote(request.HttpContext) && (input.History != null || input.Automation != null))
+                throw new UnauthorizedAccessException();
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
                 throw new ArgumentException("请选择有效工作区。");
             var model = models.Get(input.Model);
+            if (Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings)) throw new UnauthorizedAccessException();
             if (input.Orchestrate && (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration))
                 throw new InvalidOperationException("当前会话不支持编排模式。");
             if (model.Agent != null && (input.History != null || input.Automation != null))
@@ -243,8 +316,19 @@ internal static class WebHost
             else seed = input.History == null ? [] : old.Load(input.History).Items;
             var scope = settings.ChatScope(model, workspace.Path);
             var id = Guid.NewGuid().ToString();
-            var doc = new ChatDocument(id, model.ID, workspace.Path, input.ReadOnly, scope, seed, [])
-                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate };
+            var preset = input.UseDefaultPermission && !Remote(request.HttpContext) && !settings.GatewayOnly &&
+                !input.Preview && input.History == null && input.Automation == null
+                ? defaultPermission() ?? "workspace-write" : null;
+            var fullAccess = preset == WebChat.FullAccess && ModelSettings.AllowsFullAccess(model);
+            if (fullAccess)
+            {
+                HostFeatures.Local(settings, request);
+                WorkspaceFiles.Local(request.HttpContext);
+            }
+            // An incompatible model falls back to read-only, not to wider write access.
+            var readOnly = preset switch { "workspace-write" => false, "read-only" or WebChat.FullAccess => true, _ => input.ReadOnly };
+            var doc = new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, seed, [])
+                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate, ConfirmedFullAccess = fullAccess };
             var chat = new WebChat(doc, settings, input.Preview && (input.Automation != null || input.History != null));
             chat.Save();
             chats[id] = chat;
@@ -262,7 +346,6 @@ internal static class WebHost
             }
             finally { pluginGate.Release(); }
         });
-        ModelSettings.Register(app, settings, OpenChat, () => models);
         if (!settings.GatewayOnly) WorkspaceFiles.Register(app, workspaces, chats);
         // Only the desktop control token can supply a task identity. Keep user batches intact.
         if (settings.Desktop != null)
@@ -393,7 +476,7 @@ internal static class WebHost
             BrowserRun? run;
             lock (chat.Sync)
             {
-                if (fallback && chat.Permission != input.Permission)
+                if (fallback && chat.RequestPermission(request) != input.Permission)
                     throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
                 run = fallback && !chat.Active ? null : chat.Current(turn, request);
             }
@@ -418,6 +501,7 @@ internal static class WebHost
         });
         await app.StartAsync();
         var origin = new Uri(app.Urls.Single());
+        product?.Started(origin.Port);
         var url = origin.AbsoluteUri + "?auth=" + secret;
         var ready = new { @event = "ready", port = origin.Port, url, runtime = "maf", pid = Environment.ProcessId,
             startupMs = watch.ElapsedMilliseconds, hmr = hmr?.Active == true };

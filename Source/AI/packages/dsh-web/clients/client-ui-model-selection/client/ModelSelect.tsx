@@ -122,13 +122,21 @@ export function ModelSelect(
   const hasRecommended = groups.some(group => group.models.some(model => model.recommended === true))
   // With a setup contribution, a provider with an empty catalog stays listed (matched by its name while searching).
   const listEmptyProviders = offersProviderSetup()
-  const filteredGroups = useMemo(() => groups.map(group => ({
-    ...group,
-    models: rankByName(group.models.filter(model => !recommendedOnly
-      || !group.models.some(item => item.recommended === true) || model.recommended === true), showSearch ? query.trim() : ''),
-  })).filter(group => group.models.length > 0 || (listEmptyProviders && groups.find(source => source.id === group.id)?.models.length === 0
-    && (query.trim() === '' || group.provider.name.toLowerCase().includes(query.trim().toLowerCase())))),
-  [groups, query, showSearch, recommendedOnly, listEmptyProviders])
+  const filterQuery = showSearch ? query.trim() : ''
+  const currentProvider = state.current?.provider
+  const currentModel = state.current?.model
+  const filteredGroups = useMemo(() => groups.map(group => {
+    const hasShortlist = group.id === 'cursor' || group.id === 'codex'
+    // The shortlist is only a default view: search includes every route,
+    // and an existing choice stays visible even when it is not recommended.
+    const filter = recommendedOnly && (!hasShortlist || filterQuery === '')
+      && group.models.some(model => model.recommended === true)
+    const models = filter ? group.models.filter(model => model.recommended === true
+      || (hasShortlist && currentProvider === group.id && model.id === currentModel)) : group.models
+    return { ...group, models: rankByName(models, filterQuery) }
+  }).filter(group => group.models.length > 0 || (listEmptyProviders && groups.find(source => source.id === group.id)?.models.length === 0
+    && (filterQuery === '' || group.provider.name.toLowerCase().includes(filterQuery.toLowerCase())))),
+  [groups, filterQuery, recommendedOnly, listEmptyProviders, currentProvider, currentModel])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
     provider: group.id, model: model.id,
   }))), [filteredGroups])

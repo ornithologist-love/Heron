@@ -10,10 +10,27 @@ internal sealed record ModelSetup(string Provider, string Endpoint, string API, 
 internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool Custom, ExternalAgent? Agent = null,
     HostedIdentity? Identity = null, string? ProviderName = null, string? ModelName = null,
     string? KeyLabel = null, string? HelpUrl = null, bool Picked = false, string? Offer = null, ProviderLogin? Login = null,
-    decimal? Credits = null, CodexAgent.CodexEffort[]? Efforts = null, string? DefaultEffort = null, bool ExplicitOffEffort = false)
+    decimal? Credits = null, CodexAgent.CodexEffort[]? Efforts = null, string? DefaultEffort = null, bool ExplicitOffEffort = false,
+    bool SupportsRemoteGateway = false)
 {
     public string ID => Agent?.SessionKey ?? TurnStore.Hash(new { Provider.ID, Provider.Endpoint, Provider.API, Provider.Model });
     public bool Personal => !Gateway && Agent == null && Identity == null;
+    public bool RemoteMachine(HttpContext context) =>
+        WebHost.SharedRemote(context) && Identity is { UsesMachineIdentity: true } && !Gateway && Agent == null;
+    public string? RemoteOwner(HttpContext context)
+    {
+        if (Login == null || !SupportsRemoteGateway ||
+            context.Items[typeof(Heron.AI.MAF.WebProductContext)] is not Heron.AI.MAF.IWebProduct { SharedRemote: true } host ||
+            host.RemoteLoginOwner(context, Provider.ID) is not { } owner) return null;
+        // The catalog shares one login across all models of a channel.
+        if (!context.Items.TryGetValue(Login, out var match))
+            context.Items[Login] = match = Login.CanReuse(owner);
+        return match is true ? owner : null;
+    }
+    public bool RemoteAvailable(HttpContext context, WebSettings settings) =>
+        WebHost.SharedRemote(context) && settings.ModelGatewayUrl == null
+            ? RemoteMachine(context) || RemoteOwner(context) != null
+            : SupportsRemoteGateway;
     public object Describe(bool hasKey)
     {
         var limits = Agent == null ? Provider.Limits() : default;
@@ -39,7 +56,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         var key = Provider.Key();
         if (string.IsNullOrWhiteSpace(key) && !Provider.Endpoint.IsLoopback)
             throw new InvalidOperationException("请在设置中配置此渠道的 API Key。");
-        return new(Provider, key, null);
+        return new(Provider, key, null) { Web = key == null ? null : Login?.Web(null, key) };
     }
 }
 
@@ -49,6 +66,7 @@ internal sealed class WebModels(WebSettings settings)
     private readonly SemaphoreSlim _edit = new(1);
     private string PathName => Path.Combine(settings.WebState, "models.json");
     public string? Default { get; private set; }
+    public string? MachineDefault { get; private set; }
     public string? DefaultEffort { get; private set; }
     public string? Notice { get; private set; }
     public ChannelModel[] Options => _models.Values.OrderBy(m => m.ID != Default).ThenBy(m => m.Agent != null).ThenBy(m => m.Provider.ID)
@@ -101,9 +119,10 @@ internal sealed class WebModels(WebSettings settings)
                 !channel.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array ||
                 Value(channel, "api") is not ("openai-completions" or "openai-responses")) continue;
             var shared = channel.TryGetProperty("public", out var flag) && flag.ValueKind == JsonValueKind.True;
-            var gateway = !shared && settings.ModelGatewayUrl != null && entry.Name != "automation" &&
+            var supportsGateway = !shared && entry.Name != "automation" &&
                 Value(channel, "api") == "openai-completions" &&
                 channel.TryGetProperty("credential", out var spec) && spec.ValueKind == JsonValueKind.Object;
+            var gateway = supportsGateway && settings.ModelGatewayUrl != null;
             if (!gateway && settings.GatewayOnly) continue;
             var integration = Value(channel, "integration");
             var binding = packageName != null && integration == packageName
@@ -120,7 +139,7 @@ internal sealed class WebModels(WebSettings settings)
             if (!Uri.TryCreate(help, UriKind.Absolute, out var link) || link.Scheme != "https" || link.UserInfo != "") help = null;
             var login = !gateway && binding?.Login != null && Value(channel, "api") == "openai-completions" &&
                 Uri.TryCreate(Value(channel, "base_url"), UriKind.Absolute, out var endpoint) &&
-                endpoint == ModelProvider.Server(binding.Login.Endpoint) ? new ProviderLogin(entry.Name, binding.Login) : null;
+                endpoint == ModelProvider.Server(binding.Login.Endpoint) ? new ProviderLogin(entry.Name, binding.Login, binding.WebPath) : null;
             var limits = new Dictionary<string, (int Window, int Output)>();
             foreach (var row in models.EnumerateArray())
             {
@@ -163,7 +182,7 @@ internal sealed class WebModels(WebSettings settings)
                         return (null, false);
                     }
                     var (efforts, explicitOff) = ReadEfforts();
-                    var item = new ChannelModel(provider, gateway, false, Identity: identity,
+                    var item = new ChannelModel(provider, gateway, false, Identity: identity, SupportsRemoteGateway: supportsGateway,
                         ProviderName: Value(channel,"name"), ModelName: Value(row,"name"),
                         KeyLabel: Value(credential, "label"), HelpUrl: help, Picked: Flag("heron_ai_picked"),
                         Offer: binding?.Offer, Login: login,
@@ -172,6 +191,7 @@ internal sealed class WebModels(WebSettings settings)
                         Efforts: efforts, ExplicitOffEffort: explicitOff);
                     _models[item.ID] = item;
                     if (Value(channel, "default_model") != id) continue;
+                    if (identity?.UsesMachineIdentity == true && entry.Name == preferredPublic) MachineDefault = item.ID;
                     if (shared && entry.Name == preferredPublic && identity!.Available &&
                         (settings.HostIntegration != null && binding?.HostIntegrations?.Contains(settings.HostIntegration) == true ||
                          settings.HostEdition != null && binding?.MachineEditions?.Contains(settings.HostEdition) == true))
@@ -491,7 +511,7 @@ internal sealed class WebModels(WebSettings settings)
         finally { _edit.Release(); }
     }
 
-    // A remote request is always bound to a gateway grant. Local provider keys never enter this transport.
+    // Unmanaged build hosts accept only a machine channel or owner-bound SSO.
     public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
     {
         var grant = request.Headers["x-dsh-model-grant"].ToString();
@@ -500,7 +520,25 @@ internal sealed class WebModels(WebSettings settings)
         {
             return model.Local();
         }
-        if (!model.Gateway || settings.ModelGatewayUrl == null || grant.Length > 2048 ||
+        if (model.RemoteMachine(request.HttpContext))
+        {
+            if (settings.ModelGatewayUrl != null || request.Headers.ContainsKey("x-dsh-model-grant"))
+                throw new InvalidOperationException("此构建机由个人模型网关管理，请选择个人渠道。");
+            return model.Identity!.Connect(model.Provider);
+        }
+        if (WebHost.SharedRemote(request.HttpContext) && settings.ModelGatewayUrl == null &&
+            !request.Headers.ContainsKey("x-dsh-model-grant"))
+        {
+            if (model.RemoteOwner(request.HttpContext) is not { } owner)
+                throw new InvalidOperationException("无法确认当前账号与构建机 CodeBuddy 登录一致，请切换到康师傅。");
+            return model.Login!.Connect(model.Provider, owner);
+        }
+        if (WebHost.Remote(request.HttpContext) && model.SupportsRemoteGateway && grant.Length == 0)
+            throw new InvalidOperationException("Remote 未签发个人模型授权，请检查服务器的模型网关配置。");
+        var gateway = model.Gateway && settings.ModelGatewayUrl != null ? new Uri(settings.ModelGatewayUrl) :
+            model.SupportsRemoteGateway && request.HttpContext.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct adapter
+                ? adapter.RemoteModelGateway : null;
+        if (gateway == null || grant.Length > 2048 ||
             !Regex.IsMatch(grant, @"\A[\w-]+\.[\w-]+\z")) throw new UnauthorizedAccessException();
         using var doc = JsonDocument.Parse(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(grant.Split('.')[0]));
         var claims = doc.RootElement;
@@ -511,7 +549,7 @@ internal sealed class WebModels(WebSettings settings)
         var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         http.DefaultRequestHeaders.Add("x-dsh-model-grant", grant);
         http.DefaultRequestHeaders.Add("x-dsh-model-session", session);
-        var endpoint = new Uri(new Uri(settings.ModelGatewayUrl), Uri.EscapeDataString(model.Provider.ID));
+        var endpoint = new Uri(gateway, Uri.EscapeDataString(model.Provider.ID));
         return new(model.Provider with { Endpoint = endpoint }, "gateway", http);
     }
 }
@@ -519,6 +557,11 @@ internal sealed class WebModels(WebSettings settings)
 internal sealed class ModelConnection(ModelProvider model, string? key, HttpClient? http, ExternalAgent? external = null) : IDisposable
 {
     public ExternalAgent? Agent => external;
+    internal string? RemoteOwner { get; init; }
+    internal ProviderWeb? Web { get; init; }
+    internal bool AllowsControl(HttpContext context) => RemoteOwner == null || !WebHost.Remote(context) ||
+        (context.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct host &&
+         host.RemoteLoginOwner(context, model.ID) == RemoteOwner);
     public IChatClient CreateClient(string? selected = null) => (model with { Model = selected ?? model.Model }).CreateClient(key, http);
     public void Dispose() => http?.Dispose();
 }

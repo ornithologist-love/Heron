@@ -422,8 +422,10 @@ export function installSessions(ctx, host) {
   async function create({ sessionId, workspaceId, cwd, fresh = false }) {
     const workspace = workspaceId ?? (cwd ? host.workspaceId(cwd) : host.defaultWorkspace())
     if (!workspace) throw Error('请选择已授权的工作区。')
+    const preset = host.defaultPermission()
     const existing = sessionId ? get(sessionId) : !fresh && info.chats.find(c =>
-      c.blank && !c.archived && !c.active && c.permission !== 'danger-full-access' && host.workspaceId(c.workspace) === workspace)
+      c.blank && !c.archived && !c.active && preset !== 'danger-full-access' && c.permission === preset &&
+      (!info.gatewayOnly || info.models.some(m => m.id === c.model)) && host.workspaceId(c.workspace) === workspace)
     if (existing) {
       if (!existing.blank || existing.archived || existing.active || host.workspaceId(existing.workspace) !== workspace)
         throw Error('无法复用该草稿。')
@@ -432,7 +434,7 @@ export function installSessions(ctx, host) {
     const model = host.defaultModel()
     if (!model) throw Error('请先在设置中添加模型。')
     const effort = host.defaultEffort?.()
-    const chat = await api('chats', { workspace, model, readOnly: host.defaultReadOnly(), ...(effort ? { effort } : {}) })
+    const chat = await api('chats', { workspace, model, useDefaultPermission: !info.gatewayOnly, readOnly: preset === 'read-only', ...(effort ? { effort } : {}) })
     await host.refresh()
     return { sessionId: chat.id }
   }
@@ -440,6 +442,7 @@ export function installSessions(ctx, host) {
   async function prompt({ requestId, sessionId, content, mode }, signal) {
     const chat = get(sessionId)
     const path = 'chats/' + chat.id + '/turns'
+    const permission = host.permissionSelection(chat)?.currentValue ?? chat.permission
     const text = content.filter(part => part.type === 'text').map(part => part.text).join('')
     const parts = content.filter(part => part.type !== 'text')
     const files = await Promise.all(parts.map(async part => {
@@ -450,9 +453,9 @@ export function installSessions(ctx, host) {
     }))
     if (chat.active && mode === 'steer')
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
-        permission: chat.permission, queueIfClosed: true }, 'POST', signal)
+        permission, queueIfClosed: true }, 'POST', signal)
     else
-      await api(path, { id: requestId, text, files, mode, permission: chat.permission }, 'POST', signal)
+      await api(path, { id: requestId, text, files, mode, permission }, 'POST', signal)
     for (const part of parts) receipts.delete(part.receiptId)
     return { accepted: true }
   }
