@@ -1,3 +1,4 @@
+import './mobile.css'
 import { useSyncExternalStore } from 'react'
 import { IconAgentPresetOutlineRegular, IconDataOutlineRegular, IconNewChatOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ProviderIcon } from '../client-ui-settings-models/client/ProviderIcon.tsx'
@@ -90,21 +91,41 @@ export function installModelMarks(ctx) {
     )))
   })
 
+  // Both native hosts already own their navigation, including when resized.
+  if (location.hash === '#heron-ai-view=hosted' || location.hash === '#heron-ai-view=session' ||
+      new URL(location.href).searchParams.get('view') === 'session' || window.__HERON_AI_SESSION_VIEW__) return
   const phoneMedia = matchMedia('(max-width: 767px)')
   const mobileIcon = d => (
     <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} aria-hidden="true">
       <path d={d} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
+  ctx.effect(() => {
+    const sync = () => document.documentElement.toggleAttribute('data-heron-phone', phoneMedia.matches)
+    sync()
+    phoneMedia.addEventListener('change', sync)
+    return () => {
+      phoneMedia.removeEventListener('change', sync)
+      document.documentElement.removeAttribute('data-heron-phone')
+    }
+  })
   function MobileHeader({ renderSlot }) {
     return (
       <div className="heron-ai-mobile-header">
-        <button className="heron-ai-mobile-icon" type="button" aria-label="会话列表" onClick={() => ctx.get('layout')?.showSidebar?.()}>
+        <button className="heron-ai-mobile-icon" type="button" aria-label="会话列表" onClick={() => {
+          const parentMenu = window.__HERON_AI_EMBEDDED__?.showSidebar
+          if (parentMenu) parentMenu()
+          else ctx.get('layout')?.showSidebar()
+        }}>
           {mobileIcon('M4 6h16M4 12h16M4 18h16')}
         </button>
         <span className="heron-ai-mobile-title">AI 助手</span>
         <div className="heron-ai-mobile-header-actions">
-          <button className="heron-ai-mobile-icon" type="button" aria-label="设置" onClick={() => ctx.get('settingsShell')?.open?.('general')}>
+          <button className="heron-ai-mobile-icon" type="button" aria-label="设置" onClick={() => {
+            const parentSettings = window.__HERON_AI_EMBEDDED__?.openSettings
+            if (parentSettings) parentSettings()
+            else ctx.get('settingsShell')?.open('general')
+          }}>
             {mobileIcon('M4 7h16M4 17h16M8 4v6M16 14v6')}
           </button>
           {renderSlot('heronAi.mobile.header.action', {})}
@@ -133,7 +154,7 @@ export function installModelMarks(ctx) {
     ctx.slots.inject(name, () => {
       let release
       const update = () => {
-        const enabled = phoneMedia.matches && !window.__HERON_AI_SESSION_VIEW__
+        const enabled = phoneMedia.matches
         if (enabled && !release) {
           release = ctx.slots.register({
             name, id: 'heron-ai-mobile-presentation', priority: -200,

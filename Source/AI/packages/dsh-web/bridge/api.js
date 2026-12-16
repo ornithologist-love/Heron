@@ -28,7 +28,7 @@ if (frame) window.addEventListener('pagehide', event => {
 export async function* directoryChanges(id, paths, signal) {
   if (signal.aborted || remoteHost) return
   const url = new URL('/file-stream/' + encodeURIComponent(id), location.href)
-  url.protocol = 'ws:'
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const socket = new WebSocket(url, ['heron-files', key])
   const frames = new ReadableStream({
     start(controller) {
@@ -53,7 +53,9 @@ export async function* directoryChanges(id, paths, signal) {
 
 function localStream(id, update, signal) {
   return new Promise(resolve => {
-    const socket = new WebSocket('ws://' + location.host + '/chat-stream/' + encodeURIComponent(id), ['heron-chat', key])
+    const url = new URL('/chat-stream/' + encodeURIComponent(id), location.href)
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const socket = new WebSocket(url, ['heron-chat', key])
     const close = () => socket.close()
     signal.addEventListener('abort', close, { once: true })
     socket.onmessage = event => {

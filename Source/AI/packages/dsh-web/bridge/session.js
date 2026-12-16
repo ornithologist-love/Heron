@@ -251,7 +251,8 @@ class Journal {
     const records = []
     const frames = []
     this.send = first ? entry => (entry.type === 'event' ? records : frames).push(entry) : send
-    const source = projections.values.modelSelection?.next
+    // Historical models may have left the catalog. The renderer uses empty strings for unknown provenance.
+    const source = projections.values.modelSelection?.next ?? { provider: '', model: '' }
     if (first && data.seed?.length) {
       this.append({ id: 'seed', started: data.rounds[0]?.started ?? data.chat.updated,
         items: data.seed, status: 'completed', seed: true }, source)

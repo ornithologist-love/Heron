@@ -1,0 +1,87 @@
+/* Shared phone presentation for the local sidecar and remote gateway.
+   Use public conversation anchors and product-owned controls. */
+html[data-heron-phone] {
+  --dsh-content-font-size: 16px;
+  --dsh-content-font-delta: 2px;
+  --dsh-composer-side-clearance: 16px;
+}
+html[data-heron-phone], [data-heron-phone] body, [data-heron-phone] #root {
+  height: var(--heron-viewport-height, 100dvh);
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+}
+[data-heron-phone] body { -webkit-text-size-adjust: 100%; }
+[data-heron-phone] [data-slot='main.conversation'] { min-width: 0; height: 100%; }
+[data-heron-phone] [data-conversation-content] {
+  min-width: 0;
+  --dsh-chat-content-width: 100%;
+  --dsh-composer-card-max-width: 100%;
+  --dsh-composer-side-clearance: 16px;
+}
+[data-heron-phone] [data-conversation-scroll] { overscroll-behavior-y: contain; }
+html[data-heron-phone] [data-conversation-content][data-content-phase='hero'] > [data-conversation-scroll] { justify-content: flex-start; }
+html[data-heron-phone] [data-content-phase='hero'] [data-composer-seat] { flex: 1 0 auto; padding-top: clamp(24px, 6dvh, 48px); }
+[data-heron-phone] [data-content-phase='hero'] [data-chain-overlay-fallback='conversation.composer'] > div { flex: 1; gap: 8px; padding-bottom: 0; }
+[data-heron-phone] [data-content-phase='hero'] [data-chain-overlay-fallback='conversation.composer'] > div > div:has([data-slot='conversation.hero.brand.mark']) { flex: none; height: auto; margin-bottom: auto; }
+/* Keep session options and the resident editor together at the bottom. */
+[data-heron-phone] [data-content-phase='hero'] [data-slot='conversation.composer.bar'] { display: block !important; flex: none; width: 100%; margin-top: 0; }
+[data-heron-phone] [data-composer-seat] { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+[data-heron-phone] [data-composer-card] {
+  border: none;
+  border-radius: 28px;
+  padding-top: 12px;
+  font-size: 16px;
+  line-height: 24px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-base));
+  box-shadow: 0 8px 32px color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+[data-heron-phone] [contenteditable='true'] { font-size: 16px; }
+[data-heron-phone] [data-chat-flow] { min-width: 0; overflow-wrap: anywhere; }
+[data-heron-phone] [data-chat-flow] pre { max-width: 100%; overflow-x: auto; }
+
+/* The phone header owns the drawer trigger. */
+[data-heron-phone] [data-shell-leading] { display: none; }
+[data-heron-phone] header:has(> [data-conversation-header-leading]) { padding: 4px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+[data-heron-phone] [data-phase='hero'] [data-slot='conversation.session.header'] { display: none !important; }
+[data-heron-phone] [data-conversation-header-leading] { grid-column: 1 / -1; width: 100%; }
+[data-heron-phone] [data-conversation-header-corner] { display: none; }
+.heron-ai-mobile-header { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 36px; }
+.heron-ai-mobile-title { font-size: 14px; font-weight: 500; white-space: nowrap; }
+.heron-ai-mobile-header-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.heron-ai-mobile-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.heron-ai-mobile-icon svg { width: 18px; height: 18px; }
+.heron-ai-mobile-icon:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.heron-ai-mobile-icon:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.heron-ai-mobile-header .heron-ai-mcp-trigger { padding: 6px 8px; font-size: 12px; font-weight: 500; gap: 6px; }
+.heron-ai-mobile-header .heron-ai-mcp-action { display: none; }
+
+/* Keep the current model visible, independently of secondary tools. The
+   nodes are the composer's original controls, with their native callbacks. */
+.heron-ai-mobile-controls { width: 100%; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 2px 4px; }
+.heron-ai-mobile-controls > button { flex: none; width: 30px; height: 36px; background: transparent; color: var(--dsw-alias-label-primary); }
+.heron-ai-mobile-controls > button svg { width: 22px; height: 22px; }
+.heron-ai-mobile-permission { flex: none; --dsh-composer-permission-text-display: none; }
+.heron-ai-mobile-permission button:has(> span:first-child[aria-hidden]) { width: 28px; height: 36px; padding: 0; justify-content: center; }
+.heron-ai-mobile-permission button:has(> span:first-child[aria-hidden]) > span[aria-hidden]:last-child { display: none; }
+.heron-ai-mobile-permission button > span:first-child[aria-hidden] svg { width: 20px; height: 20px; }
+.heron-ai-mobile-extras { display: contents; }
+.heron-ai-mobile-model { min-width: 0; flex: 1; display: flex; justify-content: center; --dsh-composer-model-text-display: block; --dsh-composer-model-icon-display: none; }
+.heron-ai-mobile-model > [data-slot] > div { width: 100%; }
+.heron-ai-mobile-model button { max-width: 100%; min-height: 36px; padding-inline: 0; font-size: 13px; font-weight: 400; color: var(--dsw-alias-label-primary); }
+.heron-ai-mobile-model [data-slot='conversation.input.model.icon'] > :is(img, span, svg) { width: 14px; height: 14px; }
+.heron-ai-mobile-submit { display: flex; align-items: center; flex: none; gap: 6px; }
+.heron-ai-mobile-submit[data-expanded] { flex: 1; }
+.heron-ai-mobile-submit > button { min-width: 32px; min-height: 36px; color: var(--dsw-alias-label-primary); }
+.heron-ai-mobile-submit > button:last-child { width: 36px; height: 36px; border-radius: 50%; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); }
+.heron-ai-mobile-submit > button:last-child:disabled { opacity: .3; }
+
+
+/* Settings becomes a page with a horizontal section selector. */
+[data-heron-phone] [data-shortcut-modal='settings'] { flex-direction: column; width: 100vw; max-width: 100vw; height: var(--heron-viewport-height, 100dvh); max-height: 100dvh; border-radius: 0; }
+[data-heron-phone] [data-settings-nav] { width: 100%; padding: 16px 48px 8px 16px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+[data-heron-phone] [data-settings-nav-list] { flex-direction: row; overflow-x: auto; overflow-y: hidden; gap: 4px; padding-bottom: 4px; }
+[data-heron-phone] [data-settings-nav-list] > button { flex: none; white-space: nowrap; }
+[data-heron-phone] [data-settings-content] { min-width: 0; min-height: 0; }
+[data-heron-phone] [data-settings-header] { position: absolute; top: 12px; right: 8px; height: auto; padding: 0; }
+[data-heron-phone] [data-settings-options] { padding: 16px; }
