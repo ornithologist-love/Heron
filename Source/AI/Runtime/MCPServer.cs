@@ -153,7 +153,14 @@ internal sealed record MCPServer
         Func<AuthorizationCallbackContext, CancellationToken, Task<AuthorizationResult?>>? callback = null)
     {
         var name = server.ServerName;
-        await using var client = await McpClient.CreateAsync(server.TransportFor(true, callback), cancellationToken: token);
+        // Browser consent runs inside server/discover. Its five-second probe timeout
+        // otherwise cancels the callback and starts a second login on initialize.
+        var options = new McpClientOptions
+        {
+            DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
+            InitializationTimeout = TimeSpan.FromMinutes(3)
+        };
+        await using var client = await McpClient.CreateAsync(server.TransportFor(true, callback), options, cancellationToken: token);
         await client.ListToolsAsync(cancellationToken: token);
         Console.Error.WriteLine($"[MCP] {name} connected.");
     }
