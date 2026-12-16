@@ -11,6 +11,7 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     {
         public readonly MCPServer Server = server;
         public McpClient? Client;
+        public string? Issue;
         public IAsyncDisposable? Subscription;
         public int Generation;
         private readonly SemaphoreSlim _refresh = new(1, 1);
@@ -34,9 +35,11 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
             catch (Exception error) when (!token.IsCancellationRequested)
             {
                 await CloseAsync();
+                Issue = MCPServer.ConnectionIssue(error);
                 var hint = Server.AuthType == "oauth" || Server.OAuth != null ? $" Try --mcp-login {Server.ServerName}." : "";
                 var message = $"MCP {Server.ServerName} unavailable ({error.GetType().Name}).{hint}";
-                if (Server.FailOnStartupError) throw new InvalidOperationException(message);
+                if (Issue != null) message = $"MCP {Server.ServerName}：{Issue}";
+                if (Server.FailOnStartupError) throw new InvalidOperationException(message, error);
                 Console.Error.WriteLine(message);
             }
         }
@@ -90,6 +93,7 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     // The root owns transports until all Pregel workers drain. Each Harness has its own
     // dispatcher, search results and snapshot, even when siblings refresh the same catalog.
     public MCPHost ForAgent() => new() { _connections = _connections, _borrowed = true };
+    public string? Issue(string name) => _connections.FirstOrDefault(c => c.Server.ServerName == name)?.Issue;
     public string[] Available => _connections.Where(c => c.Client != null && c.Tools.Length != 0)
         .Select(c => c.Server.ServerName).ToArray();
     public IEnumerable<AITool> Catalog => _connections.SelectMany(c => c.Tools);

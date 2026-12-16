@@ -119,12 +119,28 @@ internal sealed record MCPServer
             {
                 ClientId = OAuth?.ClientId, ClientSecret = OAuth?.ClientSecret, Scopes = OAuth?.Scopes,
                 RedirectUri = redirect,
+                DynamicClientRegistration = new() { ClientName = "Heron AI" },
                 TokenCache = new MCPTokenCache(TurnStore.Hash(new { ServerName, uri, OAuth?.ClientId, OAuth?.Scopes, redirect }), login ? null : OAuth?.Tokens),
                 // Only explicit login may invoke an interactive OAuth flow.
                 AuthorizationCallbackHandler = login ? callback : (_, _) => throw new InvalidOperationException("MCP login required.")
             };
         }
         return new HttpClientTransport(options);
+    }
+
+    // Keep OAuth responses, authorization URLs and bearer tokens out of diagnostics.
+    internal static string? ConnectionIssue(Exception error)
+    {
+        for (Exception? ex = error; ex != null; ex = ex.InnerException)
+        {
+            if (ex is InvalidOperationException { Message: "MCP login required." })
+                return "请在设置 → 连接器中点击「连接」完成授权";
+            if (ex is System.Security.Authentication.AuthenticationException)
+                return "TLS 握手失败，请检查网络访问策略与证书";
+            if (ex.Message.Contains("Dynamic client registration failed", StringComparison.OrdinalIgnoreCase))
+                return "OAuth 客户端注册失败，请检查服务端注册要求";
+        }
+        return error is HttpRequestException ? "无法连接到服务，请检查网络" : null;
     }
 
     public static async Task LoginAsync(string name, CancellationToken token)

@@ -185,6 +185,8 @@ internal static class WebCapabilities
             { return Results.Json(new { error = "服务再次请求授权，请检查账号权限后重试。" }, statusCode: 502); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             { return Results.Json(new { error = "等待授权超时，请重新连接。" }, statusCode: 504); }
+            catch (Exception ex) when (!token.IsCancellationRequested && MCPServer.ConnectionIssue(ex) is { } reason)
+            { return Results.Json(new { error = reason }, statusCode: 502); }
             catch (Exception) when (!token.IsCancellationRequested)
             { return Results.Json(new { error = "连接未完成，请检查浏览器授权结果或网络后重试。" }, statusCode: 502); }
             finally { checks.Release(); }
@@ -206,6 +208,8 @@ internal static class WebCapabilities
                 await host.ConnectAsync([server with { FailOnStartupError = true }], timeout.Token);
                 return Results.Ok(new { tools = host.Catalog.OfType<AIFunction>().Select(t => t.Name).Order().ToArray() });
             }
+            catch (Exception ex) when (!token.IsCancellationRequested && MCPServer.ConnectionIssue(ex) is { } reason)
+            { return Results.Json(new { error = reason }, statusCode: 502); }
             catch (Exception) when (!token.IsCancellationRequested) { return Results.StatusCode(502); }
             finally { checks.Release(); }
         });

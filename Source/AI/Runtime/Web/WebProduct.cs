@@ -38,9 +38,9 @@ internal static class WebProduct
                 var endpoint = settings.Plugins.Servers().SingleOrDefault(s => s.ServerName == server && s.Transport != "stdio")
                     ?? throw new InvalidOperationException($"未启用 {server}");
                 try { clients[server] = client = await McpClient.CreateAsync(endpoint.TransportFor(false), cancellationToken: timeout.Token); }
-                catch (HttpRequestException ex)
+                catch (Exception ex) when (MCPServer.ConnectionIssue(ex) is { } reason)
                 {
-                    throw new InvalidDataException($"{server} 连接失败 ({ex.StatusCode}, {ex.InnerException?.GetType().Name ?? ex.HttpRequestError.ToString()})");
+                    throw new InvalidDataException($"{server}：{reason}");
                 }
             }
             var result = await client.CallToolAsync(tool, JsonSerializer.SerializeToElement(arguments)

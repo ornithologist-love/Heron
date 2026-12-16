@@ -56,7 +56,8 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         if (names.Length == 0) return [];
         await using var probe = new MCPHost();
         await probe.ConnectAsync(servers.Where(s => names.Contains(s.ServerName)).Select(s => s with { FailOnStartupError = false }).ToArray(), token);
-        return names.Except(probe.Available).ToArray();
+        return names.Except(probe.Available)
+            .Select(name => probe.Issue(name) is { } issue ? $"{name}（{issue}）" : name).ToArray();
     }
 
 #pragma warning disable MAAI001

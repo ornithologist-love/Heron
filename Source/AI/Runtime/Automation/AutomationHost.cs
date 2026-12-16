@@ -181,7 +181,7 @@ internal static class AutomationHost
         {
             var failures = await agent.CheckAsync(required, token);
             var ok = failures.Length == 0;
-            var message = ok ? "MCP 前置校验通过。" : "以下 MCP 服务不可用，请检查配置或登录：" + string.Join("、", failures);
+            var message = ok ? "MCP 前置校验通过。" : "以下 MCP 服务不可用：" + string.Join("、", failures);
             TurnStore.Write(Path.Combine(directory, "mcp-preflight.json"), new { ok, servers = required, message });
             if (!ok) throw new RequestError(message);
             if (discover) TurnStore.Write(Path.Combine(directory, "capabilities.json"), await agent.CapabilitiesAsync(token));
