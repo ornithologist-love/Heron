@@ -90,8 +90,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
             throw new InvalidOperationException("当前会话不支持手动压缩。");
         if (!settings.IsWorkspace(original.Workspace) ||
-            settings.Scope(model, original.Workspace, original.InitialReadOnly ?? original.ReadOnly,
-                settings.Servers(original.Workspace), original.InitialModelID) != original.Scope)
+            !settings.MatchesScope(original, model, settings.Servers(original.Workspace)))
             throw new InvalidOperationException("工作区或渠道配置已变更。");
         var id = Guid.NewGuid().ToString();
         lock (Sync)
@@ -399,7 +398,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var (window, output) = provider.Limits();
         if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException("工作区不可用。");
         var servers = settings.Servers(document.Workspace);
-        if (settings.Scope(item, original.Workspace, original.InitialReadOnly ?? original.ReadOnly, servers, original.InitialModelID) != document.Scope)
+        if (!settings.MatchesScope(original, item, servers))
             throw new InvalidOperationException("模型网关或工具配置已变更，请新建会话。");
         lock (Sync)
         {

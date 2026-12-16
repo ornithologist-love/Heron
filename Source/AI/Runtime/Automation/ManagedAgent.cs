@@ -17,7 +17,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
     public string Model => Provider + "/" + selected.Provider.Model;
     public ManagedModel[] Models => models;
     public string Workspace => settings.Workspace;
-    public string Scope => TurnStore.Hash(new { kind, profile = settings.Scope(selected, Workspace, access == "none", servers),
+    public string Scope => TurnStore.Hash(new { kind, profile = settings.Scope(selected, Workspace, access == "none", servers, includeLogins: true),
         access, skills, restricted, synthesisOnly, instructions });
 
     public static async Task<ManagedAgent> CreateAsync(string stateRoot, string workspace, string? providerCatalogUrl,

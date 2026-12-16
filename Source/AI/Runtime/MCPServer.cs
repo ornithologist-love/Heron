@@ -18,6 +18,8 @@ internal sealed record MCPServer
     public string? AuthType { get; init; }
     public OAuthConfig? OAuth { get; init; }
     public bool Enabled { get; init; } = true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ActivatedByLogin { get; init; }
     public bool FailOnStartupError { get; init; }
     public int ToolCallTimeoutMs { get; init; } = 60_000;
     public sealed record OAuthConfig(string? ClientId, string? ClientSecret, string[]? Scopes,

@@ -110,10 +110,27 @@ internal sealed record WebSettings
         return !Contains(path, StateDir) && !Contains(State, path) && !Contains(Path.Combine(StateDir, "dsh"), path);
     }
 
-    public string Scope(ChannelModel model, string workspace, bool readOnly, MCPServer[] servers, string? modelIdOverride = null) =>
+    public string Scope(ChannelModel model, string workspace, bool readOnly, MCPServer[] servers, string? modelIdOverride = null,
+        bool includeLogins = false) =>
         TurnStore.Hash(new { ID = modelIdOverride ?? model.ID, model.Gateway, workspace, readOnly, SkillsDir, ModelGatewayUrl, Plugins.Fingerprint,
-            ModelGatewayMode, AllowAgentOrchestration, servers = servers.Select(s =>
+            ModelGatewayMode, AllowAgentOrchestration, servers = servers.Where(s => includeLogins || !s.ActivatedByLogin).Select(s =>
                 new { s.ServerName, s.Transport, s.Command, s.Args, s.Cwd, s.Url }) });
+
+    // A login activates a tool for the next turn. It must not change the key of the
+    // existing TurnStore. Older chats included already connected plugins in that key.
+    public bool MatchesScope(ChatDocument chat, ChannelModel model, MCPServer[] servers)
+    {
+        bool Matches(MCPServer[] list, bool includeLogins) =>
+            Scope(model, chat.Workspace, chat.InitialReadOnly ?? chat.ReadOnly, list,
+                chat.InitialModelID, includeLogins) == chat.Scope;
+        if (Matches(servers, false)) return true;
+        var activated = servers.Where(s => s.ActivatedByLogin).ToArray();
+        if (activated.Length == 0) return false;
+        if (Matches(servers, true)) return true;
+        // A legacy chat may have been started between two connector logins.
+        return activated.Length > 1 && activated.Any(added =>
+            Matches(servers.Where(s => !ReferenceEquals(s, added)).ToArray(), true));
+    }
 
     public MCPServer[] Servers(string workspace) =>
         Servers(MCPServer.Load(workspace, McpConfigFile), WebCapabilities.CustomServers(this));

@@ -186,7 +186,7 @@ internal sealed class PluginCatalog
     public MCPServer[] Servers()
     {
         lock (_sync) return _servers.Values.Where(s => _entries[s.Plugin].Enabled && Connected(s.Server))
-            .Select(s => s.Server with { Enabled = true }).ToArray();
+            .Select(s => s.Server with { Enabled = true, ActivatedByLogin = !s.Server.Enabled }).ToArray();
     }
     public string[] Files(string name, bool directories = false)
     {
