@@ -148,9 +148,9 @@ export function useSelectionPopup<T>(options: SelectionPopupOptions<T>): Selecti
     if (surface === null) return
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) hide()
+        if (entry.intersectionRatio === 0) hide()
       }
-    }, { threshold: 0 })
+    }, { threshold: [0, Number.EPSILON] })
     observerRef.current = observer
     observer.observe(surface)
   }, [popupOpen])

@@ -463,10 +463,10 @@ function MermaidDiagram({ code, owner, initiallyNearViewport }: MermaidDiagramPr
     const node = wrapRef.current
     if (node === null || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return
+      if (!entries.some((entry) => entry.intersectionRatio > 0)) return
       observer.disconnect()
       scheduleRender(0)
-    }, { rootMargin: '800px 0px' })
+    }, { rootMargin: '800px 0px', threshold: [0, Number.EPSILON] })
     observer.observe(node)
     return () => { observer.disconnect() }
   }, [scheduleRender])
@@ -624,6 +624,7 @@ export function MermaidMarkdown({ text, codeLabels, pathImages }: MermaidMarkdow
     }
     const present = (): boolean =>
       document.visibilityState !== 'hidden' && container.getClientRects().length > 0
+      && container.closest('[data-dsh-tab-slot][aria-hidden="true"]') === null
     const onVisibilityChange = (): void => {
       if (typeof IntersectionObserver === 'undefined') update(document.visibilityState !== 'hidden')
       else update(present())
@@ -637,8 +638,8 @@ export function MermaidMarkdown({ text, codeLabels, pathImages }: MermaidMarkdow
     }
     update(present())
     const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) update(entry.isIntersecting && document.visibilityState !== 'hidden')
-    })
+      for (const entry of entries) update(entry.intersectionRatio > 0 && document.visibilityState !== 'hidden')
+    }, { threshold: [0, Number.EPSILON] })
     observer.observe(container)
     return () => {
       observer.disconnect()

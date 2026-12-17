@@ -22,7 +22,7 @@ internal sealed class ToolExposure
     private bool Direct(AITool tool) =>
         (Scheduled && tool.Name is "cancel_schedule" or "list_schedules") ||
         tool.Name.StartsWith("file_access_", StringComparison.Ordinal) ||
-        tool.Name is "shell_command" or "apply_patch" or "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
+        tool.Name is "shell_command" or "shell_job" or "apply_patch" or "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
             "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat";
 
     public IList<AITool> Select(IList<AITool> tools, IEnumerable<AITool> external, AgentDefinition role)

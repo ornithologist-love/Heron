@@ -85,7 +85,7 @@ export function ContextMeter({ useProjection, t, compact, busy = false }: Contex
 
   if (context === null) return null
   const percent = context.percent
-  const reading = `${percent}%`
+  const reading = context.usedTokens > 0 && context.usedTokens < context.contextWindow / 100 ? '<1%' : `${percent}%`
   const [headBefore = '', headAfter = ''] = t('context.aria', { percent: READING_SLOT })
     .split(READING_SLOT)
     .map(part => part.trim())

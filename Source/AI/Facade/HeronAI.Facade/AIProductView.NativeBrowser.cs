@@ -34,7 +34,7 @@ public sealed partial class AIProductView
     [SupportedOSPlatform("windows")]
     private void OnNativeBrowserMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (_disposed || _browserReleased || _ownerWindow == null || _nativeBrowserOrigin == null ||
+        if (_disposed || _ownerWindow == null || _nativeBrowserOrigin == null ||
             _windowsBrowser is not { } browser || !SameOrigin(args.Source, _nativeBrowserOrigin) ||
             !SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
 
@@ -190,7 +190,7 @@ public sealed partial class AIProductView
     private void PublishNativeBrowserState(string tabId, string url, string title, bool loading, bool canGoBack, bool canGoForward,
         AINativeBrowserTab.LoadError? error)
     {
-        if (_disposed || _browserReleased || _nativeBrowserOrigin == null ||
+        if (_disposed || _nativeBrowserOrigin == null ||
             _windowsBrowser is not { } browser || !SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
         try
         {

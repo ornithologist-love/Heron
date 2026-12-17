@@ -47,6 +47,7 @@ export class ModelDirectory {
   private disposed = false
   private readonly unsubscribeCatalog: () => void
   private readonly unsubscribeSelection: () => void
+  private readonly unsubscribeSession: () => void
 
   /**
    * @param sessions - the session wire face (captured from the plugin's root connection).
@@ -54,7 +55,7 @@ export class ModelDirectory {
    * @param available - whether this session may use Agent-bound model RPCs.
    * @param catalog - Host-generation catalog shared by every Session.
    * @param projected - durable model selection projected from Session history.
-   * @param isBlank - whether this Session has no first message yet.
+   * @param session - observes whether this Session is still blank.
    * @param track - desktop-only callback after a successful user selection.
    */
   constructor(
@@ -63,11 +64,18 @@ export class ModelDirectory {
     private readonly available: () => boolean,
     private readonly catalog: ModelCatalogDirectory,
     private readonly projected: ObservableSnapshot<unknown>,
-    private readonly isBlank: () => boolean,
+    private readonly session: ObservableSnapshot<{ readonly blank: boolean }>,
     private readonly track?: TrackProductEvent,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
+    let blank = session.getSnapshot().blank
+    this.unsubscribeSession = session.subscribe(() => {
+      const next = session.getSnapshot().blank
+      if (blank === next) return
+      blank = next
+      this.syncInputs()
+    })
     this.syncInputs()
   }
 
@@ -94,6 +102,7 @@ export class ModelDirectory {
     const previous = this.store.getSnapshot().current
     const previousEffort = previous?.reasoningEffort ?? (previous === null ? undefined : this.catalog.reasoningFor(previous)?.defaultEffort)
     const nextEffort = selection.reasoningEffort ?? this.catalog.reasoningFor(selection)?.defaultEffort
+    const blank = this.session.getSnapshot().blank
     const generation = ++this.generation
     this.store.update((s) => { s.status = 'selecting'; s.pending = selection; s.error = null })
     const result = await this.sessions.selectModel({
@@ -118,9 +127,9 @@ export class ModelDirectory {
     if (previous !== null) {
       const from = `${previous.provider}/${previous.model}`
       const to = `${selection.provider}/${selection.model}`
-      if (from !== to) this.track?.('model_switch', { ...this.isBlank() ? {} : { session_id: this.sessionId }, switch_from: from, switch_to: to })
+      if (from !== to) this.track?.('model_switch', { ...blank ? {} : { session_id: this.sessionId }, switch_from: from, switch_to: to })
       if (from === to && previousEffort !== nextEffort) this.track?.('thinking_level_switch', {
-        ...this.isBlank() ? {} : { session_id: this.sessionId }, model_name: to, switch_from: previousEffort ?? 'default', switch_to: nextEffort ?? 'default',
+        ...blank ? {} : { session_id: this.sessionId }, model_name: to, switch_from: previousEffort ?? 'default', switch_to: nextEffort ?? 'default',
       })
     }
     this.store.update((s) => { s.status = 'ready'; s.pending = null; s.error = null })
@@ -146,6 +155,7 @@ export class ModelDirectory {
   dispose(): void {
     this.disposed = true
     this.unsubscribeSelection()
+    this.unsubscribeSession()
     this.unsubscribeCatalog()
   }
 
@@ -160,6 +170,11 @@ export class ModelDirectory {
     const catalog = this.catalog.store.getSnapshot()
     const projected = modelSelectionProjection(this.projected.getSnapshot())
     const intended = projected?.next ?? catalog.value?.default
+    // Keep the shared catalog intact for new chats and settings; filter only this session's choices.
+    const provider = projected?.next?.provider
+    const blank = this.session.getSnapshot().blank
+    const groups = (catalog.value?.groups ?? []).filter(group => blank || group.id === provider)
+    const failures = (catalog.value?.failures ?? []).filter(failure => blank || failure.id === provider)
     const reasoning = intended === undefined ? undefined : this.catalog.reasoningFor(intended)
     const effort = intended?.reasoningEffort ?? reasoning?.defaultEffort
     const retainedEffort = effort === undefined ? undefined
@@ -169,8 +184,8 @@ export class ModelDirectory {
         current: catalog.value === null ? null : this.store.getSnapshot().current,
         ...retainedEffort === undefined ? {} : { retainedEffort },
         routable: null,
-        groups: catalog.value?.groups ?? [],
-        failures: catalog.value?.failures ?? [],
+        groups,
+        failures,
         status: catalog.status === 'error' ? 'error' : 'loading',
         pending: this.store.getSnapshot().pending,
         error: catalog.error,
@@ -184,8 +199,8 @@ export class ModelDirectory {
       current: selection,
       ...retainedEffort === undefined ? {} : { retainedEffort },
       routable,
-      groups: catalog.value.groups,
-      failures: catalog.value.failures,
+      groups,
+      failures,
       status: this.store.getSnapshot().status === 'selecting'
         ? 'selecting'
         : 'ready',

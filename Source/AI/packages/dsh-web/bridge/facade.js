@@ -65,6 +65,19 @@ export function installFacade(ctx, host) {
     await inputFor(value.sessionId)
     return { sessionId: value.sessionId }
   }
+  function isSessionVisible(value) {
+    if (typeof value?.sessionId !== 'string' || document.hidden) return false
+    // Split panes leave all their selected tabs visible, regardless of which pane has focus.
+    return Array.from(document.querySelectorAll('[data-conversation-content][data-conversation-session]')).some(node => {
+      if (node.dataset.conversationSession !== value.sessionId || node.closest('[hidden], [inert], [aria-hidden="true"]')) return false
+      if (typeof node.checkVisibility === 'function'
+        ? !node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+        : getComputedStyle(node).visibility !== 'visible') return false
+      const rect = node.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+        rect.left < window.innerWidth && rect.top < window.innerHeight
+    })
+  }
   function capture() {
     const input = ctx.get('conversation')?.input
     if (!input) return { canRelease: false }
@@ -138,6 +151,7 @@ export function installFacade(ctx, host) {
       try {
         const value = request.action === 'selection' ? await selection()
           : request.action === 'open' ? await open(request.value)
+          : request.action === 'is-session-visible' ? isSessionVisible(request.value)
           : ['sidebar-rename', 'sidebar-icon', 'sidebar-confirm'].includes(request.action) ? await sidebarForm(request.action, request.value)
           : request.action === 'sidebar-menu' ? await resolveMenu(request.value)
           : ['sidebar-open', 'sidebar-drop', 'sidebar-row', 'sidebar-connectors', 'sidebar-view', 'sidebar-add', 'sidebar-create'].includes(request.action)

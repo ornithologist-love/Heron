@@ -15,9 +15,10 @@ import {
   type SidebarStore,
 } from './state.ts'
 import css from './sidebar.module.css'
+import { createSessionTabRename, SESSION_TAB_TYPE } from './session-tab-rename.ts'
 
 const CONVERSATION = 'better-sidebar.session-workbench.conversation'
-export const SESSION_TAB_TYPE = 'workspace-conversation'
+export { SESSION_TAB_TYPE } from './session-tab-rename.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
@@ -71,6 +72,7 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
   const navigation = ctx.get('uiWorkspace') as {
     selection: ObservableSnapshot<{ sessionId?: SessionId }>
     openSession(id: SessionId): void
+    requestSessionRename(id: SessionId, currentTitle: string): void
   }
   const workspaces = (ctx.get('workspaces') as { list: ObservableSnapshot<{
     items: readonly { workspaceId: string; title?: string; path: string; sessionIds: readonly string[] }[]
@@ -93,6 +95,10 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
     if (raw === undefined || raw === '' || raw === 'default-workspace') return t('sideChatNew')
     return raw
   }
+
+  const { canRenameTab, renameTab } = createSessionTabRename(sessions.list,
+    id => ctx.get('remoteAccess')?.source('session', id, 'session/rename').getSnapshot() === true,
+    (id, title) => { navigation.requestSessionRename(id, title) })
 
   async function create(paneId?: string) {
     if (creation.getSnapshot().busy) return
@@ -323,7 +329,7 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
       unmount?.()
     }
   }
-  return { mount, creation, workspaceCatalog, register, create, selectCurrent, focusConversation }
+  return { mount, creation, workspaceCatalog, register, create, selectCurrent, focusConversation, canRenameTab, renameTab }
 }
 
 export type SessionWorkbenchController = ReturnType<typeof createSessionWorkbench>

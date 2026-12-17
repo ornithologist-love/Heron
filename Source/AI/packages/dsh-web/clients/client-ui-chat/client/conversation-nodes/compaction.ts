@@ -50,8 +50,12 @@ export const compactionDefinition: ConversationNodeDefinition<CompactionState> =
   update: (context, match) => updateCompactionState(context.state, match),
   buildViewNode: (context) => {
     const state = context.state ?? fallbackState(context)
-    if (state.checkpoint === undefined) return null
-    const marker = compactSummary(state.summary, state.checkpoint)
+    // MAF commits the summary directly without replacing any visible user messages.
+    const event = state.summary?.event
+    const checkpoint = state.checkpoint ?? (event?.type === 'compaction/summary' &&
+      'committed' in event.data && event.data.committed === true ? state.summary : undefined)
+    if (checkpoint === undefined) return null
+    const marker = compactSummary(state.summary, checkpoint)
     return chatNode(context, 'compaction', marker.seq, marker)
   },
 }

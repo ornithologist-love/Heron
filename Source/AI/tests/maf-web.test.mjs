@@ -57,7 +57,9 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
     const emit = (delta, finish_reason = null) => res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
       object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
     // Both empty and null finish reasons denote an unfinished stream.
-    emit({ role: 'assistant' }, ''); emit(delta); emit({}, call ? 'tool_calls' : 'stop')
+    emit({ role: 'assistant' }, '')
+    for (const chunk of reply?.preview ?? []) emit(chunk)
+    emit(delta); emit({}, call ? 'tool_calls' : 'stop')
     const used = typeof usage === 'function' ? usage(body, step) : usage
     if (used) res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
       object: 'chat.completion.chunk', choices: [], usage: used }) + '\n\n')
@@ -66,7 +68,7 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
   model.listen(0, '127.0.0.1')
   await once(model, 'listening')
   const shellToken = crypto.randomUUID().replaceAll("-", "")
-  const requests = []
+  const requests = [], completed = []
   let scheduled, watch
   let child, closed
   async function shutdown() {
@@ -90,6 +92,7 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
     const [line] = await once(output, 'line')
     if (desktop) output.on('line', line => {
       const frame = JSON.parse(line)
+      if (frame.event === 'turn-completed') completed.push(frame)
       if (frame.kind !== 'desktopAutomation') return
       requests.push(frame.data)
       child.stdin.write(JSON.stringify({ id: frame.id, result: { enabled: false }, done: true }) + '\n')
@@ -136,9 +139,34 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
     await shutdown()
     call = await launch()
   }
-  return { requests, watch, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
+  return { requests, completed, watch, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#host-runtime-events
+test('the desktop receives a live completion event only for successful interactive turns', webOptions, async t => {
+  const { call, chat, until, restart, scheduled, completed } = await webFixture(t,
+    (_, step) => step === 2 ? { error: { message: 'fixture failure' } } : 'answer body',
+    { desktop: true, orchestrate: false })
+  const submit = async (id, text, expected) => {
+    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+    const state = await until(s => !s.chat.active && s.rounds.at(-1)?.id === id)
+    assert.equal(state.rounds.at(-1).status, expected)
+    return state.chat
+  }
+  const turnId = crypto.randomUUID()
+  const { id: sessionId } = await submit(turnId, 'fixture prompt', 'completed')
+  await submit(crypto.randomUUID(), 'fixture error', 'failed')
+  const response = await scheduled({ taskID: 'completion', runID: 'scheduled', sessionID: sessionId, text: 'scheduled', permission: 'read-only' })
+  assert.equal(response.status, 200)
+  const { turnID } = await response.json()
+  assert.equal((await until(s => !s.chat.active && s.rounds.at(-1)?.id === turnID)).rounds.at(-1).status, 'completed')
+  await restart()
+  assert.deepEqual(completed.map(({ title, ...event }) => {
+    assert.ok(title && !title.includes('answer body'))
+    return event
+  }), [{ event: 'turn-completed', sessionId, turnId }])
+})
 
 // Anchor: Docs/architecture/extensions.md
 test('removing an MCP server preserves chat history across restart', webOptions, async t => {
@@ -154,6 +182,34 @@ test('removing an MCP server preserves chat history across restart', webOptions,
   await restart()
   await send('new-plum')
   assert.match(JSON.stringify(seen.at(-1).messages), /old-apple/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('local shell jobs survive turns, expose live output and cancel without opening a console', webOptions, async t => {
+  const windows = process.platform === 'win32'
+  const command = windows
+    ? 'Write-Output ("window=" + (Get-Process -Id $PID).MainWindowHandle); Start-Sleep 90'
+    : 'echo window=0; sleep 90'
+  let id
+  const { chat, call, until, seen } = await webFixture(t, (_, step) => {
+    if (step === 1) return ['shell_command', { command, background: true }]
+    if (step === 3) return ['shell_job', { id, waitSeconds: 3 }]
+    if (step === 4) return ['shell_job', { id, cancel: true }]
+    return 'done'
+  }, { orchestrate: false })
+  const permission = 'danger-full-access'
+  await call(chat + '/configuration', { permission, confirmFullAccess: true })
+  async function send() {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'fruit', permission })).status, 202)
+    const state = await until(s => s.pending || !s.chat.active)
+    assert.equal(state.rounds.at(-1).status, 'completed')
+  }
+  await send()
+  id = JSON.stringify(seen.at(-1).messages).match(/job_id=([a-f0-9]{32}) running/)?.[1]
+  assert.ok(id)
+  await send()
+  assert.match(JSON.stringify(seen[3].messages), /window=0/)
+  assert.match(JSON.stringify(seen[4].messages), /cancelled=True/)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -209,6 +265,10 @@ test('extra directories survive restart, respect revocation and full access skip
   }
   await run()
   assert.match(JSON.stringify(seen[2].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
+  await restart()
+  const shell = (await until(s => !s.chat.active)).rounds[0].items.find(i => i.text === 'shell_command')
+  assert.match(JSON.parse(shell.toolInput).command, /pear\.txt/)
+  assert.match(shell.toolOutput, /yellow-pear/)
   assert.equal((await readFile(path.join(extra, 'fig.txt'), 'utf8')).replace(/^\uFEFF/, ''), 'apple\n')
   assert.equal((await (await folders([], extra)).json()).roots.length, 1)
   await run()
@@ -400,45 +460,81 @@ async function routePeer() {
 }
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('provider switches replay the visible prefix without restoring a stale thread or inheriting interactive grants in schedules', webOptions, async t => {
-  const { chat, call, scheduled, until, seen, restart } = await webFixture(t, () => 'peach',
+test('a chat with history can change models but cannot change its provider or executor', webOptions, async t => {
+  const { chat, call, scheduled, until, seen, restart, endpoint } = await webFixture(t, () => 'peach',
     { desktop: true, orchestrate: false, peer: routePeer })
   const initial = (await until(() => true)).chat
+  const addModel = async (provider, model) => {
+    const res = await call('models', { provider, model, api: 'openai-completions', endpoint })
+    assert.ok(res.ok, await res.clone().text())
+    return (await res.json()).id
+  }
+  const same = await addModel('fixture', 'other-model')
+  const other = await addModel('another-provider', 'sample')
   const { models } = await (await call('bootstrap')).json()
   const route = protocol => models.find(m => m.externalProtocol === protocol).id
-  const configure = async body => {
-    const res = await call(chat + '/configuration', body)
-    assert.equal(res.status, 200)
-    return res.json()
+  const configure = async (path, model, expected) => {
+    const res = await call(path + '/configuration', { model })
+    const data = await res.json()
+    assert.equal(res.status, expected, JSON.stringify(data))
+    if (expected === 409) assert.match(data.error, /请新建会话/)
+    else assert.equal(data.model, model)
+    return data
   }
   const submit = async text => {
-    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const response = await call(chat + '/turns', { id: crypto.randomUUID(), text })
+    assert.equal(response.status, 202, await response.text())
     return until(s => !s.chat.active)
   }
+
+  // A blank chat is still a draft; it may select a different provider before sending.
+  await configure(chat, route('acp'), 200)
+  await configure(chat, initial.model, 200)
   await submit('apple')
-  await configure({ permission: 'danger-full-access', confirmFullAccess: true })
-  const switched = await configure({ model: route('codex') })
-  assert.equal(switched.permission, 'danger-full-access')
-  const task = { taskID: 'fruit', runID: 'a', sessionID: initial.id, text: 'pear', permission: 'read-only' }
-  assert.equal((await scheduled(task)).status, 200)
-  const state = await until(s => !s.chat.active)
-  assert.equal(state.rounds.at(-1).items.at(-1).text, 'readOnly-seen')
-  await configure({ model: route('acp') })
-  assert.equal((await scheduled({ ...task, runID: 'b' })).status, 200)
-  const result = await until(s => s.pending || !s.chat.active)
-  assert.ok(!result.pending)
-  assert.equal(result.rounds.at(-1).items.at(-1).text, 'no')
-  const fresh = await (await scheduled({ ...task, sessionID: null, workspace: 'default', model: route('codex'), runID: 'fresh' })).json()
-  assert.ok(fresh.sessionID && fresh.sessionID !== initial.id)
-  const freshState = await until(s => !s.chat.active, 'chats/' + fresh.sessionID)
-  assert.equal(freshState.rounds[0].items.at(-1).text, 'readOnly')
-  await configure({ model: initial.model })
+  for (const target of [other, route('acp'), route('codex')]) await configure(chat, target, 409)
+  assert.equal((await until(() => true)).chat.model, initial.model)
+  assert.equal((await configure(chat, same, 200)).id, initial.id)
   await restart()
   const resumed = await submit('plum')
   assert.equal(resumed.chat.id, initial.id)
-  const history = JSON.stringify(seen.at(-1).messages)
-  assert.match(history, /apple.*peach.*pear.*readOnly-seen.*pear.*no.*plum/)
-  assert.equal(history.split('apple').length, 2)
+  assert.equal(resumed.chat.model, same)
+  assert.equal(seen.at(-1).model, 'other-model')
+  assert.match(JSON.stringify(seen.at(-1).messages), /apple.*peach.*plum/)
+
+  const created = await call('chats', { model: route('acp'), workspace: 'default', readOnly: true })
+  assert.ok(created.ok, await created.clone().text())
+  const { id } = await created.json()
+  assert.notEqual(id, initial.id)
+  const task = { taskID: 'fruit', runID: 'acp', sessionID: id, text: 'pear', permission: 'read-only' }
+  assert.equal((await scheduled(task)).status, 200)
+  const acp = 'chats/' + id
+  const state = await until(s => !s.chat.active && s.rounds.length > 0, acp)
+  assert.equal(state.rounds.at(-1).status, 'completed')
+  for (const target of [route('codex'), initial.model]) await configure(acp, target, 409)
+  assert.equal((await until(() => true, acp)).chat.model, route('acp'))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('scheduled external turns do not inherit an interactive full-access grant', webOptions, async t => {
+  const { call, scheduled, until } = await webFixture(t, () => 'peach',
+    { desktop: true, orchestrate: false, peer: routePeer })
+  const { models } = await (await call('bootstrap')).json()
+  const task = { taskID: 'fruit', workspace: 'default', text: 'pear', permission: 'read-only' }
+  for (const [protocol, text] of [['codex', 'readOnly'], ['acp', 'no']]) {
+    const model = models.find(m => m.externalProtocol === protocol).id
+    const opened = await call('chats', { model, workspace: task.workspace, readOnly: true })
+    assert.ok(opened.ok, await opened.clone().text())
+    const { id: sessionID } = await opened.json()
+    const chat = 'chats/' + sessionID
+    const res = await call(chat + '/configuration', { permission: 'danger-full-access', confirmFullAccess: true })
+    assert.equal(res.status, 200)
+    assert.equal((await res.json()).permission, 'danger-full-access')
+    assert.equal((await scheduled({ ...task, sessionID, runID: protocol })).status, 200)
+    const after = await until(s => s.pending || (!s.chat.active && s.rounds.length > 0), chat)
+    assert.ok(!after.pending)
+    assert.equal(after.chat.permission, 'danger-full-access')
+    assert.equal(after.rounds.at(-1).items.at(-1).text, text)
+  }
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -450,7 +546,8 @@ test('model output above half the window survives compaction and checkpoint rest
     assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
     const round = (await until(s => !s.chat.active)).rounds.at(-1)
     assert.equal(round.status, 'completed', JSON.stringify(round.items.filter(i => i.role === 'error')))
-    assert.ok(!round.items.some(i => i.text === 'saved-pear'))
+    assert.deepEqual(round.items.filter(i => i.text === 'saved-pear').map(i => i.role),
+      text.startsWith('fresh-plum') ? ['compaction'] : [])
   }
   await send('old-pear ' + 'a'.repeat(46000))
   assert.equal(seen.length, 1)
@@ -525,6 +622,33 @@ test('provider context overflow retries once with an intact recent tail', webOpt
   assert.match(JSON.stringify(recent), /saved-peach/)
   assert.equal(recent.flatMap(m => m.tool_calls ?? []).at(-1).id, 'read-fruit')
   assert.equal(recent.find(m => m.role === 'tool').tool_call_id, 'read-fruit')
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('GPT full access keeps public summaries, progress, tool activity and final text separate', webOptions, async t => {
+  const { call, chat, until, seen, restart } = await webFixture(t, (_, step) => {
+    if (step !== 1) return 'finished'
+    const tool = ['tool_search', { query: 'todos_get_remaining' }, 'orchard-id']
+    tool.preview = [{ reasoning_summary: 'checking' }, { reasoning_details: [
+      { type: 'reasoning.summary', summary: ' fruit' }, { type: 'other', text: 'discard-me' },
+    ] }, { content: 'progress' }]
+    return tool
+  }, { limits: { model: 'gpt-mock' }, orchestrate: false })
+  const permission = 'danger-full-access'
+  await call(chat + '/configuration', { permission, confirmFullAccess: true })
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect', permission })).status, 202)
+  const state = await until(s => !s.chat.active || s.pending)
+  assert.ok(!state.pending)
+  const round = state.rounds[0]
+  assert.deepEqual(round.items.map(i => [i.role, i.text]), [
+    ['user', 'inspect'], ['reasoning', 'checking fruit'], ['assistant', 'progress'],
+    ['tool', 'tool_search'], ['assistant', 'finished'],
+  ])
+  assert.equal(round.items[3].status, 'completed')
+  assert.ok(round.ended >= round.started)
+  assert.doesNotMatch(JSON.stringify(seen[1].messages), /checking fruit|discard-me/)
+  await restart()
+  assert.deepEqual((await until(() => true)).rounds[0].items, round.items)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -838,6 +962,71 @@ test('command hooks can deny a child tool without running it or losing parent ev
   assert.doesNotMatch(JSON.stringify(seen), /hidden-nectarine/)
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('switching model during compression keeps the old request and resumes the checkpoint on the new model', webOptions, async t => {
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const { call, chat, until, endpoint, seen, restart } = await webFixture(t, async request => {
+    if (!request.messages.at(-1).content.includes('structured checkpoint')) return 'orchard reply'
+    started.resolve(request.model)
+    await resume.promise
+    return 'orchard checkpoint'
+  }, { limits: { model: 'gpt-mock' }, orchestrate: false })
+  const { id: model } = await (await call('models', {
+    provider: 'fixture', model: 'claude-mock', api: 'openai-completions', endpoint,
+  })).json()
+  async function send(text) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+  }
+  await send('old fruit')
+  await send('recent fruit')
+  const compact = call(chat + '/compact', {})
+  try {
+    assert.equal(await Promise.race([started.promise, compact.then(r => r.status)]), 'gpt-mock')
+    assert.equal((await call(chat + '/configuration', { model })).status, 200)
+  } finally { resume.resolve() }
+  const response = await compact
+  assert.equal(response.status, 200)
+  const compacted = await response.json()
+  assert.equal(compacted.model, model)
+  assert.ok(compacted.contextTokens > 0)
+  await restart()
+  const markers = (await until(s => !s.chat.active)).rounds.at(-1).items.filter(i => i.role === 'compaction')
+  assert.deepEqual(markers.map(i => i.text), ['orchard checkpoint'])
+  await send('continue')
+  assert.equal(seen.at(-1).model, 'claude-mock')
+  const messages = JSON.stringify(seen.at(-1).messages)
+  assert.match(messages, /orchard checkpoint.*recent fruit.*continue/)
+  assert.doesNotMatch(messages, /old fruit/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('model switch after restart preserves text and removes old tool protocol only once', webOptions, async t => {
+  const { call, chat, until, endpoint, seen, restart } = await webFixture(t, (_, step) =>
+    step === 1 || step === 3 ? ['tool_search', { query: 'todos_get_remaining' }, 'fruit-' + step] : 'orchard answer',
+    { limits: { model: 'gpt-mock' }, orchestrate: false })
+  const { id: model } = await (await call('models', {
+    provider: 'fixture', model: 'claude-mock', api: 'openai-completions', endpoint,
+  })).json()
+  async function send(text) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const state = await until(s => !s.chat.active)
+    assert.equal(state.rounds.at(-1).status, 'completed')
+  }
+  await send('pick fruit')
+  assert.match(JSON.stringify(seen[1].messages), /fruit-1/)
+  assert.equal((await call(chat + '/configuration', { model })).status, 200)
+  await restart()
+  await send('continue')
+  const switched = JSON.stringify(seen[2].messages)
+  assert.match(switched, /pick fruit.*orchard answer.*continue/)
+  assert.doesNotMatch(switched, /fruit-1|tool_call_id|tool_calls/)
+  await restart()
+  await send('more')
+  assert.match(JSON.stringify(seen[4].messages), /fruit-3/)
+})
+
 test('full access survives tuning and compatible model switch, and mid-session switch keeps history', webOptions, async t => {
   const { call, chat, until, endpoint } = await webFixture(t, () => 'ok')
   const { id: model } = await (await call('models', {
@@ -983,6 +1172,8 @@ test('full access never grants read-only workers write or shell, including after
   for (const read of reads) {
     assert.ok(first.some(i => i.id === read.parent && ['researcher', 'reviewer'].includes(i.text)))
     assert.equal(read.detail, 'fruit.txt')
+    assert.equal(JSON.parse(read.toolInput).fileName, 'fruit.txt')
+    assert.match(read.toolOutput, /nectarine-marker/)
     assert.equal(read.status, 'completed')
   }
   const workers = seen.filter(s => /You are (researcher|reviewer)\./.test(JSON.stringify(s.messages[0])))

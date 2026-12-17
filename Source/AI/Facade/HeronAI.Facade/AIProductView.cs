@@ -96,7 +96,6 @@ public sealed partial class AIProductView : UserControl
         }
         else ClearNativeBrowserTabs();
         UpdateMemoryUsageTarget();
-        UpdateBrowserLifetime();
     }
 
     private void OnVisibilityPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
@@ -112,7 +111,6 @@ public sealed partial class AIProductView : UserControl
         if (args.Property == Window.WindowStateProperty || args.Property == IsVisibleProperty)
         {
             UpdateMemoryUsageTarget();
-            UpdateBrowserLifetime();
         }
     }
 
@@ -136,7 +134,7 @@ public sealed partial class AIProductView : UserControl
     }
 
     public NativeWebView Browser => _browser;
-    public bool IsReady => !_browserReleased && !_resumingBrowser && _presentationReady.Task.IsCompletedSuccessfully;
+    public bool IsReady => !_recreatingBrowser && _presentationReady.Task.IsCompletedSuccessfully;
     public event Action? PresentationReady;
     public event Action? ClosePanelRequested;
     public event Action<JsonElement>? SidebarChanged;
@@ -160,7 +158,7 @@ public sealed partial class AIProductView : UserControl
 
     public async Task<JsonElement> RequestPresentationAsync(string action, object? value = null, CancellationToken token = default)
     {
-        await EnsureBrowserAsync(token);
+        if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(token);
         return await RequestPresentationCoreAsync(action, value, token);
     }
 
@@ -192,9 +190,6 @@ public sealed partial class AIProductView : UserControl
         // An unopened view will navigate to the current runtime on first attach.
         if (!_started || _disposed) return;
         if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(token);
-        if (_releaseBrowserTask != null) await _releaseBrowserTask.WaitAsync(token);
-        if (_browserReleased) return;
-        if (_resumeBrowserTask != null) await _resumeBrowserTask.WaitAsync(token);
         BeginLoading();
         try
         {
@@ -221,7 +216,6 @@ public sealed partial class AIProductView : UserControl
     {
         var label = _view ?? "workspace";
         if (_disposed) return $"[{label}/{_viewId}] disposed";
-        if (_browserReleased) return $"[{label}/{_viewId}] idle-released";
         if (!OperatingSystem.IsWindows()) return $"[{label}/{_viewId}] unsupported-os";
         if (_inputDiagnostics == null) return $"[{label}/{_viewId}] diagnostics-not-attached";
         return await _inputDiagnostics.CaptureNowAsync(token);
@@ -256,7 +250,7 @@ public sealed partial class AIProductView : UserControl
         var id = Guid.NewGuid().ToString("N");
         try
         {
-            await EnsureBrowserAsync(cancellationToken);
+            if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(cancellationToken);
             await _chatTransferGate.WaitAsync(cancellationToken);
             acquired = true;
             await _chatPageReady.Task.WaitAsync(cancellationToken);
@@ -299,7 +293,7 @@ public sealed partial class AIProductView : UserControl
 
     private async Task UpdateDesktopFontsAsync()
     {
-        if (_disposed || _browserReleased || !_presentationReady.Task.IsCompletedSuccessfully ||
+        if (_disposed || !_presentationReady.Task.IsCompletedSuccessfully ||
             _desktopFontOrigin == null || _desktopFontStyle == null) return;
         try
         {
@@ -315,7 +309,6 @@ public sealed partial class AIProductView : UserControl
     {
         if (mode is not ("light" or "dark")) return;
         _browserTheme = mode;
-        if (_browserReleased) return;
         try { await _browser.InvokeScript($"window.postMessage('heron-ai-theme:{mode}','*')"); }
         catch { }
     }
@@ -575,11 +568,10 @@ public sealed partial class AIProductView : UserControl
                     _presentationReady.TrySetResult();
                     _ = UpdateDesktopFontsAsync();
                     if (_pendingWorkspaceRefresh || _runtime.SessionSchedules != "{}") OnWorkspacesChanged();
-                    if (_resumingBrowser) break;
+                    if (_recreatingBrowser) break;
                     if (_manageBrowserVisibility) _browser.IsVisible = true;
                     LoadStateChanged?.Invoke();
                     PresentationReady?.Invoke();
-                    UpdateBrowserLifetime();
                     break;
                 case "heron-ai-presentation-result":
                     if (!root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
@@ -604,7 +596,7 @@ public sealed partial class AIProductView : UserControl
 
     private void ReplyWorkbenchLayout(string id, bool ok, string? rawJson)
     {
-        if (_disposed || _browserReleased) return;
+        if (_disposed) return;
         string serialized;
         if (rawJson == null)
         {
@@ -627,7 +619,7 @@ public sealed partial class AIProductView : UserControl
             {
                 await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(async () =>
                 {
-                    if (!_disposed && !_browserReleased)
+                    if (!_disposed)
                         await _browser.InvokeScript($"window.postMessage({serialized},'*')");
                 });
             }
@@ -642,10 +634,8 @@ public sealed partial class AIProductView : UserControl
         if (_disposed) return;
         _disposed = true;
         _runtime.WorkspacesChanged -= OnWorkspacesChanged;
-        _idleBrowserTimer?.Dispose();
         _browserLifetime.Cancel();
         _browserLifetime.Dispose();
-        _browserPresentation = null;
         _readyTimeout?.Dispose();
         SetOwnerWindow(null);
         _browser.PropertyChanged -= OnVisibilityPropertyChanged;

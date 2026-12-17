@@ -35,6 +35,10 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页使用 `packages/dsh-web/clients/mcp-manager` 和 `packages/dsh-web/clients/skill-manager` 的原有组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
 
+同一分栏内切换页签时，已打开的内容保持挂载与原有视口尺寸。未选中页签不可见、不可聚焦；切回来保留滚动位置。左右分栏之间切换焦点不改变正文和输入框的横向留白。拖动分栏仍按实际尺寸更新视口。
+
+会话页签的重命名以被操作的页签为目标，不读取当前选中会话。工作台按目标会话的操作权限提供入口，复用工作区的重命名对话框；页签标题随会话控制器的状态更新。
+
 [WebProduct](../../Runtime/Web/WebProduct.cs) 只加载随产品组装的 `AIHost/maf/product/Heron.AI.Product.Web.dll`。产品私有 API 挂在 `/api/team`，由宿主验证本地访问权限。公共包无该程序集时独立工作。内嵌会话沿用本机界面，禁止再次挂载桌面工作台和宿主桥。
 
 工作台的多选 ZIP 下载凭据只能在发起会话中消费一次。删除和 Git 写操作需要可写会话及用户确认。Git 写入限于工作区内含独立 `.git` 目录的仓库。提交使用仓库本地身份，推拉还要求完全权限和已有的 HTTPS 上游，不调用凭据助手或交互登录。

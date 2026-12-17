@@ -12,6 +12,7 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
     public bool Restricted { get; init; }
     public string[] AdditionalRoots { get; init; } = [];
     public bool FullAccess { get; init; }
+    public ShellJobs? Jobs { get; init; }
     public string? ReasoningEffort { get; init; }
     public bool ExplicitOffEffort { get; init; }
     public bool Scheduled { get; init; }
@@ -146,7 +147,18 @@ internal static class RuntimeTools
             Func<string, CancellationToken, Task<string>> run = local
                 ? new LocalShell(config.Workspace).RunShellAsync
                 : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync;
-            tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: foreground ? "shell_command" : "run_shell", description: description +
+            if (local && foreground && profile.Root && config.Jobs is { } jobs)
+            {
+                Task<string> Shell(string command, bool background = false, CancellationToken cancellationToken = default)
+                    => jobs.Run(command, background, config.TurnID, cancellationToken);
+                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(Shell, name: "shell_command",
+                    description: $"Run a local {shell} command in the workspace. No sandbox. Use for files, rg, builds and tests. " +
+                    "Use background=true for long commands. After 30s foreground commands continue as jobs. " +
+                    "Use shell_job for output, wait or cancel. Run directly, never detach via WMI, Start-Process or a new terminal for background work.")));
+                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(jobs.Manage, name: "shell_job",
+                    description: "List this chat's jobs, or pass id to read recent output and exit status. Set waitSeconds (0-30) to wait or cancel=true to stop its process tree.")));
+            }
+            else tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: foreground ? "shell_command" : "run_shell", description: description +
                 (foreground ? " Use for reading files, listing directories and searching with rg." : ""))));
         }
         if ((config?.MCP ?? web?.Servers) is { Length: > 0 } || mcp.DesktopTools.Length > 0)

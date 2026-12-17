@@ -50,6 +50,36 @@ test('native new session delegates once to workspace navigation without preselec
   assert.equal(window.heronAIPresentation, undefined)
 })
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期
+test('desktop presentation checks the visible transcript in every split pane', async t => {
+  const messages = []
+  const transcript = (id, { hidden = false, painted = true, x = 0 } = {}) => ({
+    dataset: { conversationSession: id },
+    closest: () => hidden ? {} : null,
+    checkVisibility: () => painted,
+    getBoundingClientRect: () => ({ width: 400, height: 600, left: x, right: x + 400, top: 0, bottom: 600 }),
+  })
+  globalThis.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600,
+    chrome: { webview: { postMessage: raw => messages.push(JSON.parse(raw)) } } })
+  globalThis.document = { hidden: false, querySelectorAll: () => [
+    transcript('left'), transcript('right', { x: 400 }), transcript('parked', { hidden: true }),
+    transcript('unpainted', { painted: false }), transcript('offscreen', { x: 800 }),
+  ] }
+  const dispose = installFacade({ effect: run => run() }, {})
+  t.after(() => { dispose(); delete globalThis.window; delete globalThis.document })
+  const visible = async sessionId => {
+    await window.heronAIPresentation.request({ id: sessionId, action: 'is-session-visible', value: { sessionId } })
+    const { ok, value } = messages.at(-1)
+    assert.equal(ok, true)
+    return value
+  }
+  assert.equal(await visible('left'), true)
+  assert.equal(await visible('right'), true)
+  for (const id of ['parked', 'unpainted', 'offscreen', 'elsewhere']) assert.equal(await visible(id), false)
+  document.hidden = true
+  assert.equal(await visible('left'), false)
+})
+
 // Anchor: Docs/architecture/HOST-INTEGRATION.md
 test('hosted frame keeps workspace bindings without a Web rail or drawer', async t => {
   const { render } = await sidebarModule(`
@@ -168,6 +198,38 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.equal(desktopCatalog({ ...input, presentation: { external: { hideLocalWorkspaces: true }, items: [] } }).catalog.hidden, true)
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('a manual checkpoint arriving after turn end renders once without replaying the turn', async () => {
+  const { installSessions, compactionDefinition } = await sidebarModule(
+    "export * from '../../../bridge/session.js'; export * from '../../client-ui-chat/client/conversation-nodes/compaction.ts'")
+  const chat = { id: 'fruit', model: 'sample' }
+  const round = { id: 'one', status: 'completed', items: [{ role: 'user', text: 'fruit' }] }
+  let send
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, accept) { send = () => accept({ chat, from: 0, rounds: [round] }); send(); return () => {} },
+  }
+  installSessions({ provide() {} }, host)
+  const reader = host.remote.session.follow({ address: { sessionId: chat.id } }, new AbortController().signal).getReader()
+  await reader.read()
+  round.items.push({ role: 'compaction', id: 'one', status: 'manual', text: 'pear' })
+  send()
+  send()
+  round.items.push({ role: 'compaction', id: 'two', status: 'manual', text: 'apple' })
+  send()
+  const matches = []
+  for (const type of ['compaction/start', 'compaction/summary', 'compaction/end']) {
+    const { event } = (await reader.read()).value
+    assert.equal(event.type, type)
+    assert.equal(compactionDefinition.match(event).id, 'one')
+    matches.push({ event })
+  }
+  assert.equal(compactionDefinition.buildViewNode({ matches }).data.summary, 'pear')
+  assert.equal((await reader.read()).value.event.data.compactionId, 'two')
+  await reader.cancel()
+})
+
 test('sidebar forks the latest prefix and chat forks only at a recorded turn end', async () => {
   const { installSessions } = await sidebarModule("export * from '../../../bridge/session.js'")
   const chat = { id: 'fruit', model: 'sample' }
@@ -179,7 +241,10 @@ test('sidebar forks the latest prefix and chat forks only at a recorded turn end
     api(route, body) { requests.push([route, body.turns]); return { id: 'branch' } },
     follow(_, send) {
       send({ chat, from: 0, rounds: ['one', 'two'].map(id => ({
-        id, status: 'completed', items: [{ role: 'user', text: id }, { role: 'assistant', text: 'pear' }],
+        id, status: 'completed', items: [{ role: 'user', text: id },
+          { role: 'tool', id: 'lookup', text: 'tool_search', status: 'completed',
+            toolInput: '{"query":"fruit"}', toolOutput: 'apple' },
+          { role: 'assistant', text: 'pear' }],
       })) })
       return () => {}
     },
@@ -190,10 +255,35 @@ test('sidebar forks the latest prefix and chat forks only at a recorded turn end
   assert.equal((await session.fork(address)).value.sessionId, 'branch')
   const reader = session.follow({ address }, new AbortController().signal).getReader()
   const { records } = (await reader.read()).value
+  assert.equal(records.find(r => r.event.type === 'tool/call').event.data.arguments, '{"query":"fruit"}')
+  assert.equal(records.find(r => r.event.type === 'tool/result').event.data.message.content[0].text, 'apple')
   const atSeq = records.find(r => r.event.type === 'turn/end').event.seq
   assert.equal((await session.fork({ ...address, atSeq })).ok, true)
   assert.equal((await session.fork({ ...address, atSeq: atSeq - 1 })).ok, false)
   await reader.cancel()
   assert.deepEqual(requests, [['chats/fruit/fork', undefined], ['chats/fruit/fork', 1]])
   assert.equal(refreshes, 2)
+})
+
+// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+test('workbench rename uses the tab Session and checks access again before opening the dialog', async () => {
+  const { createSessionTabRename, SESSION_TAB_TYPE, createSnapshotStore } = await sidebarModule(`
+    export { createSessionTabRename, SESSION_TAB_TYPE } from '../../docking/client/session-tab-rename.ts'
+    export { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+  `)
+  const tab = { id: 'target', type: SESSION_TAB_TYPE, title: 'Cached title' }
+  const summary = { id: tab.id, title: 'Current title', blank: false }
+  const other = { id: 'other', title: 'Other session', blank: false }
+  const sessions = createSnapshotStore({ byId: { [other.id]: other, [tab.id]: summary } })
+  const allowed = new Set([tab.id, other.id])
+  const requests = []
+  const workbench = createSessionTabRename(sessions, id => allowed.has(id), (...args) => requests.push(args))
+  assert.equal(workbench.canRenameTab(tab), true)
+  allowed.delete(tab.id)
+  workbench.renameTab(tab)
+  assert.deepEqual(requests, [])
+  allowed.add(tab.id)
+  workbench.renameTab({ ...tab, type: 'file' })
+  workbench.renameTab(tab)
+  assert.deepEqual(requests, [[tab.id, summary.title]])
 })

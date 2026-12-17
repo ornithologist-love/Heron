@@ -510,6 +510,8 @@ export function Sidebar(props: {
 
   const actions: WorkbenchActions = useMemo(() => ({
     deferPointerFocus: center !== undefined,
+    canRenameTab: sessionWorkbench?.canRenameTab,
+    renameTab: sessionWorkbench?.renameTab,
     closeTab: (_paneId, tabId) => {
       if (!confirmDiscardDraft(tabId, t('closeUnsavedConfirm'), sessionId)) return
       ctx.get('betterSidebar')?.closeTab(tabId, shellScope)

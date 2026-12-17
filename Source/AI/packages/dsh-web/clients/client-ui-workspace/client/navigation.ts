@@ -55,6 +55,8 @@ export interface UiWorkspace {
    * @param target - known Session identity or durable direct-parent subagent address to display.
    */
   openSession(target: SessionTarget): void
+  /** Open the Workspace-owned rename dialog for an explicitly selected Session. */
+  requestSessionRename(sessionId: SessionId, currentTitle: string): void
   /** Release the visible Session without archiving it when the last tab closes. */
   clearMain(): void
   /**
@@ -200,6 +202,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * @param view - the browser's viewing-store write set (one instance shared with its registration).
    * @param notify - show one notice through the Workspace notice channel.
    * @param presentation - current deployment presentation.
+   * @param requestSessionRename - open the shared rename dialog after checking access.
    * @param startup - page startup choices.
    */
   constructor(
@@ -210,6 +213,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder'>,
     private readonly notify: (toast: RowToast) => void,
     private readonly presentation: () => WorkspacePresentationSnapshot,
+    readonly requestSessionRename: UiWorkspace['requestSessionRename'],
     private readonly startup: WorkspaceStartup,
   ) {
     super(ctx, 'uiWorkspace')

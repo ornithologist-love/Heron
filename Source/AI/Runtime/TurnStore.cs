@@ -5,7 +5,8 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 internal sealed record ChildSession(string ID, string Agent, string Turn, string? Route = null);
-internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null);
+internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null,
+    string? Model = null);
 
 // One writer per conversation. Pregel commits the node before the session pointer moves.
 // A crash between those two writes is repaired by resubmitting the same turn ID.
@@ -21,6 +22,7 @@ internal sealed class TurnStore : IDisposable
     private readonly string? _parent;
     public string ID { get; }
     public Conversation Previous { get; }
+    public string PreviousModel { get; }
     public string ManualCheckpoint => Path.Combine(_turn, "manual");
     private string? _failure;
     public string? Failure => Volatile.Read(ref _failure);
@@ -60,6 +62,8 @@ internal sealed class TurnStore : IDisposable
                 throw new InvalidOperationException("Cannot resume an unfinished turn after the session has advanced.");
             Previous = _parent == null ? new("manager", "", null) :
                 Read<Conversation>(Path.Combine(directory, _parent, "answer")) ?? throw new InvalidDataException("Missing previous turn.");
+            // Older checkpoints only recorded the session's original model in its storage key.
+            PreviousModel = Previous.Model ?? model;
         }
         catch { Dispose(); throw; }
     }
@@ -157,6 +161,7 @@ internal sealed class TurnStore : IDisposable
     {
         private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
         private int _step;
+        public Action<string>? OnSummary { get; set; }
         public Action<FunctionCallContent>? OnCall { get; set; }
         public Action<ChatMessage[]>? OnStep { get; set; }
         public Func<CancellationToken, Task>? AdmitSteering { get; set; }
@@ -240,9 +245,20 @@ internal sealed class TurnStore : IDisposable
 
             // A provider may count more tokens than MAF estimates. Retry once, only before
             // the first streamed frame, and never replay a partially emitted tool call.
+            async IAsyncEnumerable<ChatResponseUpdate> Request()
+            {
+                var previous = ChatStreamPolicy.Summary.Value;
+                ChatStreamPolicy.Summary.Value = OnSummary;
+                try
+                {
+                    await foreach (var frame in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+                        yield return frame;
+                }
+                finally { ChatStreamPolicy.Summary.Value = previous; }
+            }
             async IAsyncEnumerable<ChatResponseUpdate> Stream()
             {
-                await using var stream = InnerClient.GetStreamingResponseAsync(history, options, cancellationToken)
+                await using var stream = Request()
                     .GetAsyncEnumerator(cancellationToken);
                 bool hasNext;
                 var retry = false;
@@ -264,7 +280,7 @@ internal sealed class TurnStore : IDisposable
                     do { yield return stream.Current; } while (await stream.MoveNextAsync());
                 }
                 if (retry)
-                    await foreach (var frame in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+                    await foreach (var frame in Request())
                         yield return frame;
             }
             var updates = new List<JsonElement>();

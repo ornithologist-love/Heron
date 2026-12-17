@@ -23,7 +23,8 @@ test('ACP cancellation releases a pending approval and only committed turns surv
     if (req.url === '/catalog') return res.end(JSON.stringify({ schema_version: 1, providers: { mock: {
       transport: 'llm', api: 'openai-completions', base_url: origin + '/v1', models: [{ id: 'fruit' }] } } }))
     const delta = ++calls === 1 ? { tool_calls: [{ index: 0, id: 'f', type: 'function', function: {
-      name: 'file_access_write', arguments: '{"fileName":"plant.txt","content":"fig"}' } }] } : { content: 'plum' }
+      name: 'apply_patch', arguments: JSON.stringify({ input: '*** Begin Patch\n*** Add File: plant.txt\n+fig\n*** End Patch' })
+    } }] } : { content: 'plum' }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     for (const [value, reason] of [[{ role: 'assistant' }], [delta], [{}, delta.tool_calls ? 'tool_calls' : 'stop']])
       res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'fruit', object: 'chat.completion.chunk',

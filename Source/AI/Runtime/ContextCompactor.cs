@@ -15,6 +15,52 @@ internal sealed class ContextCompactor(int window, int output)
     private sealed record Checkpoint(int Count, string Digest, string Text);
     private readonly List<Checkpoint> _steps = [];
     public bool Changed => _steps.Count != 0;
+    public string? Summary => _steps.LastOrDefault()?.Text;
+    public Action<string>? OnSummary { get; init; }
+
+    public static string? ManualSummary(string directory) =>
+        (TurnStore.Read<Checkpoint>(Path.Combine(directory, "manual-summary-1")) ??
+         TurnStore.Read<Checkpoint>(Path.Combine(directory, "manual-summary-0")))?.Text;
+
+    public static async Task<long> EstimateAsync(ChatMessage[] messages, CancellationToken token)
+    {
+        // Use the same message grouping and tool costs as the compaction threshold.
+        var meter = new Tail(0, int.MaxValue, messages.Length);
+        await meter.AsChatReducer().ReduceAsync(messages, token);
+        return meter.Total;
+    }
+
+    // Provider-specific reasoning, tool IDs and approval frames cannot be replayed across
+    // model protocols. Keep the checkpoint and visible conversation, including attachments.
+    public static List<ChatMessage> PortableHistory(IEnumerable<ChatMessage> messages)
+    {
+        var result = new List<ChatMessage>();
+        foreach (var message in messages)
+        {
+            if (message.Role == ChatRole.Tool) continue;
+            var content = new List<AIContent>();
+            var text = new System.Text.StringBuilder();
+            void Flush()
+            {
+                if (text.Length == 0) return;
+                content.Add(new TextContent(text.ToString()));
+                text.Clear();
+            }
+            foreach (var item in message.Contents)
+            {
+                if (item is TextContent part) text.Append(part.Text);
+                else if (item is DataContent or UriContent)
+                {
+                    Flush();
+                    content.Add(item);
+                }
+            }
+            Flush();
+            if (content.Count == 0 || content is [TextContent only] && string.IsNullOrWhiteSpace(only.Text)) continue;
+            result.Add(new ChatMessage(message.Role, content) { MessageId = message.MessageId });
+        }
+        return result;
+    }
 
     private static int Start(ChatMessage[] messages) =>
         messages.TakeWhile(m => m.Role == ChatRole.System).Count();
@@ -42,10 +88,12 @@ internal sealed class ContextCompactor(int window, int output)
     private sealed class Tail(int threshold, int retain, int keepMessages) : CompactionStrategy(index => index.TotalTokenCount >= threshold, null)
     {
         public int Kept { get; private set; }
+        public long Total { get; private set; }
 
         protected override ValueTask<bool> CompactCoreAsync(CompactionMessageIndex index,
             Microsoft.Extensions.Logging.ILogger? logger, CancellationToken cancellationToken)
         {
+            Total = index.TotalTokenCount;
             var changed = false;
             var remaining = keepMessages;
             foreach (var group in index.Groups.Reverse())
@@ -112,6 +160,7 @@ internal sealed class ContextCompactor(int window, int output)
                 throw new InvalidDataException("Compaction input changed during recovery.");
             _steps.Add(entry);
             messages = Apply(messages);
+            OnSummary?.Invoke(entry.Text);
         }
         return messages;
     }

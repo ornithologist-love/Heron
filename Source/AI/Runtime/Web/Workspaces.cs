@@ -101,6 +101,7 @@ internal sealed class Workspaces(WebSettings settings)
         lock (Sync)
         lock (chat.Sync)
         {
+            round.Ended = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             round.Status = status;
             chat.Finish(() => Start(chat, null, models, null));
         }

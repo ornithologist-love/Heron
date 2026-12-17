@@ -28,6 +28,17 @@ internal static class ModelSettings
     internal static bool AllowsFullAccess(ChannelModel model) =>
         !model.Gateway && model.Agent is null or { Protocol: "codex" or "acp" };
 
+    private static bool CanKeepExecutor(ChannelModel previous, ChannelModel next)
+    {
+        if (previous.Provider.ID != next.Provider.ID || previous.Provider.API != next.Provider.API ||
+            previous.Gateway != next.Gateway) return false;
+        if (previous.Agent == null && next.Agent == null) return previous.Provider.Endpoint == next.Provider.Endpoint;
+        return previous.Agent is { } source && next.Agent is { Protocol: "codex" or "acp" } target &&
+            source.Protocol == target.Protocol && source.Command == target.Command &&
+            (source.Args ?? []).SequenceEqual(target.Args ?? []) &&
+            (source.Installed && target.Installed || source.ID == target.ID);
+    }
+
     internal static async Task<string[]> Discover(ModelProbe draft, CancellationToken token)
     {
         var url = ModelProvider.Server(draft.Endpoint);
@@ -115,36 +126,21 @@ internal static class ModelSettings
                 var modelChanged = input.Model != null && input.Model != doc.Model;
                 if (input.Model == null && input.Permission == null && input.Effort == null && input.Fast == null && input.Orchestrate == null)
                     throw new ArgumentException("请指定会话配置。");
-                var model = models().Get(input.Model ?? doc.Model);
+                var directory = models();
+                var model = directory.Get(input.Model ?? doc.Model);
+                var previousModel = model;
+                if (modelChanged && !doc.Blank)
+                {
+                    previousModel = directory.Get(doc.Model);
+                    if (!CanKeepExecutor(previousModel, model))
+                        throw new InvalidOperationException("已有会话只能切换同一渠道和执行器内的模型。要更换渠道或执行器，请新建会话。");
+                }
                 if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
                     throw new InvalidOperationException("此会话使用了仅本机可用的模型，请先切换到远程可用模型。");
                 if (input.Orchestrate != null)
                 {
                     if (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration)
                         throw new InvalidOperationException("当前会话不支持切换编排模式。");
-                }
-                ChannelModel? previousModel = null;
-                try { previousModel = models().Get(doc.Model); } catch (InvalidOperationException) { }
-                var switchRoute = false;
-                if (modelChanged && doc.Rounds.Count != 0)
-                {
-                    var bothNative = previousModel?.Agent == null && model.Agent == null && previousModel?.Gateway == model.Gateway;
-                    var sameExternal = previousModel?.Agent != null && model.Agent != null &&
-                        previousModel.Provider.ID == model.Provider.ID &&
-                        previousModel.Agent.Protocol == model.Agent.Protocol &&
-                        previousModel.Agent.Command == model.Agent.Command &&
-                        (previousModel.Agent.Args ?? []).SequenceEqual(model.Agent.Args ?? []) &&
-                        model.Agent.Protocol is "codex" or "acp";
-                    switchRoute = !bothNative && !sameExternal;
-                    if (switchRoute)
-                    {
-                        HostFeatures.Local(settings, request);
-                        if (previousModel?.Gateway == true || model.Gateway ||
-                            previousModel?.Agent?.Protocol == "ag-ui" || model.Agent?.Protocol == "ag-ui")
-                            throw new InvalidOperationException("请在新会话中切换网关或 AG-UI。");
-                        if (doc.Queue.Length != 0 || doc.NextStep.Length != 0)
-                            throw new InvalidOperationException("请先处理待发送的消息。");
-                    }
                 }
                 if (model.Agent != null && doc.Seed.Count != 0 && doc.Rounds.Count == 0)
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
@@ -167,16 +163,16 @@ internal static class ModelSettings
                     "read-only" or WebChat.FullAccess => true,
                     _ => throw new ArgumentException("无效的工作区权限。")
                 };
-                var scope = switchRoute || (doc.Rounds.Count == 0 && (modelChanged || input.Permission != null))
+                var scope = doc.Rounds.Count == 0 && (modelChanged || input.Permission != null)
                     ? settings.ChatScope(model, doc.Workspace)
                     : doc.Scope;
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);
-                chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast ?? (switchRoute ? false : null), clearEffort,
-                    previousModel?.Provider.Model, previousModel?.ID, input.Orchestrate, switchRoute);
+                chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast, clearEffort,
+                    previousModel.Provider.Model, previousModel.ID, input.Orchestrate);
                 if (input.Permission != null) chat.SetSharedTab(tab);
                 if (input.Model != null || input.Effort != null)
-                    models().SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
+                    directory.SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
                 return chat.Summary();
             }
         });

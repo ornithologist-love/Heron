@@ -10,9 +10,8 @@ internal sealed class LocalShell(string workspace)
         "TEMP", "TMP", "TMPDIR", "LANG", "ProgramFiles", "ComSpec", "PATHEXT", "WINDIR", "SystemDrive"
     };
 
-    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken)
+    internal Process Start(string command)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var argv = MXCSandbox.Arguments(command);
         var start = new ProcessStartInfo(argv[0])
         {
@@ -24,9 +23,15 @@ internal sealed class LocalShell(string workspace)
         start.Environment.Clear();
         foreach (var key in EnvironmentKeys)
             if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+        return Process.Start(start) ?? throw new InvalidOperationException("本机命令启动失败。");
+    }
+
+    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        using var child = Process.Start(start) ?? throw new InvalidOperationException("本机命令启动失败。");
+        using var child = Start(command);
         try
         {
             child.StandardInput.Close();

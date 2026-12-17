@@ -171,8 +171,12 @@ export function apply(ctx: Context): void {
   const rowToast = createSnapshotStore<RowToastState | null>(null)
   let toastSeq = 0
   const notify = (toast: RowToast): void => { rowToast.set({ ...toast, seq: ++toastSeq }) }
+  const shortcutControls = createWorkspaceShortcutControls()
+  const requestSessionRename: RenameSessionInjected['requestSessionRename'] = (id, currentTitle) => {
+    if (ctx.remoteAccess.source('session', id, 'session/rename').getSnapshot()) shortcutControls.rename(id, currentTitle)
+  }
   const uiWorkspace = new UiWorkspaceService(
-    ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify, presentation.getSnapshot,
+    ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify, presentation.getSnapshot, requestSessionRename,
     selection === undefined ? { restoreOnStartup } : { restoreOnStartup, selection },
   )
   ctx.slots.provideRoot({
@@ -184,7 +188,6 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-workspace: dictionaries')
-  const shortcutControls = createWorkspaceShortcutControls()
 
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
     const result = await sessions.search(query, signal)
@@ -217,7 +220,6 @@ export function apply(ctx: Context): void {
   // its bound hook.
   const renameRequest = derive(shortcutControls.state, state => state.renameTarget)
   const archiveRequest = createSnapshotStore<SessionArchiveConfirmRequest | null>(null)
-  const requestSessionRename = shortcutControls.rename
   const unarchiveSession = (sessionId: SessionId): void => {
     uiWorkspace.unarchiveSession(sessionId).catch((reason: unknown) => {
       console.warn('session unarchive rejected:', reason)

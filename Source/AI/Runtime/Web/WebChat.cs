@@ -22,6 +22,8 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public IEnumerable<WebItem> InitialMessages() => Seed.Concat(Rounds.Take(ForkRounds ?? 0)
         .SelectMany(r => r.Items).Where(i => i.Role == "tool" ||
             i.Role is "user" or "assistant" && i.Parent is null or "main"));
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Blank => Seed.Count == 0 && Rounds.Count == 0;
     public WebPrompt Replay(WebItem item, string state)
     {
         if (item.Role == "tool")
@@ -39,7 +41,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     }
     public string? CreatedByTaskID { get; init; }
     public string? ParentSessionId { get; init; }
-    // A route change starts a new provider thread while retaining the public conversation ID.
+    // Keep the persisted turn-store key for chats switched by older versions.
     public string? RuntimeID { get; init; }
     public string SessionHash(string? model) => TurnStore.Hash(new { provider = Scope, model = InitialModel ?? model, sessionID = RuntimeID ?? ID });
     public Dictionary<string, string> PrefixSessions(int count, string? model)
@@ -71,10 +73,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public const string FullAccess = "danger-full-access";
     private bool _fullAccess = document.ConfirmedFullAccess && !document.Archived && !document.Deleted && !settings.GatewayOnly;
     internal WebTerminals Terminals { get; } = new();
+    private ShellJobs? _jobs;
     private void RevokeFullAccess()
     {
         _fullAccess = false;
         Terminals.CloseAll();
+        _jobs?.Stop();
+        _jobs = null;
     }
     public string Permission => _fullAccess ? FullAccess : document.ReadOnly ? "read-only" : "workspace-write";
 
@@ -97,16 +102,19 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 #pragma warning disable MAAI001
     public async Task<object> CompactAsync(WebModels models, HttpRequest request, CancellationToken token)
     {
-        var original = document;
-        var model = models.Get(original.Model);
-        if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
-            throw new InvalidOperationException("当前会话不支持手动压缩。");
-        if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
+        ChatDocument original;
+        ChannelModel model;
         var id = Guid.NewGuid().ToString();
         lock (Sync)
         {
-            if (Deleted || original.Archived || !ReferenceEquals(original, document) || Active || _compacting || document.Queue.Length != 0)
+            // Capture the execution model once. The picker configures the next turn.
+            original = document;
+            if (Deleted || original.Archived || Active || _compacting || document.Queue.Length != 0)
                 throw new InvalidOperationException("请在会话空闲时压缩。");
+            model = models.Get(original.Model);
+            if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
+                throw new InvalidOperationException("当前会话不支持手动压缩。");
+            if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
             settings.ValidateChatScope(original, model);
             _compacting = true;
         }
@@ -122,18 +130,27 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var session = await agent.DeserializeSessionAsync(saved, cancellationToken: token);
             var (window, output) = model.Provider.Limits();
             var compactor = new ContextCompactor(window, output);
-            var reduced = await compactor.PrepareAsync(history.GetMessages(session).ToArray(), client, null,
+            var messages = history.GetMessages(session);
+            if (store.PreviousModel != model.Provider.Model)
+                messages = ContextCompactor.PortableHistory(messages);
+            var reduced = await compactor.PrepareAsync(messages.ToArray(), client, null,
                 store.ManualCheckpoint, _ => { }, token, manual: true);
             if (!compactor.Changed) throw new InvalidOperationException("历史较短，暂无可压缩的内容。");
+            var pressure = await ContextCompactor.EstimateAsync(reduced, token);
             history.SetMessages(session, reduced.ToList());
             var updated = await agent.SerializeSessionAsync(session, cancellationToken: token);
             lock (Sync)
             {
-                if (Deleted || !ReferenceEquals(original, document)) throw new InvalidOperationException("会话已变更。");
+                // TurnStore holds the session lease across the request. Configuration changes
+                // replace the document but do not change the committed history.
+                if (Deleted || document.Archived || document.ID != original.ID ||
+                    document.SessionHash(model.Provider.Model) != original.SessionHash(model.Provider.Model))
+                    throw new InvalidOperationException("会话已变更。");
                 token.ThrowIfCancellationRequested();
-                store.Stage(store.Previous with { Session = updated });
+                store.Stage(store.Previous with { Session = updated, Model = model.Provider.Model });
                 store.Commit();
-                document.ContextTokens = reduced.Sum(m => (Encoding.UTF8.GetByteCount(m.Text) + 2L) / 3);
+                document.ContextTokens = pressure;
+                document.Rounds[^1].Items.Add(new("compaction", compactor.Summary!, store.ID, Status: "manual"));
                 Save();
                 Changed();
                 return Summary();
@@ -153,7 +170,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             effort = document.Effort, fast = document.Fast,
             orchestrate = settings.AllowAgentOrchestration && document.Orchestrate,
             document.Updated, document.Archived, active = _active?.ID,
-            blank = document.Seed.Count == 0 && document.Rounds.Count == 0 };
+            blank = document.Blank };
     }
 
     public object Edit(EditChat edit)
@@ -192,20 +209,16 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
     }
 
-    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null, bool switchRoute = false)
+    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null)
     {
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
-        var reset = switchRoute || previous.Rounds.Count == 0;
+        var reset = previous.Rounds.Count == 0;
         document = previous with { Model = model, ReadOnly = readOnly, Scope = scope, MigratedScope = scope == previous.Scope ? previous.MigratedScope : null,
             ConfirmedFullAccess = fullAccess,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
             Orchestrate = orchestrate ?? previous.Orchestrate,
-            RuntimeID = switchRoute ? Guid.NewGuid().ToString() : previous.RuntimeID,
-            ExternalSession = switchRoute ? null : previous.ExternalSession,
-            ForkRounds = switchRoute ? previous.Rounds.Count : previous.ForkRounds,
-            ForkSessions = switchRoute ? previous.PrefixSessions(previous.Rounds.Count, initialModel) : previous.ForkSessions,
             InitialReadOnly = reset ? null : previous.InitialReadOnly ?? previous.ReadOnly,
             InitialModel = reset ? null : previous.InitialModel ?? initialModel,
             InitialModelID = reset ? null : previous.InitialModelID ?? initialModelId };
@@ -305,11 +318,18 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public void Finish(Action resume)
     {
         RetainUnclaimed();
-        var advance = document.Rounds[^1].Status == "completed" && !_active!.Lifetime.IsCancellationRequested;
+        var round = document.Rounds[^1];
+        var advance = round.Status == "completed" && !_active!.Lifetime.IsCancellationRequested;
         _active = null;
         try
         {
             Save();
+            if (advance && round.Schedule == null && !preview && settings.ShellToken != null)
+            {
+                var title = string.Concat(SingleLine(document.Title).EnumerateRunes().Take(80));
+                try { Bridge.Send(new { @event = "turn-completed", sessionId = document.ID, turnId = round.ID, title }); }
+                catch (IOException) { } // The desktop may already have closed its output pipe.
+            }
             if (!advance || document.Queue.Length == 0) return;
             try { resume(); }
             catch (Exception) when (_active == null)
@@ -466,7 +486,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
             var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !fullAccess,
                 readOnly, document.Workspace, settings.SkillsDir, servers, window, output)
-                { AdditionalRoots = members, Scheduled = prompt.Schedule != null, UnattendedChildren = prompt.Schedule != null, PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, FullAccess = fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
+                { Jobs = fullAccess && _fullAccess ? _jobs ??= new ShellJobs(document.Workspace) : null,
+                  AdditionalRoots = members, Scheduled = prompt.Schedule != null, UnattendedChildren = prompt.Schedule != null, PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, FullAccess = fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
             var connection = request == null ? item.Local() : models.Connect(item, request, document.ID, prompt.ID);
             var rows = batch.Select(p => p.Item()).ToList();
             var needsTitle = document.Rounds.Count == 0 && document.Title == "新会话" && !string.IsNullOrWhiteSpace(rows[0].Text);
@@ -624,6 +645,22 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         { return []; }
     }
 
+    // Older clients committed the manual checkpoint without a transcript marker.
+    private void RestoreManualMarker()
+    {
+        if (document.InitialModel == null || document.Rounds.LastOrDefault() is not { } last ||
+            last.Status == "running" || last.Items.LastOrDefault()?.Role == "compaction") return;
+        var directory = Path.Combine(settings.State, "sessions", document.SessionHash(document.InitialModel));
+        try
+        {
+            if (TurnStore.Read<string>(Path.Combine(directory, "head")) is { Length: 32 } head &&
+                head.All(char.IsAsciiHexDigit) &&
+                ContextCompactor.ManualSummary(Path.Combine(directory, head)) is { Length: > 0 } summary)
+                last.Items.Add(new("compaction", summary, head, Status: "manual"));
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { }
+    }
+
     private async Task PublishAsync(Func<string, Task> send, CancellationToken token)
     {
         var first = true;
@@ -636,6 +673,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             lock (Sync)
             {
                 if (Deleted) return;
+                if (first) RestoreManualMarker();
                 next = _change.Task;
                 // Include the previous tail when a turn closed and another started within one flush.
                 var from = Math.Max(0, count - 1);

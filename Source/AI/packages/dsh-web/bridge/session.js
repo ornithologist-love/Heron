@@ -141,10 +141,22 @@ class Journal {
       this.event('tool/result', { turn: call.turn, step: call.step, message: {
         id: this.id + '/' + i, role: 'tool', source: { kind: 'tool', callId: call.callId },
         toolCallId: call.callId, isError: ['failed', 'interrupted', 'denied'].includes(tool.status),
-        content: [{ type: 'text', text: tool.detail || tool.status }],
+        content: [{ type: 'text', text: tool.toolOutput ?? (tool.detail || ({
+          denied: '已拒绝', interrupted: '已中断', failed: '工具执行失败',
+        }[tool.status] ?? '未记录工具输出')) }],
       } })
       this.pending.delete(i)
     }
+  }
+
+  checkpoints = new Set()
+  checkpoint(item) {
+    const compactionId = item.id
+    if (this.checkpoints.has(compactionId)) return
+    this.checkpoints.add(compactionId)
+    this.event('compaction/start', { compactionId, turn: item.status === 'manual' ? null : this.turn })
+    this.event('compaction/summary', { compactionId, committed: true, summary: [{ type: 'text', text: item.text }] })
+    this.event('compaction/end', { compactionId, status: 'completed' })
   }
 
   append(round, source) {
@@ -159,6 +171,10 @@ class Journal {
       const item = round.items[this.index]
       if (item.role === 'error') continue
       if (item.role !== 'tool') this.results(round, running)
+      if (item.role === 'compaction') {
+        if (item.status !== 'manual') this.checkpoint(item)
+        continue
+      }
       if (!this.position) {
         this.position = { turn: this.turn, step: ++this.step }
         this.event('step/start', this.position)
@@ -230,8 +246,8 @@ class Journal {
         } else {
           this.pending.set(this.index, { ...this.position, callId })
           this.event('tool/call', { ...this.position, callId, name: item.text,
-            arguments: JSON.stringify(item.parent ? { parent: item.parent,
-              ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) } : {}) })
+            arguments: item.toolInput ?? (item.parent ? JSON.stringify({ parent: item.parent,
+              ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') })
         }
       }
     }
@@ -239,6 +255,7 @@ class Journal {
     if (running) return
     if (this.position) this.event('step/end', this.position)
     this.position = null
+    this.time = round.ended ?? this.time
     this.event('turn/end', { turn: this.turn, reason: endReason(round) })
     if (!round.seed) this.completed++
     this.boundaries.set(this.cursor, this.completed)
@@ -259,6 +276,8 @@ class Journal {
     }
     for (const [offset, round] of data.rounds.entries()) {
       if (data.from + offset >= this.completed) this.append(round, source)
+      // A manual checkpoint can land after turn/end. Never replay the turn.
+      for (const item of round.items) if (item.role === 'compaction' && item.status === 'manual') this.checkpoint(item)
     }
     if (first) {
       this.open = true
@@ -490,10 +509,12 @@ export function installSessions(ctx, host) {
         notify('info', names.join('  ') || '当前没有可用技能。')
       } else if (name === 'compact') {
         if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')
+        const notices = scope?.get('conversation')?.input.for(scope).notices
         notify('info', '正在压缩上下文…')
+        const progress = notices?.getSnapshot()
         try {
           publish(await api('chats/' + get(sessionId).id + '/compact', {}))
-          notify('info', '上下文已压缩。')
+          if (notices && notices.getSnapshot() === progress) notices.set(null)
         } catch (error) {
           notify('error', error.message)
           return { commandId, result: { kind: 'error', text: error.message } }

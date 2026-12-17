@@ -194,8 +194,9 @@ export function TabPortalSlot(props: {
     <div
       ref={slotRef}
       data-dsh-tab-slot={tabId}
-      hidden={!active}
-      className={clsx(css.paneTab, !active && css.paneTabHidden)}
+      aria-hidden={!active || undefined}
+      {...{ inert: active ? undefined : '' }}
+      className={clsx(css.paneTab, css.paneTabSlot)}
     >
       {registry === null ? fallback() : null}
     </div>

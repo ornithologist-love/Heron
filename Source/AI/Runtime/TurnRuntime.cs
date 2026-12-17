@@ -160,7 +160,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (store.Failure != null) throw new InvalidOperationException(store.Failure);
         token.ThrowIfCancellationRequested();
         if (_hooks != null) await _hooks.Emit("Stop", token, answer: answer);
-        store.Stage(new(owner, answer, _session));
+        store.Stage(new(owner, answer, _session, Model: model));
     }
 
     // One broad grep (especially over generated files) can consume a worker's
@@ -303,7 +303,10 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             direct.Provider.ModelLimits?.TryGetValue(route, out var limits) == true)
             (window, output) = limits;
         var compactor = window != null && transport.GetService<ModelClient>() == null
-            ? new ContextCompactor(window.Value, output!.Value) : null;
+            ? new ContextCompactor(window.Value, output!.Value)
+            {
+                OnSummary = root && browser is BrowserRun liveRun ? liveRun.ReportSummary : null
+            } : null;
 
         var mcp = _mcp.ForAgent();
         if ((binding == null ? (browser as BrowserRun)?.Web : binding.Web) is { } providerWeb && direct?.NoTools != true && !profile.Unattended)
@@ -324,6 +327,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             instructions += "\n" + WorkspaceFileStore.Describe(direct.Workspace, direct.AdditionalRoots);
         var gpt = root && browser != null && direct != null &&
             (role.Model ?? direct.Provider.Model).StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
+        if (gpt && (selected?.Provider ?? direct!.Provider).API == "openai-completions")
+            client.OnSummary = browser!.Reasoning;
         if (gpt)
             instructions += "\nContinue across tool results without repeating tool preambles or user constraints. " +
                 "Use independent read tools together when possible. Report only meaningful progress or blockers. " +
@@ -332,16 +337,23 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var persist = direct != null && root;
         var history = window == null ? null : new InMemoryChatHistoryProvider();
         var chatOptions = new ChatOptions { Tools = [.. hostTools, .. functions] };
-        if (direct != null && effortLevel is { Length: > 0 } effort &&
+        var requestSummary = gpt && (selected?.Provider ?? direct!.Provider).API == "openai-responses" &&
+            effortLevel is not ("off" or "none");
+        var effort = effortLevel ?? "";
+        if (requestSummary || direct != null &&
             (effort is "minimal" or "low" or "medium" or "high" or "xhigh" or "max" ||
              effort == "off" && direct.ExplicitOffEffort))
         {
             // The common ReasoningEffort enum loses provider-specific levels such as max.
 #pragma warning disable OPENAI001
-            chatOptions.RawRepresentationFactory = _ => (selected?.Provider ?? direct.Provider).API == "openai-responses"
+            chatOptions.RawRepresentationFactory = _ => (selected?.Provider ?? direct!.Provider).API == "openai-responses"
                 ? new OpenAI.Responses.CreateResponseOptions
                 {
-                    ReasoningOptions = new() { ReasoningEffortLevel = new OpenAI.Responses.ResponseReasoningEffortLevel(effort) }
+                    ReasoningOptions = new()
+                    {
+                        ReasoningEffortLevel = effort.Length == 0 ? null : new OpenAI.Responses.ResponseReasoningEffortLevel(effort),
+                        ReasoningSummaryVerbosity = requestSummary ? OpenAI.Responses.ResponseReasoningSummaryVerbosity.Auto : null
+                    }
                 }
                 : new OpenAI.Chat.ChatCompletionOptions { ReasoningEffortLevel = new OpenAI.Chat.ChatReasoningEffortLevel(effort) };
 #pragma warning restore OPENAI001
@@ -380,6 +392,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (persist && saved == null && browser is BrowserRun branch) saved = branch.ForkHistory();
         var session = saved is { } state ? await agent.DeserializeSessionAsync(state, cancellationToken: token)
             : await agent.CreateSessionAsync(token);
+        if (persist && saved != null && history != null && browser is BrowserRun && store.PreviousModel != model)
+            history.SetMessages(session, ContextCompactor.PortableHistory(history.GetMessages(session)));
         var child = root ? null : new TargetAgent(id, name);
         using var registration = _input?.Register(id, name, agent, session);
         var text = new StringBuilder();
@@ -397,8 +411,13 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                     m.Text[..(char.IsHighSurrogate(m.Text[3999]) ? 3999 : 4000)]));
             messages = [.. recent, .. messages];
         }
-        using var progress = !root && browser != null ? new ChildToolActivity(browser, id, token) : null;
-        if (progress != null) client.OnCall = progress.Start;
+        using var progress = browser != null && (!root || browser is BrowserRun)
+            ? new ToolActivity(browser, root ? null : id, token) : null;
+        if (progress != null) client.OnCall = call =>
+        {
+            // Orchestration operations report their own status and cancellation.
+            if (!functions.Any(f => f is Operation && f.Name == call.Name)) progress.Start(call);
+        };
         var approvalCycles = 0;
         client.OnStep = incoming =>
         {

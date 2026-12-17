@@ -17,6 +17,8 @@ import css from '../sidebar.module.css'
 export interface WorkbenchActions {
   /** Native conversation controls finish their click before changing the main Session. */
   deferPointerFocus?: boolean
+  canRenameTab?: (tab: SidebarTab) => boolean
+  renameTab?: (tab: SidebarTab) => void
   closeTab: (paneId: string, tabId: string) => void
   activateTab: (paneId: string, tabId: string) => void
   /** Make a pane the target of newly opened tabs (click focus). */
@@ -243,6 +245,8 @@ export function PaneView(props: PaneViewProps) {
           activeSessionId={activeSessionId}
           tabs={leaf.tabs}
           active={leaf.active}
+          canRenameTab={actions.canRenameTab}
+          onRenameTab={actions.renameTab}
           onActivate={(tabId) => { actions.activateTab(leaf.id, tabId) }}
           onClose={(tabId) => { actions.closeTab(leaf.id, tabId) }}
           onFloatTab={actions.floatTab === undefined ? undefined : (tabId, point) => { actions.floatTab?.(tabId, point) }}

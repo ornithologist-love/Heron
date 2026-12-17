@@ -33,10 +33,11 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     }
 }
 internal sealed record WebItem(string Role, string Text, string? ID = null, string? Parent = null,
-    string? Status = null, string? Detail = null);
+    string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null);
 internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
 {
     public string Status { get; set; } = "running";
+    public long? Ended { get; set; }
     public ScheduledTurn? Schedule { get; init; }
     public bool SupportsSteering { get; set; }
     public long Tokens { get; set; }
@@ -151,6 +152,15 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         }
     }
 
+    public void ReportSummary(string text)
+    {
+        lock (chat.Sync)
+        {
+            round.Items.Add(new("compaction", text, Guid.NewGuid().ToString("N")));
+            chat.Changed();
+        }
+    }
+
     public void ReportPressure(long tokens)
     {
         lock (chat.Sync) chat.Document.ContextTokens = tokens;
@@ -162,13 +172,22 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     }
 
     public void Activity(string id, string title, string status, string? parent = null, string? detail = null)
+        => ToolRow(id, title, status, parent, detail, null, null);
+
+    public void ToolRow(string id, string title, string status, string? parent, string? detail,
+        string? input, string? output)
     {
         lock (chat.Sync)
         {
-            var row = new WebItem("tool", title, id, parent, status, detail);
+            var row = new WebItem("tool", title, id, parent, status, detail, input, output);
             var index = round.Items.FindIndex(item => item.ID == id && item.Role == "tool");
             if (index < 0) round.Items.Add(row);
-            else round.Items[index] = row with { Detail = detail ?? round.Items[index].Detail };
+            else
+            {
+                var previous = round.Items[index];
+                round.Items[index] = row with { Detail = detail ?? previous.Detail,
+                    ToolInput = input ?? previous.ToolInput, ToolOutput = output ?? previous.ToolOutput };
+            }
             chat.Changed();
         }
     }
@@ -382,6 +401,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public async Task ExecuteAsync(Headless setup, bool orchestrate)
     {
         var token = Lifetime.Token;
+        using var stopJobs = token.Register(() => setup.Jobs?.Stop(prompt.ID));
         string status = "failed";
         try
         {

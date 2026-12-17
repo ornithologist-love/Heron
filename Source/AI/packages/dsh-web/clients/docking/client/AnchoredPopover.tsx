@@ -4,9 +4,8 @@
  * positioned below its anchor and flipped above when the viewport bottom
  * would clip it. Dismissal follows the proven selection-popup contract
  * (fixes upstream issue #425): outside mousedown, Escape, document hidden,
- * window blur, and the ANCHOR leaving the viewport (tab switches flip the
- * pane to display:none, which has no DOM event — the IntersectionObserver
- * geometry signal is the only reliable one).
+ * window blur, and the anchor losing its visible area (including a parked
+ * tab, whose viewport stays laid out but is fully clipped).
  *
  * DRAGGABLE mode: the job-output popover must be movable (a long log needs to
  * sit wherever the reader puts it). While `draggable`, dragging the card (or
@@ -158,8 +157,8 @@ export function AnchoredPopover(props: AnchoredPopoverProps): ReactNode {
     let observer: IntersectionObserver | undefined
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver((entries) => {
-        for (const entry of entries) if (!entry.isIntersecting) onCloseRef.current()
-      }, { threshold: 0 })
+        for (const entry of entries) if (entry.intersectionRatio === 0) onCloseRef.current()
+      }, { threshold: [0, Number.EPSILON] })
       observer.observe(anchor)
     }
     return () => {

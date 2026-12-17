@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  IconChevronDownOutlineRegular, IconCloseFillRegular, IconPlusOutlineRegular, Menu, type MenuEntry,
+  IconChevronDownOutlineRegular, IconCloseFillRegular, IconEditOutlineRegular, IconPlusOutlineRegular, Menu, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DockSide, SidebarTab } from './state.ts'
 import { t } from './locales.ts'
@@ -80,6 +80,9 @@ export function TabBar(props: {
   active: string | null
   onActivate: (tabId: string) => void
   onClose: (tabId: string) => void
+  /** Only the owning surface decides whether a tab can be renamed. */
+  canRenameTab?: (tab: SidebarTab) => boolean
+  onRenameTab?: (tab: SidebarTab) => void
   onNewTab: (optionId: string) => void
   /** Primary 1-click `+` action (e.g. New Conversation in Center Canvas), with `newTabOptions` behind the adjacent menu button. */
   primaryNewTab?: NewTabOption
@@ -134,7 +137,7 @@ export function TabBar(props: {
   onRevealInFileManager?: (path: string) => void
 }) {
   const {
-    paneId, side, activeSessionId, tabs, active, onActivate, onClose, onNewTab,
+    paneId, side, activeSessionId, tabs, active, onActivate, onClose, onNewTab, canRenameTab, onRenameTab,
     primaryNewTab, newTabOptions, directNewTab, onDropTab, onFloatTab,
     onSplitTab, onMoveTabToSide, canMoveToCenter,
     getTabIcon, getTabBadge, getTabRightActions,
@@ -341,7 +344,9 @@ export function TabBar(props: {
           >
             {icon !== null && icon !== undefined && icon !== false && <span className={css.tabIdentity}>{icon}</span>}
             <span className={css.tabStatus}>{getTabBadge?.(tab) ?? null}</span>
-            <span className={css.tabTitle}><WorkbenchTabTitle tab={tab} /></span>
+            <span className={css.tabTitle} onDoubleClick={onRenameTab === undefined ? undefined : () => {
+              if (canRenameTab?.(tab)) onRenameTab(tab)
+            }}><WorkbenchTabTitle tab={tab} /></span>
             {isTabUnread?.(tab) === true
               ? (
                 <span
@@ -484,6 +489,8 @@ export function TabBar(props: {
             const hasClosableRight = tabs.slice(tabMenuIndex + 1).some(canCloseTab)
             const hasAnyClosable = tabs.some(canCloseTab)
             return [
+              ...(targetTab !== undefined && onRenameTab !== undefined && canRenameTab?.(targetTab)
+                ? [{ id: 'rename', label: t('rename'), icon: <IconEditOutlineRegular size={16} /> }] : []),
               { id: 'close', label: t('close'), ...(targetClosable ? {} : { disabled: true }) },
               { id: 'closeOthers', label: t('closeOtherTabs'), ...(hasClosableOthers ? {} : { disabled: true }) },
               { id: 'closeLeft', label: t('closeLeftTabs'), ...(hasClosableLeft ? {} : { disabled: true }) },
@@ -511,7 +518,10 @@ export function TabBar(props: {
             setTabMenu(null)
             const index = tabs.findIndex(tab => tab.id === target.tabId)
             if (index < 0) return
-            if (id === 'floatTab') {
+            if (id === 'rename') {
+              const tab = tabs[index]!
+              if (canRenameTab?.(tab)) onRenameTab?.(tab)
+            } else if (id === 'floatTab') {
               onFloatTab?.(target.tabId, { x: target.x, y: target.y })
             } else if (id === 'splitRight') {
               onSplitTab?.(target.tabId, 'right')
