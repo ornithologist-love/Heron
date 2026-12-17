@@ -1,4 +1,4 @@
-/// <reference lib="esnext.disposable" preserve="true" />
+﻿/// <reference lib="esnext.disposable" preserve="true" />
 
 /**
  * Structural types for the cordis services this plugin consumes, plus the
@@ -182,6 +182,8 @@ export interface SidebarSessionSummary {
   parentId?: string
   /** Whether the session's agent is currently running. */
   running?: boolean
+  /** Host-computed projections folded onto the list row (the `agentPreset` value lives here). */
+  projectionValues?: { readonly agentPreset?: string } & Record<string, unknown>
 }
 
 /** Durable parent/child address that selects subagent transport in the client. */
@@ -553,6 +555,8 @@ export interface SidebarSessionList {
 /** One session's projection values, as the client snapshot publishes them. */
 export interface SidebarProjectionSnapshot {
   values: {
+    /** Runtime mode projection: `solo` / `orchestrated`, or another preset id. */
+    agentPreset?: string
     subagentCatalog?: readonly SidebarSubagentCatalogEntry[]
     /** The Lead Session's team board (only the team's Lead carries one). */
     agentTeam?: SidebarTeamProjection

@@ -878,21 +878,6 @@ body[data-dsh-sidebar-dragging] .panel {
   min-height: auto;
 }
 
-.sessionWorkbench :global([data-content-phase='active'] [data-conversation-scroll]:not(:has([data-conversation-composer-overlay])) > [data-composer-seat]),
-.sessionDockedConversation :global([data-content-phase='active'] [data-conversation-scroll]:not(:has([data-conversation-composer-overlay])) > [data-composer-seat]) {
-  position: sticky;
-  bottom: 0;
-  margin-top: auto;
-  z-index: 9;
-  will-change: transform;
-  overflow-anchor: none;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px,
-    var(--dsw-alias-bg-base) 36px
-  );
-}
-
 .sessionWorkbench :global([data-content-phase='hero'] [data-conversation-scroll]),
 .sessionDockedConversation :global([data-content-phase='hero'] [data-conversation-scroll]) {
   justify-content: center;
@@ -1591,6 +1576,24 @@ body[data-dsh-sidebar-dragging] .panel {
   gap: 2px;
   padding-right: 4px;
   overflow: hidden;
+}
+
+/* Runtime mode (solo / orchestrated) of the active session tab's conversation. */
+.runtimeModeChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-fill-tsp-secondary);
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.runtimeModeChip[data-runtime-mode='orchestrated'] {
+  color: var(--dsw-alias-brand-primary);
 }
 
 /* ── Explorer ──────────────────────────────────────────────────────────── */

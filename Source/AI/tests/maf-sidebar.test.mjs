@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/HOST-INTEGRATION.md
+﻿// Anchor: Docs/architecture/HOST-INTEGRATION.md
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import path from 'node:path'
@@ -286,4 +286,30 @@ test('workbench rename uses the tab Session and checks access again before openi
   workbench.renameTab({ ...tab, type: 'file' })
   workbench.renameTab(tab)
   assert.deepEqual(requests, [[tab.id, summary.title]])
+})
+
+// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+test('workbench session tabs show the runtime mode the session projection publishes', async () => {
+  const { sessionRuntimeMode, runtimeModeOf, RuntimeModeChip, createElement, renderToStaticMarkup } = await sidebarModule(`
+    export { sessionRuntimeMode, runtimeModeOf } from '../../docking/client/runtime-mode.ts'
+    export { RuntimeModeChip } from '../../docking/client/runtime-mode-chip.tsx'
+    export { createElement } from 'react'
+    export { renderToStaticMarkup } from 'react-dom/server.browser'
+  `)
+  // Only the two runtime modes are labelled; any other preset publishes nothing here.
+  assert.equal(runtimeModeOf('solo'), 'solo')
+  assert.equal(runtimeModeOf('orchestrated'), 'orchestrated')
+  assert.equal(runtimeModeOf('standard'), undefined)
+  assert.equal(runtimeModeOf(undefined), undefined)
+  const listed = { byId: { one: { projectionValues: { agentPreset: 'orchestrated' } } } }
+  const stored = { byId: { one: {} }, projectionsBySession: { one: { values: { agentPreset: 'solo' } } } }
+  assert.equal(sessionRuntimeMode(listed, 'one'), 'orchestrated')
+  assert.equal(sessionRuntimeMode(stored, 'one'), 'solo')
+  assert.equal(sessionRuntimeMode({ byId: {} }, 'one'), undefined)
+  assert.equal(sessionRuntimeMode(listed, undefined), undefined)
+  assert.equal(sessionRuntimeMode(undefined, 'one'), undefined)
+  const chip = renderToStaticMarkup(createElement(RuntimeModeChip, { mode: 'orchestrated' }))
+  assert.match(chip, /data-runtime-mode="orchestrated"/)
+  assert.match(chip, /编排模式|Orchestrated mode/)
+  assert.equal(renderToStaticMarkup(createElement(RuntimeModeChip, { mode: undefined })), '')
 })

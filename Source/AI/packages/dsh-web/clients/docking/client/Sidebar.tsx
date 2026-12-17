@@ -1,4 +1,4 @@
-import { tabSurface } from './service.ts'
+﻿import { tabSurface } from './service.ts'
 /**
  * The unified sidebar shell: hosts one `Panel` per {@link PANEL_SIDES} entry
  * inside `[data-dsh-panel-host]` and renders all open tabs through
@@ -50,6 +50,8 @@ import { TAB_DRAG_TYPE, clearActiveTabDrag, getActiveTabDrag, parseDrag, type Ta
 import { t } from './locales.ts'
 import { useSessionRoot } from './use-session-root.ts'
 import { useSessionScope } from './session-scope.ts'
+import { sessionRuntimeMode } from './runtime-mode.ts'
+import { RuntimeModeChip } from './runtime-mode-chip.tsx'
 import css from './sidebar.module.css'
 
 const swallowOsFileDrag = (event: ReactDragEvent): void => {
@@ -649,6 +651,11 @@ export function Sidebar(props: {
   const isTabUnread = (tab: SidebarTab): boolean => isUnread(state, tab.type)
 
   const tabRightActionsOf = (tab: SidebarTab, paneId: string): ReactNode => {
+    // Session tabs carry the session's runtime mode; the native header that
+    // labels it is not rendered inside the workbench.
+    if (tab.type === SESSION_TAB_TYPE) {
+      return <RuntimeModeChip mode={sessionRuntimeMode(sessionList, tab.id)} />
+    }
     const descriptor = ctx.get('betterSidebar')?.getTab(tab.type)
     if (descriptor?.rightActions === undefined || shellScope === undefined) return null
     try {
