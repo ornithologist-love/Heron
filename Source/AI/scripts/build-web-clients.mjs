@@ -115,7 +115,7 @@ export async function buildClients(add, inputs, rows = modules) {
 
 async function buildDocking(docking, folder, inputs) {
   await fs.copyFile(path.join(docking, '../LICENSE'), path.join(folder, 'LICENSE.txt'))
-  for (const name of ['editor', 'mermaid', 'locale', 'terminal']) {
+  for (const name of ['editor', 'mermaid', 'terminal']) {
     const result = await build({
       ...base, entryPoints: [path.join(docking, 'chunks', name + '.tsx')], format: 'cjs',
       external: [...PLATFORM_MODULES], plugins: [assets(inputs)], loader: { '.svg': 'dataurl', '.webp': 'dataurl' },

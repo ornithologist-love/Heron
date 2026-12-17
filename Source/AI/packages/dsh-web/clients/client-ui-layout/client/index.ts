@@ -19,7 +19,7 @@ import type { AppFrameInjected } from './AppFrame.tsx'
 import { createLayoutStore } from './stores.ts'
 import { LayoutController } from './service.ts'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
-import { en, ja, es, fr, de, ru, pt, zh } from './shortcut-locales.ts'
+import { en, zh } from './shortcut-locales.ts'
 import { ThemePresenter } from './theme-presenter.ts'
 
 // Contract exports only (export-convergence rule: cross-package consumers
@@ -166,7 +166,7 @@ export function apply(ctx: ClientContext): void {
   } }).__DSH_LAYOUT_OPTIONS__
   const persistentPanels = options?.persistentPanels ?? []
   const documentTitle = options?.documentTitle
-  ctx.effect(() => ctx.locale.register('shortcuts.layout', { zh, en, ja, es, fr, de, ru, pt }), 'layout: command labels')
+  ctx.effect(() => ctx.locale.register('shortcuts.layout', { zh, en }), 'layout: command labels')
   const t = ctx.locale.bind('shortcuts.layout')
 
   ctx.effect(() => {

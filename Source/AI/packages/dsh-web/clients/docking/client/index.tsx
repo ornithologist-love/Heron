@@ -33,8 +33,7 @@ import { awaitBootDecision, type BootDecision } from './prefs.ts'
 import { SideCardSection } from './SideCardSection.tsx'
 import { api, setHostAPI, type SessionScope } from './api.ts'
 import { registerFileOpenNotice } from './file-open-notice.ts'
-import { LOCALE_NS, attachLocale, attachBetterLocale, t, zh, en } from './locales.ts'
-import { loadChunk } from './chunk-loader.ts'
+import { LOCALE_NS, attachLocale, t, zh, en } from './locales.ts'
 import css from './sidebar.module.css'
 import './layout.css'
 
@@ -80,69 +79,6 @@ export function apply(ctx: Context): void {
     return () => { offZh(); offEn() }
   }, 'dsh-better-sidebar: dictionaries')
 
-  // Opt-in third-language support through @huanlin/dsh-plugin-better-locale.
-  // When that plugin is installed, it publishes `ctx.betterLocale` (the
-  // override store) and patches LocaleRuntime.prototype.lookup to consult
-  // it. We mirror the same override awareness into the sidebar's own `t()`:
-  // attachBetterLocale() makes t() consult the store's getOverride first,
-  // so the sidebar's chrome (which bypasses ctx.locale and calls t()
-  // directly) also switches to the override language. We also register
-  // the ja dict with the better-locale store so external callers of
-  // ctx.locale.lookup('betterSidebar', key) get the override text too.
-  //
-  // Activation-order-safe: ctx.get('betterLocale') is a non-reactive read
-  // (cordis only re-evaluates declared `inject` deps). If better-locale
-  // activates after better-sidebar, the initial read returns undefined.
-  // We subscribe to the locale revision — better-locale bumps it on
-  // activation (when a persisted override exists) and on every override
-  // switch — and re-check ctx.get on each bump, attaching + registering
-  // the ja dict once the store becomes available.
-  ctx.effect(() => {
-    let dispose: (() => void) | undefined
-    // Guards the async chunk registration below: a sync() re-run (or fiber
-    // disposal) that lands while the chunk is still in flight must render
-    // that registration moot.
-    let generation = 0
-    const sync = (): void => {
-      generation += 1
-      dispose?.()
-      dispose = undefined
-      const store = ctx.get('betterLocale') as
-        | {
-            readonly active: string | undefined
-            getOverride(dshActive: string, ns: string, key: string): string | undefined
-            isOverrideActive(dshActive: string): boolean
-            register(ns: string, dicts: Record<string, Record<string, string>>): () => void
-            subscribe(listener: () => void): () => void
-          }
-        | undefined
-      attachBetterLocale(store)
-      if (store !== undefined) {
-        // The 19 override dictionaries ride the lazy `locale` chunk: until
-        // it lands, the store has no betterSidebar entries and t() keeps
-        // the zh/en chain; the store's own revision bump on register
-        // re-renders the chrome once the dicts arrive.
-        const myGeneration = generation
-        void loadChunk('locale')
-          .then(mod => {
-            if (myGeneration !== generation) return
-            dispose = store.register(LOCALE_NS, mod.localeDicts as Record<string, Record<string, string>>)
-          })
-          .catch(() => { /* the dicts stay unregistered; the zh/en chain runs */ })
-      }
-    }
-    // Initial check (picks up the store if better-locale activated first).
-    sync()
-    // Re-check on every locale revision bump (better-locale bumps when it
-    // activates with a persisted override, and when the user switches).
-    const unsubscribe = ctx.locale.subscribe(sync)
-    return () => {
-      generation += 1
-      unsubscribe()
-      dispose?.()
-      attachBetterLocale(undefined)
-    }
-  }, 'dsh-better-sidebar: better-locale lazy integration')
   // A failure anywhere in the client lifecycle must never take the app down
   // silently: log with the plugin prefix and pin a visible diagnostic strip
   // to the page so a blank panel is never the only symptom. This strip is

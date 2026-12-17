@@ -6,7 +6,7 @@ import type { SidebarTab, TabComponentProps } from '../../docking/client/service
 import { BrowserTab } from './BrowserTab.tsx'
 import { BrowserPage } from './browser-page.ts'
 import { nativeBrowserBridge } from './bridge.ts'
-import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
+import { en, zh } from './locales.ts'
 
 const kind = 'browser'
 const namespace = 'commonBrowser'
@@ -59,7 +59,7 @@ export function apply(ctx: Context): void {
     return page
   }
 
-  ctx.effect(() => ctx.locale.register(namespace, { zh, en, ja, es, fr, de, ru, pt }), 'common-browser: locale')
+  ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'common-browser: locale')
   ctx.effect(() => {
     const unregister = sidebar.registerTab({
       id: kind,

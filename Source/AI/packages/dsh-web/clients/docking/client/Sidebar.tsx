@@ -108,28 +108,6 @@ export function Sidebar(props: {
     useCallback(() => ctx.locale.getSnapshot().active, [ctx]),
   )
 
-  type BetterLocaleStore = {
-    readonly active: string | undefined
-    subscribe(listener: () => void): () => void
-  }
-  const betterLocaleStore = typeof ctx.get === 'function'
-    ? (ctx as unknown as {
-        get(name: 'betterLocale'): BetterLocaleStore | undefined
-      }).get('betterLocale')
-    : undefined
-  useSyncExternalStore(
-    useMemo(() => {
-      const store = betterLocaleStore
-      if (store === undefined) return (_cb: () => void) => () => {}
-      return (callback: () => void) => store.subscribe(callback)
-    }, [betterLocaleStore]),
-    useMemo(() => {
-      const store = betterLocaleStore
-      if (store === undefined) return () => undefined
-      return () => store.active
-    }, [betterLocaleStore]),
-  )
-
   const [tabsVersion, setTabsVersion] = useState(0)
   useEffect(() => {
     const service = ctx.get('betterSidebar')
