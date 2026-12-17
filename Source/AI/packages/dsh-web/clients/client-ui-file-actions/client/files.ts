@@ -23,7 +23,7 @@ export class BrowserFileActions implements FileActions {
   private async read(source: FileActionSource): Promise<Blob> {
     this.lifetime.signal.throwIfAborted()
     if (source.read !== undefined) return source.read(this.lifetime.signal)
-    const url = new URL(source.url)
+    const url = new URL(source.url, location.href)
     if (!['http:', 'https:', 'blob:', 'data:', 'dsh-app:'].includes(url.protocol)) throw new Error('Unsupported file source')
     if (this.desktop !== undefined && ['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin) {
       const content = await this.desktop.readClipboardImage(url.href)
@@ -64,14 +64,19 @@ export class BrowserFileActions implements FileActions {
   }
   async copyImage(source: FileActionSource): Promise<void> {
     this.lifetime.signal.throwIfAborted()
-    const png = this.read(source).then(async (blob) => {
+    // Local previews are permitted by img-src but blocked by connect-src (fetch).
+    // Decode them directly, keeping the clipboard write inside the user gesture.
+    const local = !source.read && /^(blob:|data:image\/)/i.test(source.url)
+    const png = (async () => {
+      const blob = local ? undefined : await this.read(source)
       this.lifetime.signal.throwIfAborted()
-      if (blob.type === 'image/png') return blob
-      const objectUrl = URL.createObjectURL(blob)
-      const image = new Image()
-      image.src = objectUrl
-      await image.decode().catch((error: unknown) => { URL.revokeObjectURL(objectUrl); throw error })
+      if (blob?.type === 'image/png') return blob
+      const objectUrl = blob ? URL.createObjectURL(blob) : source.url
       try {
+        const image = new Image()
+        image.src = objectUrl
+        await image.decode()
+        this.lifetime.signal.throwIfAborted()
         const canvas = document.createElement('canvas')
         canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
         const context = canvas.getContext('2d')
@@ -83,8 +88,8 @@ export class BrowserFileActions implements FileActions {
             else resolve(value)
           }, 'image/png')
         })
-      } finally { URL.revokeObjectURL(objectUrl) }
-    })
+      } finally { if (blob) URL.revokeObjectURL(objectUrl) }
+    })()
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
   }
   /** Cancel reads and release browser download URLs when the plugin unloads. */
