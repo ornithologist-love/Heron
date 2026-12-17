@@ -22,6 +22,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
     private JsonElement? _session;
     private LiveInput? _input;
     private readonly MCPHost _mcp = new();
+    private readonly ProviderWeb.TurnLimit _webLimit = new();
     private string ChildID(string scope) => TurnStore.Hash(new { store.ID, scope });
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ChildSession> _continuations = new();
     public bool Executed { get; private set; }
@@ -310,7 +311,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
 
         var mcp = _mcp.ForAgent();
         if ((binding == null ? (browser as BrowserRun)?.Web : binding.Web) is { } providerWeb && direct?.NoTools != true && !profile.Unattended)
-            functions = [.. functions, .. providerWeb.Tools()];
+            functions = [.. functions, .. providerWeb.Tools(_webLimit)];
         var inheritHost = !root && profile.WritableRole && _catalog.IsHost(owner) && _catalog.IsHost(name) &&
             direct is { Interactive: true, Scheduled: false, Restricted: false, NoTools: false, ReadOnly: false };
         if (inheritHost && browser is BrowserRun { OpenTool: { } open }) functions = [.. functions, open];
@@ -320,7 +321,10 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var hosted = root && web != null;
         var id = root ? "main" : ChildID(scope);
         using var client = new TurnStore.JournalClient(transport, store, scope, budget, role, id, childBudget, mcp,
-            hosted ? bridge : null, web?.Endpoint != null, browser, compactor);
+            hosted ? bridge : null, web?.Endpoint != null, browser, compactor, _webLimit);
+        if (functions.Any(ProviderWeb.IsWebTool))
+            instructions += $"\nWeb search and webpage fetch share a limit of {ProviderWeb.TurnLimit.Maximum} requests per turn. " +
+                "When web tools are no longer available, answer using the evidence already gathered and state any uncertainty.";
         if (web != null)
             instructions = string.Join("\n", web.Messages.Where(m => m.Role == "system").Select(m => m.Text).Append(instructions));
         if (direct is { Workspace: not null, AdditionalRoots.Length: > 0 })

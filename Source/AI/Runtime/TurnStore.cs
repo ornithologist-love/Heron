@@ -156,7 +156,7 @@ internal sealed class TurnStore : IDisposable
     // Replaying the same model decisions restores MAF's function call IDs. Workflow tools
     // run against Pregel checkpoints again so the pending Spawn table and Handoff are rebuilt.
     internal sealed class JournalClient(IChatClient inner, TurnStore store, string scope, RunBudget budget, AgentDefinition role, string agentId, string? childBudget, MCPHost mcp,
-        Bridge? host, bool reportUsage, ITurnChannel? browser, ContextCompactor? compactor)
+        Bridge? host, bool reportUsage, ITurnChannel? browser, ContextCompactor? compactor, ProviderWeb.TurnLimit webLimit)
         : DelegatingChatClient(budget.Wrap(inner, role, agentId, childBudget))
     {
         private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
@@ -177,10 +177,11 @@ internal sealed class TurnStore : IDisposable
             await mcp.RefreshAsync(options, history, host, store, scope, cancellationToken);
             if (role.AllowedTools != null && options?.Tools != null)
                 options.Tools = options.Tools.Where(t => role.Allows(t.Name)).ToList();
-            if (mcp.Exposure is { } exposure && options?.Tools != null)
+            if (options?.Tools is { } tools && (mcp.Exposure != null || webLimit.Exhausted))
             {
                 options = options.Clone();
-                options.Tools = exposure.Select(options.Tools, mcp.Searchable, role);
+                if (mcp.Exposure is { } exposure) tools = exposure.Select(tools, mcp.Searchable, role);
+                options.Tools = webLimit.Exhausted ? tools.Where(t => !ProviderWeb.IsWebTool(t)).ToList() : tools;
             }
             void CheckCalls(ChatResponseUpdate update, bool replay)
             {
