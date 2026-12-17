@@ -18,6 +18,7 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
     public bool Scheduled { get; init; }
     public bool UnattendedChildren { get; init; }
     public bool NoTools { get; init; }
+    internal MCPHost.Persistent? PersistentMcp { get; init; }
     internal static string? Root(string variable)
     {
         var path = Environment.GetEnvironmentVariable(variable);

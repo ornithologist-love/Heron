@@ -502,6 +502,9 @@ internal static class WebHost
             return Results.NoContent();
         });
         await app.StartAsync();
+        await using var persistentMcp = settings.GatewayOnly ? null : new MCPHost.Persistent(
+            () => settings.Servers(settings.Workspace), app.Lifetime.ApplicationStopping);
+        settings.PersistentMcp = persistentMcp;
         var origin = new Uri(app.Urls.Single());
         product?.Started(origin.Port);
         var url = origin.AbsoluteUri + "?auth=" + secret;

@@ -18,7 +18,7 @@ const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout
 const patch = body => ['apply_patch', { input: '*** Begin Patch\n' + body + '\n*** End Patch' }]
 const readFruit = ['shell_command', { command: 'cat fruit.txt' }]
 
-async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop = false, orchestrate = true, peer } = {}) {
+async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limits, roles, desktop = false, orchestrate = true, peer } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'maf-browser-'))
   const workspace = path.join(dir, 'workspace')
   await mkdir(workspace)
@@ -29,7 +29,7 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
   const seen = []
   if (mcp) {
     const file = path.join(dir, 'fruit-mcp.json')
-    await writeFile(file, JSON.stringify({ mcpServers: { fruit: { url: mcp, failOnStartupError: true } } }))
+    await writeFile(file, JSON.stringify({ mcpServers: { fruit: { url: mcp, keepAlive, failOnStartupError: !keepAlive } } }))
     env = { HERON_MAF_MCP_CONFIG: file }
   }
   if (roles) {
@@ -142,6 +142,65 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
   return { requests, completed, watch, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
+
+// Anchor: Docs/architecture/extensions.md#托管-mcp-connector
+test('optional loopback MCP recovers in the background and reuses the connection across turns and checks', webOptions, async t => {
+  let online = false
+  let connects = 0
+  let failed = 0
+  let tool = 'apple'
+  const service = createServer(async (req, res) => {
+    if (req.method !== 'POST') return res.writeHead(405).end()
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    if (!online) { failed++; return res.writeHead(503).end() }
+    if (body.id == null) return res.writeHead(202).end()
+    if (!['initialize', 'tools/list', 'ping'].includes(body.method))
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'unsupported' }
+      }))
+    if (body.method === 'initialize') connects++
+    const result = body.method === 'initialize'
+      ? { protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fruit', version: '1' } }
+      : body.method === 'tools/list' ? { tools: [{ name: tool, inputSchema: { type: 'object' } }] } : {}
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }))
+  })
+  service.listen(0, '127.0.0.1')
+  await once(service, 'listening')
+  t.after(() => { service.closeAllConnections(); service.close() })
+  const { call, chat, until } = await webFixture(t, () => 'done', {
+    mcp: 'http://127.0.0.1:' + service.address().port + '/mcp', keepAlive: true, orchestrate: false,
+  })
+  const wait = async condition => {
+    const deadline = Date.now() + 12000
+    do {
+      if (await condition()) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    } while (Date.now() < deadline)
+    assert.fail(JSON.stringify({ message: 'MCP did not reach the expected background state', failed, connects, connector: await read() }))
+  }
+  const read = async () => (await (await call('capabilities')).json()).personal.find(s => s.name === 'fruit')
+  const turn = async () => {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text: 'inspect' })).status, 202)
+    await until(s => !s.chat.active && s.rounds.at(-1)?.id === id)
+  }
+  await wait(() => failed > 0)
+  assert.equal((await read()).connectionStatus, 'connecting')
+  await turn()
+  online = true
+  await wait(async () => (await read()).toolNames?.includes('mcp__fruit__apple'))
+  await turn()
+  assert.deepEqual((await (await call('capabilities/mcp', { name: 'fruit' })).json()).tools, ['mcp__fruit__apple'])
+  assert.equal(connects, 1)
+  online = false
+  await wait(async () => (await read()).connectionStatus === 'connecting')
+  tool = 'pear'
+  online = true
+  await wait(async () => (await read()).toolNames?.includes('mcp__fruit__pear'))
+  assert.equal(connects, 2)
+})
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#host-runtime-events
 test('the desktop receives a live completion event only for successful interactive turns', webOptions, async t => {

@@ -21,6 +21,7 @@ internal sealed record MCPServer
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool ActivatedByLogin { get; init; }
     public bool FailOnStartupError { get; init; }
+    public bool KeepAlive { get; init; }
     public int ToolCallTimeoutMs { get; init; } = 60_000;
     public sealed record OAuthConfig(string? ClientId, string? ClientSecret, string[]? Scopes,
         Uri? RegisteredRedirectUri, SavedTokens? Tokens);
@@ -53,6 +54,12 @@ internal sealed record MCPServer
             if (!Regex.IsMatch(server.ServerName, @"\A[a-zA-Z0-9_-]+\z") || server.ServerName.Contains("__") ||
                 !servers.TryAdd(server.ServerName, server) || server.ToolCallTimeoutMs <= 0)
                 throw new ArgumentException("Invalid or duplicate MCP server name or timeout.");
+            if (server.KeepAlive && (server.Transport != "streamable-http" || server.Command != null ||
+                server.FailOnStartupError || server.AuthType != null || server.OAuth != null || server.Headers != null ||
+                server.BearerToken != null || server.BearerTokenEnv != null ||
+                !Uri.TryCreate(server.Url, UriKind.Absolute, out var endpoint) || !endpoint.IsLoopback ||
+                endpoint.Scheme is not ("http" or "https") || endpoint.UserInfo != "" || endpoint.Fragment != "" || endpoint.Query != ""))
+                throw new ArgumentException("Keep-alive requires an optional, unauthenticated loopback Streamable HTTP MCP server.");
         }
         if (root.TryGetProperty("servers", out var entries))
             foreach (var item in entries.EnumerateArray()) Add(item.Deserialize<MCPServer>(Bridge.Json)!);
@@ -112,6 +119,14 @@ internal sealed record MCPServer
             Name = ServerName, Endpoint = uri, AdditionalHeaders = headers,
             TransportMode = Transport == "sse" ? HttpTransportMode.Sse : HttpTransportMode.StreamableHttp
         };
+        if (KeepAlive)
+        {
+            options.ConnectionTimeout = TimeSpan.FromSeconds(3);
+            options.MaxReconnectionAttempts = 0; // The host owns retries and reloads the enabled inventory between them.
+            // Do not let a localhost response or a machine proxy move background traffic off loopback.
+            return new HttpClientTransport(options, new HttpClient(new HttpClientHandler
+                { AllowAutoRedirect = false, UseProxy = false, UseCookies = false }), ownsHttpClient: true);
+        }
         if (oauth)
         {
             var redirect = OAuth?.RegisteredRedirectUri ?? new Uri("http://127.0.0.1:8765/callback");

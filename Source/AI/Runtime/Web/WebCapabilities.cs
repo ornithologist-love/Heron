@@ -46,7 +46,8 @@ internal static class WebCapabilities
 
     private sealed record Connector(string Name, bool Active, [property: JsonPropertyName("oauth")] bool OAuth,
         string? Transport = null, string? Package = null, bool NeedsLogin = false,
-        bool Custom = false, bool? Enabled = null, string? Origin = null);
+        bool Custom = false, bool? Enabled = null, string? Origin = null,
+        string? ConnectionStatus = null, string[]? ToolNames = null);
     private sealed record Group(string Package, string Title, Connector[] Servers, string? Icon = null, string? Zh = null, string? En = null);
 
     // The browser never reconciles MCP sources. Resolve once using the same precedence and
@@ -60,11 +61,17 @@ internal static class WebCapabilities
         var active = settings.Servers(configured, enabled).ToDictionary(s => s.ServerName, StringComparer.OrdinalIgnoreCase);
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var personal = new List<Connector>();
+        Connector Status(Connector row, MCPServer server)
+        {
+            if (!server.KeepAlive || settings.PersistentMcp is not { } persistent) return row;
+            var names = persistent.ToolNames(server);
+            return row with { ConnectionStatus = names == null ? "connecting" : "connected", ToolNames = names };
+        }
         foreach (var server in configured)
         {
             claimed.Add(server.ServerName);
             if (active.ContainsKey(server.ServerName))
-                personal.Add(new(server.ServerName, true, UsesOAuth(server), server.Transport));
+                personal.Add(Status(new(server.ServerName, true, UsesOAuth(server), server.Transport), server));
         }
         foreach (var server in custom)
         {
@@ -80,8 +87,9 @@ internal static class WebCapabilities
         {
             if (!claimed.Add(entry.Name)) continue;
             var live = active.TryGetValue(entry.Name, out var server);
-            packages.Add(entry.Name, new(entry.Name, live, live ? UsesOAuth(server!) : entry.OAuth, server?.Transport,
-                plugin.Name, !live && plugin.Enabled && entry.OAuth && !entry.Enabled));
+            var row = new Connector(entry.Name, live, live ? UsesOAuth(server!) : entry.OAuth, server?.Transport,
+                plugin.Name, !live && plugin.Enabled && entry.OAuth && !entry.Enabled);
+            packages.Add(entry.Name, live ? Status(row, server!) : row);
         }
         var groups = new List<Group>();
         foreach (var card in settings.Plugins.Cards)
@@ -202,6 +210,8 @@ internal static class WebCapabilities
             {
                 var server = settings.Servers(settings.Workspace).FirstOrDefault(s => s.ServerName == probe.Name);
                 if (server == null) return Results.NotFound();
+                if (server.KeepAlive && settings.PersistentMcp is { } persistent)
+                    return persistent.ToolNames(server) is { } names ? Results.Ok(new { tools = names }) : Results.StatusCode(503);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 await using var host = new MCPHost();

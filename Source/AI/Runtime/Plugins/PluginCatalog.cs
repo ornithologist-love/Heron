@@ -90,7 +90,7 @@ internal sealed class PluginCatalog
         {
             var server = raw;
             // Imported plugins cannot turn a manifest into a process launcher or read host secrets.
-            if (!item.Bundled && (server.Command != null || server.Env != null || server.BearerTokenEnv != null ||
+            if (!item.Bundled && (server.KeepAlive || server.Command != null || server.Env != null || server.BearerTokenEnv != null ||
                 server.OAuth?.ClientSecret != null || server.OAuth?.Tokens != null)) continue;
             if (extension.ValueKind == JsonValueKind.Object && extension.TryGetProperty("servers", out var servers)
                 && servers.TryGetProperty(raw.ServerName, out var meta))
@@ -101,6 +101,8 @@ internal sealed class PluginCatalog
                 server = server with { AuthType = auth, OAuth = oauth, Enabled = meta.TryGetProperty("enabled", out var e)
                     ? e.GetBoolean() : auth != "oauth" };
             }
+            if (server.KeepAlive && (server.AuthType != null || server.OAuth != null))
+                throw new InvalidDataException("Keep-alive cannot use MCP authentication metadata.");
             if (!_servers.TryAdd(server.ServerName, (item.Package.Name, server)))
                 throw new InvalidDataException("Duplicate MCP plugin endpoint.");
         }

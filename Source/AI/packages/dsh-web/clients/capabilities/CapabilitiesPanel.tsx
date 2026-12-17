@@ -44,7 +44,7 @@ const en: typeof zh = {
 }
 
 type Skill = { name: string, description: string, package?: string }
-type Server = { name: string, origin?: string, enabled?: boolean, custom?: boolean, transport?: CustomMcpServer['transport'], active: boolean, oauth: boolean, needsLogin?: boolean, package?: string }
+type Server = { name: string, origin?: string, enabled?: boolean, custom?: boolean, transport?: CustomMcpServer['transport'], active: boolean, oauth: boolean, needsLogin?: boolean, package?: string, connectionStatus?: 'connecting' | 'connected', toolNames?: string[] }
 type Plugin = {
   name: string, title: string, version: string, kind: string, bundled: boolean, enabled: boolean,
   required: boolean, skills: boolean, servers: { name: string }[]
@@ -102,6 +102,23 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
   }, [controller, revision])
   useEffect(() => () => check?.abort.abort(), [check, revision])
   useEffect(() => () => signing?.abort.abort(), [signing])
+  const watchConnections = data?.personal.some(server => server.connectionStatus)
+    || data?.servers?.some(group => group.servers.some(server => server.connectionStatus))
+  useEffect(() => {
+    if (!watchConnections) return
+    const abort = new AbortController()
+    let pending = false
+    const timer = setInterval(async () => {
+      if (pending) return
+      pending = true
+      try {
+        const next = await controller.list(abort.signal)
+        if (!abort.signal.aborted) setData(next)
+      } catch { /* Keep the last snapshot on a transient inventory failure. */ }
+      finally { pending = false }
+    }, 5000)
+    return () => { clearInterval(timer); abort.abort() }
+  }, [controller, revision, watchConnections])
 
   async function toggle(plugin: Plugin, enabled: boolean) {
     setSaving(true)
@@ -160,6 +177,7 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
   function status(server: Server) {
     if (signing?.name === server.name) return t('waiting')
     if (check?.name === server.name) return t('checking')
+    if (server.connectionStatus) return t(server.connectionStatus === 'connected' ? 'tested' : 'checking')
     if (tools.get(server.name) === null) return t('unavailable')
     if (server.active) return tools.get(server.name) ? t('tested') : t('enabled')
     if (server.needsLogin) return t('login')
@@ -189,7 +207,7 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
     </>
   }
   function result(server: Server) {
-    const names = tools.get(server.name)
+    const names = server.connectionStatus ? server.toolNames : tools.get(server.name)
     return signing?.name === server.name ? <p role="status">{t('waiting')}</p> :
       names === null ? <p role="alert">{t('unavailable')}</p> : names && <p>{names.join(' · ') || t('noTools')}</p>
   }
@@ -204,8 +222,8 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
       return {
         serverName: server.name,
         status: check?.name === server.name || signing?.name === server.name ? 'connecting' :
-          tools.get(server.name) === null ? 'error' : server.active ? 'connected' : 'disconnected',
-        toolNames: tools.get(server.name) ?? undefined,
+          server.connectionStatus ?? (tools.get(server.name) === null ? 'error' : server.active ? 'connected' : 'disconnected'),
+        toolNames: server.connectionStatus ? server.toolNames : tools.get(server.name) ?? undefined,
       }
     }
     const servers: McpServerView[] = groups.flatMap(group => {

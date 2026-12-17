@@ -487,6 +487,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !fullAccess,
                 readOnly, document.Workspace, settings.SkillsDir, servers, window, output)
                 { Jobs = fullAccess && _fullAccess ? _jobs ??= new ShellJobs(document.Workspace) : null,
+                  PersistentMcp = settings.PersistentMcp,
                   AdditionalRoots = members, Scheduled = prompt.Schedule != null, UnattendedChildren = prompt.Schedule != null, PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, FullAccess = fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
             var connection = request == null ? item.Local() : models.Connect(item, request, document.ID, prompt.ID);
             var rows = batch.Select(p => p.Item()).ToList();

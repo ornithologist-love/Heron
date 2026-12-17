@@ -20,6 +20,7 @@ internal sealed record WebSettings
     public bool AllowAgentOrchestration { get; init; } = true;
     public string? ShellToken { get; init; }
     internal Bridge? Desktop { get; set; }
+    internal MCPHost.Persistent? PersistentMcp { get; set; }
     public string? ReadyFile { get; init; }
     public string HostTheme { get; init; } = "light";
     internal bool DevelopmentHmr { get; init; }
