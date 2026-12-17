@@ -511,8 +511,7 @@
   min-height: auto;
 }
 
-.root[data-phase='active'] .composerSeat,
-.embeddedBody[data-content-phase='active'] .composerSeat {
+.body[data-content-phase='active'] .composerSeat {
   position: sticky;
   bottom: 0;
   /* Takes the scroll body's free space whenever the transcript is shorter than
@@ -547,6 +546,13 @@
     color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px,
     var(--dsw-alias-bg-base) 36px
   );
+}
+
+/* Bottom-only sticky cannot pull the seat back down if scrollable overflow
+   extends past its normal-flow position. Pin from both directions so that
+   overflow (and transient layout changes) cannot carry it up through Chat. */
+.body[data-content-phase='active'] .scrollBody:not(:has([data-conversation-composer-overlay])) > .composerSeat {
+  top: calc(100% - var(--dsh-composer-height, 100%));
 }
 
 /* Views may opt into a composer overlay while ConversationRoot retains
