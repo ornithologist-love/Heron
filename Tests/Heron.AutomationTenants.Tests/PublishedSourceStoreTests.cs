@@ -292,8 +292,12 @@ public sealed class PublishedSourceStoreTests
             await using var host = new AutomationHost(new AutomationStore(scope.State), scope.Output,
                 true, null, null, null, schedulingEnabled: false);
             var worker = new RemoteAutomationOfficialScripts(host, RemoteAutomationEnvironment.Current);
+            request = request with { Source = request.Source with
+                { Entry = entry.Entry, TaskId = request.TaskId, Title = entry.Title } };
+            publisher.Publish("// next shared", ("Mock/Mock.csx", "// next script"));
             await worker.PrepareDeploymentAsync(request, publisher.Address, CancellationToken.None);
             File.Exists(entry.Path).Should().BeTrue();
+            RemoteAutomationOfficialScripts.VerifyDeploymentVersion(entry.Path, request.Source);
             AutomationRemoteSource.DefaultUrl.Should().Be(publisher.Address + "different/");
         }
         finally { AutomationRuntime.ScriptSource = previous; }
@@ -375,7 +379,7 @@ public sealed class PublishedSourceStoreTests
             var bytes = buffer.ToArray();
             using var read = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
             var revision = AutomationScriptRevision.Compute(read, id, entry);
-            var archive = id + "-" + revision["sha256-".Length..][..12] + ".zip";
+            var archive = Heron.Pregel.Tooling.ScriptSourceContent.ArchivePath(id, revision, Convert.ToHexString(SHA256.HashData(bytes)));
             _files[archive] = bytes;
             return new(id, revision, archive, Convert.ToHexString(SHA256.HashData(bytes)), entry, id);
         }

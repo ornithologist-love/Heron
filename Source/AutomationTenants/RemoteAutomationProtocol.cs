@@ -81,6 +81,9 @@ public sealed record RemoteAutomationPoll
 
 public sealed record RemoteAutomationDeploymentSource
 {
+    public string Entry { get; init; } = "";
+    public string TaskId { get; init; } = "";
+    public string Title { get; init; } = "";
     public string SourceId { get; init; } = "";
     public string Revision { get; init; } = "";
     public string Sha256 { get; init; } = "";

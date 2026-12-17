@@ -20,6 +20,9 @@ const tenantSourceCapability = "pregel.tenant-source.v1"
 
 // Deployment describes source preparation, never a second graph execution state machine.
 type DeploymentSource struct {
+	Entry          string `json:"entry,omitempty"`
+	TaskID         string `json:"task_id,omitempty"`
+	Title          string `json:"title,omitempty"`
 	SourceID       string `json:"source_id"`
 	Revision       string `json:"revision"`
 	Sha256         string `json:"sha256"`
@@ -86,6 +89,8 @@ func (s *service) deploymentSource(ctx context.Context, tenant tenantConfig, tas
 		return DeploymentSource{}, fault(503, "官方发布目录暂不可用。")
 	}
 	type sourcePackage struct {
+		Entry    string `json:"entry"`
+		Title    string `json:"title"`
 		ID       string `json:"id"`
 		TaskID   string `json:"taskId"`
 		TenantID string `json:"tenantId"`
@@ -116,7 +121,7 @@ func (s *service) deploymentSource(ctx context.Context, tenant tenantConfig, tas
 		if item.ID == "" || item.Revision == "" || feed.Shared.Revision == "" || len(item.Sha256) != 64 || len(feed.Shared.Sha256) != 64 {
 			return DeploymentSource{}, fault(503, "官方流程缺少版本或归档指纹。")
 		}
-		return DeploymentSource{item.ID, item.Revision, item.Sha256, feed.Shared.Revision, feed.Shared.Sha256}, nil
+		return DeploymentSource{SourceID: item.ID, Revision: item.Revision, Sha256: item.Sha256, SharedRevision: feed.Shared.Revision, SharedSha256: feed.Shared.Sha256, Entry: item.Entry, TaskID: id, Title: item.Title}, nil
 	}
 	return DeploymentSource{}, fault(409, "此流程未在允许分发的官方目录中发布；工程本地任务不能自动分发。")
 }
@@ -308,7 +313,12 @@ func (s *service) missingTaskSource(tenant tenantConfig, actor string, request C
 		}
 	}
 	machine, exists := state.Machines[strings.ToLower(name)]
-	missing := exists && executionTask(machine, request.TaskID, false) == nil
+	task := executionTask(machine, request.TaskID, false)
+	missing := exists && task == nil
+	// Only a canonical published task can opt into automatic version selection.
+	// Never replace a named local configuration or silently enable a disabled task.
+	pin := task != nil && task.CanRun && taskConfiguration(*task) == request.TaskID &&
+		strings.HasPrefix(request.TaskID, "official.") && agentCatalogPath(tenant, machine.Capabilities) != ""
 	multipleSources := false
 	if exists && agentCatalogPath(tenant, machine.Capabilities) != "" {
 		for _, assigned := range s.machineAssignments(name) {
@@ -333,7 +343,7 @@ func (s *service) missingTaskSource(tenant tenantConfig, actor string, request C
 			}
 		}
 	}
-	if !missing {
+	if !missing && !pin {
 		return nil, nil
 	}
 	source, err := s.deploymentSource(context.Background(), tenant, request.TaskID)

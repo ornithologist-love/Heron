@@ -19,6 +19,8 @@ internal sealed class AutomationSourceBusyException(IOException inner) : IOExcep
 public sealed class AutomationRemoteSource : IAutomationScriptSource
 {
     private static readonly AsyncLocal<string?> DeploymentSource = new();
+    private static readonly AsyncLocal<RemoteAutomationDeploymentSource?> RunSource = new();
+    internal const string RunSourceVariable = "HERON_AUTOMATION_RUN_SOURCE";
     internal const string DeploymentCatalogVariable = "HERON_AUTOMATION_DEPLOYMENT_CATALOG";
     public const string DirectoryLabel = "官方远程脚本源";
     string IAutomationScriptSource.DirectoryLabel => DirectoryLabel;
@@ -48,11 +50,13 @@ public sealed class AutomationRemoteSource : IAutomationScriptSource
             };
         }).ToArray() ?? [];
     public static string DefaultUrl => DeploymentSource.Value ?? ProcessDeploymentSource() ?? RemoteAutomationEnvironment.Current.OfficialSourceUrl;
-    internal static IDisposable EnterDeploymentSource(string server, string catalogPath)
+    internal static IDisposable EnterDeploymentSource(string server, string catalogPath, RemoteAutomationDeploymentSource? pin = null)
     {
         var prior = DeploymentSource.Value;
         DeploymentSource.Value = ResolveDeploymentSource(server, catalogPath);
-        return new DeploymentScope(prior);
+        var previous = RunSource.Value;
+        RunSource.Value = pin;
+        return new DeploymentScope(prior, previous);
     }
 
     private static string ResolveDeploymentSource(string server, string catalogPath)
@@ -73,9 +77,13 @@ public sealed class AutomationRemoteSource : IAutomationScriptSource
         return string.IsNullOrEmpty(catalog) ? null : ResolveDeploymentSource(RemoteSubgraphExecutor.ResolveServer(""), catalog);
     }
 
-    private sealed class DeploymentScope(string? prior) : IDisposable
+    private sealed class DeploymentScope(string? prior, RemoteAutomationDeploymentSource? previous) : IDisposable
     {
-        public void Dispose() => DeploymentSource.Value = prior;
+        public void Dispose()
+        {
+            DeploymentSource.Value = prior;
+            RunSource.Value = previous;
+        }
     }
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(2) };
@@ -85,6 +93,24 @@ public sealed class AutomationRemoteSource : IAutomationScriptSource
     public async Task RefreshAsync(CancellationToken token, string? sourceId = null)
     {
         if (sourceId != null && !AutomationScriptRevision.IsValidId(sourceId)) throw new ArgumentException("流程源标识无效");
+        // The Agent and its CLI must read the same immutable pair even after another publish.
+        var pin = RunSource.Value;
+        if (pin == null && Environment.GetEnvironmentVariable(DeploymentCatalogVariable) is { Length: > 0 }
+            && Environment.GetEnvironmentVariable(RunSourceVariable) is { Length: > 0 } encoded)
+            pin = JsonSerializer.Deserialize<RemoteAutomationDeploymentSource>(encoded, Json);
+        if (pin is { Entry.Length: > 0 } && sourceId == pin.SourceId)
+        {
+            var shared = new AutomationRemotePackage("Shared", pin.SharedRevision,
+                ScriptSourceContent.ArchivePath("Shared", pin.SharedRevision, pin.SharedSha256), pin.SharedSha256);
+            var script = new AutomationRemotePackage(pin.SourceId, pin.Revision,
+                ScriptSourceContent.ArchivePath(pin.SourceId, pin.Revision, pin.Sha256), pin.Sha256,
+                pin.Entry, pin.Title, pin.TaskId);
+            var snapshot = new AutomationRemoteManifest(shared, [script]);
+            Validate(snapshot);
+            Manifest = snapshot;
+            Error = null;
+            return;
+        }
         var catalogPath = AutomationPublishedSource.ManifestPath(sourceId);
         RejectLinks(Root);
         Directory.CreateDirectory(Root);

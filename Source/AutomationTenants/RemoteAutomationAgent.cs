@@ -354,6 +354,13 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                         ?? throw new InvalidOperationException("已部署流程的本机入口不存在。");
                     RemoteAutomationOfficialScripts.VerifyDeploymentVersion(entry, pinned);
                 }
+                if (request.Subgraph is { } child && request.DeploymentSource != null)
+                {
+                    var expected = child.GetProperty("root_graph_fingerprint").GetString();
+                    var actual = automation.GraphFingerprint(request.TaskId);
+                    if (string.IsNullOrEmpty(expected) || actual != expected)
+                        throw new InvalidDataException($"同步后根图指纹不一致，机器 {Environment.MachineName}，预期 {expected}，实际 {actual ?? "未加载"}");
+                }
                 token.ThrowIfCancellationRequested();
                 Start(request, delivery);
                 _startupLeases.Add(request.Id, admission);
@@ -667,6 +674,8 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         }
         if (request.DeploymentCatalogPath is { Length: > 0 } catalog)
             start.Environment[AutomationRemoteSource.DeploymentCatalogVariable] = catalog;
+        if (request.DeploymentSource is { Entry.Length: > 0 } pin)
+            start.Environment[AutomationRemoteSource.RunSourceVariable] = JsonSerializer.Serialize(pin, AutomationRemoteSource.Json);
         if (request.ResourceCoordinationEnabled && request.TenantId is { Length: > 0 } tenant)
             start.Environment[RemotePregelResourceCoordinator.TenantVariable] = tenant;
         foreach (var argument in settings.CliArguments) start.ArgumentList.Add(argument);

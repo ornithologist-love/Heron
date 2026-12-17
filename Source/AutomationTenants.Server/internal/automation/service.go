@@ -281,6 +281,10 @@ func (s *service) createRunAdmitted(tenant tenantConfig, actor string, request C
 			ScriptRevision:  task.ScriptRevision, Source: "cloud", State: "queued", Revision: 1, Detail: "等待机器接单", CreatedAt: now,
 			UpdatedAt: now, CreatedBy: actor, RerunOf: request.RerunOf, RerunReason: request.RerunReason, ScheduledFor: request.ScheduledFor}
 		if source != nil {
+			created.PinnedSource = source
+			created.ScriptRevision = source.Revision + ":shared:" + source.SharedRevision
+		}
+		if source != nil && (executionTask(machine, request.TaskID, false) == nil || agentCatalogPath(tenant, machine.Capabilities) == "" || !strings.HasPrefix(request.TaskID, "official.")) {
 			job, err := s.putDeployment(state, tenant, actor, DeployRequest{TenantID: tenant.ID, MachineName: name,
 				TaskID: request.TaskID, RequestID: "run-" + created.ID}, *source)
 			if err != nil {
@@ -508,7 +512,7 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 					!slices.Contains(request.Capabilities, mutexCapability) {
 					continue
 				}
-				canRun := run.DeploymentID != "" && agentCatalogPath(tenant, request.Capabilities) != ""
+				canRun := (run.DeploymentID != "" || run.PinnedSource != nil) && agentCatalogPath(tenant, request.Capabilities) != ""
 				for _, task := range request.Tasks {
 					if task.ID == run.TaskID && taskConfiguration(task) == runConfiguration(run) {
 						canRun = canRun || task.CanRun
@@ -530,8 +534,11 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 				state.Runs[run.ID] = run
 			}
 			if run.AcceptedAt != nil && (!terminal(run.State) || !run.LogsComplete) {
-				var source *DeploymentSource
+				source := run.PinnedSource
 				var catalogPath string
+				if source != nil {
+					catalogPath = agentCatalogPath(tenant, request.Capabilities)
+				}
 				if job, exists := state.Deployments[run.DeploymentID]; exists {
 					pinned := job.Source
 					source = &pinned

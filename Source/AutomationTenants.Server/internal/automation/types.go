@@ -42,6 +42,7 @@ type Machine struct {
 }
 
 type RemoteRun struct {
+	PinnedSource        *DeploymentSource    `json:"pinned_source,omitempty"`
 	DeploymentID        string               `json:"deployment_id,omitempty"`
 	ID                  string               `json:"id"`
 	TenantID            string               `json:"tenant_id"`

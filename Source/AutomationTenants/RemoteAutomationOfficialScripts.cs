@@ -120,7 +120,7 @@ internal sealed class RemoteAutomationOfficialScripts(AutomationHost automation,
     {
         var source = request.Source;
         using var scope = request.CatalogPath is { Length: > 0 } pathValue
-            ? AutomationRemoteSource.EnterDeploymentSource(server, pathValue) : null;
+            ? AutomationRemoteSource.EnterDeploymentSource(server, pathValue, source) : null;
         var entries = await new AutomationOfficialScripts().ListAsync(token, source.SourceId);
         var entry = entries.FirstOrDefault(item => TaskId(item) == request.TaskId && item.Id == source.SourceId)
             ?? throw new InvalidOperationException("此流程已不在允许分发的官方目录中。");

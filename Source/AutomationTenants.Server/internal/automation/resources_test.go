@@ -827,3 +827,41 @@ func TestNativeResourcesIgnoreLegacyURLAndEnableNamedAndPoolDelivery(t *testing.
 		t.Fatalf("both deliveries must use native resources: %+v", mail.Requests)
 	}
 }
+
+func TestPinnedChildAdmission(t *testing.T) {
+	for _, stale := range []bool{true, false} {
+		s := mockService(t)
+		s.config.assignments["child-box"] = assignment{"orchard", "pool"}
+		id := seedRun(t, s, "orchard")
+		parent := postAgentRunReport(t, s, id, ReportRequest{MachineName: "orchard-box", State: "running", LocalRunID: "local-parent"})
+		caps := []string{mutexCapability, subgraphCapability, tenantSourceCapability}
+		worker := PollRequest{MachineName: "child-box", Capabilities: caps}
+		if stale {
+			worker.Tasks = []Task{{ID: parent.TaskID, Name: "Mock job", CanRun: true, GraphFingerprint: "old"}}
+		}
+		for _, p := range []PollRequest{{MachineName: parent.MachineName, Capabilities: caps}, worker} {
+			if _, err := s.poll(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		payload, err := json.Marshal(subgraphHeader{ParentRunID: parent.LocalRunID, NodeID: "node", InvocationID: "inv", ChildRunID: "child", RootGraphFingerprint: "new", GraphFingerprint: "leaf", MutationPath: []string{"leaf"}, Input: json.RawMessage(`{"value":1}`), Target: worker.MachineName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := ChildRequest{MachineName: parent.MachineName, ParentLocalRunID: parent.LocalRunID, TargetMachineName: worker.MachineName, TaskID: parent.TaskID, Subgraph: payload}
+		if _, err := s.createChild(req); err == nil {
+			t.Fatal("unpublished job admitted")
+		}
+		runs := s.store.states["orchard"].Runs
+		root := runs[id]
+		root.PinnedSource = &DeploymentSource{TaskID: parent.TaskID, SourceID: "fixture", Revision: "one", SharedRevision: "two", Entry: "fixture/task.csx"}
+		runs[id] = root
+		if _, err := s.createChild(req); err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.poll(worker)
+		if err != nil || len(d.Requests) != 1 || d.Requests[0].DeploymentCatalogPath == "" || d.Requests[0].DeploymentSource == nil || *d.Requests[0].DeploymentSource != *root.PinnedSource {
+			t.Fatalf("missing pinned delivery: %+v %v", d, err)
+		}
+	}
+}

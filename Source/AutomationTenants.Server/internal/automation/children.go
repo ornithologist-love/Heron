@@ -282,6 +282,10 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 				return fault(409, "父运行所在机器尚不支持统一 Pregel 资源协调，请先升级 Agent。")
 			}
 		}
+		pin := root.PinnedSource
+		if pin != nil && (pin.TaskID != root.TaskID || request.TaskID != root.TaskID || pull) {
+			pin = nil
+		}
 		if !cancelRequested && !pull {
 			machine, exists := state.Machines[strings.ToLower(target)]
 			if !exists {
@@ -297,22 +301,31 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 				return fault(409, "目标机器尚不支持统一 Pregel 资源协调，请先升级 Agent。")
 			}
 			targetName = machine.MachineName
-			task = executionTask(machine, request.TaskID, true)
-			if task == nil {
-				task = executionTask(machine, parent.TaskID, true)
-			}
-			if task == nil {
-				return fault(404, "目标机器未上报同一云端任务的可运行根任务。")
-			}
-			if task.GraphFingerprint != "" && task.GraphFingerprint != header.RootGraphFingerprint {
-				return fault(409, "目标根任务的图指纹与调用方不一致。")
+			if pin != nil && agentCatalogPath(tenant, machine.Capabilities) != "" {
+				// The target validates the compiled root and mutation after installing this run's snapshot.
+				if existing := executionTask(machine, request.TaskID, false); existing != nil && taskConfiguration(*existing) == request.TaskID && !existing.CanRun {
+					return fault(409, "目标机器已禁用此流程。")
+				}
+				task = &Task{ID: root.TaskID, ConfigurationID: root.TaskID, Name: root.TaskName, CanRun: true, ScriptRevision: root.ScriptRevision}
+			} else {
+				pin = nil
+				task = executionTask(machine, request.TaskID, true)
+				if task == nil {
+					task = executionTask(machine, parent.TaskID, true)
+				}
+				if task == nil {
+					return fault(404, "目标机器未上报同一云端任务的可运行根任务。")
+				}
+				if task.GraphFingerprint != "" && task.GraphFingerprint != header.RootGraphFingerprint {
+					return fault(409, "目标根任务的图指纹与调用方不一致。")
+				}
 			}
 		}
 		key := make([]byte, 16)
 		if _, err := rand.Read(key); err != nil {
 			return err
 		}
-		result = RemoteRun{ID: hex.EncodeToString(key), TenantID: assigned.TenantID, PoolID: targetPool, PullFromPool: pull,
+		result = RemoteRun{PinnedSource: pin, ID: hex.EncodeToString(key), TenantID: assigned.TenantID, PoolID: targetPool, PullFromPool: pull,
 			MachineName: targetName, TaskID: task.ID, TaskName: task.Name, Parameters: parameters(request.Parameters),
 			ConfigurationID: taskConfiguration(*task),
 			ScriptRevision:  task.ScriptRevision, Source: "cloud", State: "queued", Revision: 1, Detail: "等待目标机器接收子图",
