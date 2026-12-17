@@ -11,6 +11,8 @@ public sealed partial class AIProductRuntime
         var data = await SettingsAsync("bootstrap", token);
         data["layout"] = await SettingsAsync("workspace-layout", token);
         data["decorations"] = await SettingsAsync("workspace-decorations", token);
+        // Session ID → enabled schedules, so hosts can summarize removal impact.
+        data["schedules"] = JsonNode.Parse(SessionSchedules) ?? new JsonObject();
         return data;
     }
 
