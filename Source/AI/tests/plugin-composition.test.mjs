@@ -17,7 +17,7 @@ function fixture() {
   fs.mkdirSync(path.join(plugin, 'context'))
   fs.writeFileSync(path.join(plugin, 'context', 'mcp-config.json'), JSON.stringify({ mcpServers: { a: {}, b: { bearerTokenEnv: 'B' } } }))
   fs.writeFileSync(path.join(plugin, 'package.json'), JSON.stringify({ name: 'demo',
-    heronAi: { skills: 'skills/', content: { 'mcp-config.json': 'context/mcp-config.json' } } }))
+    heronAI: { skills: 'skills/', content: { 'mcp-config.json': 'context/mcp-config.json' } } }))
   const write = entry => {
     const file = path.join(root, 'composition.json')
     fs.writeFileSync(file, JSON.stringify({ version: 1, plugins: [entry] }))

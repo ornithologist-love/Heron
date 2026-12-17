@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const dll = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
 // A distinct stdio peer per prompt. No actual Codex installation or account is consulted.
 async function peer() {

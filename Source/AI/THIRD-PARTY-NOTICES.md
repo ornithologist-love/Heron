@@ -20,4 +20,4 @@ The source distribution retains these upstream licenses:
 
 Installed npm and NuGet dependencies retain their own licenses. The runtime keeps the notices shipped in retained dependency packages; the source lockfile and upstream source metadata identify the selected versions. Product names and logos remain the property of their respective owners.
 
-The runtime copies its first-party license and this notice to AiHost. Source links in that runtime copy refer to the corresponding source distribution; dependency-specific notices remain alongside the installed dependencies.
+The runtime copies its first-party license and this notice to AIHost. Source links in that runtime copy refer to the corresponding source distribution; dependency-specific notices remain alongside the installed dependencies.

@@ -3,7 +3,7 @@ import { is_model_provider } from './runtime/providers.mjs'
 import { backendId } from './providers.mjs'
 
 export const name = 'heron-ai-session-choices'
-export const inject = ['sessionController', 'heronAiAcp', 'agents', 'heronAiModelPreferences', 'agentDefaultModel']
+export const inject = ['sessionController', 'heronAIAcp', 'agents', 'heronAIModelPreferences', 'agentDefaultModel']
 
 export function apply(ctx) {
   const writes = new Map()
@@ -19,10 +19,10 @@ export function apply(ctx) {
       const provider = backendId(configuration.agentPreset)
       const live = ctx.agents.get(id)
       if (!is_model_provider(provider)) return { external: false, provider, started: !configuration.blank }
-      const catalog = await ctx.heronAiAcp.registry.loadProviderCatalog(provider)
+      const catalog = await ctx.heronAIAcp.registry.loadProviderCatalog(provider)
       // A channel-unservable model is neither offered nor resumable.
       const offered = catalog.models.filter(item => item.heron_ai_agent_unsupported !== true)
-      const remembered = ctx.heronAiModelPreferences.get()?.[provider]
+      const remembered = ctx.heronAIModelPreferences.get()?.[provider]
       const selected = configuration.model ?? (remembered?.model ? { provider, ...remembered } : { provider, model: catalog.default_model })
       const current = offered.find(item => item.id === selected.model)
       const model = current?.id ?? catalog.default_model
@@ -39,12 +39,12 @@ export function apply(ctx) {
         const provider = backendId(configuration.agentPreset)
         if (ctx.agents.get(id)?.status === 'running') throw Error('请等待当前任务结束后再修改配置')
         if (choice.action === 'refresh') {
-          await ctx.heronAiAcp.registry.refreshCatalog(provider)
-          if (is_model_provider(provider)) await ctx.heronAiAcp.syncModels(provider)
+          await ctx.heronAIAcp.registry.refreshCatalog(provider)
+          if (is_model_provider(provider)) await ctx.heronAIAcp.syncModels(provider)
           return
         }
         if (!is_model_provider(provider) || !['model', 'thought_level'].includes(choice.id)) throw Error('Unsupported provider configuration')
-        const catalog = await ctx.heronAiAcp.registry.loadProviderCatalog(provider)
+        const catalog = await ctx.heronAIAcp.registry.loadProviderCatalog(provider)
         const current = configuration.model ?? { provider, model: catalog.default_model }
         const model = choice.id === 'model' ? choice.value.replace(provider + '/', '') : current.model
         const item = catalog.models.find(row => row.id === model)
@@ -57,6 +57,6 @@ export function apply(ctx) {
       })
     },
   }
-  ctx.provide('heronAiSessionChoices', service)
+  ctx.provide('heronAISessionChoices', service)
   ctx.effect(() => async () => { await Promise.allSettled([...writes.values()]) }, 'heron-ai: composer configuration writes')
 }

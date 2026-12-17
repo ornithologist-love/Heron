@@ -159,7 +159,7 @@ export async function apply(ctx, config) {
     await service.registerProviderIntegration({ id, providers: module.providers,
       createTransport: provider => module.createTransport(provider, config), startup: true })
   }
-  ctx.provide('heronAiAcp', service)
+  ctx.provide('heronAIAcp', service)
   registry.onCatalogChanged = id => { void service.syncModels(id).catch(() => {}) }
   ctx.effect(() => {
     const timer = setInterval(() => { void registry.directory.load() }, 5000)

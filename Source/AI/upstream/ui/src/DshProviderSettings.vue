@@ -2,10 +2,10 @@
 import { ref, watch } from 'vue'
 import { KeyIcon } from 'tdesign-icons-vue-next'
 import ProviderTokenDialog from './ProviderTokenDialog.vue'
-import type { ProviderSignIn, PublicAiAllowance } from './model-types'
+import type { ProviderSignIn, PublicAIAllowance } from './model-types'
 const props = defineProps<{ providers: any[]; busy: boolean; error: string; reload: () => Promise<void>; saveToken: (provider: string, token: string) => Promise<void>; dialogOnly?: boolean; signIn?: ProviderSignIn; requestedProvider?: string; requestError?: string; saveLabel?: string; dismiss?: () => void }>()
 const active = ref<any>(null), token = ref(''), saving = ref(false), error = ref('')
-function allowance(value?: PublicAiAllowance) {
+function allowance(value?: PublicAIAllowance) {
   if (!value?.configured) return value?.error ?? '公共模型服务尚未配置'
   return value.unlimited ? '构建机不限累计用量' : `公共 Token 剩余 ${Number(value.remaining_tokens ?? 0).toLocaleString('zh-CN')} / ${Number(value.limit_tokens).toLocaleString('zh-CN')}`
 }

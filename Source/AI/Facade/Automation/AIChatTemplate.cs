@@ -8,7 +8,7 @@ using System.Net.Http;
 namespace HeronAI.Facade;
 
 // Use the running Web host so approvals, history and cancellation belong to the same session.
-internal sealed class AIChatTemplate(AiProductRuntime runtime, AutomationHost host, Func<string, Task> open)
+internal sealed class AIChatTemplate(AIProductRuntime runtime, AutomationHost host, Func<string, Task> open)
     : IAutomationTemplate, IAutomationSessionNavigation, IDisposable
 {
     private IDisposable? _registration;

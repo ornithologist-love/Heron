@@ -440,9 +440,9 @@ const tasks: TaskDef[] = [
         { key: 'pull-metrics', title: 'Fetch frame, GPU & memory series', dur: 3000, progress: true, out: ['Querying 24h of PerfDog + UE stat captures', 'Loaded 3 scenes · 41,280 frames'], done: '41,280 frames' },
       ] },
       { key: 'stage-analyze', title: 'Scene attribution (mutex = 2)', stage: [
-        { key: 'scene-city', title: 'UrbanCenter', dur: 4000, deps: [], out: ['MutexRule("AiAgent", 2): acquired slot 1/2', 'P95 frame time +0.4 ms (within budget)'], done: 'P95 +0.4 ms' },
-        { key: 'scene-forest', title: 'DenseFoliage', dur: 5200, deps: [], flaky: 'Agent session timed out after 30s (transient); retrying with backoff', out: ['MutexRule("AiAgent", 2): acquired slot 2/2', 'ShadowDepths pass +1.8 ms vs 7-day baseline'], done: 'ShadowDepths +1.8 ms' },
-        { key: 'scene-indoor', title: 'LumenInterior', dur: 3500, deps: ['scene-city'], out: ['MutexRule("AiAgent", 2): slot released by UrbanCenter, acquired', 'VRAM steady at 6.1 GB'], done: 'VRAM 6.1 GB' },
+        { key: 'scene-city', title: 'UrbanCenter', dur: 4000, deps: [], out: ['MutexRule("AIAgent", 2): acquired slot 1/2', 'P95 frame time +0.4 ms (within budget)'], done: 'P95 +0.4 ms' },
+        { key: 'scene-forest', title: 'DenseFoliage', dur: 5200, deps: [], flaky: 'Agent session timed out after 30s (transient); retrying with backoff', out: ['MutexRule("AIAgent", 2): acquired slot 2/2', 'ShadowDepths pass +1.8 ms vs 7-day baseline'], done: 'ShadowDepths +1.8 ms' },
+        { key: 'scene-indoor', title: 'LumenInterior', dur: 3500, deps: ['scene-city'], out: ['MutexRule("AIAgent", 2): slot released by UrbanCenter, acquired', 'VRAM steady at 6.1 GB'], done: 'VRAM 6.1 GB' },
       ] },
       { key: 'stage-report', title: 'Report', stage: [
         { key: 'build-html', title: 'Render audit report', dur: 2500, out: ['Rendering daily-audit-report.html'], done: 'daily-audit-report.html' },

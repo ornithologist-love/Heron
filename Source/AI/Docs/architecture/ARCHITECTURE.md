@@ -18,13 +18,13 @@ Heron.AI.MAF --web（ASP.NET Core 8）
    └─ MAF 工具和审批、MCP .NET SDK、Microsoft.Mxc.Sdk
 ```
 
-DSH Web 源码由 Heron.AI 直接维护在 `packages/dsh-web/`。`shell-src` 提供浏览器入口和共享组件，`clients` 包含会话、输入框、设置、侧栏等界面，`wire` 提供浏览器端协议类型和消息解析。`scripts/pack-dsh-web.mjs` 按 `clients.json` 构建页面和静态模块清单。`packages/dsh-web/bridge` 把 DSH 的会话、工作区、设置和审批服务接到 .NET 的 HTTP 与 SSE 接口。页面从 `AiHost/maf/wwwroot` 加载，刷新只重新订阅事件。模型、会话、凭据和工具由同一 .NET 进程持有。
+DSH Web 源码由 Heron.AI 直接维护在 `packages/dsh-web/`。`shell-src` 提供浏览器入口和共享组件，`clients` 包含会话、输入框、设置、侧栏等界面，`wire` 提供浏览器端协议类型和消息解析。`scripts/pack-dsh-web.mjs` 按 `clients.json` 构建页面和静态模块清单。`packages/dsh-web/bridge` 把 DSH 的会话、工作区、设置和审批服务接到 .NET 的 HTTP 与 SSE 接口。页面从 `AIHost/maf/wwwroot` 加载，刷新只重新订阅事件。模型、会话、凭据和工具由同一 .NET 进程持有。
 
 ## 2. 启动与插件组合
 
-Windows x64 发行包内含 .NET 和 ASP.NET Core 8。`Runtime/Heron.AI.csproj` 直接引用同仓的 `Heron.Pregel`，编排工具在 `Runtime/Workflow/` 内随运行时编译。AI 运行包与框架 NuGet 包分别交付。Facade 和自动化宿主直接执行 `AiHost/maf/HeronAI.exe`。开发环境也可用 `dotnet AiHost/maf/Heron.AI.MAF.dll`。Web 服务独占状态目录的写入锁，生成随机浏览器令牌，在标准输出报告就绪。工作区控制使用独立令牌，详见[宿主契约](HOST-INTEGRATION.md)。
+Windows x64 发行包内含 .NET 和 ASP.NET Core 8。`Runtime/Heron.AI.csproj` 直接引用同仓的 `Heron.Pregel`，编排工具在 `Runtime/Workflow/` 内随运行时编译。AI 运行包与框架 NuGet 包分别交付。Facade 和自动化宿主直接执行 `AIHost/maf/HeronAI.exe`。开发环境也可用 `dotnet AIHost/maf/Heron.AI.MAF.dll`。Web 服务独占状态目录的写入锁，生成随机浏览器令牌，在标准输出报告就绪。工作区控制使用独立令牌，详见[宿主契约](HOST-INTEGRATION.md)。
 
-同一程序按启动参数提供 Web、无头推理、ACP、自动化和插件管理。构建工具将受信的内容包和 Agent Plugin 投影为 `<app>/AiHost/maf/plugins.json` 与 `<app>/AiHost/maf/plugins/`。运行时从清单、个人安装目录和启停选择生成工具及技能目录。发行包包含 DSH Web 静态资源和许可。
+同一程序按启动参数提供 Web、无头推理、ACP、自动化和插件管理。构建工具将受信的内容包和 Agent Plugin 投影为 `<app>/AIHost/maf/plugins.json` 与 `<app>/AIHost/maf/plugins/`。运行时从清单、个人安装目录和启停选择生成工具及技能目录。发行包包含 DSH Web 静态资源和许可。
 
 ## 3. 产品扩展层职责
 
@@ -88,11 +88,11 @@ Codex 和 ACP 接收 UTF-8 文档及图片，ACP 图片要求对端声明图片�
 
 ### 独立无头回合
 
-`npm run --silent maf -- <OpenAI 兼容服务根地址> <模型名> [状态目录 [会话 ID [回合 ID]]]` 启动同一个 .NET 程序的 `--headless` 入口。提示文本从标准输入读取至 EOF，回复流写标准输出，调度事件及运行 ID 写标准错误。可直接用 `dotnet dist/app/AiHost/maf/Heron.AI.MAF.dll --headless` 加相同参数，不需要 Node、DSH 或浏览器进程。
+`npm run --silent maf -- <OpenAI 兼容服务根地址> <模型名> [状态目录 [会话 ID [回合 ID]]]` 启动同一个 .NET 程序的 `--headless` 入口。提示文本从标准输入读取至 EOF，回复流写标准输出，调度事件及运行 ID 写标准错误。可直接用 `dotnet dist/app/AIHost/maf/Heron.AI.MAF.dll --headless` 加相同参数，不需要 Node、DSH 或浏览器进程。
 
 直接模式用 `Microsoft.Extensions.AI.OpenAI` 连接模型。直接指定地址时凭据由进程环境 `HERON_MAF_API_KEY` 提供。仅回环端点允许 HTTP 或无密钥。每次调用处理一个回合。省略的 ID 随机生成，固定会话 ID 可通过 MAF 的 AgentSession 续聊。直接模式共享 Web 的 MAF Harness 和 Pregel 编排工具，不依赖 DSH 提供模型和工具服务。直接模式的前台 Agent 使用 MAF 的 Todo、Plan / Execute 和会话文件记忆。记忆仅位于对应会话目录。设置 `HERON_MAF_SKILLS` 后，MAF 从指定目录发现技能，自动批准读取技能和资源，未注册脚本执行器。非交互式无头子 Agent 可按 `HERON_MAF_WORKSPACE` 读取工作区，并读取已授权技能。`--automation` 的子 Agent 同样仅可读取已授权的工作区与技能，`access=none` 不提供文件工具。两种入口均不向子 Agent 注册写入、Shell 和 MCP，冻结归纳模式继续禁用工具。
 
-也可以用 `--provider <渠道 ID> <模型 ID>` 代替地址和模型名，两者均可使用 `default`。运行时从 `HERON_MAF_PROVIDER_CATALOG` 指向的可信目录 URL 或随包的 `provider-catalog.json` 读取版本 1 的渠道和模型目录，采用模型声明的上下文和输出预算，显式环境变量可覆盖。仅支持 `llm` 渠道的 `openai-completions` 与 `openai-responses`（实验性）。通过标准输入管道为 `dotnet dist/app/AiHost/maf/Heron.AI.MAF.dll --provider-key <渠道 ID>` 提供一行密钥。密钥使用 .NET Data Protection 保护，按当前用户、渠道、地址及 API 隔离。Web、ACP 服务端和自动化共用此凭据存储。指定 `--headless --state-dir <profile>` 时，无头推理加载该配置下的模型目录与技能，交互模式还加载启用的 MCP 服务。
+也可以用 `--provider <渠道 ID> <模型 ID>` 代替地址和模型名，两者均可使用 `default`。运行时从 `HERON_MAF_PROVIDER_CATALOG` 指向的可信目录 URL 或随包的 `provider-catalog.json` 读取版本 1 的渠道和模型目录，采用模型声明的上下文和输出预算，显式环境变量可覆盖。仅支持 `llm` 渠道的 `openai-completions` 与 `openai-responses`（实验性）。通过标准输入管道为 `dotnet dist/app/AIHost/maf/Heron.AI.MAF.dll --provider-key <渠道 ID>` 提供一行密钥。密钥使用 .NET Data Protection 保护，按当前用户、渠道、地址及 API 隔离。Web、ACP 服务端和自动化共用此凭据存储。指定 `--headless --state-dir <profile>` 时，无头推理加载该配置下的模型目录与技能，交互模式还加载启用的 MCP 服务。
 
 `Spawn` 子 Agent 完成时保存 MAF 会话，回合成功提交后公布会话 ID。后续回合用 `ContinueAgent(sessionId, task)` 从该快照开始新分支，再用 `Wait` 等待任务。`Spawn` 和 `ContinueAgent` 均由 `Heron.AI.Workflow` 构造临时子图，交给 Heron.Pregel 执行。每个会话最多暴露 16 个子会话快照，当前回合优先，同回合按 ID 排序。
 
@@ -112,7 +112,7 @@ Codex 和 ACP 接收 UTF-8 文档及图片，ACP 图片要求对端声明图片�
 
 多服务工具名为 `mcp__服务名__工具名`。收到 `notifications/tools/list_changed` 时标记目录失效，在下次推理前刷新模型可见工具和 MAF 调用表。失效版本不能继续执行，新工具仍需逐次审批。Web、ACP 服务端和自动化共用 .NET MCP Host。
 
-OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置路径后执行 `dotnet dist/app/AiHost/maf/Heron.AI.MAF.dll --mcp-login <服务名>`，按 MCP SDK 提示完成回调。独立令牌用 Data Protection 保护，由 SDK 处理刷新。运行时不改写宿主配置，也不使用宿主管理的刷新令牌。
+OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置路径后执行 `dotnet dist/app/AIHost/maf/Heron.AI.MAF.dll --mcp-login <服务名>`，按 MCP SDK 提示完成回调。独立令牌用 Data Protection 保护，由 SDK 处理刷新。运行时不改写宿主配置，也不使用宿主管理的刷新令牌。
 
 ### MXC 进程隔离
 
@@ -152,7 +152,7 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 - **产物与输入分离**：构建将源码与依赖组装为独立运行包，输出目录与源码输入严格隔离；`mirror` 仅写入已校验的输出范围，发行包以真实文件交付。
 - **构建回执**记录源码和产物的内容摘要。构建成功且输入未变时写入 `.cache/components/`。外部插件须显式指定，缺少所选内容直接失败。
 - **装配**先生成 .NET 发布目录、Web 静态文件和插件清单，校验后同步到产品目录。Node 工具链用于构建和测试。
-- **发布入口**：公共构建产出 `dist/app/AiHost`，供独立 App 与外部宿主共同使用；发布通过 `plan / build / verify` 三阶段校验，协议兼容范围由 `tools/release/protocol/` 维护。
+- **发布入口**：公共构建产出 `dist/app/AIHost`，供独立 App 与外部宿主共同使用；发布通过 `plan / build / verify` 三阶段校验，协议兼容范围由 `tools/release/protocol/` 维护。
 
 ## 7. 本地环境与验证
 

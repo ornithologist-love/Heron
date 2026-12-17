@@ -2,7 +2,7 @@
 // row only offers light/dark/system, so a lower-priority entry shadows it with
 // the palettes and the host's follow choice; that choice is saved in
 // heron-ai-theme-preference, while DSH's own setting keeps light/dark/system.
-function installHeronAiThemes(ctx, React) {
+function installHeronAIThemes(ctx, React) {
   const h = React.createElement
   const boot = window.__HERON_AI_THEMES__
   if (!boot || (!boot.themes.length && !boot.external)) return
@@ -49,7 +49,7 @@ function installHeronAiThemes(ctx, React) {
     // only this row selects themes, so a HERON_AI choice is restored afterwards.
     scope.on('theme/change', () => { queueMicrotask(enforce); publish() })
     enforce()
-    scope.provide('heronAiThemes', {
+    scope.provide('heronAIThemes', {
       updateExternal(id) {
         if (!boot.external || hostId === id || !boot.themes.some(row => row.id === id)) return
         hostId = id

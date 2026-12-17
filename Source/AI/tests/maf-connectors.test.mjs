@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const dll = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
 test('connector inventory follows runtime precedence without revealing endpoints, credentials or process arguments', {
   skip: !existsSync(dll) && 'requires npm run build', timeout: 30000

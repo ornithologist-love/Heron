@@ -154,7 +154,7 @@ export function installFacade(ctx, host) {
         post({ event: 'heron-ai-presentation-result', id: request.id, ok: true, value })
       } catch (error) { post({ event: 'heron-ai-presentation-result', id: request.id, ok: false, error: error.message }) }
     } }
-    window.heronAiPresentation = bridge
+    window.heronAIPresentation = bridge
     window.addEventListener('heron-workspaces-changed', event => {
       if (event.detail) {
         window.heronSessionSchedules = event.detail
@@ -162,16 +162,16 @@ export function installFacade(ctx, host) {
       }
       void host.reloadLayout().then(() => host.refresh()).catch(error => console.warn('Workspace refresh failed', error))
     }, { signal: lifetime.signal })
-    window.heronAiOpenAutomationSession = transfer
-    window.heronAiCancelAutomationSession = cancel
+    window.heronAIOpenAutomationSession = transfer
+    window.heronAICancelAutomationSession = cancel
     post({ event: 'heron-ai-presentation-ready' })
     post({ event: 'heron-ai-chat-ready' })
     return () => {
       menu?.dispose()
       lifetime.abort(); transfers.clear()
-      if (window.heronAiPresentation === bridge) delete window.heronAiPresentation
-      if (window.heronAiOpenAutomationSession === transfer) delete window.heronAiOpenAutomationSession
-      if (window.heronAiCancelAutomationSession === cancel) delete window.heronAiCancelAutomationSession
+      if (window.heronAIPresentation === bridge) delete window.heronAIPresentation
+      if (window.heronAIOpenAutomationSession === transfer) delete window.heronAIOpenAutomationSession
+      if (window.heronAICancelAutomationSession === cancel) delete window.heronAICancelAutomationSession
     }
 
   }, 'heron: desktop presentation')

@@ -5,8 +5,8 @@
   <ItemGroup>
     <EmbeddedResource Include="../../packages/dsh-web/clients/quota/assets/*.svg" LogicalName="Quota.%(Filename).svg" />
     <EmbeddedResource Include="../../packages/dsh-web/assets/model-logos/deepseek.svg" LogicalName="Quota.deepseek.svg" />
-    <EmbeddedResource Include="AiWebViewInputDiagnostics.js" LogicalName="HeronAI.WebViewInputDiagnostics.js" />
-    <EmbeddedResource Include="AiNativeBrowserBridge.js" LogicalName="HeronAI.NativeBrowserBridge.js" />
+    <EmbeddedResource Include="AIWebViewInputDiagnostics.js" LogicalName="HeronAI.WebViewInputDiagnostics.js" />
+    <EmbeddedResource Include="AINativeBrowserBridge.js" LogicalName="HeronAI.NativeBrowserBridge.js" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Controls.WebView" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />

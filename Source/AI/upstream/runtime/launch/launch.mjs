@@ -102,7 +102,7 @@ export function hostOptions(config = {}, base = process.cwd()) {
     mcpConfigFile: absolute(config.mcpConfigFile),
     brandLogo: absolute(config.brandLogo),
     branding: config.branding !== false,
-    heronAiThemes: config.heronAiThemes !== false,
+    heronAIThemes: config.heronAIThemes !== false,
     hostTheme: config.hostTheme ?? null,
     hostIntegration,
     hostEdition: config.hostEdition ?? 'user',

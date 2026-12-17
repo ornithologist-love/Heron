@@ -58,7 +58,7 @@ export default () => configure({ env: { DSH_BUILD_FACE: 'client' } }).flatMap((c
     outputOptions: {
       ...(typeof core.outputOptions === 'object' ? core.outputOptions : {}),
       entryFileNames: 'client-crepe.js',
-      banner: 'globalThis.__heronAiMarkdownCrepe__ = (require) => {',
+      banner: 'globalThis.__heronAIMarkdownCrepe__ = (require) => {',
       footer: 'return module.exports; };',
       intro: 'var module = { exports: {} }; var exports = module.exports;',
       codeSplitting: false,

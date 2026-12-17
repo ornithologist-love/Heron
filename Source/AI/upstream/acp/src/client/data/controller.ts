@@ -270,7 +270,7 @@ export class AcpPanelController {
     return failure
   }
 
-  async setAiApproval(enabled: boolean): Promise<string | undefined> {
+  async setAIApproval(enabled: boolean): Promise<string | undefined> {
     return this.mutate([{ op: 'set', path: ['aiApproval'], value: enabled }])
   }
 

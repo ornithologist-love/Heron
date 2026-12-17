@@ -70,9 +70,9 @@ export function mergeLegacyIdentities(descriptors) {
 
 /** Read the descriptor a package manifest declares, confined to that package and free of links. */
 export function readPackageLegacyIdentity(root, manifest) {
-  const declared = manifest.heronAi?.legacyIdentity
+  const declared = manifest.heronAI?.legacyIdentity
   if (declared === undefined) return null
-  if (typeof declared !== 'string') fail(manifest.name, 'heronAi.legacyIdentity must be a path')
+  if (typeof declared !== 'string') fail(manifest.name, 'heronAI.legacyIdentity must be a path')
   root = path.resolve(root)
   const file = path.resolve(root, declared), below = path.relative(root, file)
   if (!below || below.startsWith('..') || path.isAbsolute(below)) fail(manifest.name, 'descriptor must stay inside its package')

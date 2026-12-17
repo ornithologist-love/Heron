@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const dll = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
 test('skill and delegated workspace reads stay scoped on interactive EOF and unattended runs', {
   skip: !existsSync(dll) && 'requires the npm run build payload', timeout: 30000

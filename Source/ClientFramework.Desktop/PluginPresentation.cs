@@ -15,7 +15,7 @@ public sealed class PluginPresentation(string owner, ClientPluginRegistry regist
     private bool _visible = registry.IsOwnerVisible(owner);
 
     public AppPresence Presence => presence.Presence;
-    public bool IsAiChatOpen => registry.IsOwnerVisible(owner) && presence.IsAiChatOpen;
+    public bool IsAIChatOpen => registry.IsOwnerVisible(owner) && presence.IsAIChatOpen;
     public string? CurrentPageId => registry.IsOwnerVisible(owner) ? navigation.CurrentPageId : null;
 
     public event Action<string?>? CurrentPageChanged
@@ -31,16 +31,16 @@ public sealed class PluginPresentation(string owner, ClientPluginRegistry regist
 
     public void Signal(AppSignal signal)
     {
-        if (registry.IsOwnerVisible(owner) || (signal == AppSignal.CloseAiChat && _faces > 0))
+        if (registry.IsOwnerVisible(owner) || (signal == AppSignal.CloseAIChat && _faces > 0))
             presence.Signal(signal);
     }
 
-    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory)
+    public IDisposable RegisterAIChatFace(Func<Avalonia.Controls.Control> factory)
     {
-        var registration = presence.RegisterAiChatFace(factory);
+        var registration = presence.RegisterAIChatFace(factory);
         _faces++;
         Observe();
-        if (!_visible) presence.Signal(AppSignal.CloseAiChat);
+        if (!_visible) presence.Signal(AppSignal.CloseAIChat);
         return new Registration(() =>
         {
             registration.Dispose();
@@ -76,7 +76,7 @@ public sealed class PluginPresentation(string owner, ClientPluginRegistry regist
         var visible = registry.IsOwnerVisible(owner);
         if (_visible == visible) return;
         _visible = visible;
-        if (!visible && _faces > 0) presence.Signal(AppSignal.CloseAiChat);
+        if (!visible && _faces > 0) presence.Signal(AppSignal.CloseAIChat);
         _pageChanged?.Invoke(CurrentPageId);
     }
 

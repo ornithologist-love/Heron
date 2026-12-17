@@ -14,7 +14,7 @@ public enum AppPresence
     WorkBenchOnly,
 
     /// <summary>工作台与 AI 对话并列。</summary>
-    AiChatAlongside,
+    AIChatAlongside,
 
     /// <summary>让出前台。</summary>
     Minimized = 4,
@@ -33,10 +33,10 @@ public enum AppSignal
     AppReady,
 
     /// <summary>切换 AI 对话。</summary>
-    ToggleAiChat,
+    ToggleAIChat,
 
     /// <summary>关闭 AI 对话面板。</summary>
-    CloseAiChat,
+    CloseAIChat,
 
     /// <summary>收起应用到后台。</summary>
     CollapseToBackground = 4,
@@ -55,7 +55,7 @@ public enum AppSignal
 }
 
 /// <summary>业务事件及其随行事实。</summary>
-public readonly record struct AppSignalArgs(AppSignal Signal, bool AiChatPreferredAtBoot = false);
+public readonly record struct AppSignalArgs(AppSignal Signal, bool AIChatPreferredAtBoot = false);
 
 /// <summary>业务结果：应用应当呈现成什么样。仍然不含任何窗口操作。</summary>
 [Flags]
@@ -64,10 +64,10 @@ public enum AppPresentation
     None = 0,
 
     /// <summary>AI 对话应当呈现。</summary>
-    PresentAiChat = 1 << 0,
+    PresentAIChat = 1 << 0,
 
     /// <summary>AI 对话应当隐去。</summary>
-    ConcealAiChat = 1 << 1,
+    ConcealAIChat = 1 << 1,
 
     /// <summary>应用应当退到后台驻留。</summary>
     SendToBackground = 1 << 5,
@@ -89,7 +89,7 @@ public interface IClientAppPresence
     AppPresence Presence { get; }
 
     /// <summary>AI 对话是否打开。业务事实由形态派生，取代自行维护的可见性布尔。</summary>
-    bool IsAiChatOpen { get; }
+    bool IsAIChatOpen { get; }
 
     /// <summary>投递业务事件。可从任意线程调用，实现负责切回 UI 线程。</summary>
     void Signal(AppSignal signal);
@@ -98,5 +98,5 @@ public interface IClientAppPresence
     ///     登记 AI 面。工厂在 UI 线程上首次需要呈现该面时调用一次；返回的句柄撤销登记，
     ///     插件停止时用它摘掉自己的面。
     /// </summary>
-    IDisposable RegisterAiChatFace(Func<Control> factory);
+    IDisposable RegisterAIChatFace(Func<Control> factory);
 }

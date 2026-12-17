@@ -11,7 +11,7 @@ import { registerMcpToolDiscovery } from './mcp-tool-discovery.mjs'
 import { createAgentPluginRegistry } from './agent-plugins/registry.mjs'
 import { compileAgentConnections, mergeAgentConnection } from './agent-plugins/connections.mjs'
 
-export const inject = ['connection', 'heronAiAcp', 'appReady', 'tools', 'skills']
+export const inject = ['connection', 'heronAIAcp', 'appReady', 'tools', 'skills']
 export const name = 'heron-ai-mcp-integration'
 
 // A host may serve an endpoint only through its own admitted tools (H2.1
@@ -26,8 +26,8 @@ const listenerAddress = value => {
 
 export async function apply(ctx) {
   registerMcpToolDiscovery(ctx)
-  await migrateConfiguration(ctx.heronAiAcp.options)
-  const options = ctx.heronAiAcp.options
+  await migrateConfiguration(ctx.heronAIAcp.options)
+  const options = ctx.heronAIAcp.options
   const selected = options.bundledMcpServers
   const ownershipFile = path.join(options.home, 'migration', 'content-mcp-sources.json')
   const ownership = await readJson(ownershipFile) ?? { version: 1, servers: {} }
@@ -56,12 +56,12 @@ export async function apply(ctx) {
     const cardIds = new Set()
     const active = new Set()
     for (const [id, { root, manifest }] of readEnabledProductPackages(options)) {
-      if (manifest.heronAi?.connectors === undefined) continue
+      if (manifest.heronAI?.connectors === undefined) continue
       try {
-        const declared = readConnectorManifest(root, manifest.heronAi.connectors)
+        const declared = readConnectorManifest(root, manifest.heronAI.connectors)
         for (const cardId of declared.ids) if (cardIds.has(cardId)) throw Error(`Duplicate connector id: ${cardId}`)
         for (const name of declared.presentations.keys()) if (presentations.has(name)) throw Error(`Duplicate connector server: ${name}`)
-        const files = manifest.heronAi.content
+        const files = manifest.heronAI.content
         const signature = JSON.stringify({ root, files })
         const current = connectorSources.get(id)
         if (current?.signature !== signature && files) {
@@ -193,7 +193,7 @@ export async function apply(ctx) {
     void refreshSources().then(notify).catch(error => ctx.logger.warn('Connector refresh failed: %s', error.message))
   })
   ctx.effect(() => () => { for (const source of connectorSources.values()) source.dispose() })
-  const reserved = new Set(ctx.heronAiAcp.options.reservedMcpEndpoints.map(listenerAddress).filter(Boolean))
+  const reserved = new Set(ctx.heronAIAcp.options.reservedMcpEndpoints.map(listenerAddress).filter(Boolean))
   ctx.provide('mcpManagerIntegration', {
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
     agentPlugins: {
@@ -251,11 +251,11 @@ export async function apply(ctx) {
         && (!ownership.servers[entry.serverName] || activeNames.has(entry.serverName)))
       && agentReferences.get(entry.serverName) !== false
       && (selected === undefined || !ownership.servers[entry.serverName] || selected.includes(entry.serverName))
-      && (ctx.heronAiAcp.options.automationMcpServers === undefined
-      || ctx.heronAiAcp.options.automationMcpServers.includes(entry.serverName))
+      && (ctx.heronAIAcp.options.automationMcpServers === undefined
+      || ctx.heronAIAcp.options.automationMcpServers.includes(entry.serverName))
       && (!entry.url || !reserved.has(listenerAddress(entry.url))),
-    isEnabled: entry => ctx.heronAiAcp.options.automationMcpServers === undefined
-      ? entry.enabled !== false : ctx.heronAiAcp.options.automationMcpServers.includes(entry.serverName),
+    isEnabled: entry => ctx.heronAIAcp.options.automationMcpServers === undefined
+      ? entry.enabled !== false : ctx.heronAIAcp.options.automationMcpServers.includes(entry.serverName),
     transformEntry: migratedMcpEntry,
     authorizeRequest: request => !ctx.connection.requestRejection(request),
     prepareOAuthClient,

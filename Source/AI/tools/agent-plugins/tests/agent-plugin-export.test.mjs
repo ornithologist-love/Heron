@@ -82,7 +82,7 @@ async function fixture(t, includeBearerInExport = false) {
   await put(path.join(root, 'skills', 'fixture-skill', '.env'), 'API_TOKEN=' + fake.hidden)
   await put(path.join(root, 'scripts', 'helper.mjs'), 'const token = process.env.API_TOKEN\nconsole.log(token !== undefined)')
   await put(path.join(hostRoot, 'heron-ai', 'content', 'bundled-plugins.json'), ['native-tools'])
-  await put(path.join(hostRoot, 'node_modules', 'native-tools', 'package.json'), { heronAi: { content: { 'mcp-config.json': 'mcp.json' } } })
+  await put(path.join(hostRoot, 'node_modules', 'native-tools', 'package.json'), { heronAI: { content: { 'mcp-config.json': 'mcp.json' } } })
   await put(path.join(hostRoot, 'node_modules', 'native-tools', 'mcp.json'), {
     mcpServers: {
       'native-internal': { url: 'http://192.0.2.1/mcp', auth: 'bearer', bearerToken: fake.bearer, bearerTokenEnv: 'INTERNAL_MCP_TOKEN' },

@@ -17,11 +17,11 @@ public sealed class AppBusinessState
     ///     后台驻留与最小化只是让面下屏，不是用户把它关掉，因此按恢复形态回答——
     ///     该状态只用于本次运行中恢复窗口，不持久化到下次启动。
     /// </summary>
-    public bool IsAiChatOpen => _presence switch
+    public bool IsAIChatOpen => _presence switch
     {
-        AppPresence.AiChatAlongside => true,
+        AppPresence.AIChatAlongside => true,
         AppPresence.Minimized or AppPresence.InBackground =>
-            _resumePresence is AppPresence.AiChatAlongside,
+            _resumePresence is AppPresence.AIChatAlongside,
         _ => false
     };
 
@@ -51,25 +51,25 @@ public sealed class AppBusinessState
         {
             // 启动：宿主带入 AI 面是否可用，可用时立即展开。
             (AppPresence.NotStarted, AppSignal.AppReady) => aiChatPreferredAtBoot
-                ? (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat)
+                ? (AppPresence.AIChatAlongside, AppPresentation.PresentAIChat)
                 : (AppPresence.WorkBenchOnly, AppPresentation.None),
 
             // 只有工作台。
-            (AppPresence.WorkBenchOnly, AppSignal.ToggleAiChat) =>
-                (AppPresence.AiChatAlongside, AppPresentation.PresentAiChat),
+            (AppPresence.WorkBenchOnly, AppSignal.ToggleAIChat) =>
+                (AppPresence.AIChatAlongside, AppPresentation.PresentAIChat),
             (AppPresence.WorkBenchOnly, AppSignal.AppDeactivated) =>
                 (AppPresence.Minimized, AppPresentation.None),
             (AppPresence.WorkBenchOnly, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
 
             // 两个面并列。
-            (AppPresence.AiChatAlongside, AppSignal.ToggleAiChat) =>
-                (AppPresence.WorkBenchOnly, AppPresentation.ConcealAiChat),
-            (AppPresence.AiChatAlongside, AppSignal.CloseAiChat) =>
-                (AppPresence.WorkBenchOnly, AppPresentation.ConcealAiChat),
-            (AppPresence.AiChatAlongside, AppSignal.AppDeactivated) =>
+            (AppPresence.AIChatAlongside, AppSignal.ToggleAIChat) =>
+                (AppPresence.WorkBenchOnly, AppPresentation.ConcealAIChat),
+            (AppPresence.AIChatAlongside, AppSignal.CloseAIChat) =>
+                (AppPresence.WorkBenchOnly, AppPresentation.ConcealAIChat),
+            (AppPresence.AIChatAlongside, AppSignal.AppDeactivated) =>
                 (AppPresence.Minimized, AppPresentation.None),
-            (AppPresence.AiChatAlongside, AppSignal.CollapseToBackground) =>
+            (AppPresence.AIChatAlongside, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
 
             // 不在前台：按记忆恢复。

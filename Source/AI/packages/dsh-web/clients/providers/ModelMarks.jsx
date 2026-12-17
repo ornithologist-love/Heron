@@ -128,7 +128,7 @@ export function installModelMarks(ctx) {
           }}>
             {mobileIcon('M4 7h16M4 17h16M8 4v6M16 14v6')}
           </button>
-          {renderSlot('heronAi.mobile.header.action', {})}
+          {renderSlot('heronAI.mobile.header.action', {})}
         </div>
       </div>
     )
@@ -158,7 +158,7 @@ export function installModelMarks(ctx) {
         if (enabled && !release) {
           release = ctx.slots.register({
             name, id: 'heron-ai-mobile-presentation', priority: -200,
-            ...(name === 'conversation.header.leading' ? { children: { 'heronAi.mobile.header.action': { kind: 'list', scope: 'root' } } } : {}),
+            ...(name === 'conversation.header.leading' ? { children: { 'heronAI.mobile.header.action': { kind: 'list', scope: 'root' } } } : {}),
           }, component)
         } else if (!enabled && release) {
           release()

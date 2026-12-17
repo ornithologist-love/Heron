@@ -1,1 +1,1 @@
-return await HeronAI.Release.AiReleaseCommand.Run(args);
+return await HeronAI.Release.AIReleaseCommand.Run(args);

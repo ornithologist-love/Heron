@@ -97,7 +97,7 @@ export function pluginBundleInputs(manifestFile, directories = [], { targetPlatf
       continue
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'))
-    const { content = {}, managed = {} } = manifest.heronAi ?? {}
+    const { content = {}, managed = {} } = manifest.heronAI ?? {}
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(manifest.name ?? '') ||
       !nameList(managed.entrypoints) || !nameList(managed.web) || !relativeList(managed.assets) ||
       !Object.keys(content).length && !skillsRoot(manifest) && !managed.entrypoints?.length)
@@ -134,7 +134,7 @@ export function pluginBundleInputs(manifestFile, directories = [], { targetPlatf
 // The package declares where its skills live; a selection names only what exists.
 export function skillsRoot(manifest) {
   if (manifest.$schema === agentPluginSchema) return 'skills'
-  const root = manifest.heronAi?.skills
+  const root = manifest.heronAI?.skills
   if (root === undefined) return undefined
   if (typeof root !== 'string' || !root || path.isAbsolute(root) || root.split(/[\\/]/).includes('..'))
     throw Error('Invalid skills directory: ' + manifest.name)
@@ -147,14 +147,14 @@ function validateSelection(directory, manifest, { skills, mcpServers, excludeFil
       throw Error('Excluded bundle file does not exist: ' + manifest.name + '/' + relative)
   if (skills) {
     const root = skillsRoot(manifest)
-    if (!root) throw Error('Skill selection needs heronAi.skills in ' + manifest.name)
+    if (!root) throw Error('Skill selection needs heronAI.skills in ' + manifest.name)
     for (const name of skills)
       if (!fs.statSync(path.join(directory, root, name, 'SKILL.md'), { throwIfNoEntry: false })?.isFile())
         throw Error('Selected skill does not exist: ' + manifest.name + '/' + name)
   }
   if (mcpServers) {
-    const content = manifest.heronAi?.content?.['mcp-config.json']
-    if (!content && !agentServers) throw Error('MCP selection needs heronAi.content mcp-config.json in ' + manifest.name)
+    const content = manifest.heronAI?.content?.['mcp-config.json']
+    if (!content && !agentServers) throw Error('MCP selection needs heronAI.content mcp-config.json in ' + manifest.name)
     const servers = agentServers ?? JSON.parse(fs.readFileSync(path.join(directory, content), 'utf8')).mcpServers ?? {}
     for (const name of mcpServers)
       if (!Object.hasOwn(servers, name)) throw Error('Selected MCP server does not exist: ' + manifest.name + '/' + name)

@@ -8,7 +8,7 @@ import { webModel } from './maf-provider.mjs'
 import { openTools } from './maf-tools.mjs'
 
 export const name = 'heron-ai-maf'
-export const inject = ['agents', 'llm', 'tools', 'heronAiAcp']
+export const inject = ['agents', 'llm', 'tools', 'heronAIAcp']
 
 const runtime = fileURLToPath(new URL('../maf/Heron.AI.MAF.dll', import.meta.url))
 const textOf = message => message.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
@@ -151,8 +151,8 @@ export async function* runTurn(ctx, turn) {
     write({ web, provider: request.provider, model: request.model, prompt: prompt && textOf(prompt) || '[attachment]', tools: native.tools,
       sessionId: turn.agent?.session?.id || request.sessionId || randomUUID(), turnId: prompt?.id || randomUUID(),
       promptHash: createHash('sha256').update(JSON.stringify(prompt?.content ?? [])).digest('hex'),
-      orchestrate: ctx.heronAiAcp.options.allowAgentOrchestration !== false,
-      state: path.join(ctx.heronAiAcp.options.stateDir, 'maf') })
+      orchestrate: ctx.heronAIAcp.options.allowAgentOrchestration !== false,
+      state: path.join(ctx.heronAIAcp.options.stateDir, 'maf') })
     for await (const line of lines) {
       signal.throwIfAborted()
       const { kind, id, data, ...frame } = JSON.parse(line)

@@ -22,7 +22,7 @@ registerHooks({ resolve(specifier, context, next) {
 export async function productIntegrations() {
   const result = []
   for (const [id, { root, manifest }] of enabledProductPackages) {
-    const relative = manifest.heronAi?.integration
+    const relative = manifest.heronAI?.integration
     if (relative === undefined) continue
     if (typeof relative !== 'string') throw Error('Invalid integration entry: ' + id)
     const file = path.resolve(root, relative), below = path.relative(root, file)

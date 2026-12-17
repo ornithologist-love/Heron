@@ -47,7 +47,7 @@ watch(clients, { recursive: true }, (_, file) => {
 const product = process.argv[3]
 if (product) {
   const manifest = async dir => JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'))
-  for (const name of (await manifest(product)).heronAi.managed.web) {
+  for (const name of (await manifest(product)).heronAI.managed.web) {
     const dir = path.join(product, name)
     const row = { id: (await manifest(dir)).name, product: path.join(dir, 'client.js') }
     watch(dir, (_, file) => {

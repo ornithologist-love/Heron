@@ -49,7 +49,7 @@ export interface AcpSectionWire {
   saveAgent(editingId: string | undefined, draft: AgentDraft): Promise<string | undefined>
   deleteAgent(id: string): Promise<string | undefined>
   notifyOutcome?(outcome: 'saved' | 'save-failed' | 'deleted' | 'delete-failed'): void
-  setAiApproval(enabled: boolean): Promise<string | undefined>
+  setAIApproval(enabled: boolean): Promise<string | undefined>
   setOpenCodeReviewModel(id: string, model: string): Promise<string | undefined>
   setDevinReviewModel(model: string): Promise<string | undefined>
   /**
@@ -386,7 +386,7 @@ function Loaded({
           checked: settings.aiApproval,
           disabled: reviewDisabled,
           onChange: (enabled) => {
-            void saveReview(() => panel.setAiApproval(enabled))
+            void saveReview(() => panel.setAIApproval(enabled))
           },
         }),
       ),

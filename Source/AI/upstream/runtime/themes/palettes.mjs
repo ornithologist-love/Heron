@@ -1,4 +1,4 @@
-// HeronAi product colors from Client.Controls/Themes/ColorTokens.axaml.
+// HeronAI product colors from Client.Controls/Themes/ColorTokens.axaml.
 // These are independent registered themes; DSH's built-in palettes remain intact.
 function tokens(p) {
   const values = {

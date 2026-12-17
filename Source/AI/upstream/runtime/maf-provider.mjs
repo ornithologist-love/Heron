@@ -9,7 +9,7 @@ const configured = value => value != null &&
 // Preserve the host transport whenever a route needs request hooks, replay blocks
 // or controls that the shared .NET OpenAI clients cannot represent.
 export async function webModel(ctx, request, agent, tools) {
-  const service = ctx.heronAiAcp
+  const service = ctx.heronAIAcp
   const profile = service.nativeProfile?.(request.provider)
   const model = profile?.models?.find?.(item => item.id === request.model)
   const local = !service.options.automation && !service.modelGateway && !service.isRemoteRequest?.()

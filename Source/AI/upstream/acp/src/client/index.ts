@@ -230,7 +230,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     saveAgent: (editingId, draft) => panelController.saveAgent(editingId, draft),
     deleteAgent: (id) => panelController.deleteAgent(id),
     notifyOutcome: feedback.report,
-    setAiApproval: (enabled) => panelController.setAiApproval(enabled),
+    setAIApproval: (enabled) => panelController.setAIApproval(enabled),
     setOpenCodeReviewModel: (id, value) => panelController.setOpenCodeReviewModel(id, value),
     setDevinReviewModel: (value) => panelController.setDevinReviewModel(value),
     countBoundSessions: (id) => panelController.countBoundSessions(id),

@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const dll = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
 test('crash recovery reuses committed model decisions, child outcomes and host effects', {
   skip: !existsSync(dll) && 'requires the npm run build payload', timeout: 30000

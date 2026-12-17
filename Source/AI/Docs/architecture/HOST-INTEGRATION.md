@@ -1,14 +1,14 @@
 ---
 type: architecture
 covers: [Facade/HeronAI.Facade/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, packages/dsh-web/bridge/**]
-external: [AiHost/, Resources/, Web/]
+external: [AIHost/, Resources/, Web/]
 ---
 
 # Heron.AI 宿主接入契约
 
 本文定义公共 Facade、独立 App 与其他 WebView 或浏览器宿主之间的进程和页面协议。具体产品的宿主适配器消费这些接口，并在自己的交付边界维护兼容性。
 
-[Heron.App](../../../../Docs/client-framework.md) 通过 `AiProductOptions.DesktopAutomation` 显式启用本地自动化。MAF 通过标准输入输出桥发送 `desktopAutomation` 请求，桌面按请求 ID 返回结果或错误。其他宿主默认关闭该能力。
+[Heron.App](../../../../Docs/client-framework.md) 通过 `AIProductOptions.DesktopAutomation` 显式启用本地自动化。MAF 通过标准输入输出桥发送 `desktopAutomation` 请求，桌面按请求 ID 返回结果或错误。其他宿主默认关闭该能力。
 
 ## H1 基本模型
 
@@ -21,7 +21,7 @@ external: [AiHost/, Resources/, Web/]
 Web 会话、模型、授权和工具由 .NET 服务持有。浏览器加载 `packages/dsh-web/clients/` 中的工作台和随包页面。`packages/dsh-web/bridge/` 把 .NET 状态快照、会话事件和审批接入原有 DSH 会话与工作区控制器。扩展边界见[随包页面和宿主服务](extensions.md#随包页面和宿主服务)。独立自动化入口见 H9。
 
 ```text
-宿主                          AiHost 进程
+宿主                          AIHost 进程
  │  spawn + 启动参数            │
  ├─────────────────────────────►│
  │                              │ 解析参数 → 启动 Kestrel
@@ -39,10 +39,10 @@ Web 会话、模型、授权和工具由 .NET 服务持有。浏览器加载 `pa
 ## H2 启动参数
 
 ```text
-dotnet <app>/AiHost/maf/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
+dotnet <app>/AIHost/maf/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
 ```
 
-Windows x64 包默认由 Facade 直接启动 `AiHost/maf/HeronAI.exe`，附带 .NET 和 ASP.NET Core 8。产品组装时可通过 AiProductOptions.WindowsRuntimeExecutable 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AiProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 8 与 ASP.NET Core 8。工作目录是产品根目录，用户数据放在运行包之外。
+Windows x64 包默认由 Facade 直接启动 `AIHost/maf/HeronAI.exe`，附带 .NET 和 ASP.NET Core 8。产品组装时可通过 AIProductOptions.WindowsRuntimeExecutable 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 8 与 ASP.NET Core 8。工作目录是产品根目录，用户数据放在运行包之外。
 
 ### H2.1 参数白名单（严格）
 
@@ -128,7 +128,7 @@ Windows Facade 根据 WebView 所属窗口的状态管理内存目标。窗口�
 2. Web 服务取消在途调用并保存回合状态；
 3. 宿主等待进程退出。
 
-`AiProductRuntime.StopAsync` 关闭 stdin 后等待 10 秒，超时再结束进程树。Web 进程把 stdin 的 EOF 作为退出信号，忽略 stdin 中的普通文本行。
+`AIProductRuntime.StopAsync` 关闭 stdin 后等待 10 秒，超时再结束进程树。Web 进程把 stdin 的 EOF 作为退出信号，忽略 stdin 中的普通文本行。
 
 多个实例分别使用自己的 `stateDir`，运行期间独占该目录。
 
@@ -166,7 +166,7 @@ Web 服务将候选记录存放在 `<stateDir>/maf/web/workspaces.json`，首个
 页面就绪后经 WebView2 发 `heron-ai-presentation-ready`；宿主随后调用：
 
 ```js
-window.heronAiPresentation.request({ id, action, value })
+window.heronAIPresentation.request({ id, action, value })
 ```
 
 结果通过 `heron-ai-presentation-result` 返回，含原请求 `id`、`ok`，以及 `value` 或 `error`。
@@ -245,7 +245,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 
 给接入 Heron.AI 的新宿主逐条对：
 
-- [ ] 验证 `AiHost/maf` 载荷，依赖系统运行时的版本还需检查 .NET 与 ASP.NET Core 8
+- [ ] 验证 `AIHost/maf` 载荷，依赖系统运行时的版本还需检查 .NET 与 ASP.NET Core 8
 - [ ] `WorkingDirectory` = productRoot，数据写 `stateDir`，不回写发布包
 - [ ] 只传 H2.1 与 H2.2 声明的参数，宿主标识与版型匹配交付配置
 - [ ] 解析 stdout 的**逐行 JSON**，日志从 stderr 读
@@ -261,7 +261,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 
 通过 `--automation <绝对请求目录>` 读取 `request.json`，附加 `--capabilities` 查询模型、技能和 MCP，附加 `--check-mcp` 预检所需服务。正式回合写入 prompt.txt、generation.json 和请求指定的输出文件。失败写 error.json。使用 access=ask 时，宿主按 permission.json 的挑战写入 permission-reply.json。冻结证据归纳仅接受 access=none，禁用工具。
 
-自动化以会话 ID、原工作区、模型和权限范围续接。桌面宿主通过 `heronAiOpenAutomationSession` 将已提交的用户和助手文本预览到 Web，`heronAiCancelAutomationSession` 可取消。导入时复核版本。用户手动发送后才创建 Web 会话，原工具授权不会随历史传递。
+自动化以会话 ID、原工作区、模型和权限范围续接。桌面宿主通过 `heronAIOpenAutomationSession` 将已提交的用户和助手文本预览到 Web，`heronAICancelAutomationSession` 可取消。导入时复核版本。用户手动发送后才创建 Web 会话，原工具授权不会随历史传递。
 
 ## H10 ACP
 

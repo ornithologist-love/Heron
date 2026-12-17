@@ -382,7 +382,7 @@ export type AcpPermissionAuditData =
   | AcpPermissionCheckAuditData
   | AcpPreToolDenialAuditData
   | AcpCodeBuddyReviewAuditData
-  | AcpAiReviewAuditData
+  | AcpAIReviewAuditData
 
 /** Agent-reported security outcomes. These observations never answer a permission request. */
 export type AcpCodeBuddyReviewAuditData = {
@@ -396,13 +396,13 @@ export type AcpCodeBuddyReviewAuditData = {
   | { readonly scope: 'sensitive'; readonly decision: 'allow' }
 )
 
-export type AiReviewOutcome =
+export type AIReviewOutcome =
   | { readonly status: 'high' | 'not_high'; readonly reason: string }
   | { readonly status: 'cancelled' | 'timeout' }
   | { readonly status: 'error'; readonly failureCode?: ApprovalReviewFailureCode }
 
 /** All phases share the original asked record, which owns the operation summary and its hash. */
-export type AcpAiReviewAuditData = {
+export type AcpAIReviewAuditData = {
   readonly requestId: string
   readonly attemptId: string
   /** Older review records were produced exclusively by Devin. */
@@ -417,7 +417,7 @@ export type AcpAiReviewAuditData = {
   readonly operationHashVersion?: 2
 } & (
   | { readonly phase: 'ai-review-started' }
-  | ({ readonly phase: 'ai-review-result'; readonly durationMs: number } & AiReviewOutcome)
+  | ({ readonly phase: 'ai-review-result'; readonly durationMs: number } & AIReviewOutcome)
 )
 
 export interface AcpPreToolDenialAuditData {

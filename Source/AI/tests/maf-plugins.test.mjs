@@ -10,7 +10,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 
 const win = process.platform === 'win32'
-const host = fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.' + (win ? 'exe' : 'dll'), import.meta.url))
+const host = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.' + (win ? 'exe' : 'dll'), import.meta.url))
 test('an installed skill requires activation and a reinstall cannot inherit the grant', {
   timeout: 30000, skip: !existsSync(host) && 'requires npm run build'
 }, async t => {

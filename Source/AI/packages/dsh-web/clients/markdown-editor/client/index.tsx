@@ -10,7 +10,7 @@ interface ClientModuleSystem {
 type CrepeComponent = ComponentType<FileEditorSurfaceProps>
 type CrepeFactory = (require: (spec: string) => unknown) => { CrepeEditor?: CrepeComponent }
 
-const CREPE_GLOBAL = '__heronAiMarkdownCrepe__'
+const CREPE_GLOBAL = '__heronAIMarkdownCrepe__'
 const CREPE_EXTERNALS = [
   'react',
   'react/jsx-runtime',

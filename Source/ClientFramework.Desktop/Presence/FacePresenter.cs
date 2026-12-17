@@ -11,9 +11,9 @@ public sealed class FacePresenter(ILogger<FacePresenter> logger)
     private Func<Control>? _aiChatFactory;
 
     public void AttachWorkBench(Window workBench) => _workBench = workBench;
-    public bool HasAiChatFace => _aiChatFactory != null;
+    public bool HasAIChatFace => _aiChatFactory != null;
 
-    public void SetAiChatFactory(Func<Control>? factory)
+    public void SetAIChatFactory(Func<Control>? factory)
     {
         _aiChatFactory = factory;
         if (factory == null && _workBench is ShellWindow shell) shell.ReleaseSidePanel();
@@ -24,7 +24,7 @@ public sealed class FacePresenter(ILogger<FacePresenter> logger)
         if (_workBench == null) return;
         if (presentation.HasFlag(AppPresentation.TearDown))
         {
-            SetAiChatFactory(null);
+            SetAIChatFactory(null);
             return;
         }
         if (presentation.HasFlag(AppPresentation.SendToBackground))
@@ -39,8 +39,8 @@ public sealed class FacePresenter(ILogger<FacePresenter> logger)
             _workBench.Activate();
         }
         if (_workBench is not ShellWindow shell) return;
-        if (presentation.HasFlag(AppPresentation.ConcealAiChat)) shell.CloseSidePanel();
-        if (!presentation.HasFlag(AppPresentation.PresentAiChat)) return;
+        if (presentation.HasFlag(AppPresentation.ConcealAIChat)) shell.CloseSidePanel();
+        if (!presentation.HasFlag(AppPresentation.PresentAIChat)) return;
         if (_aiChatFactory != null) shell.OpenSidePanel(_aiChatFactory);
         else logger.LogWarning("AI panel requested before registration");
     }

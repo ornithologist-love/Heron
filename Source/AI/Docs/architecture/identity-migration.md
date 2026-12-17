@@ -9,7 +9,7 @@ Heron.AI 采用独立的产品标识体系：程序集与命名空间前缀为 `
 
 ## 旧身份由分发方声明
 
-[身份迁移工具](../../tools/identity-migration/legacy-identity.mjs)由分发方显式调用。调用方传入包列表和解析目录，工具检查各包的 `heronAi.legacyIdentity` 描述文件。MAF 启动时不会执行目录改名或扫描旧用户配置。
+[身份迁移工具](../../tools/identity-migration/legacy-identity.mjs)由分发方显式调用。调用方传入包列表和解析目录，工具检查各包的 `heronAI.legacyIdentity` 描述文件。MAF 启动时不会执行目录改名或扫描旧用户配置。
 
 描述文件版本为 1。路径必须留在所属包内，不得经过符号链接。未知字段、越界路径和相互冲突的标识映射会被拒绝。标识替换先匹配完整名称，再按声明顺序匹配前缀。未提供描述时保持原有目录和标识。
 

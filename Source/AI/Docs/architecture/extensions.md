@@ -24,20 +24,20 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 `scripts/plugin-bundles.mjs` 读取显式组合清单并按平台筛选。条目可以是包路径，也可声明 `{ path, skills?, mcpServers?, excludeFiles? }`。构建器先检查所选技能、服务与文件是否存在，再按选择生成载荷。排除文件时，随包 Markdown 中链接到该文件的整行也会删除。未选中的服务无需提供构建凭据。
 
-内容包通过 `package.json` 中的 `heronAi` 声明交付内容。
+内容包通过 `package.json` 中的 `heronAI` 声明交付内容。
 
 - `content` 映射 `provider-catalog.json`、`product.json` 和 `mcp-config.json`。构建将最后一项按服务选择写成包内 `mcp.json`。含部署凭据的包只供相应可信环境使用。
 - `skills` 指向技能根，`managed.assets` 声明额外资源。内容包至少提供内容、技能或受支持的入口之一。
 - `managed.brand` 提供 `label` 和包内 PNG 路径 `logo`。未提供时使用 Heron。模型图标用 `managed.providerIcons` 按渠道标识映射到 PNG、ICO 或 SVG。
 - `managed.entrypoints` 仅支持唯一的 `automation` 入口，由 [C# 自动化进程](HOST-INTEGRATION.md#h9-原生自动化进程接口)执行。提供入口的包不可停用。
 
-构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AiHost/maf/plugins.json`，包文件位于 `<安装目录>/AiHost/maf/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
+构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AIHost/maf/plugins.json`，包文件位于 `<安装目录>/AIHost/maf/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
 
 ### 随包页面和宿主服务
 
-受信内容包可用 `heronAi.managed.web` 声明浏览器子包。每个子包的 `dsh.client.platform` 为 `web`，`exports["./client"]` 指向 `./client.js`，工厂 ID 与包名一致。构建器把工厂及其 `inject` 依赖加入同一张 Web 模块图。可选的 `head` 仅接受 `./head.js`。同名客户端不能覆盖内置模块。
+受信内容包可用 `heronAI.managed.web` 声明浏览器子包。每个子包的 `dsh.client.platform` 为 `web`，`exports["./client"]` 指向 `./client.js`，工厂 ID 与包名一致。构建器把工厂及其 `inject` 依赖加入同一张 Web 模块图。可选的 `head` 仅接受 `./head.js`。同名客户端不能覆盖内置模块。
 
-产品宿主可提供 `AiHost/maf/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
+产品宿主可提供 `AIHost/maf/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
 
 已启用的随包内容可通过 `/api/plugins/{name}/data/{key}` 读写本机界面状态。每项为不超过 2 MiB 的 JSON 对象，按包名和键分开存储。凭据交给宿主的凭据存储。
 

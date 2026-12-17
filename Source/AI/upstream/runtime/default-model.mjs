@@ -1,5 +1,5 @@
 import { defaultSelection } from './acp/runtime/providers.mjs'
-export const inject = ['agentDefaultModel', 'settings', 'heronAiAcp']
+export const inject = ['agentDefaultModel', 'settings', 'heronAIAcp']
 
 // This is a deployment default, not request retry or a replacement for a saved choice.
 export const productDefault = { get provider() { return defaultSelection()?.provider }, get model() { return defaultSelection()?.model } }
@@ -10,7 +10,7 @@ export function apply(ctx) {
   const selection = () => {
     const saved = ctx.settings.describe().find(item => item.ns === 'agent-default-model')?.user
     if (saved?.provider !== undefined || saved?.model !== undefined) return original.call(service)
-    return defaultSelection(ctx.heronAiAcp.options.preferPublicDefault === true) ?? original.call(service)
+    return defaultSelection(ctx.heronAIAcp.options.preferPublicDefault === true) ?? original.call(service)
   }
   ctx.effect(() => {
     service.currentSelection = selection

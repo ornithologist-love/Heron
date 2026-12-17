@@ -28,11 +28,11 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private AutomationPageView? _automationView;
     private IDisposable? _automationActivity;
     private const string AIPageKey = "heron.ai";
-    private readonly AiProductRuntime? _ai;
+    private readonly AIProductRuntime? _ai;
     private readonly PluginPageViewModel? _aiPage;
     private readonly AIChatTemplate? _chatTemplate;
     private readonly IDisposable? _aiRegistration;
-    private AiProductView? _aiView;
+    private AIProductView? _aiView;
     private Task? _shutdown;
     private const string AutomationPageKey = "heron.automation";
     private readonly Dictionary<string, PluginPageViewModel> _pages = new();
@@ -45,14 +45,14 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         NavigationItems.Add(new NavigationItemViewModel
             { PageKey = AutomationPageKey, Title = "自动化", Icon = Icon.CalendarClock, Order = 0 });
         var options = Program.Options;
-        var root = options.AIProductRoot ?? (File.Exists(Path.Combine(AppContext.BaseDirectory, "AiHost", "maf", "Heron.AI.MAF.dll"))
+        var root = options.AIProductRoot ?? (File.Exists(Path.Combine(AppContext.BaseDirectory, "AIHost", "maf", "Heron.AI.MAF.dll"))
             ? AppContext.BaseDirectory : typeof(HostModel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(a => a.Key == "AIProductRoot")?.Value);
-        if (root != null && File.Exists(Path.Combine(root, "AiHost", "maf", "Heron.AI.MAF.dll")))
+        if (root != null && File.Exists(Path.Combine(root, "AIHost", "maf", "Heron.AI.MAF.dll")))
         {
             var state = options.DataDirectory != null ? Path.Combine(HostSettings.Root, "ai")
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");
-            _ai = new(new AiProductOptions(root, state, Theme: ThemeService.Current)
+            _ai = new(new AIProductOptions(root, state, Theme: ThemeService.Current)
                 { HostSource = "heron-app", ConfigurationFile = options.AIConfig, DesktopAutomation = true });
             var template = _chatTemplate = new AIChatTemplate(_ai, _automation, async id =>
             {
@@ -62,7 +62,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             });
             _aiRegistration = template.Register();
             _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1,
-                () => _aiView = new AiProductView(_ai), KeepMounted: true));
+                () => _aiView = new AIProductView(_ai), KeepMounted: true));
             NavigationItems.Add(new NavigationItemViewModel { PageKey = AIPageKey, Title = "AI", Icon = Icon.Chat, Order = 1 });
             ThemeService.ThemeChanged += OnThemeChanged;
         }

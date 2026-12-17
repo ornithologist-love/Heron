@@ -12,7 +12,7 @@ npm run build
 npm start -- --state-dir .cache/dev-state
 ~~~
 
-标准构建生成 `dist/app/AiHost`，Web 资源位于 `maf/wwwroot`。运行 `npm run start:app` 打开 Heron.App 的 AI 页。`npm run build:all` 先构建 AI 再发布统一桌面应用，已有最新 AI 产物时可直接执行 `npm run build:app`。输出位于工作区 `Binaries/Heron/ClientHost/Release/net8.0/publish`。`HeronAI.App` 作为类库保留给 Team 独立版使用。详见[桌面宿主](../../Docs/client-framework.md)。
+标准构建生成 `dist/app/AIHost`，Web 资源位于 `maf/wwwroot`。运行 `npm run start:app` 打开 Heron.App 的 AI 页。`npm run build:all` 先构建 AI 再发布统一桌面应用，已有最新 AI 产物时可直接执行 `npm run build:app`。输出位于工作区 `Binaries/Heron/ClientHost/Release/net8.0/publish`。`HeronAI.App` 作为类库保留给 Team 独立版使用。详见[桌面宿主](../../Docs/client-framework.md)。
 
 普通构建是 Public 组合。业务内容、宿主适配、远程服务和更新策略由外部包提供；发行方通过显式组合清单预装，或由用户使用原生插件管理器安装。公共构建不查找原维护者的工作区。
 

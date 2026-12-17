@@ -12,7 +12,7 @@ npm run build
 npm start -- --state-dir .cache/dev-state
 ~~~
 
-标准构建生成 dist/app/AiHost，并校验 .NET、Web 静态资源和插件清单。Windows x64 上可直接运行 `dist/app/AiHost/maf/Heron.AI.MAF.exe --web`。
+标准构建生成 dist/app/AIHost，并校验 .NET、Web 静态资源和插件清单。Windows x64 上可直接运行 `dist/app/AIHost/maf/Heron.AI.MAF.exe --web`。
 
 ## 宿主承载
 
@@ -25,7 +25,7 @@ npm start -- --state-dir .cache/dev-state
 在设置中启停插件。安装、卸载和导出通过本地 CLI 操作。个人插件安装后默认禁用。
 
 ~~~powershell
-$runtime = 'dist/app/AiHost/maf/Heron.AI.MAF.exe'
+$runtime = 'dist/app/AIHost/maf/Heron.AI.MAF.exe'
 & $runtime --agent-plugin list
 & $runtime --agent-plugin install ./example.zip
 & $runtime --agent-plugin enable example

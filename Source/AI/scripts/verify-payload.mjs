@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 const root = path.resolve(process.argv[2])
-const host = fs.existsSync(path.join(root, 'AiHost')) ? path.join(root, 'AiHost') : root
+const host = fs.existsSync(path.join(root, 'AIHost')) ? path.join(root, 'AIHost') : root
 const runtime = path.join(host, 'maf')
 if (host !== root && fs.existsSync(path.join(root, 'node'))) throw Error('Unexpected Node runtime')
 for (const name of ['main.mjs', 'dsh', 'heron-ai', 'node_modules'])

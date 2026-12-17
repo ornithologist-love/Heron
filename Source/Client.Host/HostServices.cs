@@ -24,9 +24,9 @@ internal sealed class HostEnvironment : IClientEnvironment, IClientPageNavigatio
 
     // The launcher shows only the workbench; it has no AI chat surface.
     public AppPresence Presence => AppPresence.WorkBenchOnly;
-    public bool IsAiChatOpen => false;
+    public bool IsAIChatOpen => false;
     public void Signal(AppSignal signal) { }
-    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory) => new Nothing();
+    public IDisposable RegisterAIChatFace(Func<Avalonia.Controls.Control> factory) => new Nothing();
 
     private sealed class Nothing : IDisposable { public void Dispose() { } }
 }

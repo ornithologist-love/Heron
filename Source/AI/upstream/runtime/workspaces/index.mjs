@@ -146,13 +146,13 @@ export async function apply(ctx, config) {
       if (owned.has(header.id) || header.cwd === undefined) continue
       const workspace = targets.find(([, row]) => key(row.path) === key(header.cwd))?.[0]
       if (workspace) await workspace.attachSession(header.id)
-        .catch(error => ctx.logger.warn(`heronAi workspaces: adopting session '${header.id}' failed: ${error.message}`))
+        .catch(error => ctx.logger.warn(`heronAI workspaces: adopting session '${header.id}' failed: ${error.message}`))
     }
   }
   const adopt = () => {
     const operation = writing.catch(() => {}).then(adoptSessions)
     writing = operation
-    return operation.catch(error => ctx.logger.warn(`heronAi workspaces: session adoption failed: ${error.message}`))
+    return operation.catch(error => ctx.logger.warn(`heronAI workspaces: session adoption failed: ${error.message}`))
   }
   ctx.effect(() => {
     if (!workspaceOwner) return
@@ -172,7 +172,7 @@ export async function apply(ctx, config) {
       workspace: ctx.workspaceRegistry.get(entry[0]).title, kind: row.kind, projectFile: row.projectFile, directories: members(row),
     }, null, 2) + '\n上述目录共同组成此工作区；按需要使用绝对路径。文件操作仍遵守当前权限。'
   }
-  ctx.provide('heronAiWorkspaces', { contextFor })
+  ctx.provide('heronAIWorkspaces', { contextFor })
   ctx.inject(['systemPrompt'], scope => {
     scope.systemPrompt.context({ name: 'heron-ai:workspace-roots', order: 105,
       text: context => contextFor(context.agent?.session) })
@@ -255,7 +255,7 @@ export async function apply(ctx, config) {
   const decorationFile = path.join(config.home, 'heron-ai-workspace-decorations.json')
   let decorations = {}
   try { decorations = decorationTable(JSON.parse(await fs.readFile(decorationFile, 'utf8'))) }
-  catch (error) { if (error.code !== 'ENOENT') ctx.logger.warn(`heronAi workspaces: decorations unreadable, starting empty: ${error.message}`) }
+  catch (error) { if (error.code !== 'ENOENT') ctx.logger.warn(`heronAI workspaces: decorations unreadable, starting empty: ${error.message}`) }
   let decorationWrites = Promise.resolve()
   const saveDecorations = async next => {
     const temporary = decorationFile + '.' + randomUUID() + '.tmp'

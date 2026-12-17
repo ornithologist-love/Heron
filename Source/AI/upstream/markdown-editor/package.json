@@ -15,7 +15,7 @@
   },
   "files": ["lib", "src", "LICENSE", "README.md"],
   "license": "MIT",
-  "heronAiFork": "render-as-edit-v1",
+  "heronAIFork": "render-as-edit-v1",
   "devDependencies": {
     "@codemirror/lang-cpp": "^6.0.3",
     "@codemirror/lang-css": "^6.3.1",

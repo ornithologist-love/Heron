@@ -24,7 +24,7 @@ function payload(manifestExtra, files = { 'legacy.json': descriptor }) {
   const root = temp()
   write(path.join(root, 'package.json'), { name: 'host' })
   const pkg = path.join(root, 'node_modules', 'distributor')
-  write(path.join(pkg, 'package.json'), { name: 'distributor', heronAi: { legacyIdentity: './legacy.json', ...manifestExtra } })
+  write(path.join(pkg, 'package.json'), { name: 'distributor', heronAI: { legacyIdentity: './legacy.json', ...manifestExtra } })
   for (const [name, value] of Object.entries(files)) write(path.join(pkg, name), value)
   return root
 }

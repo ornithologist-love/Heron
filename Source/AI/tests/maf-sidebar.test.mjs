@@ -21,16 +21,16 @@ test('native new session delegates once to workspace navigation without preselec
     effect: run => run(),
     uiWorkspace: { startSession: (...args) => calls.push(args), openSession: id => calls.push(id) },
   }, {})
-  await window.heronAiPresentation.request({ id: 'sample', action: 'new-session' })
+  await window.heronAIPresentation.request({ id: 'sample', action: 'new-session' })
   assert.deepEqual(calls, [[]])
   assert.deepEqual(messages.at(-1), { event: 'heron-ai-presentation-result', id: 'sample', ok: true, value: true })
-  await window.heronAiPresentation.request({ id: 'open', action: 'select-session', value: 'item' })
+  await window.heronAIPresentation.request({ id: 'open', action: 'select-session', value: 'item' })
   assert.deepEqual(calls, [[], 'item'])
   const toggles = []
   window.addEventListener('heron-toggle-workspace', event => toggles.push(event.detail))
-  await window.heronAiPresentation.request({ id: 'group', action: 'toggle-workspace', value: 'project' })
+  await window.heronAIPresentation.request({ id: 'group', action: 'toggle-workspace', value: 'project' })
   assert.deepEqual(toggles, ['project'])
-  const request = (action, value) => window.heronAiPresentation.request({ id: 'test', action, value })
+  const request = (action, value) => window.heronAIPresentation.request({ id: 'test', action, value })
   await request('sidebar-menu', { kind: 'session', id: 'item', key: 'one' })
   assert.equal(messages.at(-1).value[0].id, 'pin')
   await request('sidebar-command', { key: 'stale', id: 'pin' })
@@ -47,7 +47,7 @@ test('native new session delegates once to workspace navigation without preselec
   for (const action of ['sidebar-view', 'sidebar-add', 'sidebar-create']) await request(action, 'sample')
   assert.deepEqual(commands, ['sidebar-view', 'sidebar-add', 'sidebar-create'])
   dispose()
-  assert.equal(window.heronAiPresentation, undefined)
+  assert.equal(window.heronAIPresentation, undefined)
 })
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { RequestPermissionRequest, ToolCallUpdate } from '@agentclientprotocol/sdk'
 import { ApprovalReviewError, type ApprovalReviewDecision, type ReviewAgent } from '../../contract/approval-review.ts'
-import { redactSecretText, permissionOperationHash, type AcpAiReviewAuditData, type AiReviewOutcome } from './events.ts'
+import { redactSecretText, permissionOperationHash, type AcpAIReviewAuditData, type AIReviewOutcome } from './events.ts'
 import type { PermissionCopy } from './permission-copy.ts'
 
 export interface PermissionRiskReviewer {
@@ -32,7 +32,7 @@ export async function reviewPermissionRisk(
   toolCall: ToolCallUpdate,
   requestId: string,
   current: () => boolean,
-  append: ((data: AcpAiReviewAuditData) => Promise<boolean>) | undefined,
+  append: ((data: AcpAIReviewAuditData) => Promise<boolean>) | undefined,
   now: () => number,
   signal?: AbortSignal,
 ): Promise<Outcome> {
@@ -56,7 +56,7 @@ export async function reviewPermissionRisk(
   if (!(await append({ ...attempt, phase: 'ai-review-started' }))) return auditUnavailable
   const started = now()
   const cancelled = { status: 'cancelled' } as const
-  let result: AiReviewOutcome = cancelled
+  let result: AIReviewOutcome = cancelled
   if (current()) {
     try {
       const review = await reviewer.review(toolCall, signal)

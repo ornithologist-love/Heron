@@ -19,7 +19,7 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 `clients.json` 静态声明客户端模块的 `id`、`entry`、服务依赖 `inject`、外部模块 `external` 与启动标记 `immediately`。已自行调用模块加载器的入口声明 `format: "factory"`，构建时只注册一次。`aliases.json` 将导入名映射到仓内源码。`graph.mjs` 按外部模块依赖排定加载顺序。
 
-标准构建通过 `scripts/build-web-shell.mjs` 和 `scripts/build-web-clients.mjs` 调用 esbuild，由 `scripts/pack-dsh-web.mjs` 组装到 `dist/app/AiHost/maf/wwwroot`。浏览器模块共用 Web 壳提供的 React 和 Cordis。.NET 宿主直接提供这些静态资源和 MAF 接口，运行期无需 DSH 的 Node 后端。
+标准构建通过 `scripts/build-web-shell.mjs` 和 `scripts/build-web-clients.mjs` 调用 esbuild，由 `scripts/pack-dsh-web.mjs` 组装到 `dist/app/AIHost/maf/wwwroot`。浏览器模块共用 Web 壳提供的 React 和 Cordis。.NET 宿主直接提供这些静态资源和 MAF 接口，运行期无需 DSH 的 Node 后端。
 
 ## 原生扩展点
 
@@ -35,7 +35,7 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页使用 `packages/dsh-web/clients/mcp-manager` 和 `packages/dsh-web/clients/skill-manager` 的原有组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
 
-[WebProduct](../../Runtime/Web/WebProduct.cs) 只加载随产品组装的 `AiHost/maf/product/Heron.AI.Product.Web.dll`。产品私有 API 挂在 `/api/team`，由宿主验证本地访问权限。公共包无该程序集时独立工作。内嵌会话沿用本机界面，禁止再次挂载桌面工作台和宿主桥。
+[WebProduct](../../Runtime/Web/WebProduct.cs) 只加载随产品组装的 `AIHost/maf/product/Heron.AI.Product.Web.dll`。产品私有 API 挂在 `/api/team`，由宿主验证本地访问权限。公共包无该程序集时独立工作。内嵌会话沿用本机界面，禁止再次挂载桌面工作台和宿主桥。
 
 工作台的多选 ZIP 下载凭据只能在发起会话中消费一次。删除和 Git 写操作需要可写会话及用户确认。Git 写入限于工作区内含独立 `.git` 目录的仓库。提交使用仓库本地身份，推拉还要求完全权限和已有的 HTTPS 上游，不调用凭据助手或交互登录。
 

@@ -17,7 +17,7 @@ async function withContributions(values, run) {
       const directory = path.join(root, id)
       await fs.mkdir(directory)
       await fs.writeFile(path.join(directory, 'integration.mjs'), `export function compose() { return ${JSON.stringify(value)} }`)
-      enabledProductPackages.set(id, { root: directory, manifest: { heronAi: { integration: './integration.mjs' } } })
+      enabledProductPackages.set(id, { root: directory, manifest: { heronAI: { integration: './integration.mjs' } } })
     }
     await run()
   } finally {
@@ -69,7 +69,7 @@ test('a new payload default is selected once and preserves a later disable', () 
 
   const disabledProfile = {
     dsh: { profile: { bundles: initial.bundles.filter(name => name !== shipped[0]) } },
-    heronAi: initial.metadata,
+    heronAI: initial.metadata,
   }
   const next = bundledPluginSelection(disabledProfile, shipped)
   assert.deepEqual(next.bundles, disabledProfile.dsh.profile.bundles)

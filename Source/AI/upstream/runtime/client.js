@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
         let disposed = false
         const devServer = window.__HERON_AI_UI_DEV_SERVER__
         if (!devServer && !document.querySelector('link[data-heron-ai-widgets]')) {
-          const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('heron-ai-acp/ui/widgets.css', document.baseURI).href; css.dataset.heronAiWidgets = 'true'; document.head.appendChild(css)
+          const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('heron-ai-acp/ui/widgets.css', document.baseURI).href; css.dataset.heronAIWidgets = 'true'; document.head.appendChild(css)
         }
         ;(widgets ??= (devServer
           ? import(devServer + '/@vite/client').then(() => import(devServer + '/src/dsh-widgets.ts'))
@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
     }
     const dismissedCredentials = new Set()
     let credentialOnboardingOffered = false
-    function PublicAiCard({ providers }) {
+    function PublicAICard({ providers }) {
       const offer = credentialPolicy.publicOffer
       const provider = offer && providers.find(provider => provider.provider === offer.provider)
       if (!provider) return null
@@ -50,7 +50,7 @@ window.__ModuleLoader__.load({
         h('p', { className: 'heron-ai-public-card-offer' }, notice.text))
     }
     function ModelsHeaderCards({ providers }) {
-      const cards = [h(PublicAiCard, { key: 'public', providers }),
+      const cards = [h(PublicAICard, { key: 'public', providers }),
         ...providerNotices.map(notice => h(ProviderNoticeCard, { key: notice.id, notice })),
         ...(globalThis.__HERON_AI_DSH_PROVIDERS__ ?? []).flatMap(provider => {
           const signIn = providerSignIn[provider.id]
@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
           if (pending || requested.current) return
           pending = true
           try {
-            if (provider === 'heronAi') {
+            if (provider === 'heronAI') {
               const fallback = credentialPolicy.quotaFallback
               if (!fallback) { clearInterval(timer); return }
               const quota = await api('/heron-ai-acp/public')
@@ -283,10 +283,10 @@ window.__ModuleLoader__.load({
           h('div', { className: 'heron-ai-mobile-header-actions' },
             h('button', { className: 'heron-ai-mobile-icon', type: 'button', 'aria-label': '设置', onClick: () => ctx.settingsShell.open('general') },
               icon('M4 7h16M4 17h16M8 4v6M16 14v6')),
-            renderSlot('heronAi.mobile.header.action', {})))
+            renderSlot('heronAI.mobile.header.action', {})))
       }
       function Controls({ commands, fileInput, permission, plan, left, right, model, activity, meter, submit, expanded }) {
-        // TODO(HeronAiMobile 图片): 在“添加”菜单增加独立的“图片”入口，用独立的 image/*
+        // TODO(HeronAIMobile 图片): 在“添加”菜单增加独立的“图片”入口，用独立的 image/*
         // 选择请求接入现有附件上传。必须与 Kuikly/Android 的 onShowFileChooser 协同，
         // 真机验证系统图片选择器、单/多选、取消、URI 回传和上传预览后再启用；
         // 当前只保留“文件”入口，不能把普通文件选择器当作图片功能交付。
@@ -305,7 +305,7 @@ window.__ModuleLoader__.load({
           const update = () => {
             const enabled = phoneMedia.matches && !window.__HERON_AI_SESSION_VIEW__
             if (enabled && !release) release = ctx.slots.register({ name, id: 'heron-ai-mobile-presentation', priority: -200,
-              ...(name === 'conversation.header.leading' ? { children: { 'heronAi.mobile.header.action': { kind: 'list', scope: 'root' } } } : {}) }, component)
+              ...(name === 'conversation.header.leading' ? { children: { 'heronAI.mobile.header.action': { kind: 'list', scope: 'root' } } } : {}) }, component)
             else if (!enabled && release) { release(); release = undefined }
           }
           update(); phoneMedia.addEventListener('change', update)
@@ -327,7 +327,7 @@ window.__ModuleLoader__.load({
     }
     function apply(ctx) {
       installWorkspaceProjects(ctx, React)
-      installHeronAiThemes(ctx, React)
+      installHeronAIThemes(ctx, React)
       function SessionBrand({ sessionId, size = 16 }) {
         const list = React.useSyncExternalStore(listener => ctx.sessions.list.subscribe(listener), () => ctx.sessions.list.getSnapshot())
         const row = list.byId[sessionId]
@@ -350,7 +350,7 @@ window.__ModuleLoader__.load({
       }
       for (const name of ['sidebar.session.row.icon', 'better-sidebar.session.icon'])
         ctx.slots.inject(name, () => ctx.slots.register({ name, id: 'heron-ai-session-brand' }, SessionBrand))
-      ctx.provide('heronAiWidgets', { Widget, api })
+      ctx.provide('heronAIWidgets', { Widget, api })
       const managed = Object.entries(providerSignIn).filter(([, signIn]) => signIn.modelAccess)
       if (managed.length) {
         const accessByProvider = new Map(managed)

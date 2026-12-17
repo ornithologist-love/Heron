@@ -12,7 +12,7 @@ public static class OwnedProcessDomains
     public const string Adb = "adb";
     public const string WebView = "webview";
     public const string Rdp = "rdp";
-    public const string Ai = "ai";
+    public const string AI = "ai";
 }
 
 /// <summary>

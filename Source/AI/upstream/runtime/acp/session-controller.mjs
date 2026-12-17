@@ -13,22 +13,22 @@ async function scratchDirectory() {
   let stateDir
   try { stateDir = JSON.parse(process.env.HERON_AI_DSH_LAUNCH ?? '{}').stateDir } catch {}
   const now = new Date(), day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  const directory = path.join(stateDir || path.join(os.homedir(), '.dsh-heronAi'), 'chats', day, randomUUID().replace(/-/g, '').slice(0, 8))
+  const directory = path.join(stateDir || path.join(os.homedir(), '.dsh-heronAI'), 'chats', day, randomUUID().replace(/-/g, '').slice(0, 8))
   return directory
 }
 
 export const name = 'heron-ai-session-policy'
-export const inject = ['sessionController', 'heronAiAcp', 'heronAiModelPreferences', 'agentDefaultModel', 'agentPresets', 'permissionPresets']
+export const inject = ['sessionController', 'heronAIAcp', 'heronAIModelPreferences', 'agentDefaultModel', 'agentPresets', 'permissionPresets']
 export function apply(ctx) {
-  const policy = new HeronAiSessionPolicy(ctx)
+  const policy = new HeronAISessionPolicy(ctx)
   ctx.provide('sessionCommandPolicy', policy)
 }
 
-class HeronAiSessionPolicy {
+class HeronAISessionPolicy {
   configurePermission(session, preset) { this.ctx.permissionPresets.set(session, preset) }
   constructor(ctx) {
     this.ctx = ctx
-    this.modelPreferences = ctx.heronAiModelPreferences
+    this.modelPreferences = ctx.heronAIModelPreferences
     this.preferenceWrite = Promise.resolve()
     this.recommendedModels = new Map()
   }
@@ -53,7 +53,7 @@ class HeronAiSessionPolicy {
     const result = await next(request)
     const provider = backendId(result.agentPreset ?? request.agentPreset)
     if (request.sessionId === undefined && is_model_provider(provider)) {
-      const catalog = await this.ctx.heronAiAcp.registry.loadProviderCatalog(provider)
+      const catalog = await this.ctx.heronAIAcp.registry.loadProviderCatalog(provider)
       const native = this.ctx.agentDefaultModel.currentSelection()
       const saved = this.modelPreferences.get()?.[provider] ?? (native.provider === provider ? native : undefined)
       const model = catalog.models.find(item => item.id === saved?.model)
@@ -79,7 +79,7 @@ class HeronAiSessionPolicy {
     const configuration = await this.ctx.sessionController.configuration(request.sessionId)
     const provider = backendId(configuration.agentPreset)
     if (!configuration.model && is_model_provider(provider)) {
-      const catalog = await this.ctx.heronAiAcp.registry.loadProviderCatalog(provider)
+      const catalog = await this.ctx.heronAIAcp.registry.loadProviderCatalog(provider)
       const saved = this.modelPreferences.get()?.[provider]
       const model = catalog.models.find(item => item.id === saved?.model)
       const reasoningEffort = model?.heron_ai_effort?.includes(saved?.reasoningEffort) ? saved.reasoningEffort : undefined
@@ -89,7 +89,7 @@ class HeronAiSessionPolicy {
     const found = await this.ctx.sessionController.resolveAgent(request.sessionId)
     if ('error' in found) throw found.error
     const agent = found.agent
-    const service = this.ctx.heronAiAcp
+    const service = this.ctx.heronAIAcp
     const gateway = service.modelGateway
     const selected = await this.ctx.sessionController.configuration(request.sessionId)
     const selection = selected.model ?? agent.model.current()
@@ -106,7 +106,7 @@ class HeronAiSessionPolicy {
     const agui = this.ctx.get('agui')
     const groups = await Promise.all(catalog.groups.filter(group => !group.id.startsWith('heron-ai-acp-')).map(async group => {
       const metadata = is_model_provider(group.id)
-        ? await this.ctx.heronAiAcp.registry.catalogModels(group.id).catch(() => []) : []
+        ? await this.ctx.heronAIAcp.registry.catalogModels(group.id).catch(() => []) : []
       const aguiModels = agui?.hasProvider(group.id) ? await agui.models(group.id).catch(() => []) : []
       const aguiMetadata = new Map(aguiModels.map(model => [model.id, model.metadata]))
       const customPicked = this.recommendedModels.get(group.id)
@@ -128,7 +128,7 @@ class HeronAiSessionPolicy {
     for (const provider of [{ id: 'deepseek-official', name: 'DeepSeek' }, ...ai_provider_definitions]) {
       if (!groups.some(group => group.id === provider.id)) groups.push({ id: provider.id, name: provider.name, models: [] })
     }
-    const gateway = this.ctx.heronAiAcp.modelGateway
+    const gateway = this.ctx.heronAIAcp.modelGateway
     return { ...catalog, groups: gateway?.isRemoteRequest() ? groups.filter(group => gateway.supports(group.id)) : groups }
   }
 }

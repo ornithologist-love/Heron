@@ -28,15 +28,15 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
 
     public AppPresence Presence => _state.Presence;
 
-    public bool IsAiChatOpen => _state.IsAiChatOpen;
+    public bool IsAIChatOpen => _state.IsAIChatOpen;
 
     public void Signal(AppSignal signal) => Dispatch(() => Advance(signal, false));
 
-    public IDisposable RegisterAiChatFace(Func<Avalonia.Controls.Control> factory)
+    public IDisposable RegisterAIChatFace(Func<Avalonia.Controls.Control> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        _presenter.SetAiChatFactory(factory);
-        return new Registration(() => _presenter.SetAiChatFactory(null));
+        _presenter.SetAIChatFactory(factory);
+        return new Registration(() => _presenter.SetAIChatFactory(null));
     }
 
     /// <summary>
@@ -64,9 +64,9 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
         if (_ready) return;
         _ready = true;
 
-        var openAiChat = aiChatPreferredAtBoot && _presenter.HasAiChatFace;
-        _logger.LogInformation("App ready; open registered AI chat at boot={OpenAiChat}", openAiChat);
-        Advance(AppSignal.AppReady, openAiChat);
+        var OpenAIChat = aiChatPreferredAtBoot && _presenter.HasAIChatFace;
+        _logger.LogInformation("App ready; open registered AI chat at boot={OpenAIChat}", OpenAIChat);
+        Advance(AppSignal.AppReady, OpenAIChat);
     }
 
     /// <summary>投递到 UI 线程：入口可能来自托盘菜单或后台任务。</summary>

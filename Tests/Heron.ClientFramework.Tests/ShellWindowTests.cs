@@ -85,24 +85,24 @@ public sealed class ShellWindowTests
         var panel = new Border();
         var presenter = new FacePresenter(Microsoft.Extensions.Logging.Abstractions.NullLogger<FacePresenter>.Instance);
         presenter.AttachWorkBench(window);
-        presenter.SetAiChatFactory(() => panel);
+        presenter.SetAIChatFactory(() => panel);
         window.Show();
         try
         {
             var original = (window.Position, window.ClientSize);
-            presenter.Apply(AppPresentation.PresentAiChat);
+            presenter.Apply(AppPresentation.PresentAIChat);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             TopLevel.GetTopLevel(panel).Should().BeSameAs(window);
             panel.Bounds.Width.Should().BePositive();
             window.ClientSize.Width.Should().BeGreaterThanOrEqualTo(original.ClientSize.Width);
-            presenter.Apply(AppPresentation.ConcealAiChat);
+            presenter.Apply(AppPresentation.ConcealAIChat);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             panel.IsEffectivelyVisible.Should().BeFalse();
             (window.Position, window.ClientSize).Should().Be(original);
-            presenter.SetAiChatFactory(() => throw new InvalidOperationException("Panel recreated"));
-            presenter.Apply(AppPresentation.PresentAiChat);
+            presenter.SetAIChatFactory(() => throw new InvalidOperationException("Panel recreated"));
+            presenter.Apply(AppPresentation.PresentAIChat);
             panel.IsEffectivelyVisible.Should().BeTrue();
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
@@ -116,11 +116,11 @@ public sealed class ShellWindowTests
             var side = panel.Bounds.Width;
             side.Should().BeApproximately(previous - 80, 1);
             window.ClientSize.Width.Should().Be(total);
-            presenter.Apply(AppPresentation.ConcealAiChat);
+            presenter.Apply(AppPresentation.ConcealAIChat);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             window.ClientSize.Width.Should().BeApproximately(body, 1);
-            presenter.Apply(AppPresentation.PresentAiChat);
+            presenter.Apply(AppPresentation.PresentAIChat);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             window.ClientSize.Width.Should().BeApproximately(total, 1);
@@ -128,7 +128,7 @@ public sealed class ShellWindowTests
             columns[2].Width = new GridLength(previous + 40);
             window.UpdateLayout();
             window.ClientSize.Width.Should().BeApproximately(total, 1);
-            presenter.Apply(AppPresentation.ConcealAiChat);
+            presenter.Apply(AppPresentation.ConcealAIChat);
             Dispatcher.UIThread.RunJobs();
             window.ClientSize.Width.Should().BeApproximately(original.ClientSize.Width - 40, 1);
             presenter.Apply(AppPresentation.TearDown);

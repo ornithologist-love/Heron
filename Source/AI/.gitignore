@@ -16,7 +16,7 @@ obj/
 .env.*
 !.env.example
 
-# 过程材料（handoff / 计划 / 报告），见 E:/HeronAi/Docs/DOC-GOVERNANCE.md §4
+# 过程材料（handoff / 计划 / 报告），见 E:/HeronAI/Docs/DOC-GOVERNANCE.md §4
 .work/
 __pycache__/
 /packages/acp/lib/

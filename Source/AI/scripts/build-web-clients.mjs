@@ -131,7 +131,7 @@ async function buildMarkdown(editor, folder, inputs) {
   const crepe = await build({
     ...base, entryPoints: [path.join(editor, 'crepe-chunk.tsx')], format: 'cjs',
     external: [...PLATFORM_MODULES], plugins: [assets(inputs)],
-    banner: { js: 'globalThis.__heronAiMarkdownCrepe__ = require => {var module={exports:{}};var exports=module.exports;' },
+    banner: { js: 'globalThis.__heronAIMarkdownCrepe__ = require => {var module={exports:{}};var exports=module.exports;' },
     footer: { js: 'return module.exports;}' }
   })
   Object.assign(inputs, crepe.metafile.inputs)

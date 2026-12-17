@@ -9,7 +9,7 @@ export function readMcpBuildInputs(directories, compositionSecretsFile, selectio
   const variables = new Set()
   for (const directory of directories) {
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'))
-    const content = manifest.heronAi?.content?.['mcp-config.json']
+    const content = manifest.heronAI?.content?.['mcp-config.json']
     if (!content) continue
     // Servers the composition drops need no credential.
     const config = selectedMcpServers(JSON.parse(fs.readFileSync(path.join(directory, content), 'utf8')),

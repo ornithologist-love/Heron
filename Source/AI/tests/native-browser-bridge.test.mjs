@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-const script = readFileSync(new URL('../Facade/HeronAI.Facade/AiNativeBrowserBridge.js', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../Facade/HeronAI.Facade/AINativeBrowserBridge.js', import.meta.url), 'utf8')
 const origin = 'http://127.0.0.1:52345'
 
 function load(originOfDocument, isTop) {

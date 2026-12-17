@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { skillRoots } from './local-context.mjs'
 
-// Deployed layout: <plugin>/AiHost/skill-roots.mjs with <plugin>/Skills beside it.
+// Deployed layout: <plugin>/AIHost/skill-roots.mjs with <plugin>/Skills beside it.
 export function resolveBundledSkillsDirectory() {
   const assemblyDirectory = path.dirname(fileURLToPath(import.meta.url))
   return path.join(path.dirname(assemblyDirectory), 'skills')

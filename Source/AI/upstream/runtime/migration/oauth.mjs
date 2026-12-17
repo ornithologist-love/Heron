@@ -21,7 +21,7 @@ async function installedCredentialReader(versions) {
   try { folders = await fs.readdir(versions,{ withFileTypes:true }) }
   catch (error) { if (error.code === 'ENOENT') return null; throw error }
   for (const folder of folders.filter(folder => folder.isDirectory()).reverse()) {
-    const root = path.join(versions,folder.name,'AiHost','node_modules','pi-mcp-adapter')
+    const root = path.join(versions,folder.name,'AIHost','node_modules','pi-mcp-adapter')
     const manifest = await readJson(path.join(root,'package.json'))
     // This pinned inspector reads the OS credential store with migrateLegacy:
     // false. Never invoke its importing getter, which removes old plaintext.

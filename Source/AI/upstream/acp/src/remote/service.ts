@@ -560,7 +560,7 @@ interface ResolvedDeps {
   readonly activityReadStatus: NonNullable<AcpRemoteServiceDeps['activityReadStatus']> | null
   readonly projectedSubagentIds: NonNullable<AcpRemoteServiceDeps['projectedSubagentIds']> | null
   readonly imageInputAvailable: boolean
-  readonly localAiReview: boolean
+  readonly localAIReview: boolean
 }
 
 /**
@@ -635,7 +635,7 @@ export class AcpRemoteService extends TypertRemoteService {
       activityReadStatus: deps.activityReadStatus ?? null,
       projectedSubagentIds: deps.projectedSubagentIds ?? null,
       imageInputAvailable: deps.imageInputAvailable ?? false,
-      localAiReview:
+      localAIReview:
         subprocess.ok && subprocess.seam.localExecution === true && supportsLocalApprovalReview(process.platform),
     }
   }
@@ -1317,7 +1317,7 @@ export class AcpRemoteService extends TypertRemoteService {
         const result = matchingSnapshot?.result
         const candidate = approvalReviewAgent(id, config)
         const reviewStatus =
-          candidate && this.resolved.localAiReview && hostCompatible && executable && result?.kind === 'ok'
+          candidate && this.resolved.localAIReview && hostCompatible && executable && result?.kind === 'ok'
             ? reviewPeerStatus(candidate, result.agentInfo)
             : undefined
         const reviewModels =
@@ -1358,7 +1358,7 @@ export class AcpRemoteService extends TypertRemoteService {
     return {
       providers,
       liveSessions,
-      ...(this.resolved.localAiReview ? {} : { localReviewUnavailable: true as const }),
+      ...(this.resolved.localAIReview ? {} : { localReviewUnavailable: true as const }),
       ...(hostVersion === undefined
         ? {}
         : { hostVersion: { required: hostVersion.required, running: hostVersion.running } }),

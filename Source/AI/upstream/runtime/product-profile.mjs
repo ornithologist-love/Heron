@@ -64,7 +64,7 @@ export function initializeProductContent({ stateDir } = {}) {
   enabledProductPackages.clear()
   for (const [id, { root, manifest }] of readEnabledProductPackages({ stateDir })) {
     enabledProductPackages.set(id, { root, manifest })
-    if (manifest.heronAi?.content) registerContentSource({ id, root, files: manifest.heronAi.content })
+    if (manifest.heronAI?.content) registerContentSource({ id, root, files: manifest.heronAI.content })
   }
   for (const key of Object.keys(productProfile)) delete productProfile[key]
   Object.assign(productProfile, readContent('product.json') ?? {})

@@ -24,7 +24,7 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var options = AppOptions.Parse(desktop.Args ?? [], _identity);
-            desktop.MainWindow = new AiProductWindow(options, _identity);
+            desktop.MainWindow = new AIProductWindow(options, _identity);
         }
         base.OnFrameworkInitializationCompleted();
     }

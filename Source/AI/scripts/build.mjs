@@ -28,7 +28,7 @@ const bundledPlugins = bundle.directories
 const builtInAgentPlugins = ['linear-connector', 'notion-connector'].map(name => path.join(root, 'packages/agent-plugins', name))
 const mcpBuildInputs = readMcpBuildInputs(bundledPlugins, bundle.mcpSecretsFile, bundle.selections)
 const output = path.resolve(options.get('--output') ?? path.join(root, 'dist/app'))
-const host = path.join(output, 'AiHost')
+const host = path.join(output, 'AIHost')
 const cache = path.join(root, '.cache')
 if (process.platform === 'win32') {
   // esbuild transfers large transforms through temporary files. Use the build's
@@ -115,7 +115,7 @@ async function packContent(directory) {
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'))
   const target = await pluginDirectory(manifest.name)
   const selection = bundle.selections.get(directory)
-  const { content = {}, managed = {}, skills } = manifest.heronAi
+  const { content = {}, managed = {}, skills } = manifest.heronAI
   if (!Object.keys(content).length && !skills && !managed.entrypoints?.length)
     throw Error('No managed plugin contributions for ' + manifest.name)
   // Only explicitly bundled, trusted packages can register UI code. Never
@@ -227,7 +227,7 @@ try {
   if (await exists(host)) {
     if ((await fs.lstat(host)).isSymbolicLink() || !(await exists(path.join(host, 'main.mjs')) ||
         await exists(path.join(host, 'maf/Heron.AI.MAF.dll')) || !(await fs.readdir(host)).length))
-      throw Error('Not a product-owned AiHost directory')
+      throw Error('Not a product-owned AIHost directory')
   }
   const oldNode = path.join(output, 'node')
   if (await exists(oldNode)) {

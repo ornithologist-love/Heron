@@ -1,5 +1,5 @@
 // Anchor: Docs/architecture/extensions.md
-// Run with HERON_AGENT_PLUGIN_HOST set to the assembled AiHost directory.
+// Run with HERON_AGENT_PLUGIN_HOST set to the assembled AIHost directory.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -53,7 +53,7 @@ async function eventually(check, failure) {
 }
 
 const host = process.env.HERON_AGENT_PLUGIN_HOST
-test('assembled AiHost mounts and unmounts a standard local plugin via the browser owner API', { skip: !host }, async t => {
+test('assembled AIHost mounts and unmounts a standard local plugin via the browser owner API', { skip: !host }, async t => {
   const parent = await realpath(os.tmpdir())
   const root = await mkdtemp(path.join(parent, 'heron-agent-plugin-e2e-'))
   t.after(async () => {
@@ -112,12 +112,12 @@ test('assembled AiHost mounts and unmounts a standard local plugin via the brows
       if (event.event === 'ready') ready.resolve(event.url)
     } catch { remember(line) }
   })
-  child.once('exit', code => ready.reject(Error(`AiHost exited before ready with code ${code}`)))
+  child.once('exit', code => ready.reject(Error(`AIHost exited before ready with code ${code}`)))
   child.once('error', ready.reject)
 
   try {
     const readyUrl = await Promise.race([
-      ready.promise, delay(40_000, undefined, { ref: false }).then(() => assert.fail('AiHost did not become ready')),
+      ready.promise, delay(40_000, undefined, { ref: false }).then(() => assert.fail('AIHost did not become ready')),
     ])
     const login = await fetch(readyUrl, { redirect: 'manual' })
     assert.equal(login.status, 303)

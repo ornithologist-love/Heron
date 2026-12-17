@@ -67,7 +67,7 @@ function definitionOf(card, server) {
 }
 
 export function readConnectorManifest(root, cards) {
-  if (!Array.isArray(cards)) throw Error('heronAi.connectors must be an array')
+  if (!Array.isArray(cards)) throw Error('heronAI.connectors must be an array')
   const ids = new Set()
   const presentations = new Map()
   const definitions = new Map()

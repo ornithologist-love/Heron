@@ -7,11 +7,11 @@ import { enabledProductPackages } from './product-profile.mjs'
 function profiles() {
   const result = new Map([['none', { hostPackage: null, aspects: [] }], ['ue', { hostPackage: null, aspects: [] }]])
   for (const { root, manifest } of enabledProductPackages.values()) {
-    const defaults = manifest.heronAi?.defaultAspects ?? []
+    const defaults = manifest.heronAI?.defaultAspects ?? []
     if (!Array.isArray(defaults) || defaults.some(value => typeof value !== 'string' || !/^[a-z][a-z0-9_-]*$/.test(value)))
       throw Error('Invalid contributed default aspects: ' + manifest.name)
     result.get('none').aspects.push(...defaults)
-    for (const [id, profile] of Object.entries(manifest.heronAi?.hostProfiles ?? {})) {
+    for (const [id, profile] of Object.entries(manifest.heronAI?.hostProfiles ?? {})) {
       if (!/^[a-z][a-z0-9_-]*$/.test(id) || result.has(id) || typeof profile.entry !== 'string'
         || !Array.isArray(profile.aspects ?? []) || (profile.aspects ?? []).some(value => typeof value !== 'string' || !/^[a-z][a-z0-9_-]*$/.test(value)))
         throw Error('Invalid or duplicate contributed host profile: ' + id)

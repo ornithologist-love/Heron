@@ -42,7 +42,7 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
 
 `ShellWindow` 是完整的宿主主窗口框架，由四部分构成：自绘标题栏（侧栏折叠按钮、`TitleIcon` 插槽、`TitleContent` 插槽、主题切换按钮、右侧操作区插槽及系统最小化/最大化/关闭按钮）、可折叠导航侧栏（含底部用户卡片）、中央页面工作区以及底部状态栏。
 
-- **右侧面板**：通过 `RegisterAiChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
+- **右侧面板**：通过 `RegisterAIChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
 - **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindow` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
 - **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
@@ -60,7 +60,7 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
 
 ## Heron.App（Client.Host）
 
-Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，未构建 AI 时仍能运行自动化。发布包内置 `AiHost`。可用 `--ai-root` 指定包含 `AiHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
+Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，未构建 AI 时仍能运行自动化。发布包内置 `AIHost`。可用 `--ai-root` 指定包含 `AIHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
 
 工作台的「AI 会话」模板按工作区、原生模型和提示词新建只读会话，每次运行最多 30 分钟。任务取消时向同一会话发送停止请求。桌面本地 AI 可逐次申请列出任务、创建手动 AI 任务或启动已有任务。创建需要可写权限，启动需要完全权限并匹配任务 ID 和名称。启动后立即返回运行 ID，调度和历史仍归工作台管理。
 

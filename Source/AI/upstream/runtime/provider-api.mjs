@@ -4,10 +4,10 @@ import path from 'node:path'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { ai_provider_definitions } from './acp/runtime/providers.mjs'
 
-export const inject = ['webServer', 'connection', 'heronAiAcp', 'credentials', 'sessionController', 'agents', 'heronAiAgents', 'heronAiSessionChoices']
+export const inject = ['webServer', 'connection', 'heronAIAcp', 'credentials', 'sessionController', 'agents', 'heronAIAgents', 'heronAISessionChoices']
 
 export async function apply(ctx) {
-  const registry = ctx.heronAiAcp.registry
+  const registry = ctx.heronAIAcp.registry
   const nativeCredential = credentialRef('DEEPSEEK_API_KEY')
   const definitionFor = id => registry.definition(id) ?? (id === 'deepseek-official' ? {
     id, name: 'DeepSeek', credential: { label: 'DeepSeek Token', placeholder: 'sk-…',
@@ -15,7 +15,7 @@ export async function apply(ctx) {
   } : undefined)
   const configured = id => id === 'deepseek-official'
     ? ctx.credentials.describe(nativeCredential).then(value => value.configured)
-    : ctx.heronAiAcp.credentialConfigured(id)
+    : ctx.heronAIAcp.credentialConfigured(id)
   async function handler(req, res) {
     const reply = (status, value) => {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -25,11 +25,11 @@ export async function apply(ctx) {
     const url = new URL(req.url, 'http://127.0.0.1')
     try {
       if (url.pathname === '/heron-ai-acp/model-gateway' && req.method === 'GET')
-        return reply(200, { enabled: !!ctx.heronAiAcp.modelGateway })
-      if (ctx.heronAiAcp.modelGateway?.isRemoteRequest(req) && ['/heron-ai-acp/providers', '/heron-ai-acp/credentials', '/heron-ai-acp/settings', '/heron-ai-acp/public'].includes(url.pathname))
+        return reply(200, { enabled: !!ctx.heronAIAcp.modelGateway })
+      if (ctx.heronAIAcp.modelGateway?.isRemoteRequest(req) && ['/heron-ai-acp/providers', '/heron-ai-acp/credentials', '/heron-ai-acp/settings', '/heron-ai-acp/public'].includes(url.pathname))
         return reply(403, { error: '请从统一登录网页入口管理个人 Provider。' })
       if (req.method === 'GET' && url.pathname.startsWith('/heron-ai-acp/ui/')) {
-        const root = path.join(ctx.heronAiAcp.options.hostRoot, 'heron-ai', 'ui')
+        const root = path.join(ctx.heronAIAcp.options.hostRoot, 'heron-ai', 'ui')
         const file = path.resolve(root, decodeURIComponent(url.pathname.slice('/heron-ai-acp/ui/'.length)))
         if (!file.startsWith(root + path.sep) || !['.js', '.css', '.png', '.svg', '.ico', '.woff', '.woff2'].includes(path.extname(file))) throw new Error('Unknown widget asset')
         const bytes = await fs.readFile(file)
@@ -45,35 +45,35 @@ export async function apply(ctx) {
       if (url.pathname === '/heron-ai-acp/providers' && req.method === 'GET') {
         await registry.refresh()
         const providers = await Promise.all(registry.statusList().map(async item => ({ ...publicStatus(item),
-          credential_configured: registry.definition(item.id)?.credential || registry.definition(item.id)?.public ? await ctx.heronAiAcp.credentialConfigured(item.id) : false,
-          ...(registry.definition(item.id)?.public ? { public: true, allowance: await ctx.heronAiAcp.providerStatus(item.id) } : {}),
-          capabilities: ctx.heronAiAcp.provider_capabilities(item.id), credential: registry.definition(item.id)?.credential,
-          credentialIssue: ctx.heronAiAcp.credentialIssues.get(item.id) })))
+          credential_configured: registry.definition(item.id)?.credential || registry.definition(item.id)?.public ? await ctx.heronAIAcp.credentialConfigured(item.id) : false,
+          ...(registry.definition(item.id)?.public ? { public: true, allowance: await ctx.heronAIAcp.providerStatus(item.id) } : {}),
+          capabilities: ctx.heronAIAcp.provider_capabilities(item.id), credential: registry.definition(item.id)?.credential,
+          credentialIssue: ctx.heronAIAcp.credentialIssues.get(item.id) })))
         return reply(200, { providers, catalog: registry.directory.status(), anyCredentialConfigured: providers.some(item => item.credential && item.credential_configured)
           || await configured('deepseek-official') })
       }
       if (url.pathname === '/heron-ai-acp/public' && req.method === 'GET')
-        return reply(200, await ctx.heronAiAcp.providerStatus(url.searchParams.get('provider')
+        return reply(200, await ctx.heronAIAcp.providerStatus(url.searchParams.get('provider')
           ?? ai_provider_definitions.find(item => item.public)?.id))
       if (url.pathname === '/heron-ai-acp/credentials' && req.method === 'GET') {
         const id = url.searchParams.get('provider'), definition = definitionFor(id)
         if (!definition?.credential) throw new Error('This provider does not use a local Token')
         return reply(200, { id, name: definition.name, credential: definition.credential,
-          credential_configured: await configured(id), credentialIssue: ctx.heronAiAcp.credentialIssues.get(id) })
+          credential_configured: await configured(id), credentialIssue: ctx.heronAIAcp.credentialIssues.get(id) })
       }
       if (url.pathname === '/heron-ai-acp/settings' && req.method === 'PUT') {
         const definition = definitionFor(body.provider)
         if (!definition?.credential || typeof body.token !== 'string' || !body.token.trim()) throw new Error('Provider token is required')
         if (body.provider === 'deepseek-official') await ctx.credentials.set(nativeCredential, body.token.trim())
-        else await ctx.heronAiAcp.saveToken(body.provider, body.token.trim())
+        else await ctx.heronAIAcp.saveToken(body.provider, body.token.trim())
         return reply(200, { saved: true })
       }
       if (url.pathname === '/heron-ai-acp/session') {
         const sessionId = req.method === 'GET' ? url.searchParams.get('sessionId') : body.sessionId
         if (!sessionId || sessionId.length > 256) throw new Error('Invalid session identity')
         if (!['GET', 'POST'].includes(req.method)) throw Error('Unsupported method')
-        if (req.method === 'POST') await ctx.heronAiSessionChoices.select(sessionId, body)
-        return reply(200, await ctx.heronAiSessionChoices.state(sessionId))
+        if (req.method === 'POST') await ctx.heronAISessionChoices.select(sessionId, body)
+        return reply(200, await ctx.heronAISessionChoices.state(sessionId))
       }
       reply(404, { error: 'Unknown ACP endpoint' })
     } catch (error) {

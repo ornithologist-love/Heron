@@ -5,7 +5,7 @@ import { enabledProductPackages, initializeProductContent } from './product-prof
 export function resolveExtensionEntrypoint(name) {
   const matches = []
   for (const { root, manifest } of enabledProductPackages.values()) {
-    const relative = manifest.heronAi?.entrypoints?.[name]
+    const relative = manifest.heronAI?.entrypoints?.[name]
     if (relative === undefined) continue
     if (typeof relative !== 'string') throw Error('Invalid extension entrypoint: ' + name)
     const file = path.resolve(root, relative), below = path.relative(root, file)

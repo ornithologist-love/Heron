@@ -407,9 +407,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // Hand-declared routes live in the pi-ai namespace, which is also the only
   // one whose schema names the protocols one may speak; without it mounted
   // there is nothing to declare and the mode is not offered.
-  const piAi = state.namespaces.get('llm-pi-ai')
-  const protocols = protocolChoices(piAi, schema)
-  const reasoningLevels = reasoningLevelChoices(piAi, schema)
+  const piAI = state.namespaces.get('llm-pi-ai')
+  const protocols = protocolChoices(piAI, schema)
+  const reasoningLevels = reasoningLevelChoices(piAI, schema)
   // Each mode is offered while its namespace is mounted and enabled while it
   // has something to offer; the card shows the chosen mode where both are
   // offered, else the only one there is. A mode's panel is mounted while it is
@@ -418,7 +418,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   // without a panel.
   const catalogOffered = configurable.length > 0
   const catalogEnabled = addable.length > 0
-  const customOffered = piAi !== undefined
+  const customOffered = piAI !== undefined
   const customEnabled = protocols.length > 0
   const bothOffered = catalogOffered && customOffered
   const mode: AddMode = bothOffered ? addMode : customOffered ? 'custom' : 'catalog'
@@ -717,7 +717,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                   </div>
                 )
                 : null}
-              {mounted('custom') && piAi !== undefined
+              {mounted('custom') && piAI !== undefined
                 ? (
                   <div
                     id={`${addId}-custom-panel`}
@@ -729,7 +729,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
                       taken={state.rows.map(row => row.entry.provider)}
                       protocols={protocols}
                       reasoningLevels={reasoningLevels}
-                      revision={piAi.revision}
+                      revision={piAI.revision}
                       operations={operations}
                       t={t}
                       readOnly={!state.writable}

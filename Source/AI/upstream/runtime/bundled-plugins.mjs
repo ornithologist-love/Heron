@@ -6,8 +6,8 @@ export const BUILTIN_BUNDLES = ['@deepseek-ai/dsh-experimental-voice-input-bundl
 export function bundledPluginSelection(manifest = {}, shipped = []) {
   const defaults = [...BUILTIN_BUNDLES, ...shipped]
   const selected = new Set(manifest.dsh?.profile?.bundles ?? [])
-  const applied = new Set(manifest.heronAi?.defaultBundles ?? [])
-  const unavailable = new Set(manifest.heronAi?.unavailableBundles ?? [])
+  const applied = new Set(manifest.heronAI?.defaultBundles ?? [])
+  const unavailable = new Set(manifest.heronAI?.unavailableBundles ?? [])
   for (const name of applied) {
     if (defaults.includes(name) || Object.hasOwn(manifest.dependencies ?? {}, name)) continue
     if (selected.delete(name)) unavailable.add(name)
@@ -17,6 +17,6 @@ export function bundledPluginSelection(manifest = {}, shipped = []) {
     applied.add(name)
   }
   return { bundles: [...selected], metadata: {
-    ...manifest.heronAi, defaultBundles: [...applied], unavailableBundles: [...unavailable],
+    ...manifest.heronAI, defaultBundles: [...applied], unavailableBundles: [...unavailable],
   } }
 }

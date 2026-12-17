@@ -6,8 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "start": "dotnet dist/app/AiHost/maf/Heron.AI.MAF.dll --web",
-    "maf": "dotnet dist/app/AiHost/maf/Heron.AI.MAF.dll --headless",
+    "start": "dotnet dist/app/AIHost/maf/Heron.AI.MAF.dll --web",
+    "maf": "dotnet dist/app/AIHost/maf/Heron.AI.MAF.dll --headless",
     "dev": "node scripts/dev.mjs",
     "dev:mobile": "node scripts/dev.mjs --mobile",
     "release": "dotnet run --project tools/release --",

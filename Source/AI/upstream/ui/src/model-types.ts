@@ -11,7 +11,7 @@ export interface ProviderSignIn {
   cancel: () => void
 }
 
-export interface PublicAiAllowance {
+export interface PublicAIAllowance {
   provider: string; model: string; configured: boolean
   unlimited?: boolean; limit_tokens?: number | null; remaining_tokens?: number | null
   used_tokens?: number; reserved_tokens?: number; input_tokens?: number; output_tokens?: number

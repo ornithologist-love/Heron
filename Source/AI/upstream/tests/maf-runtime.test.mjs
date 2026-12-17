@@ -86,7 +86,7 @@ test('Web never resolves local credentials for gateway, automation or opaque mod
     headers: {}, compat, models: [{ id: 'mock', compat, contextWindow: 16384, maxTokens: 1024 }] }
   const service = { options: {}, nativeProfile: () => profile }
   let reads = 0
-  const ctx = { heronAiAcp: service, get: name => name === 'credentials'
+  const ctx = { heronAIAcp: service, get: name => name === 'credentials'
     ? { resolve: () => { reads++; return { value: 'fixture' } } } : undefined }
   const route = (messages = []) => webModel(ctx, { provider: 'sample', model: 'mock', messages }, {}, [])
   service.modelGateway = {}

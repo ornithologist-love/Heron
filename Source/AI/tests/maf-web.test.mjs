@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist/app/AiHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
 const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
 

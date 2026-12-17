@@ -40,18 +40,18 @@ public static class ReleasePublication
             }
         }
 
-        if (!AiRelease.SafeName(version) || files.Any(f => !AiRelease.SafeName(f))
+        if (!AIRelease.SafeName(version) || files.Any(f => !AIRelease.SafeName(f))
             || !files.Contains("release.json") || files.Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new InvalidDataException("不安全或缺少发布清单的发布路径");
         LogStep($"创建发布根目录 {parent}", () => Directory.CreateDirectory(parent));
         using var gate = RetryIo("取得本地发布锁", () => new FileStream(Path.Combine(parent, ".publish.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
         var destination = Path.Combine(parent, version);
-        var hashes = files.ToDictionary(file => file, file => AiRelease.Hash(Path.Combine(source, file)), StringComparer.OrdinalIgnoreCase);
+        var hashes = files.ToDictionary(file => file, file => AIRelease.Hash(Path.Combine(source, file)), StringComparer.OrdinalIgnoreCase);
         if (File.Exists(Path.Combine(destination, "release.json")))
         {
             if (Directory.GetFiles(destination).Length != files.Count || files.Any(file => !File.Exists(Path.Combine(destination, file))
-                    || hashes[file] != AiRelease.Hash(Path.Combine(destination, file))))
+                    || hashes[file] != AIRelease.Hash(Path.Combine(destination, file))))
                 throw new IOException("同版本已存在不同内容，必须使用新版本：" + version);
             return;
         }
@@ -69,15 +69,15 @@ public static class ReleasePublication
             foreach (var file in files.Where(file => file != "release.json"))
             {
                 var target = Path.Combine(destination, file);
-                if (File.Exists(target) && AiRelease.Hash(target) == hashes[file]) continue;
+                if (File.Exists(target) && AIRelease.Hash(target) == hashes[file]) continue;
                 LogStep($"复制并校验文件 {Path.Combine(source, file)} -> {target}", () =>
                 {
                     RetryIo("复制 " + file, () => { File.Copy(Path.Combine(source, file), target, true); return true; });
-                    if (hashes[file] != AiRelease.Hash(target)) throw new IOException("发布文件哈希不符：" + file);
+                    if (hashes[file] != AIRelease.Hash(target)) throw new IOException("发布文件哈希不符：" + file);
                 });
             }
             File.Copy(Path.Combine(source, "release.json"), manifest);
-            if (AiRelease.Hash(manifest) != hashes["release.json"]) throw new IOException("发布清单哈希不符");
+            if (AIRelease.Hash(manifest) != hashes["release.json"]) throw new IOException("发布清单哈希不符");
             LogStep($"提交发布清单 {destination}", () => RetryIo("提交 release.json", () =>
             {
                 File.Move(manifest, Path.Combine(destination, "release.json"));

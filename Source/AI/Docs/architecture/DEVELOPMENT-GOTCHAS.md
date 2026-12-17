@@ -43,7 +43,7 @@ type: lesson
 
 **K-007 token/端口被复用到下一次启动** — 运行期值必须留在 `<pid>` include 里。新增字段时确认它没被写进 `composition.json`。
 
-**K-008 `The pinned DSH runtime is required`** — 这是旧 DSH 运行时的版本检查。当前 Web 由仓内源码构建，遇到该错误先确认启动的是本次构建的 `dist/app/AiHost/maf`。
+**K-008 `The pinned DSH runtime is required`** — 这是旧 DSH 运行时的版本检查。当前 Web 由仓内源码构建，遇到该错误先确认启动的是本次构建的 `dist/app/AIHost/maf`。
 
 **K-010 修改来源记录后仍看到旧界面** — 构建实际读取 `packages/dsh-web` 下的源码和 `clients.json`。核对模块入口与源码，再用标准构建验证。
 
@@ -73,13 +73,13 @@ type: lesson
 
 **K-011 会话格式被当普通数据改** — 会话日志的**已发布**代际由 DSH 的 `dsh-session-format-*` 包守护，产品不另写转换器。草稿配置与正式日志分开存，草稿绝不写进日志格式。
 
-**K-012 拿真实数据目录调试** — `stateDir` 默认是 `~/.heronAi`。一律 `--state-dir <临时目录>`；验证数据、认证 URL、`tof_identity.json` 都不提交。
+**K-012 拿真实数据目录调试** — `stateDir` 默认是 `~/.heronAI`。一律 `--state-dir <临时目录>`；验证数据、认证 URL、`tof_identity.json` 都不提交。
 
 **K-013 数据目录出现在工作区列表里** — 历史启动路径的残留，`host.mjs` 每轮启动自愈删除。**不要"优化"掉这段，也不要顺手删聊天记录。**
 
 **K-017 凭据进了日志** — 在写入日志前移除请求头、凭据和带认证参数的 URL。输出层的脱敏无法覆盖所有调用路径。
 
-**K-019 重命名后设置或密钥失效** — 一些 fl/heronAi 标识参与 profile 匹配或凭据解密，目录迁移仍需沿用。典型例子是生图命名空间与 DPAPI 熵：改名会让已存设置失配或密钥无法解开。对应关系见 [扩展架构 §5](extensions.md#5-稳定标识)。
+**K-019 重命名后设置或密钥失效** — 一些 fl/heronAI 标识参与 profile 匹配或凭据解密，目录迁移仍需沿用。典型例子是生图命名空间与 DPAPI 熵：改名会让已存设置失配或密钥无法解开。对应关系见 [扩展架构 §5](extensions.md#5-稳定标识)。
 **K-021 宿主工作区改动只改一半** — 页面桥接（`readWorkspaces`）已删除且**无兼容期**。C# 适配器和 MAF 载荷要同步更新和发布，否则快速启动工作区不会出现。
 
 **K-024 第二个能力技能挂载消失** — `@common/capabilities/skills` 同时接入知识发现观察者，而观察者只接受一个来源。重复挂载会在 `apply` 中失败。当前唯一来源是 P4 编辑器桥的 FL 技能；其他目录需要过滤时，使用 `FileSystemSkillProvider` 与 `delegateSkillProvider`。排查时核对实际目录或精确目录条目，模型概括可能漏项。

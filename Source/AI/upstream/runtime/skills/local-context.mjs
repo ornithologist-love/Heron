@@ -1,4 +1,4 @@
-// Ported from the former C# AiLocalContext: file scanning, project inspection,
+// Ported from the former C# AILocalContext: file scanning, project inspection,
 // executable discovery and bounded process execution for the AI chat host.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'

@@ -8,8 +8,8 @@ import type { ModelsKey } from './locales.ts'
 
 /** The protocols this page names, keyed by their schema identifier. */
 const PROTOCOL_LABEL_KEYS: Readonly<Record<string, ModelsKey>> = {
-  'openai-completions': 'protocolOpenAiCompletions',
-  'openai-responses': 'protocolOpenAiResponses',
+  'openai-completions': 'protocolOpenAICompletions',
+  'openai-responses': 'protocolOpenAIResponses',
   'anthropic-messages': 'protocolAnthropicMessages',
   'google-generative-ai': 'protocolGemini',
 }
