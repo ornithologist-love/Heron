@@ -284,8 +284,55 @@ internal sealed class TurnStore : IDisposable
                     await foreach (var frame in Request())
                         yield return frame;
             }
+            // A text imitation of a tool call carries no authority. Ask for a native
+            // call instead. Never retry after releasing a reply or a real tool call.
+            async IAsyncEnumerable<ChatResponseUpdate> ValidatedStream()
+            {
+                const string marker = "<tool_call>";
+                for (var attempt = 0; ; attempt++)
+                {
+                    var pending = new List<ChatResponseUpdate>();
+                    var prefix = new System.Text.StringBuilder();
+                    var tagged = false;
+                    var released = false;
+                    await foreach (var frame in DeepSeekPadding.Filter(Stream()))
+                    {
+                        if (released) { yield return frame; continue; }
+                        pending.Add(frame);
+                        if (!IsReply(frame) && prefix.Length == 0) continue;
+                        var native = frame.Contents.Any(c => c is FunctionCallContent or ToolApprovalRequestContent);
+                        if (!native && options?.Tools?.Count > 0)
+                        {
+                            prefix.Append(frame.Text);
+                            if (tagged) continue;
+                            var start = prefix.ToString().TrimStart();
+                            tagged = start.StartsWith(marker, StringComparison.Ordinal);
+                            if (tagged || marker.StartsWith(start, StringComparison.Ordinal)) continue;
+                        }
+                        released = true;
+                        foreach (var item in pending) yield return item;
+                        pending.Clear();
+                    }
+                    if (released) yield break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var text = prefix.ToString().Trim();
+                    if (text.Length > 0 && !(text.StartsWith(marker, StringComparison.Ordinal) &&
+                        text.EndsWith("</tool_call>", StringComparison.Ordinal)))
+                    {
+                        foreach (var item in pending) yield return item;
+                        yield break;
+                    }
+                    foreach (var item in pending)
+                        foreach (var usage in item.Contents.OfType<UsageContent>()) Account(usage.Details);
+                    if (attempt != 0 || model != null)
+                        throw new InvalidOperationException(text.Length == 0 ? EmptyReply : "模型将工具调用作为文本返回，未执行该调用。");
+                    history = [.. history, new ChatMessage(ChatRole.User, text.Length == 0
+                        ? "The last response was empty. Return a concise answer or a native tool call."
+                        : "Use the provided native function calling interface, never XML tool tags. If the tool is unavailable, answer with the available evidence.")];
+                }
+            }
             var updates = new List<JsonElement>();
-            await foreach (var update in DeepSeekPadding.Filter(Stream()))
+            await foreach (var update in ValidatedStream())
             {
                 foreach (var usage in update.Contents.OfType<UsageContent>()) Account(usage.Details);
                 // The Harness writes its local conversation ID and author into the yielded

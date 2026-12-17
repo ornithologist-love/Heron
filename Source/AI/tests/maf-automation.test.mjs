@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 const options = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
 
-async function fixture(t, reply) {
+async function fixture(t, reply, usage) {
   const root = await mkdtemp(path.join(tmpdir(), 'maf-automation-'))
   const workspace = path.join(root, 'workspace')
   await mkdir(workspace)
@@ -46,8 +46,11 @@ async function fixture(t, reply) {
       choices: [{ index: 0, delta, finish_reason }]
     }) + '\n\n')
     emit({ role: 'assistant' })
-    emit(delta)
+    if (Array.isArray(delta)) delta.forEach(chunk => emit(chunk))
+    else emit(delta)
     emit({}, delta.tool_calls ? 'tool_calls' : 'stop')
+    if (usage) res.write('data: ' + JSON.stringify({ id: 'mock-' + seen.length, created: 1,
+      model: 'sample', object: 'chat.completion.chunk', choices: [], usage }) + '\n\n')
     res.end('data: [DONE]\n\n')
   })
   server.listen(0, '127.0.0.1')
@@ -81,6 +84,27 @@ async function fixture(t, reply) {
     HERON_MAF_PROVIDER_CATALOG: origin + '/catalog'
   } }
 }
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('unattended usage is metered but capped only by explicit policy', options, async t => {
+  const { run } = await fixture(t, () => ({ content: 'pear' }),
+    { prompt_tokens: 300000, completion_tokens: 10, total_tokens: 300010 })
+  const { text, events } = await run({ prompt: 'pick fruit' }, {}, { HERON_MAF_EVENTS: '1' })
+  assert.equal(text, 'pear')
+  assert.ok(events.some(e => e.data?.kind === 'usage' && e.data.total === 300010))
+  await assert.rejects(run({ prompt: 'pick fruit' }, {}, { HERON_MAF_MAX_TOKENS: '262144' }))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('automation retries empty or XML-only replies once without executing text as a tool', options, async t => {
+  const xml = [{ content: '<tool_' }, { content: 'call>\n<function=spawn>fruit</function>\n</tool_call>' }]
+  const { run, seen } = await fixture(t, step => [null, {}, { content: 'pear' }, xml, { content: 'apple' }, xml, xml][step])
+  assert.equal((await run({ prompt: 'pick fruit' })).text, 'pear')
+  assert.equal((await run({ prompt: 'next fruit' })).text, 'apple')
+  assert.equal(seen[3].messages.some(m => m.role === 'tool'), false)
+  await assert.rejects(run({ prompt: 'last fruit' }))
+  assert.equal(seen.length, 6)
+})
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('the manager receives delegation discipline and an oversized discussion cannot dispatch', options, async t => {

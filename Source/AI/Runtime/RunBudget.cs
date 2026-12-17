@@ -33,7 +33,7 @@ internal sealed class RunBudget : IDisposable
         _limit = tokens;
     }
 
-    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store, bool interactiveChat = false, int orchestrationWindow = 0, int parallelism = 4)
+    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store, int orchestrationWindow = 0, int parallelism = 4)
     {
         static int Read(string name, int fallback)
         {
@@ -42,10 +42,9 @@ internal sealed class RunBudget : IDisposable
             return int.TryParse(value, out var count) && count > 0 ? count :
                 throw new ArgumentException($"{name} must be a positive integer.");
         }
-        // Interactive chats are bounded by the model window per request. Only
-        // an explicit policy may cap cumulative usage across interactive steps.
-        int? limit = interactiveChat && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_MAX_TOKENS"))
-            ? null : Read("HERON_MAF_MAX_TOKENS", 262144);
+        // A model window bounds one request. A cumulative cap requires explicit policy.
+        int? limit = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_MAX_TOKENS"))
+            ? null : Read("HERON_MAF_MAX_TOKENS", 0);
         int? childLimit = limit == null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_CHILD_MAX_TOKENS"))
             ? null : Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp((limit ?? 0) / 4, 1, orchestrationWindow > 0 ? 250000 : 65536));
         return new(lifetime, store, Read("HERON_MAF_MAX_CONCURRENCY", parallelism), limit,

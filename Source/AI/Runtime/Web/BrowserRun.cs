@@ -415,7 +415,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 setup = setup with { Delegation = DelegationDefaults.Load(setup.State) };
             using var store = new TurnStore(setup.State, chat.Document.Scope, chat.Document.InitialModel ?? setup.Provider.Model,
                 chat.Document.RuntimeID ?? chat.Document.ID, prompt.ID, new { prompt, orchestrate, setup.Window, setup.Output, setup.ReadOnly, setup.FullAccess });
-            using var budget = RunBudget.FromEnvironment(Lifetime, store, interactiveChat: prompt.Schedule == null,
+            using var budget = RunBudget.FromEnvironment(Lifetime, store,
                 orchestrationWindow: orchestrate && prompt.Schedule == null ? setup.Window : 0, parallelism: setup.Delegation.Parallelism);
             var runtime = new TurnRuntime(setup, null, new Bridge(), setup.Provider.Model, [], store, budget, this);
             try
