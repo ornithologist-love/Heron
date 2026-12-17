@@ -17,6 +17,7 @@ export interface MenuItem {
   id: string
   label: ReactNode
   disabled?: boolean
+  disabledReason?: string | undefined
   /** Effective binding supplied by the command owner; omitted for unbound actions. */
   shortcut?: { keys: readonly string[]; aria?: string | undefined }
   /** Leading icon (figma .Menu_cell gap 8). */
@@ -38,6 +39,7 @@ export interface MenuLabel {
   type: 'label'
   id: string
   text: string
+  detail?: string
 }
 
 /** One primary-menu entry: a row, a separator, or a heading label. */
@@ -467,7 +469,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
     if ('type' in entry) return renderMenuDecoration(entry)
     const hasSub = entry.submenu !== undefined && entry.submenu.length > 0
     return <MenuRow key={entry.id} icon={entry.icon} reserveIcon={columns.has(entry)}
-      disabled={entry.disabled} danger={entry.danger} shortcut={entry.shortcut}
+      disabled={entry.disabled} disabledReason={entry.disabledReason} danger={entry.danger} shortcut={entry.shortcut}
       selected={entry.id === selectedId || selectedIds?.includes(entry.id) === true} selection={selection}
       aria-haspopup={hasSub ? 'menu' : undefined}
       aria-expanded={hasSub ? submenu.entry?.id === entry.id && !submenu.hidden : undefined}

@@ -11,25 +11,23 @@ internal sealed class RunBudget : IDisposable
     private readonly SemaphoreSlim _slots;
     private readonly TurnStore _store;
     private readonly object _accounting = new();
-    private readonly int _limit;
-    private bool DiscountCachedInput { get; init; }
-    private bool DiscountChildCache { get; init; }
+    private readonly int? _limit;
     private TaskCompletionSource? _settled;
     private readonly Dictionary<string, long> _roles;
     private readonly Dictionary<string, long> _children;
     private readonly Dictionary<string, long> _roleHolds = [];
     private readonly int _reserve;
-    private readonly int _childLimit;
+    private readonly int? _childLimit;
     private long _held;
     private long _used;
     private string? _failure;
 
-    private RunBudget(CancellationTokenSource lifetime, TurnStore store, int concurrency, int tokens, int reserve, int childLimit)
+    private RunBudget(CancellationTokenSource lifetime, TurnStore store, int concurrency, int? tokens, int reserve, int? childLimit)
     {
         _lifetime = lifetime;
         _store = store;
         (_used, _roles, _children) = store.ReadCharges();
-        _reserve = Math.Min(tokens, reserve);
+        _reserve = tokens is int limit ? Math.Min(limit, reserve) : 0;
         _childLimit = childLimit;
         _slots = new(concurrency, concurrency);
         _limit = tokens;
@@ -44,14 +42,14 @@ internal sealed class RunBudget : IDisposable
             return int.TryParse(value, out var count) && count > 0 ? count :
                 throw new ArgumentException($"{name} must be a positive integer.");
         }
-        var limit = Read("HERON_MAF_MAX_TOKENS", Math.Clamp(orchestrationWindow, 262144, 1_000_000));
+        // Interactive chats are bounded by the model window per request. Only
+        // an explicit policy may cap cumulative usage across interactive steps.
+        int? limit = interactiveChat && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_MAX_TOKENS"))
+            ? null : Read("HERON_MAF_MAX_TOKENS", 262144);
+        int? childLimit = limit == null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_CHILD_MAX_TOKENS"))
+            ? null : Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp((limit ?? 0) / 4, 1, orchestrationWindow > 0 ? 250000 : 65536));
         return new(lifetime, store, Read("HERON_MAF_MAX_CONCURRENCY", 4), limit,
-            Read("HERON_MAF_ROOT_RESERVE_TOKENS", Math.Clamp(limit / 10, 1, 16384)),
-            Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp(limit / 4, 1, orchestrationWindow > 0 ? 250000 : 65536)))
-        {
-            DiscountCachedInput = interactiveChat && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_MAX_TOKENS")),
-            DiscountChildCache = orchestrationWindow > 0 && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_CHILD_MAX_TOKENS"))
-        };
+            Read("HERON_MAF_ROOT_RESERVE_TOKENS", Math.Clamp((limit ?? 0) / 10, 1, 16384)), childLimit);
     }
 
     public string? Failure => Volatile.Read(ref _failure);
@@ -113,17 +111,18 @@ internal sealed class RunBudget : IDisposable
     private long AdmitLocked(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls)
     {
         if (_used >= _limit) Exhausted();
-        var available = _limit - _used - _held;
-        if (child != null)
+        var available = (_limit - _used - _held) ?? long.MaxValue;
+        if (child != null && _childLimit is int childLimit)
         {
             if (available - _reserve <= prompt)
                 throw new AgentTaskException("child_budget", "Remaining tokens reserved for the parent.");
-            available = Math.Min(available - _reserve, _childLimit - _children.GetValueOrDefault(child));
+            available = Math.Min(available - _reserve, childLimit - _children.GetValueOrDefault(child));
             if (available <= 0) throw new AgentTaskException("child_budget", "Child token budget exhausted.");
         }
         if (role.TokenQuota is int quota)
             available = Math.Min(available, quota - _roles.GetValueOrDefault(role.Name) - _roleHolds.GetValueOrDefault(role.Name));
         if (available <= 0) throw new AgentTaskException("role_budget", "Role token quota exhausted.");
+        if (available == long.MaxValue) return 0;
         var ceiling = child == null ? available : Math.Max(1, available - prompt);
         if (controls.MaxOutputTokens > ceiling || controls.MaxOutputTokens == null &&
             (child != null || role.TokenQuota != null || ceiling < 4096))
@@ -141,7 +140,7 @@ internal sealed class RunBudget : IDisposable
             _held -= held;
             _settled?.TrySetResult();
             _settled = null;
-            _roleHolds[role.Name] -= held;
+            if (held != 0) _roleHolds[role.Name] -= held;
             if (cost == 0) return;
             _used += cost;
             var roleUsed = _roles[role.Name] = _roles.GetValueOrDefault(role.Name) + cost;
@@ -198,7 +197,7 @@ internal sealed class RunBudget : IDisposable
                             {
                                 var detail = usage.Details;
                                 // Explicit limits and raw usage events retain gross accounting.
-                                if (budget.DiscountCachedInput && (child == null || budget.DiscountChildCache) && role.TokenQuota == null)
+                                if (budget._limit == null && (child == null || budget._childLimit == null) && role.TokenQuota == null)
                                     cached += Math.Clamp(detail.CachedInputTokenCount ?? 0, 0, Math.Max(0, detail.InputTokenCount ?? 0));
                                 reported += Math.Max(detail.TotalTokenCount ?? 0,
                                     (detail.InputTokenCount ?? 0) + (detail.OutputTokenCount ?? 0));

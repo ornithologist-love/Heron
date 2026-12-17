@@ -85,5 +85,7 @@ export function menuIconColumns(entries: readonly MenuEntry[], contextual: boole
  */
 export function renderMenuDecoration(entry: MenuSeparator | MenuLabel): ReactNode {
   return entry.type === 'separator' ? <div key={entry.id} className={css.separator} role="separator" />
-    : <div key={entry.id} className={css.label} role="presentation">{entry.text}</div>
+    : <div key={entry.id} className={css.label} role="presentation">{entry.text}
+      {entry.detail !== undefined && <bdi className={css.labelDetail}>{entry.detail}</bdi>}
+    </div>
 }

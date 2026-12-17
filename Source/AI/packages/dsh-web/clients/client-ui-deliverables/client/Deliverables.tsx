@@ -12,6 +12,7 @@ import { changesForClosing, presentedForClosing, type ChangesTurnData, type Pres
 import type { NS } from './locales.ts'
 import { changesSummaryUrl, type ChangesReviewCoordinates } from '../changes.ts'
 import { presentedFileUrl } from '../presented.ts'
+import { resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { PresentedFileCard } from './PresentedFileCard.tsx'
 import css from './Deliverables.module.css'
 
@@ -110,7 +111,7 @@ export function Deliverables({
           phase={states[presentedFileUrl(sessionId, file.seq, file.index)]}
           host={host === 'error' ? null : host} t={t}
           onPreview={() => { openFile(file.path) }}
-          contextMenuProps={getTriggerProps({ kind: 'file', value: { sessionId, path: file.path } })}
+          contextMenuProps={getTriggerProps({ kind: 'file', value: { sessionId, path: resolveWorkspacePath(cwd, file.path) } })}
           actions={renderSlot('deliverables.file.actions', {
             actionUrl: presentedFileUrl(sessionId, file.seq, file.index),
             available: host !== null && host !== 'error' && host.available,

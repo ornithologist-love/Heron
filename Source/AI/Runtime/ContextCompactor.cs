@@ -77,11 +77,12 @@ internal sealed class ContextCompactor(int window, int output)
         var retain = (int)(available * .16);
         var schema = options?.Tools?.OfType<AIFunctionDeclaration>().Sum(f =>
             (f.JsonSchema.GetRawText().Length + f.Name.Length + (f.Description?.Length ?? 0)) / 4) ?? 0;
-        for (var attempt = 0; attempt <= 1; attempt++)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            // TodoProvider appends a synthetic user message after the actual request.
-            var lastUser = manual ? Array.FindLastIndex(messages, m => m.Role == ChatRole.User &&
-                !m.Text.StartsWith("### Current todo list", StringComparison.Ordinal)) : -1;
+            var lastUser = -1;
+            if (manual)
+                lastUser = Array.FindLastIndex(messages, m => m.Role == ChatRole.User &&
+                    !m.Text.StartsWith("### Current todo list", StringComparison.Ordinal));
             var tail = new Tail((overflow || manual) && attempt == 0 ? 0 : threshold - schema,
                 manual ? 1 : Math.Max(1, retain), lastUser < 0 ? 0 : messages.Length - lastUser);
             var reduced = await tail.AsChatReducer().ReduceAsync(messages, token);
@@ -94,13 +95,12 @@ internal sealed class ContextCompactor(int window, int output)
             var entry = TurnStore.Read<Checkpoint>(file);
             if (entry == null)
             {
-                // Same model and prefix, no tool execution. Use the metered client outside the
-                // Harness loop so the checkpoint is never streamed as the user's reply.
                 var controls = options?.Clone() ?? new ChatOptions();
                 controls.MaxOutputTokens = Math.Min(output, Headroom);
                 controls.ToolMode = ChatToolMode.None;
-                var response = await client.GetResponseAsync(
-                    [.. messages[..end], new ChatMessage(ChatRole.User, Instruction)], controls, token);
+                var response = await client.GetStreamingResponseAsync(
+                    [.. messages[..end], new ChatMessage(ChatRole.User, Instruction)], controls, token)
+                    .ToChatResponseAsync(token);
                 if (response.Usage != null) account(response.Usage);
                 if (string.IsNullOrWhiteSpace(response.Text) || response.FinishReason == ChatFinishReason.Length ||
                     response.Messages.Any(m => m.Contents.Any(c => c is FunctionCallContent)))

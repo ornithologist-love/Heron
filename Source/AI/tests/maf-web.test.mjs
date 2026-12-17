@@ -55,8 +55,9 @@ async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop =
       object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
     // Both empty and null finish reasons denote an unfinished stream.
     emit({ role: 'assistant' }, ''); emit(delta); emit({}, call ? 'tool_calls' : 'stop')
-    if (usage) res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
-      object: 'chat.completion.chunk', choices: [], usage }) + '\n\n')
+    const used = typeof usage === 'function' ? usage(body, step) : usage
+    if (used) res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
+      object: 'chat.completion.chunk', choices: [], usage: used }) + '\n\n')
     res.end('data: [DONE]\n\n')
   })
   model.listen(0, '127.0.0.1')
@@ -210,6 +211,24 @@ test('directory watch invalidates on disk changes and rejects traversal', webOpt
   })
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md#工作区文件菜单
+test('workspace file download preserves binary bytes and desktop reveal rejects paths outside the workspace', webOptions, async t => {
+  const { call, chat, workspace } = await webFixture(t, () => 'ok', { desktop: true })
+  const name = 'package.bin'
+  const content = Buffer.alloc(2 * 1024 * 1024, 0xff)
+  content[0] = 0
+  await writeFile(path.join(workspace, name), content)
+  const response = await call('sidebar/fs.download', { sessionId: chat.split('/').at(-1), path: name })
+  assert.equal(response.status, 200)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), content)
+  const outside = path.join(workspace, '..', name)
+  await writeFile(outside, content)
+  assert.equal((await call('sidebar/fs.download', { sessionId: chat.split('/').at(-1), path: outside })).status, 403)
+  const { fileRevealSupported } = await (await call('bootstrap')).json()
+  assert.equal(typeof fileRevealSupported, 'boolean')
+  assert.equal((await call(chat + '/files/reveal', { path: outside })).status, fileRevealSupported ? 403 : 404)
+})
+
 async function routePeer() {
   const { createInterface } = await import('node:readline')
   const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
@@ -309,6 +328,41 @@ test('model output above half the window survives compaction and checkpoint rest
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('a restarted long chat continues even when none of its inherited input is cached', webOptions, async t => {
+  const summary = ({ messages }) => messages.at(-1).content.includes('structured checkpoint')
+  const newest = 'continue here'
+  const budget = 262144
+  let cold = false
+  const { call, chat, until, seen, restart, workspace } = await webFixture(t,
+    (request, step) => summary(request) ? 'saved-orchard-history' : step === 1
+      ? 'earlier-model-notes ' + 'fruit trees and garden rows '.repeat(35_000) : 'done', {
+      orchestrate: false, limits: { window: 1_000_000, output: 128_000 },
+      usage: (request, step) => {
+        if (step === 0) return undefined
+        const prompt = request.messages.reduce((n, m) => n + Math.ceil((m.content?.length ?? 0) / 4), 0)
+        return { prompt_tokens: prompt, completion_tokens: 50, total_tokens: prompt + 50,
+          prompt_tokens_details: { cached_tokens: cold ? 0 : Math.max(0, prompt - 100) } }
+      }
+    })
+  const send = async text => {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const state = await until(s => !s.chat.active)
+    const events = state.rounds.at(-1).status === 'failed' ? (await readdir(path.join(workspace, '..', 'maf'), { recursive: true })).filter(f => f.endsWith('run.log')) : []
+    assert.equal(state.rounds.at(-1).status, 'completed', (await Promise.all(events.map(f => readFile(path.join(workspace, '..', 'maf', f), 'utf8')))).join('\n'))
+    return state
+  }
+  const inherited = 'old-orchard ' + 'apple plum pear '.repeat(7_500)
+  await send(inherited)
+  assert.equal(seen.filter(summary).length, 0)
+  await restart()
+  cold = true
+  const state = await send(newest)
+  assert.equal(seen.filter(summary).length, 0)
+  assert.ok(state.rounds.at(-1).tokens > budget)
+  assert.match(JSON.stringify(seen.at(-1).messages), /old-orchard.*earlier-model-notes.*continue here/s)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('provider context overflow retries once with an intact recent tail', webOptions, async t => {
   const { call, chat, until, seen, workspace } = await webFixture(t, (_, step) => {
     if (step === 2) return ['file_access_read', { fileName: 'fruit.txt' }, 'read-fruit']
@@ -354,11 +408,12 @@ test('approval cycles reset when the model advances', webOptions, async t => {
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('interactive tool loops retain gross usage but only charge fresh input and output by default', webOptions, async t => {
-  const usage = { prompt_tokens: 90000, completion_tokens: 1000, total_tokens: 91000,
-    prompt_tokens_details: { cached_tokens: 80000 } }
+test('interactive tool loops continue across cold and warm steps beyond the former turn cap', webOptions, async t => {
+  const usage = (_, step) => ({ prompt_tokens: 370000, completion_tokens: 1000, total_tokens: 371000,
+    ...(step === 1 ? {} : { prompt_tokens_details: { cached_tokens: step === 2 ? 0 : 369000 } }) })
   const { call, chat, workspace, until } = await webFixture(t, (_, step) => step < 3
-    ? ['file_access_read', { fileName: 'fruit.txt' }] : 'apple', { usage })
+    ? ['file_access_read', { fileName: 'fruit.txt' }] : 'apple', { usage, orchestrate: false,
+      limits: { window: 1_000_000, output: 128_000 } })
   await writeFile(path.join(workspace, 'fruit.txt'), 'pear')
   const id = crypto.randomUUID()
   await call(chat + '/turns', { id, text: 'inspect' })
@@ -369,10 +424,10 @@ test('interactive tool loops retain gross usage but only charge fresh input and 
     state = await until(s => !s.chat.active || (s.pending && s.pending.id !== challenge))
   }
   assert.equal(state.rounds[0].status, 'completed')
-  assert.equal(state.rounds[0].tokens, 273000)
+  assert.equal(state.rounds[0].tokens, 1113000)
   const sessions = path.join(workspace, '..', 'maf', 'sessions')
   const journal = (await readdir(sessions, { recursive: true })).find(f => path.basename(f) === 'usage')
-  assert.equal(JSON.parse(await readFile(path.join(sessions, journal), 'utf8')).tokens, 33000)
+  assert.equal(JSON.parse(await readFile(path.join(sessions, journal), 'utf8')).tokens, 744000)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

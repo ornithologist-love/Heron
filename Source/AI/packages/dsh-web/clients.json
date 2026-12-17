@@ -31,10 +31,9 @@
     "id": "@deepseek-ai/dsh-client-ui-file-actions",
     "entry": "client-ui-file-actions/client/index.ts",
     "inject": [
+      "heron-maf-bridge",
       "@deepseek-ai/dsh-client-locale",
-      "@deepseek-ai/dsh-client-ui-context-menu",
-      "@deepseek-ai/dsh-api-workspace-files",
-      "@deepseek-ai/dsh-api-session-controller"
+      "@deepseek-ai/dsh-client-ui-context-menu"
     ]
   },
   {

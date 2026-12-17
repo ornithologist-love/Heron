@@ -80,6 +80,9 @@ export interface ContextMenuIcon {
 export interface MenuActionView {
     readonly id: string;
     readonly label: string;
+    /** Non-interactive heading value displayed below its label; never selectable. */
+    readonly headingValue?: string;
+    readonly disabledReason?: string;
     /** Command identity for live shortcut display only; selection still invokes this action’s run callback. */
     readonly commandId?: ShortcutCommandId;
     readonly disabled?: boolean;

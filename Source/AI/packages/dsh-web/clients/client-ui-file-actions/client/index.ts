@@ -1,16 +1,21 @@
 /** Original-file actions independent of menu or image component ownership. */
-import { IconCopyOutlineRegular, IconDownloadOutlineRegular, IconSaveOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconCopyOutlineRegular, IconDownloadOutlineRegular, IconFolderOpenRegular, IconSaveOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { DesktopFileActions, FileActions } from '../types.ts'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { registerFileMenus } from './context-menus.tsx'
+import { registerFileMenus, type WorkspaceFileActions } from './context-menus.tsx'
 import { zh, en, ja, es, fr, de, ru, pt, type FileActionKey } from './locales.ts'
 import { BrowserFileActions } from './files.ts'
 
 export type { FileActions, FileActionSource, FileSaveResult } from '../types.ts'
 declare module '@deepseek-ai/cordis' {
-  interface Context { /** Original-file saving and image clipboard commands. */ fileActions: FileActions }
+  interface Context {
+    /** Original-file saving and image clipboard commands. */
+    fileActions: FileActions
+    /** Session-scoped access to the managed workspace host. */
+    workspaceFileActions: WorkspaceFileActions
+  }
 }
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -26,11 +31,12 @@ export function apply(ctx: Context): void {
   const actions = new BrowserFileActions(desktop)
   ctx.provide('fileActions', actions)
   ctx.effect(() => () => { actions.dispose() }, 'file actions: lifetime')
-  ctx.inject(['contextMenus', 'slots', 'locale', 'remote', 'remote.workspaceFiles', 'remote.session'], (child) => {
+  ctx.inject(['contextMenus', 'slots', 'locale', 'workspaceFileActions'], (child) => {
     child.effect(() => child.locale.register('fileActions', { zh, en, ja, es, fr, de, ru, pt }), 'file actions: locale')
     child.slots.inject('contextMenu.icon', function* () {
       for (const [key, Icon] of Object.entries({
         'file-actions.copy': IconCopyOutlineRegular, 'file-actions.download': IconDownloadOutlineRegular,
+        'file-actions.reveal': IconFolderOpenRegular,
         'file-actions.save': IconSaveOutlineRegular,
       })) yield child.slots.register({ name: 'contextMenu.icon', key }, Icon)
     })

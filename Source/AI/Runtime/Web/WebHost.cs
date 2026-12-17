@@ -246,6 +246,7 @@ internal static class WebHost
                 defaultModel = selected, defaultEffort = selected == catalog.Default ? catalog.DefaultEffort : null,
                 channels = remote ? [] : catalog.Channels(), catalog.Notice, gatewayOnly,
                 team = remote ? null : product?.Features, settings.AllowAgentOrchestration,
+                fileRevealSupported = !remote && WorkspaceFiles.CanReveal(settings),
                 terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !gatewayOnly,
                 workspaces = workspaces.List(), chats = ListChats(remote && !personal),
                 personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins() : null,
@@ -346,7 +347,7 @@ internal static class WebHost
             }
             finally { pluginGate.Release(); }
         });
-        if (!settings.GatewayOnly) WorkspaceFiles.Register(app, workspaces, chats);
+        if (!settings.GatewayOnly) WorkspaceFiles.Register(app, settings, workspaces, chats);
         // Only the desktop control token can supply a task identity. Keep user batches intact.
         if (settings.Desktop != null)
             app.MapPost("/heron-ai-host/scheduled-turn", async (ScheduledPrompt input, HttpRequest request, CancellationToken token) =>

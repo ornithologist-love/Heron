@@ -1,5 +1,5 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { directoryChanges, remoteHost } from './api.js'
+import { directoryChanges, remoteHost, remoteWorkspace } from './api.js'
 
 // WorkspaceFiles receives the DSH session identifier, which is the Web chat ID.
 // The server resolves (and reauthorizes) its workspace on every request.
@@ -18,6 +18,18 @@ export function installFiles(ctx, host) {
       return fail(code, '无法在当前工作区读取该路径。', { path, limit: 1024 * 1024 })
     }
   }
+
+  ctx.provide('workspaceFileActions', {
+    get remoteWorkspace() { return remoteWorkspace || host.info.personalRemote === true || host.info.sharedRemote === true },
+    canReveal: () => host.info.fileRevealSupported === true,
+    async stat(sessionId, path, signal) {
+      const result = await request(sessionId, 'stat', path, signal)
+      return result.ok ? result.value.absolutePath : undefined
+    },
+    download: (sessionId, path, signal) => host.api('sidebar/fs.download', { sessionId, path }, 'POST', signal),
+    reveal: (sessionId, path, signal) => host.api('chats/' + encodeURIComponent(sessionId) + '/files/reveal',
+      { path }, 'POST', signal),
+  })
 
   host.remote.workspaceFiles = {
     list: (id, path, signal) => request(id, 'list', path, signal),

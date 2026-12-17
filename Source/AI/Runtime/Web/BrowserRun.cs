@@ -113,6 +113,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         return contents.ToArray();
     }
 
+
     public ChatMessage[] Input(string text, bool first)
     {
         var messages = batch.Select(p => p.Message());

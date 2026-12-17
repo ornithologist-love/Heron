@@ -342,6 +342,15 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.labelDetail {
+  display: block;
+  margin-top: 2px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Separator endpoints align with the row content. The l2 stroke stays visible
  * on the menu surface. */
 .separator {

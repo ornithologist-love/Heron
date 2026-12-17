@@ -2,6 +2,7 @@ const url = new URL(location.href)
 const mounted = /\/machines\/[a-f0-9]{32}\/$/.test(url.pathname)
 export const remoteHost = !mounted && window.parent !== window ? url.searchParams.get('remoteHost') : null
 if (remoteHost !== null && !/^[a-zA-Z0-9_-]{1,64}$/.test(remoteHost)) throw Error('无效的远程机器。')
+export const remoteWorkspace = mounted || remoteHost !== null
 const base = mounted ? './api/' : remoteHost ? '/api/team/ksf-remotes/' + remoteHost + '/native/' : '/api/'
 const key = !mounted && (url.searchParams.get('auth') || sessionStorage.getItem('heron-key'))
 if (key) sessionStorage.setItem('heron-key', key)

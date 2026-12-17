@@ -145,7 +145,7 @@ export class MenuRegistry {
       select: (id) => {
         const selected = callbacks.get(id)
         if (lifetime.signal.aborted || selected === undefined || selected.provider.lifetime.signal.aborted
-          || selected.action.disabled || selected.action.children !== undefined) return
+          || selected.action.disabled || selected.action.headingValue !== undefined || selected.action.children !== undefined) return
         const run = selected.action.run
         dispose()
         try { void Promise.resolve(run?.()).catch(() => { this.failed(selected.action.failureLabel) }) }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
@@ -31,7 +32,10 @@ internal static class WorkspaceFiles
             throw new UnauthorizedAccessException();
     }
 
-    public static void Register(WebApplication app, Workspaces workspaces, ConcurrentDictionary<string, WebChat> chats)
+    internal static bool CanReveal(WebSettings settings) =>
+        OperatingSystem.IsWindows() && Environment.UserInteractive && settings.ShellToken != null && !settings.GatewayOnly;
+
+    public static void Register(WebApplication app, WebSettings settings, Workspaces workspaces, ConcurrentDictionary<string, WebChat> chats)
     {
         app.MapPost("/api/workspaces", (HttpContext context, WorkspaceSelection request) =>
         {
@@ -87,15 +91,27 @@ internal static class WorkspaceFiles
             async (HttpContext context, string id, string operation, Query query, CancellationToken token) =>
         {
             Local(context);
-            if (!chats.TryGetValue(id, out var chat) || chat.Deleted || operation is not ("list" or "directories" or "stat" or "read"))
+            if (!chats.TryGetValue(id, out var chat) || chat.Deleted || operation is not ("list" or "directories" or "stat" or "read" or "reveal"))
                 return Results.NotFound();
             var root = chat.Document.Workspace;
             if (!workspaces.List().Any(w => w.Path == root)) return Results.StatusCode(403);
             if (query.Path is not { Length: <= 4096 } || query.Offset < 1 || query.Limit is < 1 or > 1000)
                 return Results.BadRequest();
+            if (operation == "reveal" && !CanReveal(settings)) return Results.NotFound();
             try
             {
                 var path = Resolve(root, query.Path);
+                if (operation == "reveal")
+                {
+                    if (Directory.Exists(path)) return Results.BadRequest();
+                    using var handle = OpenRegularFile(path);
+                    using var explorer = Process.Start(new ProcessStartInfo(Path.Join(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+                    {
+                        Arguments = $"/select,\"{path}\"", UseShellExecute = false
+                    }) ?? throw new InvalidOperationException("无法打开文件资源管理器。");
+                    return Results.NoContent();
+                }
                 if (operation is "list" or "directories")
                     return List(root, path, operation == "directories", token);
                 return await FileResult(path, query, operation == "read", token);
