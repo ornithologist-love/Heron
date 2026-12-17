@@ -73,10 +73,10 @@ func TestMachineResourceQueueAndDelegation(t *testing.T) {
 	requireResourceState(t, postResource(t, s, "acquire", waiter, 200), "pending")
 	other := resourceAcquire("other", local)
 	other.MachineName = "child-box"
-	requireResourceState(t, postResource(t, s, "acquire", other, 200), "pending")
+	requireResourceState(t, postResource(t, s, "acquire", other, 200), "granted")
 
-	// Existing queue, new scope. Only the other machine should progress.
-	s.config.Tenants[0].MachineResourceKeys = []string{"FIXTURE.local"}
+	// A restart must preserve per-machine queues and apply the explicit shared key.
+	s.config.Tenants[0].GlobalResourceKeys = []string{"FIXTURE.global"}
 	if err := s.store.lock.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ type poolConfig struct {
 }
 
 type tenantConfig struct {
-	MachineResourceKeys   []string `json:"machine_resource_keys,omitempty"`
+	GlobalResourceKeys    []string `json:"global_resource_keys,omitempty"`
 	ApprovedWorkflowsPath string   `json:"approved_workflows_path,omitempty"`
 	ID                    string   `json:"id"`
 	Name                  string   `json:"name"`
@@ -157,9 +157,9 @@ func loadConfig(filename string) (config, error) {
 		if !safeID.MatchString(tenant.ID) || len(tenant.Pools) == 0 {
 			return c, errors.New("tenant id 或 pools 配置无效")
 		}
-		for _, key := range tenant.MachineResourceKeys {
+		for _, key := range tenant.GlobalResourceKeys {
 			if !validResourceText(key, 4096) {
-				return c, fmt.Errorf("租户 %s 的 machine_resource_keys 配置无效", tenant.ID)
+				return c, fmt.Errorf("租户 %s 的 global_resource_keys 配置无效", tenant.ID)
 			}
 		}
 		if tenant.LegacyMaxParallel != 0 {

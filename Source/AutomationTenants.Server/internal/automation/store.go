@@ -78,13 +78,13 @@ func openStore(c config) (*store, error) {
 			lock.Close()
 			return nil, err
 		}
-		if len(tenant.MachineResourceKeys) > 0 && state.Resources == nil {
+		if len(tenant.GlobalResourceKeys) > 0 && state.Resources == nil {
 			state.Resources = &resourceLedger{}
 		}
 		if ledger := state.Resources; ledger != nil {
-			ledger.machineKeys = make(map[string]bool)
-			for _, key := range tenant.MachineResourceKeys {
-				ledger.machineKeys[foldResourceKey(key)] = true
+			ledger.globalKeys = make(map[string]bool)
+			for _, key := range tenant.GlobalResourceKeys {
+				ledger.globalKeys[foldResourceKey(key)] = true
 			}
 			for id, entry := range ledger.Entries {
 				if entry.active() && entry.Request.ParentContext != nil {
@@ -147,7 +147,7 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 	}
 	// The JSON transaction copy deliberately excludes runtime configuration.
 	if next.Resources != nil {
-		next.Resources.machineKeys = s.states[tenant].Resources.machineKeys
+		next.Resources.globalKeys = s.states[tenant].Resources.globalKeys
 	}
 	if err := apply(&next); err != nil {
 		if err == errNoStoreChange {

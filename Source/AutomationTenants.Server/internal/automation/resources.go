@@ -110,17 +110,17 @@ func (e resourceEntry) holdsSlots() bool { return e.State == "granted" || e.Stat
 type resourceSlot struct{ key, machine string }
 
 func (l *resourceLedger) slot(owner, key string) resourceSlot {
-	if l.machineKeys[key] {
+	if !l.globalKeys[key] {
 		return resourceSlot{key, foldResourceKey(owner)}
 	}
 	return resourceSlot{key: key}
 }
 
 type resourceLedger struct {
-	machineKeys map[string]bool
-	ID          string                   `json:"id"`
-	Sequence    uint64                   `json:"sequence"`
-	Entries     map[string]resourceEntry `json:"entries"`
+	globalKeys map[string]bool
+	ID         string                   `json:"id"`
+	Sequence   uint64                   `json:"sequence"`
+	Entries    map[string]resourceEntry `json:"entries"`
 }
 
 func (l resourceLedger) clone() resourceLedger {
