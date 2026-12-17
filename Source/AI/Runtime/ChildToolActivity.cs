@@ -9,9 +9,9 @@ internal sealed class ChildToolActivity(ITurnChannel channel, string parent, Can
     {
         var key = call.Name switch
         {
-            "file_access_read" or "file_access_read_lines" or "file_access_write" or
+            "read" or "read_lines" or "file_access_read" or "file_access_read_lines" or "file_access_write" or
                 "file_access_edit" or "file_access_delete" => "fileName",
-            "file_access_ls" or "file_access_grep" => "directory",
+            "ls" or "grep" or "file_access_ls" or "file_access_grep" => "directory",
             "load_skill" => "skillName",
             "read_skill_resource" => "resourceName",
             _ => null

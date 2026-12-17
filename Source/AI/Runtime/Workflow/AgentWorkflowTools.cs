@@ -29,7 +29,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     public const int MaxSpawnsPerTurn = 16;
 
     private enum Operation { Spawn, Fanout, GroupChat, Handoff }
-    private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds);
+    private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds, string[]? Tasks = null);
     private readonly PregelNodeContext _context;
     private readonly string _owner;
     private readonly IReadOnlyDictionary<string, AgentHandler> _agents;
@@ -38,6 +38,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     private readonly Dictionary<string, Task<AgentWorkflowResult>> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _spawnStops = new(StringComparer.Ordinal);
     private readonly HashSet<string> _graphs;
+    private readonly HashSet<string> _workers;
     private readonly HashSet<string> _spawned = new(StringComparer.Ordinal);
     private bool _closed;
 
@@ -47,11 +48,13 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     /// <param name="callId">Stable tool call identity supplied by the host, never a model argument.</param>
     /// <param name="endTurn">Signals the host to stop inference when ownership transfers.</param>
     /// <param name="graphs">Deterministic graph delegates cannot take ownership or join a conversation.</param>
+    /// <param name="workers">Agents that cannot take ownership of the parent session.</param>
     public AgentWorkflowTools(PregelNodeContext context, string owner, IReadOnlyDictionary<string, AgentHandler> agents,
-        Func<string> callId, Action? endTurn = null, IEnumerable<string>? graphs = null)
+        Func<string> callId, Action? endTurn = null, IEnumerable<string>? graphs = null, IEnumerable<string>? workers = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         _graphs = new(graphs ?? [], StringComparer.Ordinal);
+        _workers = new(workers ?? [], StringComparer.Ordinal);
         _context = context;
         _owner = owner;
         _agents = new Dictionary<string, AgentHandler>(agents, StringComparer.Ordinal);
@@ -61,6 +64,35 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     }
 
     public IReadOnlyList<Delegate> Functions { get; }
+
+    /// <summary>Expose task-first calls when the host has selected a default worker.</summary>
+    public IReadOnlyList<Delegate> WithDefaultWorker(string worker)
+    {
+        if (!_agents.ContainsKey(worker)) throw new ArgumentException("Unknown worker.", nameof(worker));
+        var calls = new TaskCalls(this, worker);
+        return [calls.Spawn, Wait, calls.Fanout, GroupChat, Handoff];
+    }
+
+    private sealed class TaskCalls(AgentWorkflowTools workflow, string worker)
+    {
+        [Description("Start one independent task. Omit agent to use the default worker. Pass the returned ID to Wait.")]
+        public string Spawn(string task, CancellationToken cancellationToken, string? agent = null) =>
+            workflow.Spawn(agent ?? worker, task, cancellationToken);
+
+        [Description("Run independent tasks in parallel, one string per worker in tasks. Results follow input order. Optionally specify one agent per task in agents. For one shared assignment use task instead of tasks.")]
+        public Task<AgentWorkflowResult> Fanout(CancellationToken cancellationToken, string[]? tasks = null,
+            string[]? agents = null, string? task = null)
+        {
+            if (tasks == null && task != null && agents != null)
+                return workflow.Fanout(agents, task, cancellationToken);
+            if (task != null || tasks is not { Length: >= 1 and <= 16 } ||
+                tasks.Any(string.IsNullOrWhiteSpace) || agents != null && agents.Length != tasks.Length)
+                throw new ArgumentException("Supply 1–16 tasks and optionally one agent per task.");
+            agents ??= Enumerable.Repeat(worker, tasks.Length).ToArray();
+            var plan = workflow.Create(Operation.Fanout, agents, tasks[0]) with { Tasks = tasks.ToArray() };
+            return workflow.ExecuteAsync(workflow._callId(), plan, cancellationToken);
+        }
+    }
     /// <summary>When set, the host should forward this result and stop the current manager turn.</summary>
     public AgentWorkflowResult? Transfer { get; private set; }
 
@@ -157,6 +189,8 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
             throw new ArgumentException("Graph participants must be distinct.", nameof(agents));
         if (kind is Operation.Handoff or Operation.GroupChat && names.Any(_graphs.Contains))
             throw new ArgumentException("Graph agents support Spawn and Fanout only.");
+        if (kind == Operation.Handoff && _workers.Contains(names[0]))
+            throw new ArgumentException("This agent cannot take ownership.", nameof(agents));
         if (kind == Operation.Handoff && names[0] == _owner)
             throw new ArgumentException("Handoff requires a different owner.", nameof(agents));
         return new(kind, _owner, names, task, rounds);
@@ -166,7 +200,8 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
         _context.RunChildAsync<Plan, AgentWorkflowResult>(id, "agent-workflow:v1",
             _ => ValueTask.FromResult(request), (builder, saved) =>
             {
-                if (saved with { Agents = request.Agents } != request || !saved.Agents.SequenceEqual(request.Agents))
+                if (saved with { Agents = request.Agents, Tasks = request.Tasks } != request ||
+                    !saved.Agents.SequenceEqual(request.Agents) || !(saved.Tasks ?? []).SequenceEqual(request.Tasks ?? []))
                     throw new PregelException("agent_call_mismatch", "A tool call ID was reused with different arguments.");
                 return Build(builder, saved);
             }, token).AsTask();
@@ -194,7 +229,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
             var handler = _agents[name];
             var seat = i % plan.Agents.Length + 1;
             var round = i / plan.Agents.Length + 1;
-            var assignment = numbered
+            var assignment = plan.Tasks != null ? plan.Tasks[i] : numbered
                 ? $"You are participant {seat} of {plan.Agents.Length}. If there are numbered assignments, take assignment {seat}.\n{plan.Task}"
                 : plan.Task;
             if (plan.Kind == Operation.GroupChat) assignment = $"Round {round} of {plan.Rounds}. " + assignment;

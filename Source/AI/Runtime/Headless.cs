@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 internal sealed record Headless(ModelProvider Provider, string State, string SessionID, string TurnID,
     bool Interactive, bool Sandbox, bool ReadOnly, string? Workspace, string? Skills, MCPServer[] MCP, int Window, int Output)
 {
+    public DelegationDefaults Delegation { get; init; } = new();
     public string[] PluginRoles { get; init; } = [];
     public string[] ExtraSkills { get; init; } = [];
     public string[]? SelectedSkills { get; init; }
@@ -73,13 +74,14 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
 
 #pragma warning disable MAAI001 // Experimental Harness providers in the pinned SDK.
 // The role limits the session grant. A foreground handoff must not bypass the same limit.
-internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, bool Unattended, bool HostAuthority)
+internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, bool Unattended, bool HostAuthority, bool LocalShell)
 {
-    public static CapabilityProfile Resolve(AgentRoleDefinition role, AgentRoleDefinition owner, bool root, bool builtIn, Headless? config)
+    public static CapabilityProfile Resolve(AgentDefinition role, AgentDefinition owner, bool root, bool builtIn, bool hostOwner, Headless? config)
     {
         var unattended = !root && (config is { Interactive: false } or { UnattendedChildren: true });
-        var writer = role.Writable && owner.Writable && !unattended && (root && config?.Scheduled != true || config?.ReadOnly != true);
-        return new(root, writer, unattended, root && writer && builtIn);
+        var writer = role.Writable && owner.Writable && !unattended && (root || config?.Delegation.ReadOnly != true) && (root && config?.Scheduled != true || config?.ReadOnly != true);
+        var host = root && writer && builtIn;
+        return new(root, writer, unattended, host, host || writer && (builtIn || role.Access == AgentAccess.FullAccess) && (hostOwner || owner.Access == AgentAccess.FullAccess));
     }
 }
 
@@ -103,21 +105,32 @@ internal static class RuntimeTools
             options.DisableAgentSkillsProvider = false;
             options.AgentSkillsSource = Skills(roots, config?.SelectedSkills);
         }
+        var foreground = browser && config?.Scheduled == false && !profile.Unattended;
         // Other approval requests use the active conversation's permission in BrowserRun.
         options.ToolApprovalAgentOptions = new()
         {
             AutoApprovalRules = browser && (root || (!profile.Root && profile.WritableRole && !profile.Unattended)) && config is { FullAccess: true, Scheduled: false, ReadOnly: false }
                 ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.AllToolsAutoApprovalRule]
+                : foreground && !profile.WritableRole
+                ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, ReadOnlyWorkspace.ApproveRead]
                 : !profile.WritableRole
                 ? [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule, FileAccessProvider.ReadOnlyToolsAutoApprovalRule]
                 : [AgentSkillsProvider.ReadOnlyToolsAutoApprovalRule]
         };
         if (config?.Workspace != null && (!profile.Root || config.Interactive))
         {
-            options.FileAccessStore = config.AdditionalRoots.Length == 0
+            AgentFileStore files = config.AdditionalRoots.Length == 0
                 ? new FileSystemAgentFileStore(config.Workspace)
                 : new WorkspaceFileStore(config.Workspace, config.AdditionalRoots);
-            options.FileAccessProviderOptions = new() { DisableWriteTools = !profile.WritableRole || config.ReadOnly };
+            if (!foreground)
+            {
+                options.FileAccessStore = files;
+                options.FileAccessProviderOptions = new() { DisableWriteTools = !profile.WritableRole || config.ReadOnly };
+            }
+            else if (!profile.WritableRole)
+                options.AIContextProviders = [new ReadOnlyWorkspace(files)];
+            else if (!config.ReadOnly)
+                options.ChatOptions!.Tools!.Add(new WorkspacePatch(files).Tool());
         }
         if (profile.Unattended) return;
 
@@ -126,19 +139,24 @@ internal static class RuntimeTools
         {
             if (config.FullAccess && (!browser || config.Sandbox || config.ReadOnly)) throw new UnauthorizedAccessException();
             var shell = OperatingSystem.IsWindows() ? "PowerShell" : "bash";
-            var local = config.FullAccess && profile.HostAuthority;
+            var local = config.FullAccess && profile.LocalShell;
             var description = local
                 ? $"Run a local {shell} command as the current user, starting in the workspace. No sandbox. Timeout 30 seconds."
                 : $"Run a sandboxed {shell} command in the {(config.ReadOnly ? "read-only" : "writable")} workspace. No network. Timeout 30 seconds.";
             Func<string, CancellationToken, Task<string>> run = local
                 ? new LocalShell(config.Workspace).RunShellAsync
                 : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync;
-            tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: "run_shell", description: description)));
+            tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: foreground ? "shell_command" : "run_shell", description: description +
+                (foreground ? " Use for reading files, listing directories and searching with rg." : ""))));
         }
         if ((config?.MCP ?? web?.Servers) is { Length: > 0 } || mcp.DesktopTools.Length > 0)
         {
-            if (browser) tools.Add(mcp.EnableSearch());
-            options.AIContextProviders = [mcp];
+            options.AIContextProviders = [.. options.AIContextProviders ?? [], mcp];
+        }
+        if (browser)
+        {
+            mcp.Exposure = new ToolExposure { Scheduled = config?.Scheduled == true };
+            tools.Add(mcp.Exposure.SearchTool);
         }
     }
 

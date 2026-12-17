@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-internal sealed record ChildSession(string ID, string Agent, string Turn);
+internal sealed record ChildSession(string ID, string Agent, string Turn, string? Route = null);
 internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null);
 
 // One writer per conversation. Pregel commits the node before the session pointer moves.
@@ -66,10 +66,10 @@ internal sealed class TurnStore : IDisposable
 
     public void Dispose() => _lease.Dispose();
     // A child checkpoint is immutable. Only the committed conversation publishes handles.
-    public void SaveChild(string id, string agent, JsonElement session)
+    public void SaveChild(string id, string agent, JsonElement session, string? route)
     {
         Write(Path.Combine(_turn, "session-" + id), session);
-        Write(Path.Combine(_turn, "child-" + id), new ChildSession(id, agent, ID));
+        Write(Path.Combine(_turn, "child-" + id), new ChildSession(id, agent, ID, route));
     }
 
     public JsonElement LoadChild(ChildSession child) =>
@@ -151,7 +151,7 @@ internal sealed class TurnStore : IDisposable
 
     // Replaying the same model decisions restores MAF's function call IDs. Workflow tools
     // run against Pregel checkpoints again so the pending Spawn table and Handoff are rebuilt.
-    internal sealed class JournalClient(IChatClient inner, TurnStore store, string scope, RunBudget budget, AgentRoleDefinition role, string agentId, string? childBudget, MCPHost mcp,
+    internal sealed class JournalClient(IChatClient inner, TurnStore store, string scope, RunBudget budget, AgentDefinition role, string agentId, string? childBudget, MCPHost mcp,
         Bridge? host, bool reportUsage, ITurnChannel? browser, ContextCompactor? compactor)
         : DelegatingChatClient(budget.Wrap(inner, role, agentId, childBudget))
     {
@@ -172,6 +172,11 @@ internal sealed class TurnStore : IDisposable
             await mcp.RefreshAsync(options, history, host, store, scope, cancellationToken);
             if (role.AllowedTools != null && options?.Tools != null)
                 options.Tools = options.Tools.Where(t => role.Allows(t.Name)).ToList();
+            if (mcp.Exposure is { } exposure && options?.Tools != null)
+            {
+                options = options.Clone();
+                options.Tools = exposure.Select(options.Tools, mcp.Searchable, role);
+            }
             void CheckCalls(ChatResponseUpdate update, bool replay)
             {
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())

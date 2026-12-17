@@ -17,7 +17,7 @@ export function registerGoogleSkills(ctx, { isEnabled }) {
     id,
     summary: { name: `google-${id}`, description: `Use ${label} through the Google Suite connector.`, invocation, provider, source: 'bundled' },
     content: [
-      `Use \`search_mcp_tools\` to discover typed tools in \`google.${id}\`. Heron manages Google authorization.`,
+      `Use \`tool_search\` to discover typed tools in \`google.${id}\`. Heron manages Google authorization.`,
       guides[id],
     ].join('\n\n'),
   }))

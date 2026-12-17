@@ -33,7 +33,7 @@ internal sealed class RunBudget : IDisposable
         _limit = tokens;
     }
 
-    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store, bool interactiveChat = false, int orchestrationWindow = 0)
+    public static RunBudget FromEnvironment(CancellationTokenSource lifetime, TurnStore store, bool interactiveChat = false, int orchestrationWindow = 0, int parallelism = 4)
     {
         static int Read(string name, int fallback)
         {
@@ -48,17 +48,17 @@ internal sealed class RunBudget : IDisposable
             ? null : Read("HERON_MAF_MAX_TOKENS", 262144);
         int? childLimit = limit == null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HERON_MAF_CHILD_MAX_TOKENS"))
             ? null : Read("HERON_MAF_CHILD_MAX_TOKENS", Math.Clamp((limit ?? 0) / 4, 1, orchestrationWindow > 0 ? 250000 : 65536));
-        return new(lifetime, store, Read("HERON_MAF_MAX_CONCURRENCY", 4), limit,
+        return new(lifetime, store, Read("HERON_MAF_MAX_CONCURRENCY", parallelism), limit,
             Read("HERON_MAF_ROOT_RESERVE_TOKENS", Math.Clamp((limit ?? 0) / 10, 1, 16384)), childLimit);
     }
 
     public string? Failure => Volatile.Read(ref _failure);
     public Action<string, string, long, long, bool>? Charged { get; set; }
-    public IChatClient Wrap(IChatClient client, AgentRoleDefinition role, string scope, string? child) => new MeteredClient(client, this, role, scope, child);
+    public IChatClient Wrap(IChatClient client, AgentDefinition role, string scope, string? child) => new MeteredClient(client, this, role, scope, child);
     public void Dispose() => _slots.Dispose();
 
     // External CLIs expose their final text but not every internal inference.
-    public async Task<string> ExternalAsync(AgentRoleDefinition role, string scope, string child, string task,
+    public async Task<string> ExternalAsync(AgentDefinition role, string scope, string child, string task,
         Func<CancellationToken, Task<string>> execute, CancellationToken token)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
@@ -89,7 +89,7 @@ internal sealed class RunBudget : IDisposable
     // A reservation is held only during a model call, never while awaiting a tool or child.
     // A sibling's in-flight reservation is not spent tokens. Wait for settlement before
     // refusing a request that cannot fit beside it. No permit is held across tool calls.
-    private async ValueTask<long> AdmitAsync(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls, CancellationToken token)
+    private async ValueTask<long> AdmitAsync(AgentDefinition role, string? child, long prompt, ChatOptions controls, CancellationToken token)
     {
         while (true)
         {
@@ -108,7 +108,7 @@ internal sealed class RunBudget : IDisposable
         }
     }
 
-    private long AdmitLocked(AgentRoleDefinition role, string? child, long prompt, ChatOptions controls)
+    private long AdmitLocked(AgentDefinition role, string? child, long prompt, ChatOptions controls)
     {
         if (_used >= _limit) Exhausted();
         var available = (_limit - _used - _held) ?? long.MaxValue;
@@ -133,7 +133,7 @@ internal sealed class RunBudget : IDisposable
         return held;
     }
 
-    private void Settle(AgentRoleDefinition role, string scope, string? child, long held, long cost, bool estimated)
+    private void Settle(AgentDefinition role, string scope, string? child, long held, long cost, bool estimated)
     {
         lock (_accounting)
         {
@@ -154,7 +154,7 @@ internal sealed class RunBudget : IDisposable
         }
     }
 
-    private sealed class MeteredClient(IChatClient inner, RunBudget budget, AgentRoleDefinition role, string scope,
+    private sealed class MeteredClient(IChatClient inner, RunBudget budget, AgentDefinition role, string scope,
         string? child) : DelegatingChatClient(inner)
     {
         public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,

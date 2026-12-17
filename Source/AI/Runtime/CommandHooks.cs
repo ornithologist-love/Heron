@@ -51,7 +51,7 @@ internal sealed class CommandHooks
         string? source = null)
     {
         if (!_events.TryGetValue(name, out var groups)) return true;
-        var tool = call?.Name is "run_shell" ? "Bash" : call?.Name;
+        var tool = call?.Name is "run_shell" or "shell_command" ? "Bash" : call?.Name;
         var match = tool ?? source ?? (id == "main" ? null : role);
         var blocking = name is "UserPromptSubmit" or "PreToolUse" or "PermissionRequest";
         string? input = null;

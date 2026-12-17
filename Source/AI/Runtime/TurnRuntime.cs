@@ -10,7 +10,12 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
 {
     // All sibling workflows in this session turn share one Pregel resource pool.
     private readonly PregelLocalResourceCoordinator _roleResources = new();
-    private readonly AgentCatalog _catalog = new(direct, AgentGraphRegistry.Snapshot());
+    private readonly AgentCatalog _catalog = new(direct, AgentGraphRegistry.Snapshot(), (browser as BrowserRun)?.AgentRoutes);
+    private ChatMessage[] _parentMessages = [];
+    private string? WorkerRoute(string name) => name == "implementer" && browser is BrowserRun { External: false }
+        ? direct?.Delegation.ModelID : null;
+    private string? SessionRoute(string name) => WorkerRoute(name) ?? _catalog.RouteID(name);
+
     private readonly CommandHooks? _hooks = CommandHooks.Load(direct, store);
     private static readonly AsyncLocal<FunctionCallContent?> ExternalCall = new();
     private static FunctionCallContent? CurrentCall => ExternalCall.Value ?? FunctionInvokingChatClient.CurrentContext?.CallContent;
@@ -44,15 +49,24 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (external?.External != true && direct?.NoTools != true && (direct?.MCP ?? web?.Servers) is { Length: > 0 } servers)
             await connections.ConnectAsync(servers, token);
         var owner = store.Previous.Owner;
-        var instructions = $"You are {owner}. {_catalog.Roles[owner].Instructions} Use only the tools provided for this turn. ";
+        var leader = _catalog.Roles[owner];
+        bool Eligible(AgentDefinition role)
+        {
+            if (leader.Delegates != null && !leader.Delegates.Contains(role.Name)) return false;
+            if (role.Execution is { Provider: not null } or { External: not null })
+                return external?.External != true && _catalog.Routes.ContainsKey(role.Name);
+            return external?.External != true || role is { AllowedTools: null, Model: null, Skills: null };
+        }
+        var instructions = $"You are {owner}. {leader.Instructions} Use only the tools provided for this turn. ";
         if (browser != null) instructions += browser.Instructions;
         var roster = _catalog.Roles.Keys.Where(name => name != "manager" || owner != name)
-            .Where(name => external?.External != true || _catalog.Roles[name] is { AllowedTools: null, Model: null })
+            .Where(name => Eligible(_catalog.Roles[name]))
             .ToDictionary(name => name, _ => (AgentHandler)Speak);
         if (orchestrate && _catalog.IsHost(owner) && direct is { NoTools: false, Restricted: false, ReadOnly: false })
         {
             foreach (var graph in _catalog.Graphs.Values)
             {
+                if (leader.Delegates != null && !leader.Delegates.Contains(graph.Name)) continue;
                 var handler = graph.Bind(context);
                 roster.Add(graph.Name, async (turn, stop) =>
                 {
@@ -78,15 +92,27 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         string answer;
         await using (var tools = new AgentWorkflowTools(context, owner, roster,
             () => CurrentCall!.CallId,
-            () => { if (FunctionInvokingChatClient.CurrentContext is { } ctx) ctx.Terminate = true; }, _catalog.Graphs.Keys))
+            () => { if (FunctionInvokingChatClient.CurrentContext is { } ctx) ctx.Terminate = true; }, _catalog.Graphs.Keys,
+            _catalog.Roles.Keys.Where(_catalog.WorkerOnly)))
         {
             AIFunction[] functions = [];
-            if (orchestrate && _catalog.IsBuiltIn(owner))
+            if (orchestrate && roster.Count > 0 && (_catalog.IsBuiltIn(owner) || leader.Delegates != null))
             {
+                foreach (var role in _catalog.Roles.Values.Where(r => roster.ContainsKey(r.Name)))
+                {
+                    if (role.DisplayName != null || role.Description != null)
+                        instructions += $" Agent {role.Name} ({role.DisplayName ?? role.Name}): {role.Description}. ";
+                    if (_catalog.WorkerOnly(role.Name))
+                        instructions += $" Do not Handoff to {role.Name}. ";
+                }
+                var taskFirst = roster.ContainsKey("implementer");
+                if (taskFirst)
+                    instructions += " Delegate work directly without inventing personas. Use Spawn(task) or Fanout(tasks) with one self-contained task per worker. " +
+                        "Omit agent names unless you need a specific capability. Give parallel writers disjoint files. ";
                 instructions += " Answer single-step questions and make small edits to one known file directly. " +
                     "Do not Spawn or start GroupChat for routine work, redundant opinions or tasks you can finish directly. " +
                     "Use Fanout for parallel evidence gathering and Spawn for isolated long-context retrieval. " +
-                    "Fanout can repeat a role. Put all roles in agents and give numbered assignments in task, one per position. " +
+                    "Fanout can repeat a role. " +
                     "For independent cross-checks use reviewer, and for an explicit change of responsibility use Handoff. " +
                     $"Use GroupChat only when independent reviewers need to reconcile conflicting evidence, for 1 to {AgentWorkflowTools.MaxGroupChatRounds} rounds. " +
                     $"Spawn allows {AgentWorkflowTools.MaxPendingSpawns} outstanding tasks and {AgentWorkflowTools.MaxSpawnsPerTurn} total per turn, including ContinueAgent. " +
@@ -95,10 +121,12 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                     "Pass the goal and key workspace paths or artifact references, not full file contents. Ask for findings with evidence paths. " +
                     "Include constraints on length, language and output format verbatim in the delegated task or GroupChat topic. " +
                     "Pass the exact task ID from Spawn to Wait. Never construct a graph or write a tool call as message text.";
-                functions = tools.Functions.Select(f => new Operation(AIFunctionFactory.Create(f), direct == null, browser)).ToArray();
+                functions = (taskFirst ? tools.WithDefaultWorker("implementer") : tools.Functions).Select(f => new Operation(AIFunctionFactory.Create(f), direct == null, browser)).ToArray();
                 if (store.Previous.Children is { Length: > 0 } children)
                 {
-                    var saved = children.Where(child => roster.ContainsKey(child.Agent)).ToDictionary(child => child.ID);
+                    var saved = children.Where(child => roster.ContainsKey(child.Agent) &&
+                        _catalog.Roles.TryGetValue(child.Agent, out var definition) && definition.Lifetime == AgentLifetime.Persistent &&
+                        child.Route == SessionRoute(child.Agent)).ToDictionary(child => child.ID);
                     string ContinueAgent(string sessionId, string task, CancellationToken cancellationToken)
                     {
                         if (!saved.TryGetValue(sessionId, out var previous))
@@ -143,7 +171,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var reads = new HashSet<string>();
         foreach (var content in history.SelectMany(message => message.Contents))
         {
-            if (content is FunctionCallContent { Name: "file_access_grep" or "file_access_ls" or
+            if (content is FunctionCallContent { Name: "read" or "read_lines" or "grep" or "ls" or "shell_command" or "file_access_grep" or "file_access_ls" or
                 "file_access_read" or "file_access_read_lines" } call)
                 reads.Add(call.CallId);
             if (content is not FunctionResultContent result || !reads.Remove(result.CallId) || result.Exception != null)
@@ -182,10 +210,10 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             var assignment = turn.Task;
             if (turn.History.Count > 0)
                 assignment += "\nPrevious replies for reference:\n" + string.Join("\n", turn.History.Select(m => m.Seat is int seat ? $"{m.Agent} #{seat}: {m.Text}" : $"{m.Agent}: {m.Text}"));
-            var instructions = $"You are {turn.Agent}. {_catalog.Roles[turn.Agent].Instructions} Give only your own brief reply. " +
-                "Read referenced files and artifacts as needed using available tools. Report findings, evidence paths with line numbers, " +
-                "and unresolved gaps. State which references you could not access. Do not paste entire files. " +
-                "Honor the task's exact length, language and format. Do not simulate other participants or repeat their messages.";
+            var instructions = $"You are {turn.Agent}. {_catalog.Roles[turn.Agent].Instructions} " +
+                (call?.Name == "Handoff" ? "Take over the conversation and answer the user directly. " :
+                    "Return only your own result, evidence and blockers. ") +
+                "Honor the task's language and output format. " + browser?.Instructions;
             ChildSession? previous = null;
             if (call?.Name == "ContinueAgent" && !_continuations.TryGetValue(call.CallId, out previous))
                 throw new InvalidOperationException("Missing child session for continuation.");
@@ -224,9 +252,31 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
     {
         var scope = context.InvocationId.Value;
         var role = _catalog.Roles[name];
-        if (browser is BrowserRun { Agent: { } peer } managerRun)
+        var owner = store.Previous.Owner;
+        var leader = _catalog.Roles[owner];
+        if (!root)
         {
-            var writable = role.Writable && _catalog.Roles[store.Previous.Owner].Writable;
+            if (leader.AllowedTools is { } allowed)
+                role = role with { AllowedTools = role.AllowedTools?.Intersect(allowed).ToArray() ?? allowed };
+            if (leader.Skills is { } skills)
+                role = role with { Skills = role.Skills?.Intersect(skills).ToArray() ?? skills };
+        }
+        var profile = CapabilityProfile.Resolve(role, _catalog.Roles[owner], root, _catalog.IsBuiltIn(name), _catalog.IsHost(owner), direct);
+        spawned &= role.Lifetime == AgentLifetime.Persistent;
+        var selected = _catalog.Routes.GetValueOrDefault(name);
+        var handoff = !root && CurrentCall?.Name == "Handoff";
+        if (!root && !handoff && WorkerRoute(name) is { } routeID && browser is BrowserRun local)
+            selected = local.AgentRoutes.FirstOrDefault(c => c.ID == routeID && !c.Gateway && c.Agent?.Protocol != "ag-ui")
+                ?? throw new AgentTaskException("agent_unavailable", "默认子 Agent 模型不可用，请在编排设置中重新选择。");
+        if (!root && (selected?.Agent != null || browser is BrowserRun { External: true }) &&
+            (role.AllowedTools != null || role.Skills != null))
+            throw new AgentTaskException("tool_denied", "外部执行器无法应用当前工具或技能限制。");
+        if (selected == null && role.Execution is ({ Provider: not null } or { External: not null }))
+            throw new InvalidOperationException("Agent route unavailable.");
+        var effortLevel = role.Execution?.ReasoningEffort ?? selected?.DefaultEffort ?? (selected == null ? direct?.ReasoningEffort : null);
+        if (browser is BrowserRun managerRun && (selected?.Agent ?? managerRun.Agent) is { } peer)
+        {
+            var writable = profile.WritableRole;
             if (root) return await managerRun.RunExternalAsync(instructions, functions, token, writable);
             var workerID = ChildID(scope);
             string? resume = previous == null ? null : store.LoadChild(previous).GetString();
@@ -235,26 +285,33 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             return await budget.ExternalAsync(role, scope, childBudget!, task, async stop =>
             {
                 var session = await peer.RunAsync(direct!.Workspace!, resume, task, channel, stop,
-                    writable && !direct.ReadOnly ? "workspace-write" : "read-only", _ => { }, _ => { }, direct.ReasoningEffort);
-                if (spawned) store.SaveChild(workerID, name, JsonSerializer.SerializeToElement(session));
+                    !writable || direct.ReadOnly ? "read-only" :
+                        profile.LocalShell && direct.FullAccess ? WebChat.FullAccess : "workspace-write",
+                    _ => { }, _ => { }, effortLevel);
+                if (spawned) store.SaveChild(workerID, name, JsonSerializer.SerializeToElement(session), SessionRoute(name));
                 return channel.Answer;
             }, token);
         }
-        var transport = browser?.CreateClient(role.Model) ?? (direct != null
+        using var binding = selected?.Local();
+        var transport = binding?.CreateClient() ?? browser?.CreateClient(role.Model) ?? (direct != null
             ? (direct.Provider with { Model = role.Model ?? direct.Provider.Model }).CreateClient()
             : web?.CreateClient() ?? new ModelClient(bridge, model, root));
         var window = direct?.Window ?? web?.Window;
         var output = direct?.Output ?? web?.Output;
-        if (direct != null && role.Model is { } route && route != direct.Provider.Model &&
+        if (selected != null) (window, output) = selected.Provider.Limits();
+        else if (direct != null && role.Model is { } route && route != direct.Provider.Model &&
             direct.Provider.ModelLimits?.TryGetValue(route, out var limits) == true)
             (window, output) = limits;
         var compactor = window != null && transport.GetService<ModelClient>() == null
             ? new ContextCompactor(window.Value, output!.Value) : null;
-        var profile = CapabilityProfile.Resolve(role, _catalog.Roles[store.Previous.Owner], root, _catalog.IsBuiltIn(name), direct);
+
         var mcp = _mcp.ForAgent();
-        if (browser is BrowserRun { Web: { } providerWeb } && direct?.NoTools != true && !profile.Unattended)
+        if ((binding == null ? (browser as BrowserRun)?.Web : binding.Web) is { } providerWeb && direct?.NoTools != true && !profile.Unattended)
             functions = [.. functions, .. providerWeb.Tools()];
-        if (root && _catalog.IsHost(name) && browser is BrowserRun { Desktop: { } desktop } &&
+        var inheritHost = !root && profile.WritableRole && _catalog.IsHost(owner) && _catalog.IsHost(name) &&
+            direct is { Interactive: true, Scheduled: false, Restricted: false, NoTools: false, ReadOnly: false };
+        if (inheritHost && browser is BrowserRun { OpenTool: { } open }) functions = [.. functions, open];
+        if ((root && _catalog.IsHost(name) || inheritHost) && browser is BrowserRun { Desktop: { } desktop } &&
             direct is { Scheduled: false, NoTools: false })
             mcp.DesktopTools = desktop.Tools().Where(t => role.Allows(t.Name)).ToArray();
         var hosted = root && web != null;
@@ -270,18 +327,18 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (gpt)
             instructions += "\nContinue across tool results without repeating tool preambles or user constraints. " +
                 "Use independent read tools together when possible. Report only meaningful progress or blockers. " +
-                "If available, use todos_get_remaining to recover task state when needed.";
-        var hostTools = profile.HostAuthority ? native.Select(t => store.Bind(scope, t)) : [];
+                "When needed, find todos_get_remaining via tool_search to recover task state.";
+        var hostTools = profile.HostAuthority || inheritHost ? native.Select(t => store.Bind(scope, t)) : [];
         var persist = direct != null && root;
         var history = window == null ? null : new InMemoryChatHistoryProvider();
         var chatOptions = new ChatOptions { Tools = [.. hostTools, .. functions] };
-        if (direct?.ReasoningEffort is { Length: > 0 } effort &&
+        if (direct != null && effortLevel is { Length: > 0 } effort &&
             (effort is "minimal" or "low" or "medium" or "high" or "xhigh" or "max" ||
              effort == "off" && direct.ExplicitOffEffort))
         {
             // The common ReasoningEffort enum loses provider-specific levels such as max.
 #pragma warning disable OPENAI001
-            chatOptions.RawRepresentationFactory = _ => direct.Provider.API == "openai-responses"
+            chatOptions.RawRepresentationFactory = _ => (selected?.Provider ?? direct.Provider).API == "openai-responses"
                 ? new OpenAI.Responses.CreateResponseOptions
                 {
                     ReasoningOptions = new() { ReasoningEffortLevel = new OpenAI.Responses.ResponseReasoningEffortLevel(effort) }
@@ -299,7 +356,11 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             DisableTodoProvider = true, DisableAgentModeProvider = true, DisableAgentSkillsProvider = true,
             MaximumIterationsPerRequest = 32
         };
-        RuntimeTools.Configure(direct, web, options, store, mcp, browser != null, profile);
+        var config = direct;
+        if (config != null && role.Skills != null)
+            config = config with { SelectedSkills = config.SelectedSkills?.Intersect(role.Skills).ToArray() ?? role.Skills };
+        RuntimeTools.Configure(config, web, options, store, mcp, browser != null, profile);
+        using var reader = options.AIContextProviders?.OfType<ReadOnlyWorkspace>().SingleOrDefault();
         if (gpt && !options.DisableTodoProvider)
         {
             // Keep the SDK tools and session state without a synthetic user message after every tool.
@@ -326,6 +387,16 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             ? web!.Messages.Where(m => m.Role != "system").Select(m => m.ToChat()).ToArray()
             : [new(ChatRole.User, prompt)];
         if (root && browser != null) messages = browser.Input(prompt, saved == null);
+        if (handoff)
+        {
+            // Only forward visible dialogue, never partial tool calls, private reasoning or unrelated tool output.
+            var recent = _parentMessages.Where(m => m.Role == ChatRole.User || m.Role == ChatRole.Assistant)
+                .Where(m => !string.IsNullOrWhiteSpace(m.Text) &&
+                    !m.Text.StartsWith("### Current todo list\n", StringComparison.Ordinal)).TakeLast(8)
+                .Select(m => new ChatMessage(m.Role, m.Text.Length <= 4000 ? m.Text :
+                    m.Text[..(char.IsHighSurrogate(m.Text[3999]) ? 3999 : 4000)]));
+            messages = [.. recent, .. messages];
+        }
         using var progress = !root && browser != null ? new ChildToolActivity(browser, id, token) : null;
         if (progress != null) client.OnCall = progress.Start;
         var approvalCycles = 0;
@@ -333,7 +404,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         {
             // A new model step starts a fresh batch of approvals. Token budgets span batches.
             approvalCycles = 0;
-            if (!root && !hosted) LimitFileResults(incoming);
+            if (root) _parentMessages = incoming;
+            else if (!hosted) LimitFileResults(incoming);
             progress?.Observe(incoming);
             if (browser is BrowserRun live) live.ClaimSteering(id, incoming);
         };
@@ -407,7 +479,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             _session = await agent.SerializeSessionAsync(session, cancellationToken: token);
         }
         else if (spawned)
-            store.SaveChild(id, name, await agent.SerializeSessionAsync(session, cancellationToken: token));
+            store.SaveChild(id, name, await agent.SerializeSessionAsync(session, cancellationToken: token), SessionRoute(name));
         if (!root && _hooks != null) await _hooks.Emit("SubagentStop", token, id, name, answer: text.ToString());
         return text.ToString();
     }

@@ -8,6 +8,6 @@
 
 发行方可通过 `HERON_GOOGLE_CONNECTOR_CLIENT_FILE` 给宿主预置 Google Desktop OAuth 客户端。该环境变量指向 Google Cloud 下载的桌面应用客户端 JSON 的绝对路径。个人安装可以在设置页导入客户端。启用新服务后，可选择「更新 Google 授权」，一次申请当前启用的服务所需权限。Google Cloud 项目需启用对应 API。 [Google 桌面应用 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)
 
-插件直接使用 Google Workspace REST API，可以在 Windows、macOS 和 Linux 上使用。会话通过 `search_mcp_tools` 按需发现工具，也可调用随插件提供的 Skill，例如 `/google-sheets`。Docs 的替换支持只读预览，写入由当前会话审批。
+插件直接使用 Google Workspace REST API，可以在 Windows、macOS 和 Linux 上使用。会话通过 `tool_search` 按需发现工具，也可调用随插件提供的 Skill，例如 `/google-sheets`。Docs 的替换支持只读预览，写入由当前会话审批。
 
 授权、工具和会话的边界见 [扩展架构](../../Docs/architecture/extensions.md#google-connector)。

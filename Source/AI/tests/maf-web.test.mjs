@@ -15,6 +15,9 @@ const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist
 
 const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
 
+const patch = body => ['apply_patch', { input: '*** Begin Patch\n' + body + '\n*** End Patch' }]
+const readFruit = ['shell_command', { command: 'cat fruit.txt' }]
+
 async function webFixture(t, decide, { mcp, env, usage, limits, roles, desktop = false, orchestrate = true, peer } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'maf-browser-'))
   const workspace = path.join(dir, 'workspace')
@@ -154,14 +157,39 @@ test('removing an MCP server preserves chat history across restart', webOptions,
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('workspace patch validates all hunks and rejects paths outside the workspace', webOptions, async t => {
+  const edits = [
+    '*** Add File: a.txt\n+old\n*** Add File: b.txt\n+second',
+    '*** Delete File: b.txt\n*** Update File: a.txt\n@@\n-missing\n+bad',
+    '*** Update File: a.txt\n*** Move to: c.txt\n@@\n-old\n+new',
+    '*** Add File: ../escape.txt\n+bad',
+    '*** Delete File: c.txt',
+  ]
+  const { chat, call, workspace, until } = await webFixture(t, (_, step) =>
+    step % 2 ? patch(edits[(step - 1) / 2]) : 'done', { orchestrate: false })
+  const permission = 'danger-full-access'
+  await call(chat + '/configuration', { permission, confirmFullAccess: true })
+  for (let i = 0; i < edits.length; i++) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'edit', permission })).status, 202)
+    const state = await until(s => s.pending || !s.chat.active)
+    assert.equal(state.rounds.at(-1).status, 'completed')
+    assert.ok(existsSync(path.join(workspace, 'b.txt')))
+    assert.equal(existsSync(path.join(workspace, 'a.txt')), i < 2)
+    assert.equal(existsSync(path.join(workspace, 'c.txt')), i === 2 || i === 3)
+    if (i === 2) assert.equal((await readFile(path.join(workspace, 'c.txt'), 'utf8')).trim(), 'new')
+    assert.ok(!existsSync(path.join(workspace, '..', 'escape.txt')))
+  }
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('extra directories survive restart, respect revocation and full access skips file prompts', webOptions, async t => {
   let prefix
   const { chat, call, scheduled, seen, workspace, restart, until } = await webFixture(t, (messages, step) => {
     prefix ??= JSON.stringify(messages).match(/@root-[a-f0-9]+/i)?.[0]
-    if (step === 1) return ['file_access_ls', {}]
-    if (step === 2) return ['file_access_read', { fileName: prefix + '/pear.txt' }]
-    if (step === 3) return ['file_access_write', { fileName: prefix + '/fig.txt', content: 'apple' }]
-    if (step === 5) return ['file_access_read', { fileName: prefix + '/pear.txt' }]
+    if (step === 1) return patch('*** Add File: ' + prefix + '/fig.txt\n+pear')
+    if (step === 2) return ['shell_command', { command: "cat '" + path.join(extra, 'pear.txt') + "'" }]
+    if (step === 3) return patch('*** Update File: ' + prefix + '/fig.txt\n@@\n-pear\n+apple')
+    if (step === 5) return patch('*** Delete File: ' + prefix + '/pear.txt')
     return 'done'
   }, { desktop: true, orchestrate: false })
   const extra = path.join(workspace, '..', 'fruit')
@@ -181,10 +209,10 @@ test('extra directories survive restart, respect revocation and full access skip
   }
   await run()
   assert.match(JSON.stringify(seen[2].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
-  assert.equal((await readFile(path.join(extra, 'fig.txt'), 'utf8')).replace(/^\uFEFF/, ''), 'apple')
+  assert.equal((await readFile(path.join(extra, 'fig.txt'), 'utf8')).replace(/^\uFEFF/, ''), 'apple\n')
   assert.equal((await (await folders([], extra)).json()).roots.length, 1)
   await run()
-  assert.doesNotMatch(JSON.stringify(seen[5].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
+  assert.equal(await readFile(path.join(extra, 'pear.txt'), 'utf8'), 'yellow-pear')
 })
 
 test('directory watch invalidates on disk changes and rejects traversal', webOptions, async t => {
@@ -227,6 +255,118 @@ test('workspace file download preserves binary bytes and desktop reveal rejects 
   const { fileRevealSupported } = await (await call('bootstrap')).json()
   assert.equal(typeof fileRevealSupported, 'boolean')
   assert.equal((await call(chat + '/files/reveal', { path: outside })).status, fileRevealSupported ? 403 : 404)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('agent profiles select a registered executor and constrain the child to the parent grant', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, (_, step) => step === 1
+    ? ['Fanout', { agents: ['orchard'], task: 'peach' }] : 'done',
+  { peer: routePeer, roles: [
+    { name: 'orchard', instructions: 'Inspect', access: 'FullAccess', execution: { external: 'codex' } },
+    { name: 'unavailable', instructions: 'Inspect', execution: { external: 'missing' } }
+  ] })
+  assert.equal((await call(chat + '/configuration', { permission: 'read-only' })).status, 200)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).status, 202)
+  const state = await until(s => !s.chat.active)
+  assert.equal(state.rounds.at(-1).status, 'completed')
+  assert.doesNotMatch(JSON.stringify(seen[0].messages), /unavailable/)
+  assert.match(JSON.stringify(seen.at(-1).messages.at(-1)), /readOnly-seen/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('ephemeral agents get only configured tools and publish no continuation after restart', webOptions, async t => {
+  const { call, chat, until, seen, restart } = await webFixture(t, (_, step) => step === 1
+    ? ['Spawn', { agent: 'picker', task: 'collect' }] : 'done',
+  { roles: [{ name: 'picker', description: 'Pick fruit', instructions: 'Harvest apples',
+    lifetime: 'Ephemeral', allowedTools: ['read'] }] })
+  for (const text of ['collect', 'again']) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+    if (text === 'collect') await restart()
+  }
+  assert.match(JSON.stringify(seen[0].messages), /Pick fruit/)
+  const child = seen.find(req => JSON.stringify(req.messages).includes('Harvest apples'))
+  assert.deepEqual(child.tools.map(tool => tool.function.name), ['read'])
+  assert.ok(!seen.at(-1).tools.some(tool => tool.function.name === 'ContinueAgent'))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('a persistent agent uses its registered provider model and keeps its continuation', webOptions, async t => {
+  const { call, chat, until, seen, endpoint } = await webFixture(t, (_, step) => step === 1
+    ? ['Spawn', { agent: 'picker', task: 'collect' }] : 'done',
+  { roles: [{ name: 'picker', instructions: 'Harvest', model: 'pear', execution: { provider: 'orchard' } }] })
+  assert.ok((await call('models', { provider: 'orchard', model: 'pear', api: 'openai-completions', endpoint })).ok)
+  for (const text of ['collect', 'again']) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+  }
+  assert.ok(seen.some(req => req.model === 'pear'))
+  assert.equal(seen.at(-1).model, 'sample')
+  assert.ok(seen.at(-1).tools.some(tool => tool.function.name === 'ContinueAgent'))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('the local agent editor protects fixed roles, rejects stale writes and updates the next turn', webOptions, async t => {
+  const { call, chat, seen, until, restart } = await webFixture(t, () => 'done')
+  const path = 'agent-definitions'
+  const catalog = async () => (await call(path)).json()
+  const { revision } = await catalog()
+  const definition = { name: 'orchard', instructions: 'Pick pears', description: 'Inspect fruit' }
+  assert.equal((await call(path, { revision, original: 'manager' })).status, 400)
+  assert.ok((await call(path, { revision, definition })).ok)
+  assert.equal((await call(path, { revision, original: 'orchard' })).status, 409)
+  await restart()
+  const saved = await catalog()
+  assert.ok(saved.agents.some(a => a.source === 'custom' && a.definition.name === 'orchard'))
+  assert.ok((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).ok)
+  await until(s => !s.chat.active)
+  assert.match(JSON.stringify(seen[0].messages), /Inspect fruit/)
+  assert.ok((await call(path, { revision: saved.revision, original: 'orchard' })).ok)
+  assert.ok(!(await catalog()).agents.some(a => a.definition.name === 'orchard'))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('task-only fanout isolates assignments, routes workers and inherits the current grant', webOptions, async t => {
+  const { call, chat, until, seen, endpoint } = await webFixture(t, ({ messages }, step) => {
+    if (step === 1) return ['Fanout', { tasks: ['inspect-pear', 'inspect-plum'] }]
+    return 'done'
+  })
+  const { id } = await (await call('models', { provider: 'orchard', model: 'fruit', api: 'openai-completions', endpoint })).json()
+  assert.ok((await call('agent-definitions/defaults', { modelID: id, parallelism: 1, readOnly: false })).ok)
+  const permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { permission, confirmFullAccess: true })).ok)
+  assert.ok((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect', permission })).ok)
+  const state = await until(s => !s.chat.active || s.pending)
+  assert.equal(state.rounds.at(-1).status, 'completed')
+  const children = seen.filter(c => c.model === 'fruit')
+  assert.equal(children.length, 2)
+  for (const child of children) {
+    const input = JSON.stringify(child.messages)
+    assert.notEqual(input.includes('inspect-pear'), input.includes('inspect-plum'))
+    assert.match(child.tools.find(t => t.function.name === 'shell_command').function.description, /No sandbox/)
+    assert.ok(!child.tools.some(t => t.function.name === 'Spawn'))
+  }
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('task-only Spawn respects the worker read-only ceiling and Handoff carries visible context', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, ({ messages }, step) => {
+    if (step === 1) return ['Spawn', { task: 'inspect plum' }]
+    if (messages.some(m => m.content === 'transfer pear') && !messages.some(m => m.content === 'check result')) return ['Handoff', { agent: 'reviewer', task: 'check result' }]
+    return 'done'
+  })
+  assert.ok((await call('agent-definitions/defaults', { parallelism: 2, readOnly: true })).ok)
+  for (const text of ['orchard context', 'transfer pear']) {
+    assert.ok((await call(chat + '/turns', { id: crypto.randomUUID(), text })).ok)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+  }
+  const child = seen.find(c => c.messages.at(-1).content === 'inspect plum')
+  assert.ok(child && !child.tools.some(t => ['shell_command', 'apply_patch'].includes(t.function.name)))
+  const next = seen.find(c => JSON.stringify(c.messages.at(-1).content).includes('check result'))
+  assert.ok(next)
+  assert.match(JSON.stringify(next.messages), /orchard context/)
+  assert.doesNotMatch(JSON.stringify(next.messages), /Current todo list/)
+  assert.ok(!next.messages.some(m => m.tool_calls || m.role === 'tool'))
 })
 
 async function routePeer() {
@@ -365,7 +505,7 @@ test('a restarted long chat continues even when none of its inherited input is c
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('provider context overflow retries once with an intact recent tail', webOptions, async t => {
   const { call, chat, until, seen, workspace } = await webFixture(t, (_, step) => {
-    if (step === 2) return ['file_access_read', { fileName: 'fruit.txt' }, 'read-fruit']
+    if (step === 2) return [...readFruit, 'read-fruit']
     if (step === 3) return { error: { code: 'context_length_exceeded', message: 'maximum context length' } }
     return step === 4 ? 'saved-peach' : 'plum'
   }, { limits: { window: 60000, output: 36000 }, orchestrate: false })
@@ -390,7 +530,7 @@ test('provider context overflow retries once with an intact recent tail', webOpt
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('approval cycles reset when the model advances', webOptions, async t => {
   const { call, chat, until, seen } = await webFixture(t, (_, step) =>
-    step <= 34 ? ['file_access_ls', {}] : 'done', { limits: { model: 'gpt-mock' } })
+    step <= 34 ? patch('*** Add File: step-' + step + '.txt\n+fruit') : 'done', { limits: { model: 'gpt-mock' } })
   const id = crypto.randomUUID()
   await call(chat + '/turns', { id, text: 'inspect orchard' })
   let state = await until(s => s.pending || !s.chat.active)
@@ -402,7 +542,7 @@ test('approval cycles reset when the model advances', webOptions, async t => {
   assert.equal(state.rounds[0].status, 'completed')
   assert.equal(seen.length, 35)
   // Only real user input may appear as a user turn between GPT tool calls.
-  assert.ok(seen.at(-1).tools.some(t => t.function.name === 'todos_get_remaining'))
+  assert.ok(seen.at(-1).tools.some(t => t.function.name === 'tool_search'))
   for (const { messages } of seen)
     assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content), ['inspect orchard'])
 })
@@ -412,7 +552,7 @@ test('interactive tool loops continue across cold and warm steps beyond the form
   const usage = (_, step) => ({ prompt_tokens: 370000, completion_tokens: 1000, total_tokens: 371000,
     ...(step === 1 ? {} : { prompt_tokens_details: { cached_tokens: step === 2 ? 0 : 369000 } }) })
   const { call, chat, workspace, until } = await webFixture(t, (_, step) => step < 3
-    ? ['file_access_read', { fileName: 'fruit.txt' }] : 'apple', { usage, orchestrate: false,
+    ? readFruit : 'apple', { usage, orchestrate: false,
       limits: { window: 1_000_000, output: 128_000 } })
   await writeFile(path.join(workspace, 'fruit.txt'), 'pear')
   const id = crypto.randomUUID()
@@ -431,10 +571,31 @@ test('interactive tool loops continue across cold and warm steps beyond the form
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('full access skips desktop task listing approval but not starting a task', webOptions, async t => {
+test('discovery exposes only requested functions, dispatches them and resets next turn', webOptions, async t => {
+  const { call, chat, seen, until } = await webFixture(t, (_, step) => {
+    if (step === 1) return ['tool_search', { query: 'todos_get_remaining' }]
+    if (step === 2) return ['todos_get_remaining', {}]
+    return 'done'
+  }, { orchestrate: false })
+  for (const text of ['inspect', 'again']) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
+  }
+  const names = seen.map(r => r.tools.map(t => t.function.name))
+  assert.deepEqual([...names[0]].sort(), ['apply_patch', 'shell_command', 'tool_search'])
+  assert.ok(!names[0].some(n => /^(todos_|file_memory_)/.test(n)))
+  assert.deepEqual(names[1].filter(n => !names[0].includes(n)), ['todos_get_remaining'])
+  assert.equal(seen[2].messages.at(-1).role, 'tool')
+  assert.doesNotMatch(JSON.stringify(seen[2].messages.at(-1).content), /not found|failed|error/i)
+  assert.deepEqual(names[3], names[0])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('discovered desktop tools respect restricted approval and full access', webOptions, async t => {
   let tool = ['list_automations', {}]
-  const { call, until, requests, chat } = await webFixture(t, ({ messages }) =>
-    messages.at(-1).role === 'user' ? tool : 'done', { desktop: true, orchestrate: false })
+  const { call, until, requests, chat } = await webFixture(t, (_, step) =>
+    step % 3 === 1 ? ['tool_search', { query: tool[0] }] :
+      step % 3 === 2 ? tool : 'done', { desktop: true, orchestrate: false })
   async function send(permission) {
     const id = crypto.randomUUID()
     assert.equal((await call(chat + '/turns', { id, text: 'desktop automation', permission })).status, 202)
@@ -459,19 +620,16 @@ test('full access skips desktop task listing approval but not starting a task', 
   assert.deepEqual(requests, [{ action: 'list' }])
 
   tool = ['run_automation', { taskId: 'fixture', name: 'Fixture' }]
-  const start = await send(permission)
+  await send(permission)
   const startState = await until(s => s.pending || !s.chat.active)
-  assert.equal(startState.pending?.tool, 'run_automation')
-  assert.deepEqual(requests, [{ action: 'list' }])
-  assert.equal((await call(chat + '/turns/' + start + '/approve', {
-    challenge: startState.pending.id, allow: false,
-  })).status, 204)
-  await until(s => !s.chat.active)
+  assert.ok(!startState.pending)
+  assert.equal(startState.rounds.at(-1).status, 'completed')
+  assert.deepEqual(requests, [{ action: 'list' }, { action: 'start', taskId: 'fixture', name: 'Fixture' }])
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('scheduled turns wait for foreground approval and never join its queue', webOptions, async t => {
-  const { call, until, requests, scheduled, chat } = await webFixture(t, (_, step) => step === 1
+  const { call, until, requests, scheduled, chat } = await webFixture(t, (_, step) => step === 1 ? ['tool_search', { query: 'create_schedule' }] : step === 2
     ? ['create_schedule', { name: 'fruit', prompt: 'pear', mode: 'existing', frequency: 'interval', minutes: 30 }]
     : 'plum', { desktop: true })
   const id = crypto.randomUUID()
@@ -517,7 +675,7 @@ test('scheduled turns isolate authority, preserve history and deduplicate after 
   assert.match(JSON.stringify(seen.at(-1).messages), /apple.*pear.*melon/)
   const tools = seen.at(-1).tools.map(x => x.function.name)
   assert.ok(tools.includes('cancel_schedule'))
-  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'run_shell', 'file_access_write'])
+  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'shell_command', 'apply_patch'])
     assert.ok(!tools.includes(tool), tool)
   await restart()
   assert.deepEqual(await submit(input), result)
@@ -533,7 +691,7 @@ test('scheduled turns isolate authority, preserve history and deduplicate after 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('fork restores attachment content and paired tool results without executing the tool again', webOptions, async t => {
   const { call, chat, until, seen, restart, workspace } = await webFixture(t, (_, step) =>
-    step === 1 ? ['file_access_read', { fileName: 'fruit.txt' }, 'read-fruit'] : 'done')
+    step === 1 ? [...readFruit, 'read-fruit'] : 'done')
   await writeFile(path.join(workspace, 'fruit.txt'), 'violet')
   const files = [{ name: 'note', mediaType: 'text/plain', base64: Buffer.from('orchid').toString('base64') }]
   const id = crypto.randomUUID()
@@ -599,7 +757,7 @@ test('session mode controls the actual delegation tools independently of permiss
     const done = await until(s => !s.chat.active, route)
     assert.equal(done.rounds.at(-1).status, 'completed')
     const tools = seen.at(-1).tools.map(tool => tool.function.name)
-    assert.ok(tools.includes('file_access_read'))
+    assert.ok(tools.includes('shell_command') && tools.includes('apply_patch'))
     for (const name of names) assert.equal(tools.includes(name), route === chat, name)
   }
   for (const enabled of [false, true]) {
@@ -659,12 +817,12 @@ test('command hooks can deny a child tool without running it or losing parent ev
     const fs = require('node:fs')
     const { hook_event_name: event, tool_name: tool, agent_type: role } = JSON.parse(fs.readFileSync(0, 'utf8'))
     fs.appendFileSync('events', JSON.stringify([event,tool,role]) + '\\n')
-    if (event === 'PreToolUse' && tool === 'file_access_read')
+    if (event === 'PreToolUse' && tool === 'read')
       console.log(JSON.stringify({hookSpecificOutput:{hookEventName:event,permissionDecision:'deny'}}))
   `)
   const { call, chat, workspace, until, seen } = await webFixture(t, ({ messages, tools }, step) => {
     if (step === 1) return ['Spawn', { agent: 'researcher', task: 'inspect fruit.txt' }]
-    if (messages.at(-1).role === 'user' && !tools.some(t => t.function.name === 'Spawn')) return ['file_access_read', { fileName: 'fruit.txt' }]
+    if (messages.at(-1).role === 'user' && !tools.some(t => t.function.name === 'Spawn')) return ['read', { fileName: 'fruit.txt' }]
     return 'finished'
   }, { env: { HERON_MAF_HOOKS: config } })
   await writeFile(path.join(workspace, 'fruit.txt'), 'hidden-nectarine')
@@ -672,7 +830,7 @@ test('command hooks can deny a child tool without running it or losing parent ev
   const s = await until(v => !v.chat.active || v.pending)
   assert.equal(s.rounds.at(-1).status, 'completed')
   const log = (await readFile(path.join(dir, 'events'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
-  assert.deepEqual(log.filter(([, tool]) => tool === 'file_access_read'), [['PreToolUse', 'file_access_read', 'researcher']])
+  assert.deepEqual(log.filter(([, tool]) => tool === 'read'), [['PreToolUse', 'read', 'researcher']])
   assert.deepEqual(log.filter(([, tool]) => tool === 'Spawn').map(([event]) => event), ['PreToolUse', 'PostToolUse'])
   assert.deepEqual(log.filter(([, tool]) => !tool).map(([event]) => event),
     ['SessionStart', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop'])
@@ -752,7 +910,7 @@ test('Web inbox admits a steer at the next step and drains edited follow-ups onc
 
 test('stopping and reopening a local Web turn retains pending work without dispatch or permission escalation', webOptions, async t => {
   const { call, chat, until, restart, seen } = await webFixture(t, (_, step) =>
-    step === 1 ? ['file_access_write', { fileName: 'mock.txt', content: 'fruit' }] : 'ok')
+    step === 1 ? patch('*** Add File: mock.txt\n+fruit') : 'ok')
   const first = { id: crypto.randomUUID(), text: 'one' }
   const next = { id: crypto.randomUUID(), mode: 'queue', text: 'two' }
   await call(chat + '/turns', first)
@@ -774,7 +932,7 @@ test('stopping and reopening a local Web turn retains pending work without dispa
 
 test('managed Web binds authority and approval to one host and turn, preserving only committed model context across restart', webOptions, async t => {
   const { call, chat, workspace, until, restart, seen } = await webFixture(t, (_, step) =>
-    step === 1 ? ['file_access_write', { fileName: 'mock.txt', content: 'pear' }]
+    step === 1 ? patch('*** Add File: mock.txt\n+pear')
       : step === 3 ? ['Handoff', { agent: 'reviewer', task: 'check fruit' }] : step === 4 ? 'apricot' : 'plum')
   const prompt = { id: crypto.randomUUID(), text: 'orchard' }
   assert.equal((await call(chat + '/turns', prompt)).status, 202)
@@ -806,7 +964,7 @@ test('full access never grants read-only workers write or shell, including after
     if (step === 1) return ['Fanout', { agents: ['researcher', 'reviewer'], task: 'inspect fruit.txt' }]
     if (messages.at(-1).role === 'user' && JSON.stringify(messages[0]).includes('You are manager.'))
       return ['Handoff', { agent: 'reviewer', task: 'inspect fruit.txt' }]
-    if (messages.at(-1).role === 'user') return ['file_access_read', { fileName: 'fruit.txt' }]
+    if (messages.at(-1).role === 'user') return ['read', { fileName: 'fruit.txt' }]
     return 'finished'
   })
   await writeFile(path.join(workspace, 'fruit.txt'), 'nectarine-marker')
@@ -820,7 +978,7 @@ test('full access never grants read-only workers write or shell, including after
   }
   const snapshot = await until(() => true)
   const first = snapshot.rounds[0].items
-  const reads = first.filter(i => i.text === 'file_access_read')
+  const reads = first.filter(i => i.text === 'read')
   assert.equal(reads.length, 2)
   for (const read of reads) {
     assert.ok(first.some(i => i.id === read.parent && ['researcher', 'reviewer'].includes(i.text)))
@@ -831,8 +989,8 @@ test('full access never grants read-only workers write or shell, including after
   assert.equal(workers.filter(s => JSON.stringify(s.messages.at(-1)).includes('nectarine-marker')).length, 4)
   for (const { tools } of workers) {
     const names = tools.map(t => t.function.name)
-    assert.ok(names.includes('file_access_read'))
-    assert.ok(!names.some(n => /^(run_shell|file_access_(write|edit|delete))$/.test(n)))
+    assert.ok(names.includes('read'))
+    assert.ok(!names.some(n => /^(shell_command|apply_patch|run_shell|file_access_(write|edit|delete))$/.test(n)))
   }
 })
 
@@ -866,7 +1024,7 @@ test('parallel workers isolate MCP discovery, queue duplicate call IDs and prese
     steps.set(role, step + 1)
     if (role === 'manager') return step ? 'summary' : ['Fanout', { agents: ['researcher', 'reviewer'], task: 'inspect' }]
     const item = role === 'researcher' ? 'apple' : 'pear'
-    if (!step) return ['search_mcp_tools', { query: item }, 'find']
+    if (!step) return ['tool_search', { query: item }, 'find']
     if (step === 1 || (role === 'reviewer' && step === 2)) return ['mcp__fruit__' + item, {}, 'same-' + step]
     return 'orchard-success'
   }, { mcp: 'http://127.0.0.1:' + service.address().port + '/mcp' })
@@ -942,7 +1100,7 @@ test('root reserve stops new child requests while the parent can finish', webOpt
 test('oversized file output retains a marked prefix and the child can finish', webOptions, async t => {
   const { call, chat, workspace, until, seen } = await webFixture(t, ({ messages }, step) => {
     if (step === 1) return ['Fanout', { agents: ['researcher'], task: 'inspect fruit.txt' }]
-    if (messages.at(-1).role === 'user') return ['file_access_read', { fileName: 'fruit.txt' }]
+    if (messages.at(-1).role === 'user') return ['read', { fileName: 'fruit.txt' }]
     return 'finished'
   })
   await writeFile(path.join(workspace, 'fruit.txt'), 'nectarine-' + 'a'.repeat(100000) + '-apricot')
@@ -1000,7 +1158,7 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
     if (step === 2 || messages.at(-1).role !== 'user') return 'finished'
     if (tools.some(t => t.function.name === 'Fanout'))
       return ['Fanout', { agents: ['manager', 'implementer'], task: 'collect' }]
-    return ['file_access_write', { fileName: 'sample-' + step + '.txt', content: 'plum' }, 'same']
+    return [...patch('*** Add File: sample-' + step + '.txt\n+plum'), 'same']
   })
   const permission = 'workspace-write'
   await call(chat + '/configuration', { permission })
@@ -1018,8 +1176,8 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
   const { route, first } = await delegate()
   for (const worker of seen.slice(3)) {
     const names = worker.tools.map(tool => tool.function.name)
-    assert.ok(names.includes('file_access_write'))
-    assert.match(worker.tools.find(t => t.function.name === 'run_shell').function.description, /sandboxed/)
+    assert.ok(names.includes('apply_patch'))
+    assert.match(worker.tools.find(t => t.function.name === 'shell_command').function.description, /sandboxed/)
     assert.ok(!names.includes('Spawn'))
   }
   const answer = (request, allow) => call(route + '/approve', { challenge: request.id, allow })
@@ -1031,7 +1189,7 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
   const done = await until(s => !s.chat.active)
   assert.equal(done.rounds.at(-1).status, 'completed')
   assert.ok(!JSON.stringify(done.rounds).includes(second.id))
-  const file = request => path.join(workspace, JSON.parse(request.arguments).fileName)
+  const file = request => path.join(workspace, JSON.parse(request.arguments).input.match(/Add File: (.+)/)[1])
   assert.ok(!existsSync(file(first)))
   assert.ok(existsSync(file(second)))
   const cancelled = await delegate()

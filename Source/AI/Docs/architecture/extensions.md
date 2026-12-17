@@ -53,7 +53,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ### 技能与工具
 
-MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能并去重。连接器页使用同一批根目录，显示技能名、说明和所属包。只读技能工具可自动批准，工作区写入和 Shell 仍按会话授权执行。Web Agent 通过 `search_mcp_tools` 按需发现工具，详见[无头 MCP](ARCHITECTURE.md#无头-mcp)。
+MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能并去重。连接器页使用同一批根目录，显示技能名、说明和所属包。只读技能工具可自动批准，工作区写入和 Shell 仍按会话授权执行。Web Agent 通过 `tool_search` 按需发现工具，详见[无头 MCP](ARCHITECTURE.md#无头-mcp)。
 
 ### 插件声明连接器
 

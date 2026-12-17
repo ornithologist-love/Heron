@@ -4,12 +4,21 @@ using Heron.Pregel;
 namespace Heron.AI.Workflow;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AgentAccess>))]
-public enum AgentAccess { ReadOnly, WorkspaceWrite }
+public enum AgentAccess { ReadOnly, WorkspaceWrite, FullAccess }
 
-public sealed record AgentRoleDefinition(string Name, string Instructions, AgentAccess Access = AgentAccess.ReadOnly,
-    string[]? AllowedTools = null, string? Model = null, int? TokenQuota = null, PregelMutexRule[]? MutexRules = null)
+[JsonConverter(typeof(JsonStringEnumConverter<AgentLifetime>))]
+public enum AgentLifetime { Persistent, Ephemeral }
+
+/// <summary>Names a host-registered model or external executor. Contains no credentials or commands.</summary>
+public sealed record AgentExecution(string? Provider = null, string? External = null, string? ReasoningEffort = null);
+
+public sealed record AgentDefinition(string Name, string Instructions, AgentAccess Access = AgentAccess.ReadOnly,
+    string[]? AllowedTools = null, string? Model = null, int? TokenQuota = null, PregelMutexRule[]? MutexRules = null,
+    string? DisplayName = null, string? Description = null, string? Avatar = null,
+    AgentExecution? Execution = null, AgentLifetime Lifetime = AgentLifetime.Persistent,
+    string[]? Skills = null, string[]? Delegates = null)
 {
-    public bool Writable => Access == AgentAccess.WorkspaceWrite;
+    public bool Writable => Access is AgentAccess.WorkspaceWrite or AgentAccess.FullAccess;
     public bool Allows(string tool) => AllowedTools == null || AllowedTools.Contains(tool, StringComparer.Ordinal);
 }
 

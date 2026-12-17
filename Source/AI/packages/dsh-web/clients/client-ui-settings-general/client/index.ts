@@ -32,6 +32,7 @@ import type {
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsShell } from './shell-service.ts'
+import { createAgentEditor, type AgentHost } from './AgentEditor.tsx'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
@@ -241,6 +242,14 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
+  ctx.inject(['managedHost'], scope => {
+    const host = scope.get('managedHost') as AgentHost
+    if (host.info.gatewayOnly || !host.info.allowAgentOrchestration) return
+    const Editor = createAgentEditor(host)
+    scope.slots.inject('settings.section', () => scope.slots.register({
+      name: 'settings.section', id: 'agents', order: 11, label: () => 'Agent 编排', locale: NS,
+    }, Editor))
+  })
   // The page's module system applies no plugin update from another Host release; this dialog offers the reload.
   const releasePromptInjected = (): HostReleasePromptInjected => ({
     dismissRelease: () => { ctx.modules.entries.dismissRelease() },

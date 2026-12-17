@@ -227,6 +227,7 @@ internal static class WebHost
         WebTerminals.Register(app, settings, OpenChat, workspaces);
         DockingSessions.Register(app, settings, OpenChat, workspaces, chats, () => models);
         WebCapabilities.Register(app, settings);
+        if (settings.AllowAgentOrchestration && !settings.GatewayOnly) AgentEditor.Register(app, settings);
         app.MapGet("/api/models/pending", (HttpContext ctx) => Remote(ctx) ? 0 : models.Pending);
         app.MapGet("/api/bootstrap", (HttpContext ctx) =>
         {

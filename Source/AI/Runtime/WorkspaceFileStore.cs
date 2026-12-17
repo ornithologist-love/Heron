@@ -13,7 +13,7 @@ internal sealed class WorkspaceFileStore(string workspace, string[] members) : A
     private static string Prefix(string root) => "@root-" + TurnStore.Hash(root)[..12];
 
     public static string Describe(string workspace, string[] members) =>
-        "Workspace root: " + workspace + ". For file_access tools use these relative prefixes for additional directories:\n"
+        "Workspace root: " + workspace + ". Use absolute paths in shell commands. For workspace file tools and apply_patch use these relative prefixes for additional directories:\n"
         + string.Join("\n", members.Select(p => Prefix(p) + "/ = " + p));
 
     private FileSystemAgentFileStore Route(ref string path)
