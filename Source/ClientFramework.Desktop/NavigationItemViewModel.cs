@@ -11,10 +11,10 @@ public class NavigationItemViewModel : ObservableObject
 {
     public string Title { get; init; } = "";
     public Icon Icon { get; init; }
-    public Geometry? IconGeometry { get; init; }
-    public Geometry? SelectedIconGeometry { get; init; }
-    public bool HasCustomIcon => IconGeometry != null;
-    public Geometry? ActiveIconGeometry => SelectedIconGeometry ?? IconGeometry;
+    public ImageBrush? IconMask { get; init; }
+    public ImageBrush? SelectedIconMask { get; init; }
+    public bool HasCustomIcon => IconMask != null;
+    public ImageBrush? ActiveIconMask => SelectedIconMask ?? IconMask;
     public string PageKey { get; init; } = "";
     public int Order { get; init; }
 }

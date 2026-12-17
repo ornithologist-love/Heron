@@ -27,15 +27,18 @@
                         <Style Selector="Button.collapsed.branded:not(:pointerover):not(:focus-visible) Image.brand">
                             <Setter Property="IsVisible" Value="True" />
                         </Style>
-                        <Style Selector="Button.collapsed.branded:not(:pointerover):not(:focus-visible) Path">
+                        <Style Selector="Button.collapsed.branded:not(:pointerover):not(:focus-visible) Border.panel-left">
                             <Setter Property="IsVisible" Value="False" />
                         </Style>
                     </chrome:TitleBarButton.Styles>
                     <Panel IsHitTestVisible="False">
                         <Image Classes="brand" Source="{Binding $parent[shell:ShellWindow].TitleIcon}" Width="24" Height="24" />
                         <!-- Same 16px panel-left-outline as the Web sidebar. -->
-                        <Path Width="16" Height="16" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1"
-                              Data="M13.5 1.5H2.5C1.94772 1.5 1.5 1.94772 1.5 2.5V13.5C1.5 14.0523 1.94772 14.5 2.5 14.5H13.5C14.0523 14.5 14.5 14.0523 14.5 13.5V2.5C14.5 1.94772 14.0523 1.5 13.5 1.5Z M5.5 1.5V14.5" />
+                        <Border Classes="panel-left" Width="16" Height="16" Background="{Binding $parent[Button].Foreground}">
+                            <Border.OpacityMask>
+                                <ImageBrush Source="avares://Heron.ClientFramework.Infrastructure/Assets/PanelLeft.png" />
+                            </Border.OpacityMask>
+                        </Border>
                     </Panel>
                 </chrome:TitleBarButton>
                 <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center"
@@ -171,9 +174,9 @@
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <Panel Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    IsVisible="{Binding HasCustomIcon}">
-                                                <PathIcon Classes="nav-svg-regular" Data="{Binding IconGeometry}"
+                                                <Border Classes="nav-png-regular" OpacityMask="{Binding IconMask}"
                                                           Width="18" Height="18" />
-                                                <PathIcon Classes="nav-svg-filled" Data="{Binding ActiveIconGeometry}"
+                                                <Border Classes="nav-png-filled" OpacityMask="{Binding ActiveIconMask}"
                                                           Width="18" Height="18" />
                                             </Panel>
                                         </Panel>

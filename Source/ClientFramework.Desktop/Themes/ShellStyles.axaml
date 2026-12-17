@@ -51,18 +51,18 @@
         <Setter Property="Foreground" Value="{DynamicResource NavSelectedIconBrush}" />
         <Setter Property="IconVariant" Value="Filled" />
     </Style>
-    <Style Selector="ListBox.sidebar PathIcon.nav-svg-regular">
-        <Setter Property="Foreground" Value="{DynamicResource NavIconBrush}" />
+    <Style Selector="ListBox.sidebar Border.nav-png-regular">
+        <Setter Property="Background" Value="{DynamicResource NavIconBrush}" />
         <Setter Property="IsVisible" Value="True" />
     </Style>
-    <Style Selector="ListBox.sidebar ListBoxItem:selected PathIcon.nav-svg-regular">
+    <Style Selector="ListBox.sidebar ListBoxItem:selected Border.nav-png-regular">
         <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="ListBox.sidebar PathIcon.nav-svg-filled">
-        <Setter Property="Foreground" Value="{DynamicResource NavSelectedIconBrush}" />
+    <Style Selector="ListBox.sidebar Border.nav-png-filled">
+        <Setter Property="Background" Value="{DynamicResource NavSelectedIconBrush}" />
         <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="ListBox.sidebar ListBoxItem:selected PathIcon.nav-svg-filled">
+    <Style Selector="ListBox.sidebar ListBoxItem:selected Border.nav-png-filled">
         <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="ListBox.sidebar Border.nav-indicator">

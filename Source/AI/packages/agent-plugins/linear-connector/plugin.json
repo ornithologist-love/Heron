@@ -7,7 +7,7 @@
     "io.heron-ai": {
       "title": "Linear",
       "description": { "zh": "查找和管理 Issue 与项目", "en": "Find and manage issues and projects" },
-      "icon": "./assets/logo.svg",
+      "icon": "./assets/logo.png",
       "servers": {
         "linear-connector": {
           "existingId": "linear-connector",

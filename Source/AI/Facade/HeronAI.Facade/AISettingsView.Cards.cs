@@ -16,7 +16,7 @@ public partial class AISettingsView
     private Control? Mark(string id)
     {
         var mark = ProviderIcon?.Invoke(id);
-        if (mark == null && id == "deepseek") mark = new PathIcon { Data = AIQuotaFooter.Logo("deepseek") };
+        if (mark == null && id == "deepseek") mark = AIQuotaFooter.DeepSeekMark();
         if (mark != null) mark.Width = mark.Height = 16;
         return mark;
     }

@@ -1,4 +1,4 @@
-using System.Xml.Linq;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -42,7 +42,7 @@ public sealed partial class AIQuotaFooter : StackPanel
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _message = "无法保存显示偏好"; }
     }
 
-    private static readonly Dictionary<string, Geometry> Logos = new()
+    private static readonly Dictionary<string, Bitmap> Logos = new()
     {
         ["codex"] = Logo("codex"), ["cursor"] = Logo("cursor"), ["agy"] = Logo("antigravity")
     };
@@ -149,30 +149,39 @@ public sealed partial class AIQuotaFooter : StackPanel
         return new Bitmap(stream);
     }
 
-    internal static Geometry Logo(string name)
+    private static Bitmap Logo(string name)
     {
-        using var stream = typeof(AIQuotaFooter).Assembly.GetManifestResourceStream($"Quota.{name}.svg")!;
-        var path = XElement.Load(stream).Elements().Single(e => e.Name.LocalName == "path");
-        return Geometry.Parse(path.Attribute("d")!.Value);
+        using var stream = typeof(AIQuotaFooter).Assembly.GetManifestResourceStream($"Quota.{name}.png")!;
+        return new Bitmap(stream);
+    }
+
+    private static readonly Bitmap DeepSeek = Logo("deepseek");
+    internal static Control DeepSeekMark() => Mark(DeepSeek);
+
+    private static Control Mark(Bitmap bitmap, IBrush? ink = null)
+    {
+        var mask = new Border { OpacityMask = new ImageBrush(bitmap) { Stretch = Stretch.Uniform } };
+        if (ink != null) mask.Background = ink;
+        else mask.Bind(Border.BackgroundProperty, new DynamicResourceExtension("TextSecondaryBrush"));
+        return mask;
     }
 
     public Control? ProviderIcon(string? id) => id switch
     {
         "ksf" or "ksf-enterprise" => new Image { Source = _brand },
         "codebuddy" => new Image { Source = _billingIcon },
-        "codex" or "codex-native" => new PathIcon { Data = Logos["codex"] },
-        "cursor" or "acp-cursor" => new PathIcon { Data = Logos["cursor"] },
-        "agy" or "acp-agy" or "antigravity" => new PathIcon { Data = Logos["agy"], Foreground = Brushes.DodgerBlue },
+        "codex" or "codex-native" => Mark(Logos["codex"]),
+        "cursor" or "acp-cursor" => Mark(Logos["cursor"]),
+        "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue),
         _ => null
     };
 
     private Control Icon(QuotaProvider item, int size)
     {
         Control icon;
-        if (Logos.TryGetValue(item.Id, out var geometry))
+        if (Logos.TryGetValue(item.Id, out var bitmap))
         {
-            var path = new PathIcon { Data = geometry, Foreground = item.Id == "agy" ? Brushes.DodgerBlue : Ink };
-            icon = path;
+            icon = Mark(bitmap, item.Id == "agy" ? Brushes.DodgerBlue : Ink);
         }
         else icon = new Image { Source = item.Billing ? _billingIcon : _brand };
         icon.Width = icon.Height = size;

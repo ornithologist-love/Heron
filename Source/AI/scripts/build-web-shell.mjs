@@ -78,7 +78,9 @@ export async function writeNotices(www, inputs) {
 
 export async function buildWebShell(www) {
   www = path.resolve(www)
-  await fs.cp(path.join(vendor, 'shell'), www, { recursive: true })
+  await fs.cp(path.join(vendor, 'shell'), www, {
+    recursive: true, filter: file => !/^favicon(-dark)?\.svg$/.test(path.basename(file)),
+  })
   const { metafile } = await build({
     absWorkingDir: root, outdir: www, entryPoints: [path.join(source, 'main.ts')],
     platform: 'browser', target: 'es2022', format: 'esm', splitting: true, bundle: true,

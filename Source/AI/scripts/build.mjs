@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises'
-import { lstatSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
@@ -103,6 +103,10 @@ async function packAgent(directory) {
     const stat = lstatSync(file)
     if (stat.isSymbolicLink()) throw Error('Agent Plugin contains a link: ' + file)
     const relative = path.relative(directory, file)
+    // Keep editable sources alongside the PNGs used by plugin and skill manifests.
+    const asset = relative.replaceAll('\\', '/')
+    if ((asset === 'assets/logo.svg' && manifest.extensions?.['io.heron-ai']?.icon === './assets/logo.png' ||
+         /^skills\/[^/]+\/assets\/icon\.svg$/.test(asset)) && existsSync(file.slice(0, -4) + '.png')) return false
     return !['plugin.json', 'mcp.json'].includes(relative) &&
       bundleFileIncluded({}, relative, stat.isDirectory()) && selectedFile(manifest, selection, relative)
   } })
