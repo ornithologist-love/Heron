@@ -35,8 +35,10 @@
             <ToggleSwitch IsChecked="{Binding ShowLineNumbers, Mode=TwoWay}" OnContent="" OffContent=""
                           Height="32" MinHeight="0" VerticalAlignment="Center" ToolTip.Tip="显示或隐藏文本行号" />
           </StackPanel>
+          <ToggleSwitch IsVisible="{Binding HasJsonSource}" IsChecked="{Binding ShowJsonSource, Mode=TwoWay}"
+                        OnContent="原始 JSON" OffContent="原始 JSON" Height="32" MinHeight="0" />
           <Button Classes="contentButton buttonLink buttonSmall" Content="{Binding MarkdownButtonText}"
-                  Command="{Binding ToggleMarkdownCommand}" IsVisible="{Binding IsMarkdown}"
+                  Command="{Binding ToggleMarkdownCommand}" IsVisible="{Binding CanToggleMarkdown}"
                   Margin="0,0,8,0" ToolTip.Tip="切换 Markdown 排版与原文" />
           <Button Classes="contentButton buttonSecondary buttonSmall" Content="刷新" Command="{Binding ReloadCommand}" IsEnabled="{Binding !IsLoading}" />
           <Button Classes="contentButton buttonSecondary buttonSmall" Content="打开目录" Command="{Binding OpenDirectoryCommand}" ToolTip.Tip="{Binding Directory}" IsEnabled="{Binding SelectedFile.IsLocal}" />
@@ -83,7 +85,7 @@
       </ScrollViewer>
       <!-- The editor owns scrolling; an outer ScrollViewer defeats line virtualization. -->
       <views:AutomationArtifactCodeView Margin="20,16,20,24" IsVisible="{Binding ShowTextPreview}"
-                                        SourceText="{Binding PreviewText}" FileExtension="{Binding SelectedFile.Extension}"
+                                        SourceText="{Binding DisplayText}" FileExtension="{Binding PreviewExtension}"
                                         ShowLineNumbers="{Binding ShowLineNumbers}" />
       <ScrollViewer IsVisible="{Binding IsImage}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Image Margin="28,16,28,32" Source="{Binding PreviewImage}" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Top" />

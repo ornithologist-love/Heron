@@ -43,19 +43,27 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
     [ObservableProperty] private string _directory = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private string _message = "";
     [ObservableProperty] private AutomationArtifactItem? _selectedFile;
-    [ObservableProperty] private string _previewText = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText))] private string _previewText = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(HasJsonSource), nameof(CanToggleMarkdown), nameof(ShowMarkdownPreview), nameof(ShowTextPreview))] private string? _jsonSource;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(PreviewExtension), nameof(ShowMarkdownPreview), nameof(ShowTextPreview))]
+    private bool _showJsonSource;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PreviewExtension))] private bool _isJsonString;
     [ObservableProperty] private bool _showLineNumbers;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private string _previewNotice = "";
     [ObservableProperty] private Bitmap? _previewImage;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview))] private bool _isMarkdown;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(CanToggleMarkdown))] private bool _isMarkdown;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTextPreview))] private bool _isText;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(MarkdownButtonText))]
     private bool _renderMarkdown = true;
     [ObservableProperty] private bool _isImage;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private bool _isPreviewLoading;
 
-    public bool ShowMarkdownPreview => IsMarkdown && RenderMarkdown;
-    public bool ShowTextPreview => IsText || (IsMarkdown && !RenderMarkdown);
+    public bool HasJsonSource => JsonSource != null;
+    public bool CanToggleMarkdown => IsMarkdown && !HasJsonSource;
+    public string DisplayText => ShowJsonSource && JsonSource != null ? JsonSource : PreviewText;
+    public string PreviewExtension => IsJsonString && !ShowJsonSource ? ".txt" : SelectedFile?.Extension ?? "";
+    public bool ShowMarkdownPreview => IsMarkdown && !ShowJsonSource && (HasJsonSource || RenderMarkdown);
+    public bool ShowTextPreview => IsText || (IsMarkdown && !ShowMarkdownPreview);
     public string MarkdownButtonText => RenderMarkdown ? "原文" : "渲染";
 
     [RelayCommand]
@@ -129,6 +137,7 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
 
     partial void OnSelectedFileChanged(AutomationArtifactItem? value)
     {
+        OnPropertyChanged(nameof(PreviewExtension));
         if (value is { IsLocal: true }) Directory = Path.GetDirectoryName(value.Path) ?? "";
         else if (value != null) Directory = "";
         _ = LoadPreviewAsync(value);
@@ -180,12 +189,22 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
                     try
                     {
                         using var json = JsonDocument.Parse(text);
-                        text = JsonSerializer.Serialize(json.RootElement, JsonPreview);
+                        var root = json.RootElement;
+                        var formatted = root.ValueKind == JsonValueKind.String
+                            ? root.GetString()!
+                            : JsonSerializer.Serialize(root, JsonPreview);
+                        if (formatted.Length > 0 && formatted != text)
+                        {
+                            JsonSource = text;
+                            IsJsonString = root.ValueKind == JsonValueKind.String;
+                            text = formatted;
+                        }
                     }
                     catch (JsonException) { /* Incomplete or invalid JSON remains available as source text. */ }
                 }
                 PreviewText = text;
-                IsMarkdown = file.Extension is ".md" or ".markdown";
+                IsMarkdown = file.Extension is ".md" or ".markdown" ||
+                    (IsJsonString && text.TrimStart().StartsWith("# ", StringComparison.Ordinal));
                 IsText = !IsMarkdown;
                 if (count > TextPreviewLimit) PreviewNotice = "仅预览前 128K 字符，打开文件可查看完整内容。";
                 else if (count == 0) PreviewNotice = "文件为空。";
@@ -209,6 +228,8 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
         // ref-count finalizer releases it after those references are gone.
         PreviewImage = null;
         PreviewText = "";
+        ShowJsonSource = IsJsonString = false;
+        JsonSource = null;
         PreviewNotice = "";
         IsMarkdown = IsText = IsImage = false;
     }
