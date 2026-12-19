@@ -518,7 +518,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 runId = record.RunId;
                 _active[record.RunId] = run;
                 UpdateBackgroundExecutionLocked();
-                Track(ExecuteAsync(run, trigger));
+                Track(ExecuteAsync(run, trigger), execution: true);
                 leaseGuard.Lease = null;
             }
         }
@@ -1083,12 +1083,26 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         if (!IsActive) throw new InvalidOperationException("自动化未启用");
     }
 
-    private void Track(Task task)
+    /// <summary>Called outside the host lock when the last tracked execution has unwound.</summary>
+    public Action? OnExecutionsDrained { get; init; }
+    private int _executions;
+
+    private void Track(Task task, bool execution = false)
     {
-        lock (_gate) _running.Add(task);
+        lock (_gate)
+        {
+            _running.Add(task);
+            if (execution) _executions++;
+        }
         _ = task.ContinueWith(t =>
         {
-            lock (_gate) _running.Remove(t);
+            bool drained;
+            lock (_gate)
+            {
+                _running.Remove(t);
+                drained = execution && --_executions == 0;
+            }
+            if (drained) OnExecutionsDrained?.Invoke();
             if (t.Exception != null) Serilog.Log.Warning(t.Exception, "[Automation] background task failed");
         }, TaskScheduler.Default);
     }

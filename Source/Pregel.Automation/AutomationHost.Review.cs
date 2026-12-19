@@ -63,7 +63,7 @@ public sealed partial class AutomationHost
             _store.Upsert(recorder.Record);
             _active[runId] = run;
             UpdateBackgroundExecutionLocked();
-            Track(ExecuteAsync(run, record.Trigger));
+            Track(ExecuteAsync(run, record.Trigger), execution: true);
             leaseGuard.Lease = null;
         }
         Changed?.Invoke();

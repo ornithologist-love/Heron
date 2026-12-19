@@ -8,7 +8,21 @@ public sealed partial class AutomationStore
     private string MaintenanceFile => Path.Combine(Root, "maintenance.lock");
 
     /// <summary>Every execution holds this shared lease until it can no longer mutate its workspace.</summary>
-    public IDisposable? TryAcquireExecution() => TryOpenMaintenanceGate(exclusive: false);
+    public IDisposable? TryAcquireExecution()
+    {
+        var admission = TryOpenMaintenanceGate(exclusive: false);
+        if (admission != null) return admission;
+
+        // A poll briefly probes exclusive access. Retry under the same store mutex
+        // so it cannot reject a simultaneous CLI or desktop start. Real maintenance
+        // still owns the file and will reject the retry.
+        try
+        {
+            using var update = BeginUpdate(TimeSpan.FromMilliseconds(250));
+            return TryOpenMaintenanceGate(exclusive: false);
+        }
+        catch (IOException) { return null; }
+    }
 
     /// <summary>
     /// Atomically stops new executions for this store. Busy work is reported immediately, never cancelled.
@@ -68,7 +82,22 @@ public sealed partial class AutomationStore
         catch (IOException) { return null; }
     }
 
-    internal string[] ReadMaintenanceBusyReasons()
+    internal string[] ProbeMaintenanceGate()
+    {
+        try
+        {
+            // Serialize only the probe and a contended admission retry, never task execution.
+            using var update = BeginUpdate(TimeSpan.Zero);
+            using var probe = new FileStream(MaintenanceFile, FileMode.Open, FileAccess.Read, FileShare.None);
+            return [];
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (IOException) { return ["本机有任务正在提交或执行，或维护租约暂不可用。"]; }
+        catch (UnauthorizedAccessException) { return ["无法检查本机自动化执行租约。"]; }
+    }
+
+    private string[] ReadMaintenanceBusyReasons()
     {
         var reasons = new List<string>();
         if (!Directory.Exists(HistoryDirectory)) return [];
@@ -115,7 +144,7 @@ public sealed partial class AutomationStore
 public sealed partial class AutomationHost
 {
     /// <summary>Diagnostic snapshot; installation still acquires the atomic maintenance lease.</summary>
-    public string[] GetMaintenanceBusyReasons() => _store.ReadMaintenanceBusyReasons();
+    public string[] GetMaintenanceBusyReasons() => _store.ProbeMaintenanceGate();
     /// <summary>Try to enter machine maintenance without cancelling or waiting for running automation.</summary>
     public bool TryEnterMaintenance(string reason, out IDisposable? lease, out string[] busyReasons) =>
         _store.TryEnterMaintenance(reason, out lease, out busyReasons);
