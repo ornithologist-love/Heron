@@ -84,7 +84,8 @@
         <views:AutomationArtifactMarkdownView Margin="28,16,28,32" IsVisible="{Binding ShowMarkdownPreview}" Markdown="{Binding PreviewText}" />
       </ScrollViewer>
       <!-- The editor owns scrolling; an outer ScrollViewer defeats line virtualization. -->
-      <views:AutomationArtifactCodeView Margin="20,16,20,24" IsVisible="{Binding ShowTextPreview}"
+      <views:AutomationArtifactCodeView Padding="16,12"
+                                        IsVisible="{Binding ShowTextPreview}"
                                         SourceText="{Binding DisplayText}" FileExtension="{Binding PreviewExtension}"
                                         ShowLineNumbers="{Binding ShowLineNumbers}" />
       <ScrollViewer IsVisible="{Binding IsImage}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

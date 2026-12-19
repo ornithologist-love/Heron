@@ -150,6 +150,15 @@
     </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
+    <Style Selector="Border.launchRow">
+      <Setter Property="Background" Value="{DynamicResource BgContentBrush}" />
+    </Style>
+    <Style Selector="Border.launchRow.alternate">
+      <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+    </Style>
+    <Style Selector="Border.launchRow:pointerover">
+      <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
     <!-- Keep the list in the page grid. Only the compact layout slides over the detail pane. -->
     <Style Selector="Border#TaskCard.drawer">
       <Setter Property="HorizontalAlignment" Value="Left" />
@@ -690,7 +699,7 @@
                         <TextBlock Classes="textSecondary" Text="昵称只用于本机，不改变云端任务名称或 taskId。" TextWrapping="Wrap" />
                         <TextBlock Classes="textMeta" Text="云端任务" />
                         <SelectableTextBlock Text="{Binding CloudTaskName}" TextWrapping="Wrap" />
-                        <SelectableTextBlock Classes="textCode" Text="{Binding CloudTaskId}" TextWrapping="Wrap" />
+                        <SelectableTextBlock Classes="textValue" Text="{Binding CloudTaskId}" TextWrapping="Wrap" />
                       </StackPanel>
                     </StackPanel>
 <Rectangle Classes="divider" />
@@ -993,23 +1002,33 @@
 <ScrollViewer IsVisible="{Binding ShowLaunchParameters}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                   <StackPanel Margin="20,16" Spacing="16" DataContext="{Binding SelectedRun}" x:DataType="vm:AutomationRunItemViewModel">
                     <TextBlock Classes="textSecondary" Text="{Binding LaunchSnapshotNotice}" TextWrapping="Wrap" />
-                    <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="16">
-                      <TextBlock Classes="textFieldLabel" Text="云端任务" /><SelectableTextBlock Grid.Column="1" Text="{Binding LaunchCloudTaskName}" TextWrapping="Wrap" />
-                      <TextBlock Grid.Row="1" Classes="textFieldLabel" Text="taskId" /><SelectableTextBlock Grid.Row="1" Grid.Column="1" Classes="textCode" Text="{Binding LaunchCloudTaskId}" TextWrapping="Wrap" />
-                      <TextBlock Grid.Row="2" Classes="textFieldLabel" Text="本地昵称" /><SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LaunchLocalNickname}" TextWrapping="Wrap" />
-                      <TextBlock Grid.Row="3" Classes="textFieldLabel" Text="执行机器" /><SelectableTextBlock Grid.Row="3" Grid.Column="1" Classes="textCode" Text="{Binding LaunchMachineName}" TextWrapping="Wrap" />
-                      <TextBlock Grid.Row="4" Classes="textFieldLabel" Text="触发方式" /><TextBlock Grid.Row="4" Grid.Column="1" Classes="textBody" Text="{Binding TriggerSourceText}" />
-                      <TextBlock Grid.Row="5" Classes="textFieldLabel" Text="模板" /><SelectableTextBlock Grid.Row="5" Grid.Column="1" Classes="textCode" Text="{Binding LaunchTemplateId}" TextWrapping="Wrap" />
-                      <TextBlock Grid.Row="6" Classes="textFieldLabel" Text="脚本版本" /><SelectableTextBlock Grid.Row="6" Grid.Column="1" Classes="textCode" Text="{Binding LaunchScriptRevision}" TextWrapping="Wrap" />
-                    </Grid>
-                    <ItemsControl ItemsSource="{Binding LaunchParameterRows}">
-                      <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:AutomationLaunchParameterRow">
-                        <Grid ColumnDefinitions="140,*" ColumnSpacing="16" Margin="0,0,0,10">
-                          <TextBlock Classes="textFieldLabel" Text="{Binding Label}" ToolTip.Tip="{Binding Key}" TextWrapping="Wrap" />
-                          <SelectableTextBlock Grid.Column="1" Classes="textCode" Text="{Binding Value}" TextWrapping="Wrap" />
+                    <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="6" ClipToBounds="True">
+                      <StackPanel>
+                        <Grid ColumnDefinitions="3*,7*" Background="{DynamicResource BgSurfaceBrush}">
+                          <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0" Padding="12,8">
+                            <TextBlock Classes="textFieldLabel" Text="名称" />
+                          </Border>
+                          <TextBlock Grid.Column="1" Classes="textFieldLabel" Margin="12,8" Text="启动时的值" />
                         </Grid>
-                      </DataTemplate></ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding LaunchTableRows}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AutomationLaunchParameterRow">
+                              <Border Classes="launchRow" Classes.alternate="{Binding Alternate}"
+                                      BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+                                <Grid ColumnDefinitions="3*,7*">
+                                  <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,1,0" Padding="12,7">
+                                    <TextBlock Classes="textFieldLabel" VerticalAlignment="Center" Text="{Binding Label}"
+                                               ToolTip.Tip="{Binding Key}" TextWrapping="Wrap" />
+                                  </Border>
+                                  <SelectableTextBlock Grid.Column="1" Classes="textValue" Margin="12,7" VerticalAlignment="Center"
+                                                       Text="{Binding DisplayValue}" TextWrapping="Wrap" />
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
                     <StackPanel Spacing="8" IsVisible="{Binding HasLaunchRenderedParameters}">
                       <TextBlock Classes="textSectionTitle" Text="启动命令参数" />
                       <SelectableTextBlock Classes="textCode" Text="{Binding LaunchRenderedParameters}" TextWrapping="Wrap" />

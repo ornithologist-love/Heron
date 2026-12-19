@@ -93,7 +93,7 @@ public sealed class SelectableMarkdownTextBlock : SelectableTextBlock
             case CodeBlock code:
                 target.Add(new Span
                 {
-                    FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
+                    FontFamily = CodeFonts.Mono,
                     Background = new SolidColorBrush(Color.Parse("#172033")),
                     Inlines = { new Run(code.Lines.ToString().TrimEnd('\r', '\n')) }
                 });
@@ -137,7 +137,7 @@ public sealed class SelectableMarkdownTextBlock : SelectableTextBlock
             case CodeInline code:
                 target.Add(new Span
                 {
-                    FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
+                FontFamily = CodeFonts.Mono,
                     Background = new SolidColorBrush(Color.Parse("#172033")),
                     Inlines = { new Run(code.Content) }
                 });

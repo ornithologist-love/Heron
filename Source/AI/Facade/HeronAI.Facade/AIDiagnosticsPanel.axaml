@@ -32,7 +32,7 @@
             <Border Grid.Row="1" Background="{DynamicResource BgSurfaceBrush}" BorderBrush="{DynamicResource BorderDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="10">
                 <ScrollViewer x:Name="LogScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                    <SelectableTextBlock Text="{Binding LogText}" FontFamily="Cascadia Mono,Consolas,monospace" FontSize="12"
+                    <SelectableTextBlock Text="{Binding LogText}" Classes="textCode" FontSize="12"
                                          Foreground="{DynamicResource FgDefaultBrush}"/>
                 </ScrollViewer>
             </Border>

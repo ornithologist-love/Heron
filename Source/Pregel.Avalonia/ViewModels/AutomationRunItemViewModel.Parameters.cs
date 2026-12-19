@@ -3,7 +3,11 @@ using System.Linq;
 
 namespace Heron.Pregel.Avalonia.ViewModels;
 
-public sealed record AutomationLaunchParameterRow(string Key, string Label, string Value);
+public sealed record AutomationLaunchParameterRow(string Key, string Label, string Value)
+{
+    public bool Alternate { get; init; }
+    public string DisplayValue => string.IsNullOrEmpty(Value) ? "—" : Value;
+}
 
 public sealed partial class AutomationRunItemViewModel
 {
@@ -34,6 +38,18 @@ public sealed partial class AutomationRunItemViewModel
                 fields?.GetValueOrDefault(key)?.Label ?? key, values[key])).ToArray();
         }
     }
+    public IReadOnlyList<AutomationLaunchParameterRow> LaunchTableRows =>
+        new AutomationLaunchParameterRow[]
+        {
+            new("taskName", "云端任务", LaunchCloudTaskName),
+            new("taskId", "云端任务 ID", LaunchCloudTaskId),
+            new("localNickname", "本地昵称", LaunchLocalNickname),
+            new("machineName", "执行机器", LaunchMachineName),
+            new("trigger", "触发方式", TriggerSourceText),
+            new("templateId", "模板", LaunchTemplateId),
+            new("scriptRevision", "脚本版本", LaunchScriptRevision)
+        }.Concat(LaunchParameterRows).Select((row, index) => row with { Alternate = index % 2 != 0 }).ToArray();
+
     private void NotifyLaunchParameters()
     {
         OnPropertyChanged(nameof(LaunchCloudTaskName));
@@ -46,5 +62,6 @@ public sealed partial class AutomationRunItemViewModel
         OnPropertyChanged(nameof(LaunchRenderedParameters));
         OnPropertyChanged(nameof(HasLaunchRenderedParameters));
         OnPropertyChanged(nameof(LaunchParameterRows));
+        OnPropertyChanged(nameof(LaunchTableRows));
     }
 }

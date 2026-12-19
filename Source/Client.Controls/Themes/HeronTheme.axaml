@@ -1,4 +1,5 @@
 <Styles xmlns="https://github.com/avaloniaui"
+        xmlns:fonts="using:Heron.ClientControls.Text"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
       Shared Heron content theme: color tokens + semantic typography/button/card styles.
@@ -107,8 +108,13 @@
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
+    <Style Selector="TextBox.textCode">
+        <Setter Property="FontFamily" Value="{x:Static fonts:CodeFonts.Mono}" />
+    </Style>
     <Style Selector="TextBlock.textCode, SelectableTextBlock.textCode">
-        <Setter Property="FontFamily" Value="Cascadia Mono,Consolas,monospace" />
+        <Setter Property="FontFamily" Value="{x:Static fonts:CodeFonts.Mono}" />
+    </Style>
+    <Style Selector="TextBlock.textValue, SelectableTextBlock.textValue, TextBlock.textCode, SelectableTextBlock.textCode">
         <Setter Property="FontSize" Value="12" />
         <Setter Property="LineHeight" Value="18" />
         <Setter Property="FontWeight" Value="Regular" />

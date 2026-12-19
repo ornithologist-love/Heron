@@ -188,7 +188,7 @@ public sealed class AutomationArtifactMarkdownView : StackPanel
                     target.Add(new Run(literal.Content.ToString()));
                     break;
                 case CodeInline code:
-                    var codeSpan = new Span { FontFamily = new FontFamily("Cascadia Mono,Consolas,monospace"), Inlines = { new Run(code.Content) } };
+                    var codeSpan = new Span { FontFamily = Heron.ClientControls.Text.CodeFonts.Mono, Inlines = { new Run(code.Content) } };
                     Resource(codeSpan, TextElement.BackgroundProperty, "BgSurfaceSubtleBrush");
                     target.Add(codeSpan);
                     break;

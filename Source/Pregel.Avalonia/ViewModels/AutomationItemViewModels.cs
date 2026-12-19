@@ -420,10 +420,10 @@ public sealed partial class AutomationRunItemViewModel : ObservableObject
     internal void Apply(AutomationRunRecord record)
     {
         Record = record;
-        NotifyLaunchParameters();
         RunId = record.RunId;
         Status = record.Status;
         TriggerSourceText = record.Trigger switch { "schedule" => "定时", "tray" => "托盘", "cli" => "CLI", _ => "手动" };
+        NotifyLaunchParameters();
         TriggerText = record.SourceRunId == null ? TriggerSourceText
             : record.ReexecutionMode == nameof(Heron.Pregel.PregelReexecutionMode.Continue) ? "继续" : "重跑";
         Title = AutomationTaskItemViewModel.FormatWhen(record.StartedAt ?? record.QueuedAt);

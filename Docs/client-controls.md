@@ -17,7 +17,8 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
   - `Light` 与 `Dark` 主题字典声明完全一致的资源键集合，每个语义画刷在两套主题下均支持动态资源绑定。
   - 输入框焦点边框（`TextBoxFocusBorderBrush`）、文本选区背景（`TextBoxSelectionBackground`）与 Tab 选中指示条（`TabItemLinePipeSelectedBackground`）均绑定到当前主题的 `AccentBrush`，在运行时切换明暗主题后自动同步更新。
 - **文本语义分级**：
-  - 7 种文本角色类（`textPageTitle`、`textSectionTitle`、`textBody`、`textFieldLabel`、`textSecondary`、`textMeta`、`textCode`）同时支持 `TextBlock` 与 `SelectableTextBlock`，字号不小于 11，且不使用 `Light` 字重以保证跨屏可读性。
+  - 8 种文本角色类（`textPageTitle`、`textSectionTitle`、`textBody`、`textFieldLabel`、`textSecondary`、`textMeta`、`textValue`、`textCode`）同时支持 `TextBlock` 与 `SelectableTextBlock`，字号不小于 11，且不使用 `Light` 字重以保证跨屏可读性。
+  - 普通数据字段使用 `textValue`，继承宿主的界面字体。代码、命令与日志使用 `textCode`，由 `CodeFonts.Mono` 统一选择等宽字体，Windows 首选 Consolas，macOS 首选 IBM Plex Mono。`TextBox.textCode` 只设置字体，保留输入框原有排版。
 - **按钮角色与模板呈现层覆盖**：
   - `IconButton` 的短类名（`primary`、`success`、`secondary`、`quiet`、`danger`、`pause`、`link`）与完整按钮角色类（`buttonPrimary` 等）语义等价；主操作（`primary`）与成功操作（`success`）统一使用 `FgOnAccentBrush` 作为前景色。
   - Semi.Avalonia 会在按钮模板内部的 `ContentPresenter`（`PART_ContentPresenter`）上覆盖悬停与按下背景，因此 `buttonPrimary` 同时覆盖外层按钮与内层呈现器：悬停时使用 `ButtonPrimaryHoverBrush`，按下时使用 `ButtonPrimaryPressedBrush`，前景始终保持 `FgOnAccentBrush`。
