@@ -51,6 +51,10 @@ async function peer() {
       event('item/agentMessage/delta', { turnId: 'old', itemId: 'x', delta: 'stale' })
       event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'fixture-only' } })
       event('item/completed', { item: { id: 'pick', type: 'commandExecution', exitCode: 0 } })
+      event('item/started', { item: { id: 'lookup', type: 'webSearch', query: 'pear' } })
+      event('item/completed', { item: { id: 'lookup', type: 'webSearch' } })
+      event('item/completed', { item: { id: 'page', type: 'webSearch',
+        action: { type: 'openPage', url: 'https://example.org/fruit?key=fixture-only' } } })
       event('item/agentMessage/delta', { itemId: 'm', delta: 'fruit' })
       event('item/completed', { item: { id: 'm', type: 'agentMessage', text: 'fruit' } })
       event('thread/started', { thread: { id: child.threadId, parentThreadId: threadId, agentRole: 'picker' } })
@@ -202,6 +206,7 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
   await check('chats/' + fork.id, true)
 })
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
 test('Codex scopes child approvals, acknowledges concurrent steering and resumes the exact thread for cancellation', {
   skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
 }, async t => {
@@ -227,6 +232,12 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'cancelled'])
   assert.equal(rounds[0].items.find(m => m.id?.endsWith('/pick'))?.status, 'completed')
+  const search = rounds[0].items.find(m => m.id?.endsWith('/lookup'))
+  assert.equal(search.text, 'Codex · web_search · pear')
+  assert.ok(rounds[0].started <= search.started && search.started <= search.ended && search.ended <= rounds[0].ended)
+  const page = rounds[0].items.find(m => m.id?.endsWith('/page'))
+  assert.equal(page.text, 'Codex · web_fetch · https://example.org/fruit')
+  assert.equal(page.started, null)
   assert.doesNotMatch(JSON.stringify(rounds), /fixture-only/)
   assert.deepEqual(rounds[0].items.filter(m => m.role === 'assistant').map(m => m.text), ['fruit'])
   assert.equal(await readFile(path.join(workspace, 'interrupted'), 'utf8'), 'second')
@@ -281,6 +292,12 @@ async function acpPeer() {
         { sessionUpdate: 'tool_call_update', content: [{ type: 'diff', path: 'tree/fruit.txt', oldText: 'fixture-only', newText: 'apple' }] },
         { sessionUpdate: 'tool_call_update', status: 'completed' },
       ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'edit', ...update } } })
+      for (const update of [
+        { sessionUpdate: 'tool_call', kind: 'search', title: '"pear" on Web' },
+        { sessionUpdate: 'tool_call_update', status: 'completed' },
+        { sessionUpdate: 'tool_call_update', content: [{ type: 'content',
+          content: { type: 'resource_link', name: 'Pear', uri: 'https://example.org/pear?key=fixture-only' } }] },
+      ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'web', ...update } } })
       send({ id: 'choice', method: 'session/request_permission', params: { sessionId,
         toolCall: { toolCallId: 't', kind: 'read', title: 'fixture-only' },
         options: [{ kind: 'allow_always', optionId: 'all' }, { kind: 'allow_once', optionId: 'once' }] } })
@@ -300,6 +317,7 @@ async function acpPeer() {
   }
 }
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
 test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
   skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
 }, async t => {
@@ -318,6 +336,10 @@ test('ACP negotiates a model on new and load, processes steering during approval
   assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
   assert.ok(rounds[0].items.some(i => i.text === 'ACP · edit · fruit.txt' && i.detail === '修改 fruit.txt' && i.status === 'completed'))
   assert.ok(rounds[0].items.some(i => i.text === 'ACP · read · Reading fruit' && i.status === 'completed'))
+  const search = rounds[0].items.find(i => i.text === 'ACP · web_search · pear')
+  assert.equal(search.status, 'completed')
+  assert.deepEqual(JSON.parse(search.detail).sources, [{ url: 'https://example.org/pear', title: 'Pear' }])
+  assert.ok(search.started >= rounds[0].started && search.ended >= search.started && search.ended <= rounds[0].ended)
   assert.doesNotMatch(JSON.stringify(rounds), /fixture-only|old-replay/)
 })
 

@@ -85,8 +85,8 @@ class Journal {
   turn = 0
   pending = new Map()
 
-  event(type, data) {
-    const event = { type, data, seq: ++this.cursor, time: this.time }
+  event(type, data, time = this.time) {
+    const event = { type, data, seq: ++this.cursor, time }
     if (isSurfaceEligibleType(type)) event.surfaceOp = 'append'
     if (type === 'tool/call' || type === 'tool/result') this.onTool?.(event)
     this.send({ type: 'event', event })
@@ -134,9 +134,11 @@ class Journal {
           this.event('agent/activity', { turn: call.turn, step: call.step, provider: call.provider, activity: {
             id: call.callId, kind: call.kind, title: tool.text, status: nextStatus,
             ...(nextDetail ? { detail: nextDetail } : {}),
-          } })
+          } }, tool.ended ?? call.started)
         }
-        if (!running || !['waiting', 'approved', 'running'].includes(nextStatus)) this.pending.delete(i)
+        // ACP can send source metadata after its completion notification.
+        if (!running || (!tool.text.startsWith('ACP · web_search') &&
+            !['waiting', 'approved', 'running'].includes(nextStatus))) this.pending.delete(i)
         continue
       }
       if (running && ['waiting', 'approved', 'running'].includes(tool.status)) continue
@@ -146,7 +148,7 @@ class Journal {
         content: [{ type: 'text', text: tool.toolOutput ?? (tool.detail || ({
           denied: '已拒绝', interrupted: '已中断', failed: '工具执行失败',
         }[tool.status] ?? '未记录工具输出')) }],
-      } })
+      } }, tool.ended ?? call.started)
       this.pending.delete(i)
     }
   }
@@ -236,20 +238,23 @@ class Journal {
       } else if (item.role === 'tool') {
         const external = typeof item.id === 'string' && (item.id.startsWith('codex/') || item.id.startsWith('acp-'))
         const callId = this.id + '/' + item.id
+        // Older snapshots lack per-call clocks. Start live timers on first sight;
+        // a settled call without a start time has no measurable duration.
+        const started = item.started ?? item.ended ?? (running ? Date.now() : round.ended ?? round.started)
         if (external) {
           const kind = this.activityKind(item.text)
           const status = item.status ?? (running ? 'running' : 'completed')
           const detail = item.detail ?? ''
           const provider = source?.provider ?? 'external'
-          this.pending.set(this.index, { ...this.position, callId, external: true, kind, status, detail, provider, title: item.text })
+          this.pending.set(this.index, { ...this.position, callId, started, external: true, kind, status, detail, provider, title: item.text })
           this.event('agent/activity', { ...this.position, provider, activity: {
-            id: callId, kind, title: item.text, status, ...(detail ? { detail } : {}),
-          } })
+            id: callId, kind, title: item.text, status, started, ...(detail ? { detail } : {}),
+          } }, item.ended ?? started)
         } else {
-          this.pending.set(this.index, { ...this.position, callId })
+          this.pending.set(this.index, { ...this.position, callId, started })
           this.event('tool/call', { ...this.position, callId, name: item.text,
             arguments: item.toolInput ?? (item.parent ? JSON.stringify({ parent: item.parent,
-              ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') })
+              ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') }, started)
         }
       }
     }

@@ -230,6 +230,39 @@ test('a manual checkpoint arriving after turn end renders once without replaying
   await reader.cancel()
 })
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+test('native web activity replays with API search semantics and its own clock', async () => {
+  const { installSessions, toolDefinition, webCardModel } = await sidebarModule(`
+    export { installSessions } from '../../../bridge/session.js'
+    export { toolDefinition } from '../../client-ui-chat/client/conversation-nodes/tool.ts'
+    export { webCardModel } from '../../client-ui-tool/client/tool/models/web-card-model.ts'
+  `)
+  const chat = { id: 'orchard', model: 'sample' }
+  const detail = JSON.stringify({ sources: [{ url: 'https://example.org/pear', title: 'Pear' }], truncated: false })
+  const round = { id: 'one', started: 100, ended: 5000, status: 'completed', items: [
+    { role: 'tool', id: 'acp-a', text: 'ACP · search · "pear" on Web', status: 'completed' },
+    { role: 'tool', id: 'codex/main/b', text: 'Codex · web_search · pear', started: 1200, ended: 1500, status: 'completed', detail },
+    { role: 'tool', id: 'acp-c', text: 'ACP · search · pear', status: 'completed' },
+  ] }
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, send) { send({ chat, from: 0, rounds: [round] }); return () => {} },
+  }
+  installSessions({ provide() {} }, host)
+  const reader = host.remote.session.follow({ address: { sessionId: chat.id } }, new AbortController().signal).getReader()
+  const { records } = (await reader.read()).value
+  await reader.cancel()
+  const [legacy, web, file] = records.filter(r => r.event.type === 'agent/activity')
+    .map(({ event }) => toolDefinition.start(toolDefinition.match(event), { event }).root)
+  assert.equal(legacy.name, 'web_search')
+  assert.equal(legacy.call.argsRaw, '{"query":"pear"}')
+  assert.deepEqual(legacy.content, [])
+  assert.equal(file.name, 'grep')
+  assert.deepEqual([web.callTime, web.time], [1200, 1500])
+  assert.equal(webCardModel(web).sources[0].title, 'Pear')
+})
+
 test('sidebar forks the latest prefix and chat forks only at a recorded turn end', async () => {
   const { installSessions } = await sidebarModule("export * from '../../../bridge/session.js'")
   const chat = { id: 'fruit', model: 'sample' }

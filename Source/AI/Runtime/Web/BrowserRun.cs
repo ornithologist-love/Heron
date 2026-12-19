@@ -33,7 +33,8 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     }
 }
 internal sealed record WebItem(string Role, string Text, string? ID = null, string? Parent = null,
-    string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null);
+    string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null,
+    long? Started = null, long? Ended = null);
 internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
 {
     public string Status { get; set; } = "running";
@@ -179,15 +180,17 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     {
         lock (chat.Sync)
         {
-            var row = new WebItem("tool", title, id, parent, status, detail, input, output);
             var index = round.Items.FindIndex(item => item.ID == id && item.Role == "tool");
+            var previous = index < 0 ? null : round.Items[index];
+            // A provider can report just a result, or append details after completion.
+            // Never infer a tool's start from the enclosing turn.
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var active = status is "running" or "waiting" or "approved";
+            var row = new WebItem("tool", title, id, parent, status, detail ?? previous?.Detail,
+                input ?? previous?.ToolInput, output ?? previous?.ToolOutput,
+                previous?.Started ?? (active ? now : null), active ? null : previous?.Ended ?? now);
             if (index < 0) round.Items.Add(row);
-            else
-            {
-                var previous = round.Items[index];
-                round.Items[index] = row with { Detail = detail ?? previous.Detail,
-                    ToolInput = input ?? previous.ToolInput, ToolOutput = output ?? previous.ToolOutput };
-            }
+            else round.Items[index] = row;
             chat.Changed();
         }
     }

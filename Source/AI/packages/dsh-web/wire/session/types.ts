@@ -292,6 +292,8 @@ export type AgentActivity = {
   readonly title: string
   /** Current external execution state. */
   readonly status: 'running' | 'waiting' | 'completed' | 'failed' | 'interrupted'
+  /** Unix epoch ms of the original tool start, including settled snapshots. */
+  readonly started?: number
   /** Complete bounded output or change summary, when available. */
   readonly detail?: string
 })

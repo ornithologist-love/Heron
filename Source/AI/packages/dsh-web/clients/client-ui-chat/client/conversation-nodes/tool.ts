@@ -26,6 +26,18 @@ interface ToolState {
   readonly externalDetail?: string
 }
 
+/** Older ACP sessions only retained the display title from AGY or Cursor. */
+function legacyWebQuery(title: string | undefined): string | undefined {
+  const query = /^("[\s\S]+") on Web$/i.exec(title ?? '')?.[1]
+    ?? /^Web Search:\s*("[\s\S]+")$/i.exec(title ?? '')?.[1]
+  if (!query) return undefined
+  try {
+    return JSON.parse(query)
+  } catch {
+    return query.slice(1, -1)
+  }
+}
+
 function applyExternalActivity(state: ToolState, callId: string, match: ConversationMatch): ToolState {
   const event = match.event
   if (event.type !== 'agent/activity') return state
@@ -33,34 +45,40 @@ function applyExternalActivity(state: ToolState, callId: string, match: Conversa
   if ('detailDelta' in activity) {
     return { ...state, externalDetail: ((state.externalDetail ?? '') + activity.detailDelta).slice(-65536) }
   }
-  const externalDetail = activity.detail || state.externalDetail || ''
+  const externalDetail = activity.detail?.trim() || state.externalDetail || ''
   const external = /^(ACP|Codex) · ([^·]+?)(?: · ([\s\S]*))?$/.exec(activity.title)
   const kind = external?.[2]
-  const name = kind === 'read' || kind === '读取' ? 'read'
+  const query = kind === 'search' ? legacyWebQuery(external?.[3]) : undefined
+  const name = query || kind === '搜索' || kind === 'web_search' ? 'web_search'
+    : kind === 'read' || kind === '读取' ? 'read'
     : kind === 'search' || kind === '文件搜索' ? 'grep'
     : kind === '列目录' ? 'glob'
-    : kind === 'fetch' ? 'web_fetch'
-    : kind === '搜索' ? 'web_search'
+    : kind === 'fetch' || kind === 'web_fetch' || kind === 'web_find' ? 'web_fetch'
     : kind === '子 Agent' ? 'subagent'
     : kind === '命令' || activity.kind === 'command' ? 'exec_command'
     : kind === '文件修改' || activity.kind === 'file' ? 'edit' : kind ?? activity.title
-  const title = external ? external[3] : activity.title === 'ACP' ? undefined : activity.title
-  const argsRaw = jsonArguments(!title ? { description: '未提供操作详情' } : external ? { description: title }
-    : activity.kind === 'command' ? { command: title } : { title })
-  const args = PartialArguments.fromText(argsRaw)
-  const time = state.root?.time ?? event.time
+  const title = external ? query ?? external[3] : activity.title === 'ACP' ? undefined : activity.title
+  const url = name === 'web_fetch' ? /^https?:\/\/\S+/i.exec(title ?? '')?.[0] : undefined
+  // Descriptive labels are row summaries, not an expandable copy of the input.
+  const input = name === 'web_search' && title ? { query: title }
+    : name === 'web_fetch' && title ? { ...(url ? { url } : {}), ...(title !== url ? { description: title } : {}) }
+    : external ? null : activity.kind === 'command' ? { command: title } : { title }
+  const argsRaw = input ? jsonArguments(input) : ''
+  const args = PartialArguments.fromObject(input ?? { description: title ||
+    (name === 'web_search' || name === 'web_fetch' ? '' : '未提供操作详情') })
+  const time = state.root?.time ?? activity.started ?? event.time
   const head = { callId, name, args, subCalls: [] }
   if (activity.status === 'running' || activity.status === 'waiting') {
     return { ...state, externalDetail, root: { ...head, phase: 'start', argsRaw, turn, step, time } }
   }
-  const result = externalDetail || (activity.status === 'completed' ? '已完成，未记录结果详情' :
+  const result = externalDetail || (activity.status === 'completed' ? '' :
     activity.status === 'failed' ? '调用失败，未记录错误详情' : '调用已中断')
   return {
     ...state, externalDetail,
     root: {
       ...head, kind: 'tool-result', seq: event.seq, time: event.time,
       call: { name, argsRaw }, callTime: time,
-      content: [{ type: 'text', text: result }],
+      content: result ? [{ type: 'text', text: result }] : [],
       isError: activity.status !== 'completed',
     },
   }

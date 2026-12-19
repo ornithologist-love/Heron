@@ -266,7 +266,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var sequence = 0;
         bool images = false;
         var receivedText = false;
-        var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail)>();
+        var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail, string Status)>();
         string? sessionId = null;
         var permissions = new Dictionary<string, Task>();
         var write = new SemaphoreSlim(1, 1);
@@ -375,23 +375,27 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                     {
                         // Keep raw tool arguments in the live permission prompt, never in the transcript.
                         var previousTool = tools.GetValueOrDefault(key);
-                        var kind = StringField(tool, "kind") ?? previousTool.Kind ?? "other";
+                        var kind = previousTool.Kind is "web_search" or "web_fetch"
+                            ? previousTool.Kind : StringField(tool, "kind") ?? previousTool.Kind ?? "other";
                         var title = StringField(tool, "title")?.Trim();
+                        if (ExternalWeb.Acp(kind, title, tool) is { } web)
+                            (kind, title) = web;
                         if (string.IsNullOrEmpty(title)) title = previousTool.Title ?? "";
                         var path = ToolPath(tool) ?? previousTool.Path;
-                        var detail = ToolDetail(tool) ?? previousTool.Detail;
-                        tools[key] = (kind, title.Length > 256 ? title[..256] + "…" : title, path, detail);
+                        var detail = (kind == "web_search" ? ExternalWeb.Sources(tool) : ToolDetail(tool)) ?? previousTool.Detail;
+                        // ACP updates are deltas. A late content-only update must not restart a finished call.
+                        var status = StringField(tool, "status") switch
+                        {
+                            "completed" => "completed", "failed" => "failed", _ => previousTool.Status ?? "running"
+                        };
+                        tools[key] = (kind, title.Length > 256 ? title[..256] + "…" : title, path, detail, status);
                         var label = kind is "read" or "edit" or "delete" or "move" or "search" or
-                            "execute" or "think" or "fetch" or "switch_mode" ? "ACP · " + kind : "ACP · other";
+                            "execute" or "think" or "fetch" or "switch_mode" or "web_search" or "web_fetch" ? "ACP · " + kind : "ACP · other";
                         var summary = tools[key].Title;
                         if (path != null && kind is "read" or "edit" or "move" or "delete")
                             summary = summary.Length == 0 || summary.Contains(path, StringComparison.OrdinalIgnoreCase)
                                 ? path : $"{path} — {summary}";
                         if (summary.Length > 0) label += " · " + summary;
-                        var status = StringField(tool, "status") switch
-                        {
-                            "completed" => "completed", "failed" => "failed", _ => "running"
-                        };
                         channel.Activity("acp-" + TurnStore.Hash(key), label, status, detail: detail);
                     }
                     continue;

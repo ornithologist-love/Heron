@@ -288,8 +288,9 @@ internal static class CodexAgent
                     var failed = Value(tool, "status") is "failed" or "declined" or "interrupted" ||
                         tool.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 0;
                     if (method == "item/started") activities[key] = title;
-                    else activities.Remove(key);
-                    string? detail = null;
+                    else if (activities.Remove(key, out var previous) && title == "Codex · web_search")
+                        title = previous;
+                    string? detail = Value(tool, "type") == "webSearch" ? ExternalWeb.Sources(tool) : null;
                     if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt32(out var number))
                         detail = $"退出码 {number}";
                     if (tool.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
@@ -367,13 +368,13 @@ internal static class CodexAgent
     // Keep display metadata only. Never persist shell arguments, patches or raw tool results.
     private static string? ToolTitle(JsonElement item)
     {
+        if (Value(item, "type") == "webSearch") return ExternalWeb.CodexTitle(item);
         var label = Value(item, "type") switch
         {
             "commandExecution" => "命令",
             "fileChange" => "文件修改",
             "mcpToolCall" => "MCP",
             "dynamicToolCall" => "工具",
-            "webSearch" => "搜索",
             "collabAgentToolCall" => "子 Agent",
             _ => null
         };

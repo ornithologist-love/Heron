@@ -280,10 +280,16 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             round.Owner = answer.Owner;
         }
         else round.Status = "interrupted";
-        for (int i = 0; i < round.Items.Count; i++)
-            if (round.Items[i].Status is "waiting" or "running")
-                round.Items[i] = round.Items[i] with { Status = "interrupted" };
+        ClosePendingTools(round);
         Save();
+    }
+
+    // An external agent can close a turn without a final tool notification.
+    private static void ClosePendingTools(WebRound round)
+    {
+        for (int i = 0; i < round.Items.Count; i++)
+            if (round.Items[i] is { Role: "tool", Status: "waiting" or "running" } item)
+                round.Items[i] = item with { Status = "interrupted", Ended = round.Ended };
     }
 
     private readonly Queue<object> _opens = new();
@@ -321,6 +327,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         RetainUnclaimed();
         var round = document.Rounds[^1];
+        ClosePendingTools(round);
         var advance = round.Status == "completed" && !_active!.Lifetime.IsCancellationRequested;
         _active = null;
         try

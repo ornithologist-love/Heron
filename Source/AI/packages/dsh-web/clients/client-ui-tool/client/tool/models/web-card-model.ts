@@ -1,7 +1,7 @@
 /** Pure web-card derivation from raw web result metadata. @module */
 import type { WebBlockProps } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ToolCallBlock } from './tool-call-model.ts'
-import { parsedToolCall } from './raw-tool-call.ts'
+import { parsedToolCall, singleResultText } from './raw-tool-call.ts'
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never
 
@@ -12,7 +12,8 @@ function validWebCall(block: ToolCallBlock): 'web_search' | 'web_fetch' | null {
   const call = parsedToolCall(block)
   if (call === null) return null
   if (call.name === 'web_search') {
-    const { queries } = call.args
+    const { query, queries } = call.args
+    if (typeof query === 'string' && query.trim() !== '') return call.name
     if (!Array.isArray(queries) || queries.length === 0) return null
     return queries.every(query => typeof query === 'string' && query.trim() !== '') ? call.name : null
   }
@@ -37,13 +38,13 @@ function webSources(value: unknown): WebSource[] | null {
     if (typeof source !== 'object' || source === null || Array.isArray(source)) return null
     const { url, title, snippet, publishedAt } = source as Record<string, unknown>
     if (typeof url !== 'string') return null
-    if (title !== undefined && typeof title !== 'string') return null
-    if (snippet !== undefined && typeof snippet !== 'string') return null
+    if (title != null && typeof title !== 'string') return null
+    if (snippet != null && typeof snippet !== 'string') return null
     if (publishedAt !== undefined && typeof publishedAt !== 'string') return null
     sources.push({
       url,
-      ...title === undefined ? {} : { title },
-      ...snippet === undefined ? {} : { snippet },
+      ...title == null ? {} : { title },
+      ...snippet == null ? {} : { snippet },
       ...publishedAt === undefined ? {} : { publishedAt },
     })
   }
@@ -58,8 +59,17 @@ function webSources(value: unknown): WebSource[] | null {
 export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
   if (block.parentCallId !== undefined || !('kind' in block) || block.isError) return null
   const tool = validWebCall(block)
-  if (tool === null || typeof block.meta !== 'object' || block.meta === null || Array.isArray(block.meta)) return null
-  const meta = block.meta as Record<string, unknown>
+  if (tool === null) return null
+  // MAF and native agents deliver the source list as a bounded text result.
+  // Leave plain summaries and truncated JSON visible via the normal row fallback.
+  let value = block.meta
+  if (tool === 'web_search' && value == null) {
+    const text = singleResultText(block)
+    if (!text) return null
+    try { value = JSON.parse(text) } catch { return null }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const meta = value as Record<string, unknown>
   if (typeof meta.truncated !== 'boolean') return null
   if (tool === 'web_search') {
     const sources = webSources(meta.sources)

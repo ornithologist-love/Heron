@@ -32,7 +32,7 @@ export function WebRow({ toolName, block, useContextMenu, sessionId, inspect, us
       title={t(toolName === 'web_search'
         ? WEB_TITLE_KEYS.web_search
         : toolName === 'web_fetch' ? WEB_TITLE_KEYS.web_fetch : model.titleKey)}
-      summary={model.summary}
+      summary={model.bodyRaw ? model.summary : ''}
       output={model.output}
       errorSummary={model.errorSummary}
       web={web}
