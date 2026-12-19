@@ -97,9 +97,11 @@ internal sealed class ContextCompactor(int window, int output)
             [.. messages, new ChatMessage(ChatRole.User, Instruction)], controls, token)
             .ToChatResponseAsync(token);
         if (response.Usage != null) account?.Invoke(response.Usage);
-        if (string.IsNullOrWhiteSpace(response.Text) || response.FinishReason == ChatFinishReason.Length ||
-            response.Messages.Any(m => m.Contents.Any(c => c is FunctionCallContent)))
-            throw new InvalidOperationException("Incomplete context checkpoint.");
+        token.ThrowIfCancellationRequested();
+        // A clean EOF may still leave a partial text prefix. Only a normal stop can replace history.
+        if (response.FinishReason != ChatFinishReason.Stop || string.IsNullOrWhiteSpace(response.Text) ||
+            response.Messages.Any(m => m.Contents.Any(c => c is FunctionCallContent or ToolApprovalRequestContent)))
+            throw new InvalidOperationException("模型未完整返回摘要，原有上下文已保留。请重试或更换模型。");
         return response.Text;
     }
 

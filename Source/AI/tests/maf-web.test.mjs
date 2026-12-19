@@ -1256,6 +1256,30 @@ test('command hooks can deny a child tool without running it or losing parent ev
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('a disconnected checkpoint stream cannot replace committed history, even after restart', webOptions, async t => {
+  const { call, chat, until, restart, seen } = await webFixture(t, (_, step) => step === 3
+    ? { preview: [{ content: 'partial harvest' }], disconnect: true } : 'ready', { orchestrate: false })
+  async function send(text) {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+    const state = await until(s => s.rounds.at(-1)?.id === id && !s.chat.active)
+    assert.equal(state.rounds.at(-1).status, 'completed')
+  }
+  await send('first planting')
+  await send('last planting')
+  const failed = await call(chat + '/compact', {})
+  assert.equal(failed.status, 409)
+  assert.doesNotMatch(await failed.text(), /partial harvest/)
+  await restart()
+  const state = await until(() => true)
+  assert.ok(!state.rounds.some(r => r.items.some(i => i.role === 'compaction')))
+  await send('inspect')
+  const history = JSON.stringify(seen.at(-1).messages)
+  assert.match(history, /first planting.*last planting.*inspect/)
+  assert.doesNotMatch(history, /partial harvest/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('switching model during compression keeps the old request and resumes the checkpoint on the new model', webOptions, async t => {
   const started = Promise.withResolvers()
   const resume = Promise.withResolvers()
