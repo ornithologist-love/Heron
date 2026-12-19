@@ -1,29 +1,99 @@
 using Microsoft.Extensions.AI;
 using OpenAI.Responses;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 // One provider request (or one native Codex turn). Neither word overlap nor the
 // relative arrival of a tool is a safe identifier for an assistant message.
-internal sealed class AssistantMessages(ITurnChannel channel, string prefix = "")
+internal sealed class AssistantMessages(ITurnChannel channel, string prefix = "") : IDisposable
 {
-    private readonly Dictionary<string, WebItem> _items = [];
+    private sealed class Message
+    {
+        public StringBuilder? Buffer;
+        public string? Phase;
+        public bool HasText, Completed;
+        public int Published;
+        public long NextPreview;
+    }
+
+    private readonly Dictionary<string, Message> _items = [];
+    private Timer? _timer;
+    private ExceptionDispatchInfo? _previewError;
+    private bool _scheduled;
     private bool _calls;
     public bool OnlyProgress => !_calls && _items.Values.Any(i => i.Phase == "commentary") &&
-        !_items.Values.Any(i => i.Phase != "commentary" && !string.IsNullOrWhiteSpace(i.Text));
+        !_items.Values.Any(i => i.Phase != "commentary" && i.HasText);
 
     public void Update(string id, string? phase, string? text, bool completed)
     {
-        var item = _items.GetValueOrDefault(id) ?? new WebItem("assistant", "", prefix + id);
-        if (item.Status == "completed") return;
-        // Deltas are previews. A completed item can be longer, shorter or corrected.
-        item = item with
+        lock (_items)
         {
-            Text = completed && !string.IsNullOrEmpty(text) ? text : item.Text + text,
-            Phase = phase is "commentary" or "partial_answer" or "final_answer" ? phase : item.Phase,
-            Status = completed ? "completed" : "streaming"
-        };
-        _items[id] = item;
-        if (item.Text.Length != 0) channel.AssistantMessage(item);
+            _previewError?.Throw();
+            if (!_items.TryGetValue(id, out var item)) _items[id] = item = new();
+            if (item.Completed) return;
+            var previous = item.Phase;
+            if (phase is "commentary" or "partial_answer" or "final_answer") item.Phase = phase;
+            if (completed)
+            {
+                // A final snapshot can shorten or correct the preview.
+                item.Completed = true;
+                Publish(id, item, text);
+                item.Buffer = null;
+                return;
+            }
+            if (!string.IsNullOrEmpty(text))
+            {
+                (item.Buffer ??= new()).Append(text);
+                item.HasText |= !string.IsNullOrWhiteSpace(text);
+            }
+            if (item.Buffer == null) return;
+            var remaining = item.NextPreview - Environment.TickCount64;
+            if (item.Published == 0 || previous != item.Phase || remaining <= 0) Publish(id, item);
+            else if (!_scheduled)
+            {
+                // One trailing flush per stream, even if the provider pauses after a burst.
+                _scheduled = true;
+                (_timer ??= new Timer(Preview)).Change((int)remaining, Timeout.Infinite);
+            }
+        }
+    }
+
+    private void Publish(string id, Message item, string? text = null)
+    {
+        if (string.IsNullOrEmpty(text)) text = item.Buffer?.ToString();
+        if (string.IsNullOrEmpty(text)) return;
+        if (item.Completed) item.HasText = !string.IsNullOrWhiteSpace(text);
+        item.Published = text.Length;
+        item.NextPreview = Environment.TickCount64 + WebChat.RefreshMilliseconds;
+        channel.AssistantMessage(new("assistant", text, prefix + id, Status: item.Completed ? "completed" : "streaming")
+            { Phase = item.Phase });
+    }
+
+    private void Preview(object? state)
+    {
+        lock (_items)
+        {
+            // Surface channel failures on the owning turn, never on a timer thread.
+            try { Flush(); }
+            catch (Exception error) { _previewError = ExceptionDispatchInfo.Capture(error); }
+        }
+    }
+
+    private void Flush()
+    {
+        if (!_scheduled) return;
+        _scheduled = false;
+        foreach (var (id, item) in _items)
+            if (item.Buffer?.Length > item.Published) Publish(id, item);
+    }
+
+    public void Dispose()
+    {
+        lock (_items)
+        {
+            _timer?.Dispose();
+            Flush();
+        }
     }
 
 #pragma warning disable OPENAI001, SCME0001
@@ -129,13 +199,13 @@ internal sealed class AssistantMessages(ITurnChannel channel, string prefix = ""
 
     public void Finish(bool api = false)
     {
-        foreach (var item in _items.Values)
+        foreach (var (id, item) in _items)
         {
-            if (item.Status == "completed" || item.Text.Length == 0) continue;
+            if (item.Completed || item.Buffer == null) continue;
             // Chat Completions has no message phase. Classify only at the step
             // boundary, after the provider has returned all native tool calls.
             var phase = item.Phase ?? (!api ? null : _calls ? "commentary" : "final_answer");
-            channel.AssistantMessage(item with { Status = "completed", Phase = phase });
+            Update(id, phase, null, true);
         }
     }
 }

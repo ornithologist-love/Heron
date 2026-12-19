@@ -239,7 +239,7 @@ internal static class CodexAgent
 
             // Only descendants announced by this peer can request approval in the foreground chat.
             var turns = new Dictionary<string, (string? Turn, TargetAgent? Child)> { [threadId] = (turnId, null) };
-            var messages = new AssistantMessages(channel);
+            using var messages = new AssistantMessages(channel);
             await foreach (var frame in rpc.Events.Reader.ReadAllAsync(lifetime.Token))
             {
                 token.ThrowIfCancellationRequested();

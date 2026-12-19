@@ -61,6 +61,7 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     // Both empty and null finish reasons denote an unfinished stream.
     emit({ role: 'assistant' }, '')
     for (const chunk of reply?.preview ?? []) emit(chunk)
+    if (reply?.pause) await reply.pause
     if (reply?.disconnect) return res.end()
     emit(delta); emit({}, call ? 'tool_calls' : 'stop')
     const used = typeof usage === 'function' ? usage(body, step) : usage
@@ -1479,10 +1480,14 @@ test('full access survives tuning and compatible model switch, and mid-session s
 test('a broken model stream preserves a queued batch and its unacknowledged steer across restart', webOptions, async t => {
   const started = Promise.withResolvers(), advance = Promise.withResolvers()
   const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const close = Promise.withResolvers()
   const { call, chat, until, restart, seen } = await webFixture(t, async (_, step) => {
     if (step === 1) { started.resolve(); await advance.promise }
     if (step === 2) { entered.resolve(); await release.promise; return 'checking' }
-    if (step === 3) return { preview: [{ content: 'unfinished' }], disconnect: true }
+    if (step === 3) return {
+      preview: [{ content: 'un' }, { content: 'finish' }, { content: 'ed' }],
+      pause: close.promise, disconnect: true,
+    }
     return 'ok'
   }, { desktop: true, orchestrate: false, limits: { model: 'gpt-mock' } })
   const send = async text => {
@@ -1504,6 +1509,10 @@ test('a broken model stream preserves a queued batch and its unacknowledged stee
     for (let i = 0; i < 2; i++)
       assert.equal((await call(chat + '/turns/' + id + '/steer', steer)).status, 204)
   } finally { release.resolve() }
+  // The tail must be visible even if no further frame or completion ever arrives.
+  try {
+    await until(s => s.rounds.at(-1)?.items.some(i => i.text === 'unfinished' && i.status === 'streaming'))
+  } finally { close.resolve() }
   const failed = (await done(id)).rounds.at(-1)
   assert.equal(failed.status, 'failed')
   assert.equal(failed.items.find(i => i.text === 'unfinished').status, 'interrupted')

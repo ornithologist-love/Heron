@@ -79,6 +79,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public bool Active { get { lock (Sync) return _active != null; } }
     public object Sync { get; } = new();
     public const string FullAccess = "danger-full-access";
+    internal const int RefreshMilliseconds = 35;
     private bool _fullAccess = document.ConfirmedFullAccess && !document.Archived && !document.Deleted && !settings.GatewayOnly;
     internal WebTerminals Terminals { get; } = new();
     private ShellJobs? _jobs;
@@ -827,7 +828,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             }
             await send(data);
             await next.WaitAsync(token);
-            await Task.Delay(35, token);
+            await Task.Delay(RefreshMilliseconds, token);
         }
     }
 }

@@ -217,7 +217,7 @@ internal sealed class TurnStore : IDisposable
             var input = Hash(history.Select(m => new { role = m.Role.Value, m.Text,
                 results = m.Contents.OfType<FunctionResultContent>().Select(r => new { r.CallId, r.Result }) }));
             var step = _step++;
-            var output = StructuredOutput == null ? null : new AssistantMessages(StructuredOutput, $"api/{step}/");
+            using var output = StructuredOutput == null ? null : new AssistantMessages(StructuredOutput, $"api/{step}/");
             var path = store.ModelPath(scope, step);
             var model = inner.GetService<ModelClient>();
             void Account(UsageDetails usage)
