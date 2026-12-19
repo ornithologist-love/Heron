@@ -70,9 +70,12 @@ function stream(signal, subscribe) {
 
 function endReason(round) {
   if (round.status === 'cancelled') return { kind: 'aborted', reason: { kind: 'user' } }
-  if (round.status === 'failed') return { kind: 'error', error: {
-    code: 'UNKNOWN', message: round.items.find(item => item.role === 'error')?.text || '回合执行失败。',
-  } }
+  if (round.status === 'failed') {
+    const failure = round.items.find(item => item.role === 'error')
+    return { kind: 'error', error: {
+      code: failure?.errorCode ?? 'UNKNOWN', message: failure?.text || '回合执行失败。',
+    } }
+  }
   return { kind: round.status }
 }
 
@@ -228,13 +231,14 @@ class Journal {
         this.event('step/end', this.position)
         this.position = null
       } else if (item.role === 'assistant') {
-        if (running && this.index === round.items.length - 1) {
+        if (running && (item.status === 'streaming' || (!item.status && this.index === round.items.length - 1))) {
           this.preview(id, item.text)
           break
         }
         this.event('assistant/message', { ...this.position, stream: [],
-          message: { role: 'assistant', id, content, source: { kind: 'model', ...source } },
-          ...(round.status === 'cancelled' ? { interrupted: true } : {}) })
+          message: { role: 'assistant', id, content, ...(item.phase ? { phase: item.phase } : {}),
+            source: { kind: 'model', ...source } },
+          ...(round.status === 'cancelled' || item.status === 'interrupted' ? { interrupted: true } : {}) })
         if (this.live) {
           this.frame({ type: 'end', index: this.live.index,
             outcome: { kind: 'committed', eventType: 'assistant/message', seq: this.cursor } })

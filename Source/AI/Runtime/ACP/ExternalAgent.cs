@@ -8,7 +8,12 @@ internal sealed class ExternalAgentException(string message) : Exception(message
 internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child) : ITurnChannel
 {
     private readonly StringBuilder _answer = new();
-    public string Answer => _answer.ToString();
+    private readonly List<WebItem> _messages = [];
+    public string Answer => _messages.Count == 0 ? _answer.ToString() : WebItem.Answer(_messages);
+    public void AssistantMessage(WebItem item)
+    {
+        item.UpsertAssistant(_messages);
+    }
     public void Text(string delta) => _answer.Append(delta);
     public void Activity(string id, string title, string status, string? owner = null, string? detail = null) =>
         parent.Activity(child.ID + ":" + id, title, status, child.ID, detail);
@@ -256,8 +261,8 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         {
             var effectiveEffort = string.IsNullOrWhiteSpace(effortOverride) ? (Effort ?? "medium") : effortOverride;
             var tier = FastServiceTier != null ? (fast ? FastServiceTier : "default") : null;
-            return await CodexAgent.RunAsync(start, resumeID, text, channel.Text, channel.ApproveAsync, token, Model!, effectiveEffort,
-                permission, registerSteer, checkpoint, (key, title, status, detail) => channel.Activity(key, title, status, detail: detail), tier, channel.Reasoning, files, workflow, additionalRoots);
+            return await CodexAgent.RunAsync(start, resumeID, text, channel, token, Model!, effectiveEffort,
+                permission, registerSteer, checkpoint, tier, files, workflow, additionalRoots);
         }
 
         using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");

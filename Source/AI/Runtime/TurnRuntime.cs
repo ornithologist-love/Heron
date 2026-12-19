@@ -306,7 +306,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var compactor = window != null && transport.GetService<ModelClient>() == null
             ? new ContextCompactor(window.Value, output!.Value)
             {
-                OnSummary = root && browser is BrowserRun liveRun ? liveRun.ReportSummary : null
+                OnSummary = root && browser is BrowserRun liveRun ? liveRun.ReportSummary : null,
+                Unsampled = root ? (browser as BrowserRun)?.Unsampled : null
             } : null;
 
         var mcp = _mcp.ForAgent();
@@ -330,12 +331,14 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (direct is { Workspace: not null, AdditionalRoots.Length: > 0 })
             instructions += "\n" + WorkspaceFileStore.Describe(direct.Workspace, direct.AdditionalRoots);
         var gpt = root && browser != null && direct != null &&
-            (role.Model ?? direct.Provider.Model).StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
+            (role.Model ?? selected?.Provider.Model ?? direct.Provider.Model).StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
+        if (gpt) client.StructuredOutput = browser as BrowserRun;
         if (gpt && (selected?.Provider ?? direct!.Provider).API == "openai-completions")
             client.OnSummary = browser!.Reasoning;
         if (gpt)
-            instructions += "\nContinue across tool results without repeating tool preambles or user constraints. " +
-                "Use independent read tools together when possible. Report only meaningful progress or blockers.";
+            instructions += "\nUse independent read tools together when possible. Keep progress separate from the answer. " +
+                "When the user steers an ongoing task, incorporate the change without restarting your explanation. " +
+                "Give the conclusion once, when the work is complete.";
         var hostTools = profile.HostAuthority || inheritHost ? native.Select(t => store.Bind(scope, t)) : [];
         var persist = direct != null && root;
         var history = window == null ? null : new InMemoryChatHistoryProvider();
@@ -354,8 +357,11 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 {
                     ReasoningOptions = new()
                     {
-                        ReasoningEffortLevel = effort.Length == 0 ? null : new OpenAI.Responses.ResponseReasoningEffortLevel(effort),
-                        ReasoningSummaryVerbosity = requestSummary ? OpenAI.Responses.ResponseReasoningSummaryVerbosity.Auto : null
+                        // A bare null can bind to the SDK's implicit string conversion.
+                        ReasoningEffortLevel = effort.Length == 0 ? (OpenAI.Responses.ResponseReasoningEffortLevel?)null
+                            : new OpenAI.Responses.ResponseReasoningEffortLevel(effort),
+                        ReasoningSummaryVerbosity = requestSummary ? OpenAI.Responses.ResponseReasoningSummaryVerbosity.Auto
+                            : (OpenAI.Responses.ResponseReasoningSummaryVerbosity?)null
                     }
                 }
                 : new OpenAI.Chat.ChatCompletionOptions { ReasoningEffortLevel = new OpenAI.Chat.ChatReasoningEffortLevel(effort) };
@@ -448,7 +454,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             if (root) _parentMessages = incoming;
             else if (!hosted) LimitFileResults(incoming);
             progress?.Observe(incoming);
-            if (browser is BrowserRun live) live.ClaimSteering(id, incoming);
+            if (browser is BrowserRun live) live.StageSteering(id, incoming);
         };
         if (hosted) client.AdmitSteering = ct => WebTurn.SteerAsync(bridge, store, agent, session, ct);
         var denied = new HashSet<string>();
@@ -463,6 +469,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                     foreach (var thought in update.Contents.OfType<TextReasoningContent>())
                         if (!string.IsNullOrEmpty(thought.Text)) browser.Reasoning(thought.Text);
                 if (string.IsNullOrEmpty(update.Text)) continue;
+                if (client.StructuredOutput != null) continue;
                 if (root) Emit(update.Text);
                 text.Append(update.Text);
             }
@@ -522,7 +529,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         else if (spawned)
             store.SaveChild(id, name, await agent.SerializeSessionAsync(session, cancellationToken: token), SessionRoute(name));
         if (!root && _hooks != null) await _hooks.Emit("SubagentStop", token, id, name, answer: text.ToString());
-        return text.ToString();
+        return client.StructuredOutput?.Answer ?? text.ToString();
     }
 #pragma warning restore MAAI001, MEAI001
 

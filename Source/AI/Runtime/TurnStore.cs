@@ -13,6 +13,9 @@ internal sealed record Conversation(string Owner, string Answer, JsonElement? Se
 internal sealed class TurnStore : IDisposable
 {
     public const string EmptyReply = "The model returned neither text nor a tool call.";
+    public const string IncompleteReply = "The model stream ended without a completion receipt.";
+    public const string ProgressOnly = "The model returned only progress without a tool call or answer.";
+    public const string TruncatedReply = "The model reached the output token limit.";
     private sealed record Input(string Fingerprint, string? Parent);
     private sealed record Result(string Name, string Arguments, bool Done, string? Text, bool Terminate);
     private readonly FileStream _lease;
@@ -161,6 +164,7 @@ internal sealed class TurnStore : IDisposable
     {
         private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
         private int _step;
+        public BrowserRun? StructuredOutput { get; set; }
         public Action<string>? OnSummary { get; set; }
         public Action<FunctionCallContent>? OnCall { get; set; }
         public Action<ChatMessage[]>? OnStep { get; set; }
@@ -200,6 +204,7 @@ internal sealed class TurnStore : IDisposable
             var input = Hash(history.Select(m => new { role = m.Role.Value, m.Text,
                 results = m.Contents.OfType<FunctionResultContent>().Select(r => new { r.CallId, r.Result }) }));
             var step = _step++;
+            var output = StructuredOutput == null ? null : new AssistantMessages(StructuredOutput, $"api/{step}/");
             var path = store.ModelPath(scope, step);
             var model = inner.GetService<ModelClient>();
             void Account(UsageDetails usage)
@@ -238,11 +243,13 @@ internal sealed class TurnStore : IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var frame = update.Deserialize<ChatResponseUpdate>(Bridge.Json)!;
+                    output?.Observe(frame);
                     CheckCalls(frame, true);
                     hasReply |= IsReply(frame);
                     yield return frame;
                 }
                 RequireReply();
+                output?.Finish(api: true);
                 yield break;
             }
 
@@ -298,7 +305,8 @@ internal sealed class TurnStore : IDisposable
                     var prefix = new System.Text.StringBuilder();
                     var tagged = false;
                     var released = false;
-                    await foreach (var frame in DeepSeekPadding.Filter(Stream()))
+                    var stream = output == null ? Stream() : AssistantMessages.FillResponseGaps(Stream());
+                    await foreach (var frame in DeepSeekPadding.Filter(stream))
                     {
                         if (released) { yield return frame; continue; }
                         pending.Add(frame);
@@ -335,18 +343,28 @@ internal sealed class TurnStore : IDisposable
                 }
             }
             var updates = new List<JsonElement>();
+            ChatFinishReason? finish = null;
             await foreach (var update in ValidatedStream())
             {
+                if (update.FinishReason != null) finish = update.FinishReason;
                 foreach (var usage in update.Contents.OfType<UsageContent>()) Account(usage.Details);
                 // The Harness writes its local conversation ID and author into the yielded
                 // object. Persist the provider frame before that mutation.
+                output?.Observe(update);
                 CheckCalls(update, false);
                 hasReply |= IsReply(update);
                 updates.Add(JsonSerializer.SerializeToElement(update, Bridge.Json));
                 yield return update;
             }
             RequireReply();
+            // SDK streams can end at EOF after yielding valid text. Committing
+            // that prefix would also acknowledge any steering in this request.
+            if (finish == ChatFinishReason.Length) throw new InvalidOperationException(TruncatedReply);
+            if (finish == null && model == null) throw new InvalidOperationException(IncompleteReply);
+            if (output?.OnlyProgress == true) throw new InvalidOperationException(ProgressOnly);
+            output?.Finish(api: true);
             Write(path, new Completion(input, updates.ToArray(), model?.Reply, Hash(role)));
+            if (agentId == "main" && browser is BrowserRun live) live.ConfirmInputs(history);
             if (AdmitSteering != null) await AdmitSteering(cancellationToken);
         }
     }

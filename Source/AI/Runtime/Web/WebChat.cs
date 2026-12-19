@@ -25,7 +25,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public Dictionary<string, string> Attachments { get; init; } = new();
     public IEnumerable<WebItem> InitialMessages() => Seed.Concat(Rounds.Take(ForkRounds ?? 0)
         .SelectMany(r => r.Items).Where(i => i.Role == "tool" ||
-            i.Role is "user" or "assistant" && i.Parent is null or "main"));
+            i.Role is "user" or "assistant" && i.Parent is null or "main" && i.Phase != "commentary"));
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Blank => DSHSource == null && Seed.Count == 0 && Rounds.Count == 0;
     public WebPrompt Replay(WebItem item, string state)
@@ -42,7 +42,10 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         var files = TurnStore.Read<Upload[]>(Path.Combine(state, "attachments", key))
             ?? throw new InvalidDataException("Missing fork attachment.");
         BrowserRun.Files(files);
-        return new(item.ID, item.Text, files);
+        var labels = string.Join("\n", files.Select(f => "📎 " + f.Name));
+        var text = item.Text == labels ? "" : item.Text.EndsWith("\n" + labels, StringComparison.Ordinal)
+            ? item.Text[..^(labels.Length + 1)] : item.Text;
+        return new(item.ID, text, files);
     }
     public string? CreatedByTaskID { get; init; }
     public string? ParentSessionId { get; init; }
@@ -327,6 +330,38 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 
     public WebPrompt Replay(WebItem item) => document.Replay(item, settings.State);
 
+    // The MAF head only contains successful turns. On an explicit follow-up,
+    // supply missing foreground requests as history, never as jobs to dispatch.
+    // Forked prefixes, cancellations, schedules and permission changes are boundaries.
+    internal IEnumerable<ChatMessage> UnfinishedInput(WebRound current)
+    {
+        if (current.InputPermission == null) yield break;
+        var rounds = document.Rounds;
+        var end = rounds.Count - 1;
+        var start = end;
+        while (start > (document.ForkRounds ?? 0) &&
+            rounds[start - 1] is { Status: "failed" or "interrupted", Schedule: null } previous &&
+            previous.InputPermission == current.InputPermission)
+            start--;
+        for (var i = start; i < end; i++)
+        {
+            var items = rounds[i].Items;
+            var unconfirmed = false;
+            foreach (var item in items)
+            {
+                if (item.Role != "user" || item.Parent is not (null or "main")) continue;
+                unconfirmed |= item.Status != "delivered";
+                yield return Replay(item).Message();
+            }
+            var note = "This earlier turn did not finish. Retain the user's corrections and constraints. " +
+                "Use the latest user message to decide whether to continue.";
+            if (unconfirmed) note += " Some inputs had no confirmed reply.";
+            if (items.Any(item => item.Role == "tool"))
+                note += " Tools may already have changed external state. Check the current state before acting. Do not repeat completed operations.";
+            yield return new(ChatRole.Assistant, note);
+        }
+    }
+
     public void Save()
     {
         document.Updated = Math.Max(document.Updated + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -359,8 +394,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             TurnStore.Read<string>(Path.Combine(settings.State, "sessions", session, "head")) == id) &&
             TurnStore.Read<Conversation>(Path.Combine(directory, "answer")) is { } answer)
         {
-            round.Items.RemoveAll(i => i.Role == "assistant");
-            round.Items.Add(new("assistant", answer.Answer));
+            if (WebItem.Answer(round.Items) != answer.Answer)
+            {
+                round.Items.RemoveAll(i => i.Role == "assistant" && i.Phase is null or "final_answer");
+                round.Items.Add(new("assistant", answer.Answer));
+            }
             round.Status = "completed";
             round.Owner = answer.Owner;
         }
@@ -369,12 +407,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         Save();
     }
 
-    // An external agent can close a turn without a final tool notification.
+    // An interrupted request can leave both a partial answer and unfinished tools.
     private static void ClosePendingTools(WebRound round)
     {
         for (int i = 0; i < round.Items.Count; i++)
             if (round.Items[i] is { Role: "tool", Status: "waiting" or "running" } item)
                 round.Items[i] = item with { Status = "interrupted", Ended = round.Ended };
+            else if (round.Items[i] is { Role: "assistant", Status: "streaming" } partial)
+                round.Items[i] = partial with { Status = "interrupted" };
     }
 
     private readonly Queue<object> _opens = new();
@@ -591,7 +631,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (needsTitle)
                 document.Title = string.Concat(SingleLine(rows[0].Text).EnumerateRunes().Take(42));
             var round = new WebRound(prompt.ID, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), rows)
-                { Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null };
+            {
+                // A queued batch contains foreground input even when it starts without a new HTTP prompt.
+                InputPermission = item.Agent == null && prompt.Schedule == null ? permission : null,
+                Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null
+            };
             document.Rounds.Add(round);
             document.Queue = [];
             try

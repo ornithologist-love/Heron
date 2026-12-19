@@ -18,6 +18,7 @@ internal sealed class ContextCompactor(int window, int output)
     public bool Changed => _steps.Count != 0;
     public string? Summary => _steps.LastOrDefault()?.Text;
     public Action<string>? OnSummary { get; init; }
+    public IReadOnlySet<string>? Unsampled { get; init; }
 
     public static string FormatSummary(string text) =>
         $"Earlier conversation checkpoint. Continue from the messages below.\n<compacted-summary>\n{text}\n</compacted-summary>";
@@ -189,6 +190,9 @@ internal sealed class ContextCompactor(int window, int output)
             if (manual)
                 lastUser = Array.FindLastIndex(messages, m => m.Role == ChatRole.User &&
                     !m.Text.StartsWith("### Current todo list", StringComparison.Ordinal));
+            else if (Unsampled is { Count: > 0 })
+                lastUser = Array.FindIndex(messages, m => m.Role == ChatRole.User &&
+                    m.MessageId != null && Unsampled.Contains(m.MessageId));
             var tail = new Tail((overflow || manual) && attempt == 0 ? 0 : threshold - schema,
                 manual ? 1 : Math.Max(1, retain), lastUser < 0 ? 0 : messages.Length - lastUser);
             var reduced = await tail.AsChatReducer().ReduceAsync(messages, token);

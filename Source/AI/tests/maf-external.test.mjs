@@ -55,8 +55,15 @@ async function peer() {
       event('item/completed', { item: { id: 'lookup', type: 'webSearch' } })
       event('item/completed', { item: { id: 'page', type: 'webSearch',
         action: { type: 'openPage', url: 'https://example.org/fruit?key=fixture-only' } } })
-      event('item/agentMessage/delta', { itemId: 'm', delta: 'fruit' })
-      event('item/completed', { item: { id: 'm', type: 'agentMessage', text: 'fruit' } })
+      const message = (id, text, phase) => ({ item: { id, type: 'agentMessage', text, phase } })
+      event('item/started', message('p', '', 'commentary'))
+      event('item/agentMessage/delta', { itemId: 'p', delta: 'fruit trees' })
+      event('item/completed', message('p', 'fruit'))
+      event('item/completed', message('q', 'two', 'partial_answer'))
+      event('item/agentMessage/delta', { itemId: 'm', delta: 'fr' })
+      event('item/completed', message('m', 'fruit', 'final_answer'))
+      event('item/completed', message('m', 'fruit', 'final_answer'))
+      event('item/agentMessage/delta', { itemId: 'm', delta: 'late' })
       event('thread/started', { thread: { id: child.threadId, parentThreadId: threadId, agentRole: 'picker' } })
       event('turn/started', { threadId: child.threadId, turn: { id: child.turnId } })
       const ask = (id, owner) => send({ id, method: 'item/commandExecution/requestApproval',
@@ -239,7 +246,9 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   assert.equal(page.text, 'Codex · web_fetch · https://example.org/fruit')
   assert.equal(page.started, null)
   assert.doesNotMatch(JSON.stringify(rounds), /fixture-only/)
-  assert.deepEqual(rounds[0].items.filter(m => m.role === 'assistant').map(m => m.text), ['fruit'])
+  assert.deepEqual(rounds[0].items.filter(m => m.role === 'assistant').map(m => [m.id, m.phase, m.text]), [
+    ['p', 'commentary', 'fruit'], ['q', 'partial_answer', 'two'], ['m', 'final_answer', 'fruit'],
+  ])
   assert.equal(await readFile(path.join(workspace, 'interrupted'), 'utf8'), 'second')
 })
 

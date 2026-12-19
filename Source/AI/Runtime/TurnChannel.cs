@@ -8,6 +8,10 @@ internal interface ITurnChannel
     IChatClient CreateClient(string? model);
     ChatMessage[] Input(string text, bool first);
     void Text(string delta);
+    void AssistantMessage(WebItem item)
+    {
+        if (item.Status == "completed" && item.Phase != "commentary") Text(item.Text);
+    }
     void Reasoning(string delta) { }
     void ToolCall(string agentId, string role, FunctionCallContent call) { }
     void Account(UsageDetails usage) { }

@@ -159,11 +159,11 @@ internal static class CodexAgent
         return ExternalAgent.Input(text, files, true);
     }
 
-    public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, Action<string> delta,
-        Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token, string model,
+    public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, ITurnChannel channel,
+        CancellationToken token, string model,
         string effort, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?>? registerSteer = null,
-        Action<string>? checkpoint = null, Action<string, string, string, string?>? activity = null, string? serviceTier = null,
-        Action<string>? reasoning = null, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
+        Action<string>? checkpoint = null, string? serviceTier = null,
+        Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
     {
         token.ThrowIfCancellationRequested();
         if (permission is not ("read-only" or "workspace-write" or "danger-full-access")) throw new UnauthorizedAccessException();
@@ -239,7 +239,7 @@ internal static class CodexAgent
 
             // Only descendants announced by this peer can request approval in the foreground chat.
             var turns = new Dictionary<string, (string? Turn, TargetAgent? Child)> { [threadId] = (turnId, null) };
-            var streamed = new HashSet<string>();
+            var messages = new AssistantMessages(channel);
             await foreach (var frame in rpc.Events.Reader.ReadAllAsync(lifetime.Token))
             {
                 token.ThrowIfCancellationRequested();
@@ -259,7 +259,7 @@ internal static class CodexAgent
                     var key = id.GetRawText();
                     if (approvals.ContainsKey(key)) throw new InvalidDataException("Duplicate Codex approval.");
                     var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    approvals.Add(key, (owner!, stop, ApproveAsync(rpc, id, method, data, writable, active.Child, approve, stop.Token)));
+                    approvals.Add(key, (owner!, stop, ApproveAsync(rpc, id, method, data, writable, active.Child, channel.ApproveAsync, stop.Token)));
                     continue;
                 }
                 if (method == "thread/started")
@@ -280,7 +280,7 @@ internal static class CodexAgent
                 if (method == "serverRequest/resolved" && data.TryGetProperty("requestId", out var resolved)
                     && approvals.TryGetValue(resolved.GetRawText(), out var challenge) && challenge.Thread == owner)
                     challenge.Stop.Cancel();
-                if (current && activity != null && (method is "item/started" or "item/completed") &&
+                if (current && (method is "item/started" or "item/completed") &&
                     data.TryGetProperty("item", out var tool) && Value(tool, "id") is { } keyID &&
                     ToolTitle(tool) is { } title)
                 {
@@ -299,7 +299,7 @@ internal static class CodexAgent
                             var action = c.TryGetProperty("kind", out var change) ? Value(change, "type") : null;
                             return (action switch { "add" => "新增", "delete" => "删除", _ => "修改" }) + " " + Path.GetFileName(Value(c, "path"));
                         }));
-                    activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed", detail);
+                    channel.Activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed", detail: detail);
                 }
                 if (owner != threadId)
                 {
@@ -316,6 +316,8 @@ internal static class CodexAgent
                     var turn = data.GetProperty("turn");
                     if (Value(turn, "id") != turnId) continue;
                     if (Value(turn, "status") != "completed") throw new ExternalAgentException("Codex 本轮执行失败，请检查登录状态和模型。");
+                    if (messages.OnlyProgress) throw new ExternalAgentException("Codex 只返回了进度，未收到最终答复。");
+                    messages.Finish();
                     await steering.WaitAsync(token);
                     finished = true;
                     steering.Release();
@@ -323,16 +325,12 @@ internal static class CodexAgent
                 }
                 if (!current) continue;
                 if (method is "item/reasoning/summaryTextDelta" or "item/reasoning/textDelta" && Value(data, "delta") is { Length: > 0 } thought)
-                    reasoning?.Invoke(thought);
-                if (method == "item/agentMessage/delta" && Value(data, "itemId") is { } itemId && Value(data, "delta") is { Length: > 0 } chunk)
-                {
-                    streamed.Add(itemId);
-                    delta(chunk);
-                }
-                if (method == "item/completed" && data.TryGetProperty("item", out var completed) &&
-                    Value(completed, "type") == "agentMessage" && Value(completed, "id") is { } completedId &&
-                    streamed.Add(completedId) && Value(completed, "text") is { Length: > 0 } answer)
-                    delta(answer);
+                    channel.Reasoning(thought);
+                if (method == "item/agentMessage/delta" && Value(data, "itemId") is { Length: > 0 } itemId && Value(data, "delta") is { Length: > 0 } chunk)
+                    messages.Update(itemId, null, chunk, false);
+                if (method is "item/started" or "item/completed" && data.TryGetProperty("item", out var messageItem) &&
+                    Value(messageItem, "type") == "agentMessage" && Value(messageItem, "id") is { Length: > 0 } messageId)
+                    messages.Update(messageId, Value(messageItem, "phase"), method == "item/completed" ? Value(messageItem, "text") : null, method == "item/completed");
             }
             throw new EndOfStreamException("Codex ended without a turn receipt.");
         }
@@ -355,7 +353,7 @@ internal static class CodexAgent
                 await peer.WaitForExitAsync();
             }
             await pump;
-            foreach (var (key, title) in activities) activity?.Invoke(key, title, "interrupted", null);
+            foreach (var (key, title) in activities) channel.Activity(key, title, "interrupted");
             foreach (var item in approvals.Values)
             {
                 try { await item.Reply; }

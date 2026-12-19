@@ -46,6 +46,7 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     const title = body.messages?.length === 2 && body.messages[0].content?.startsWith?.('只为用户首条消息生成简短会话标题')
     const step = title ? 0 : seen.push(body)
     const reply = title ? 'Orchard' : await decide(body, step)
+    if (typeof reply === 'function') return reply(res)
     if (reply?.error) {
       res.writeHead(400, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(reply))
@@ -60,6 +61,7 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     // Both empty and null finish reasons denote an unfinished stream.
     emit({ role: 'assistant' }, '')
     for (const chunk of reply?.preview ?? []) emit(chunk)
+    if (reply?.disconnect) return res.end()
     emit(delta); emit({}, call ? 'tool_calls' : 'stop')
     const used = typeof usage === 'function' ? usage(body, step) : usage
     if (used) res.write('data: ' + JSON.stringify({ id: 'sample', created: 1, model: 'sample',
@@ -841,6 +843,38 @@ test('provider context overflow retries once with an intact recent tail', webOpt
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('GPT Responses accepts complete items without deltas and requires more than a preamble', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, (body, step) => res => {
+    const message = (id, phase) => ({ id, phase, type: 'message', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text: id, annotations: [], logprobs: [] }] })
+    const output = [message('checking', 'commentary')]
+    if (step === 1) output.push(message('pear', 'final_answer'))
+    const response = { id: 'orchard-' + step, object: 'response', model: body.model, created_at: 1,
+      status: 'completed', output, tools: [], metadata: {}, parallel_tool_calls: true }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const event = (type, data) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')
+    event('response.created', { response: { ...response, status: 'in_progress', output: [] } })
+    output.forEach((item, output_index) => event('response.output_item.done', { item, output_index }))
+    event('response.completed', { response })
+    res.end()
+  }, { limits: { model: 'gpt-mock', api: 'openai-responses' }, orchestrate: false })
+  const send = async text => {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+    return (await until(s => s.rounds.some(r => r.id === id && r.status !== 'running'))).rounds.at(-1)
+  }
+  const first = await send('count')
+  assert.equal(first.status, 'completed')
+  assert.deepEqual(seen[0].reasoning, { summary: 'auto' })
+  assert.deepEqual(first.items.filter(i => i.role === 'assistant').map(i => [i.text, i.phase]),
+    [['checking', 'commentary'], ['pear', 'final_answer']])
+  const progressOnly = await send('continue')
+  assert.equal(progressOnly.status, 'failed')
+  assert.equal(progressOnly.items.at(-1).errorCode, 'MALFORMED_RESPONSE')
+  assert.equal(seen.length, 2)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('GPT full access keeps public summaries, progress, tool activity and final text separate', webOptions, async t => {
   const { call, chat, until, seen, restart } = await webFixture(t, (_, step) => {
     if (step !== 1) return 'finished'
@@ -861,6 +895,7 @@ test('GPT full access keeps public summaries, progress, tool activity and final 
     ['tool', 'tool_search'], ['assistant', 'finished'],
   ])
   assert.equal(round.items[3].status, 'completed')
+  assert.deepEqual(round.items.filter(i => i.role === 'assistant').map(i => i.phase), ['commentary', 'final_answer'])
   assert.ok(round.ended >= round.started)
   assert.doesNotMatch(JSON.stringify(seen[1].messages), /checking fruit|discard-me/)
   await restart()
@@ -1310,6 +1345,50 @@ test('full access survives tuning and compatible model switch, and mid-session s
   assert.equal(after.rounds[1].status, 'completed')
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('a broken model stream preserves a queued batch and its unacknowledged steer across restart', webOptions, async t => {
+  const started = Promise.withResolvers(), advance = Promise.withResolvers()
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const { call, chat, until, restart, seen } = await webFixture(t, async (_, step) => {
+    if (step === 1) { started.resolve(); await advance.promise }
+    if (step === 2) { entered.resolve(); await release.promise; return 'checking' }
+    if (step === 3) return { preview: [{ content: 'unfinished' }], disconnect: true }
+    return 'ok'
+  }, { desktop: true, orchestrate: false, limits: { model: 'gpt-mock' } })
+  const send = async text => {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text, mode: 'queue' })).status, 202)
+    return id
+  }
+  const done = id => until(s => s.rounds.some(r => r.id === id && r.status !== 'running'))
+  await send('apple')
+  let id
+  try {
+    await started.promise
+    id = await send('pick pears')
+    await send('bring a basket')
+  } finally { advance.resolve() }
+  const steer = { requestId: crypto.randomUUID(), target: 'main', text: 'leave the green ones' }
+  try {
+    await entered.promise
+    for (let i = 0; i < 2; i++)
+      assert.equal((await call(chat + '/turns/' + id + '/steer', steer)).status, 204)
+  } finally { release.resolve() }
+  const failed = (await done(id)).rounds.at(-1)
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.items.find(i => i.text === 'unfinished').status, 'interrupted')
+  assert.equal(failed.items.at(-1).errorCode, 'STREAM_CLOSED')
+  assert.deepEqual(failed.items.filter(i => i.role === 'user').map(i => i.status), ['delivered', 'delivered', null])
+  await restart()
+  assert.equal((await until(() => true)).chat.active, null)
+  assert.equal(seen.length, 3)
+  await done(await send('continue'))
+  await done(await send('done'))
+  assert.deepEqual(seen.at(-1).messages.filter(m => m.role === 'user').map(m => m.content),
+    ['apple', 'pick pears', 'bring a basket', steer.text, 'continue', 'done'])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('Web inbox admits a steer at the next step and drains edited follow-ups once after that turn', webOptions, async t => {
   const entered = Promise.withResolvers()
   const finish = Promise.withResolvers()
