@@ -92,7 +92,8 @@ const ToolCall = memo(function ToolCall({
       {autoReviewDenied
         ? renderFallback(owner)
         : renderSlot('tool.call.toolview', owner, {
-          entryKey: toolName,
+          // Share the existing renderer and its child slots without changing the tool's wire identity.
+          entryKey: toolName === 'view_image' ? 'read_image' : toolName === 'update_plan' ? 'todo_write' : toolName,
           fallback: renderFallback(owner),
         })}
       {call.phase === 'start' && (

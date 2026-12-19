@@ -172,8 +172,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var reads = new HashSet<string>();
         foreach (var content in history.SelectMany(message => message.Contents))
         {
-            if (content is FunctionCallContent { Name: "read" or "read_lines" or "grep" or "ls" or "shell_command" or "file_access_grep" or "file_access_ls" or
-                "file_access_read" or "file_access_read_lines" } call)
+            if (content is FunctionCallContent { Name: "read" or "read_lines" or "grep" or "ls" or "exec_command" or "write_stdin" or
+                "file_access_grep" or "file_access_ls" or "file_access_read" or "file_access_read_lines" } call)
                 reads.Add(call.CallId);
             if (content is not FunctionResultContent result || !reads.Remove(result.CallId) || result.Exception != null)
                 continue;
@@ -335,8 +335,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             client.OnSummary = browser!.Reasoning;
         if (gpt)
             instructions += "\nContinue across tool results without repeating tool preambles or user constraints. " +
-                "Use independent read tools together when possible. Report only meaningful progress or blockers. " +
-                "When needed, find todos_get_remaining via tool_search to recover task state.";
+                "Use independent read tools together when possible. Report only meaningful progress or blockers.";
         var hostTools = profile.HostAuthority || inheritHost ? native.Select(t => store.Bind(scope, t)) : [];
         var persist = direct != null && root;
         var history = window == null ? null : new InMemoryChatHistoryProvider();
@@ -376,8 +375,26 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (config != null && role.Skills != null)
             config = config with { SelectedSkills = config.SelectedSkills?.Intersect(role.Skills).ToArray() ?? role.Skills };
         RuntimeTools.Configure(config, web, options, store, mcp, browser != null, profile);
+        if (browser is BrowserRun && direct is { Workspace: not null, NoTools: false, Scheduled: false } &&
+            !profile.Unattended && (!profile.Root || direct.Interactive) && role.Allows("view_image") &&
+            (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) &&
+            !(selected?.Provider ?? direct.Provider).TextOnlyModels.Contains(selected?.Provider.Model ?? role.Model ?? direct.Provider.Model))
+        {
+            client.Images = new WorkspaceImage(direct.Workspace, direct.AdditionalRoots);
+            chatOptions.Tools!.Add(client.Images.Tool());
+        }
         using var reader = options.AIContextProviders?.OfType<ReadOnlyWorkspace>().SingleOrDefault();
-        if (gpt && !options.DisableTodoProvider)
+        SessionPlan? plan = null;
+        if (browser is BrowserRun && direct is { Scheduled: false } && !options.DisableTodoProvider)
+        {
+            options.DisableTodoProvider = true;
+            if (role.Allows(SessionPlan.ToolName))
+            {
+                plan = new();
+                chatOptions.Tools!.Add(plan.Tool());
+            }
+        }
+        else if (gpt && !options.DisableTodoProvider)
         {
             // Keep the SDK tools and session state without a synthetic user message after every tool.
             options.DisableTodoProvider = true;
@@ -398,6 +415,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             : await agent.CreateSessionAsync(token);
         if (persist && saved != null && history != null && browser is BrowserRun && store.PreviousModel != model)
             history.SetMessages(session, ContextCompactor.PortableHistory(history.GetMessages(session)));
+        plan?.Bind(session, history);
         var child = root ? null : new TargetAgent(id, name);
         using var registration = _input?.Register(id, name, agent, session);
         var text = new StringBuilder();

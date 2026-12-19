@@ -4,10 +4,10 @@ using System.Text;
 // Owned by one local chat, never serialized into its transcript or inherited by forks.
 internal sealed class ShellJobs(string workspace)
 {
-    private readonly Dictionary<string, Job> _jobs = new();
+    private readonly Dictionary<int, Job> _jobs = new();
     private bool _closed;
 
-    internal async Task<string> Run(string command, bool background, string turn, CancellationToken token)
+    internal async Task<string> Run(string cmd, string? workdir, int yieldMs, int? maxTokens, string turn, CancellationToken token)
     {
         Job job;
         lock (_jobs)
@@ -15,38 +15,81 @@ internal sealed class ShellJobs(string workspace)
             token.ThrowIfCancellationRequested();
             if (_closed) throw new UnauthorizedAccessException();
             if (_jobs.Values.Count(j => !j.Done.IsCompleted) >= 8)
-                return "Too many running shell jobs. Use shell_job to list or cancel.";
-            job = new Job(new LocalShell(workspace).Start(command), turn);
+                return "Too many running commands. Poll session_id 0 with write_stdin to list sessions.";
+            int id;
+            do { id = Random.Shared.Next(10000, 100000000); } while (_jobs.ContainsKey(id));
+            job = new Job(id, new LocalShell(workspace).Start(cmd, workdir), turn);
             _jobs.Add(job.ID, job);
         }
         try
         {
-            if (!background) await job.Wait(30, token);
-            var result = job.Report(out var finished);
-            lock (_jobs)
-            {
-                if (finished) _jobs.Remove(job.ID);
-                foreach (var old in _jobs.Values.Where(j => j.Done.IsCompleted).OrderByDescending(j => j.CompletedAt).Skip(8).ToArray())
-                    _jobs.Remove(old.ID);
-            }
-            return result;
+            return await Read(job, yieldMs, maxTokens, token);
         }
         catch (OperationCanceledException) { job.Stop(); throw; }
     }
 
-    internal async Task<string> Manage(string id = "", bool cancel = false, int waitSeconds = 0,
-        CancellationToken cancellationToken = default)
+    internal async Task<string> WriteStdin(int session_id, string chars, int yield_time_ms = 1000,
+        int? max_output_tokens = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Job job;
         lock (_jobs)
         {
             if (_closed) throw new UnauthorizedAccessException();
-            if (string.IsNullOrEmpty(id)) return string.Join("\n", _jobs.Values.Select(j => j.Status));
-            if (!_jobs.TryGetValue(id, out job!)) return "Unknown shell job.";
+            if (session_id == 0 && chars == "") return string.Join("\n", _jobs.Values.Select(j => j.Status));
+            if (!_jobs.TryGetValue(session_id, out job!)) return "Unknown shell session.";
         }
-        if (cancel) job.Stop();
-        await job.Wait(cancel ? 5 : Math.Clamp(waitSeconds, 0, 30), cancellationToken);
-        return job.Report(out _);
+        if (chars == "\u0003")
+        {
+            job.Stop();
+            yield_time_ms = 5000;
+        }
+        else if (chars.Length > 0)
+        {
+            if (chars.Length > 65536) return "Input exceeds 65536 characters. Send smaller chunks.";
+            await job.Write(chars, cancellationToken);
+        }
+        return await Read(job, yield_time_ms, max_output_tokens, cancellationToken);
+    }
+
+    private async Task<string> Read(Job job, int yieldMs, int? maxTokens, CancellationToken token)
+    {
+        if (yieldMs > 0)
+        {
+            try { await job.Done.WaitAsync(TimeSpan.FromMilliseconds(Math.Min(yieldMs, 30000)), token); }
+            catch (TimeoutException) { }
+        }
+        token.ThrowIfCancellationRequested();
+        lock (_jobs)
+        {
+            if (_closed) throw new UnauthorizedAccessException();
+            var result = job.Report(maxTokens, out var finished);
+            if (finished) _jobs.Remove(job.ID);
+            foreach (var old in _jobs.Values.Where(j => j.Done.IsCompleted).OrderByDescending(j => j.CompletedAt).Skip(8).ToArray())
+                _jobs.Remove(old.ID);
+            return result;
+        }
+    }
+
+    // Approximate the requested output budget without splitting a UTF-8 character.
+    private static int ChunkLength(ReadOnlySpan<char> text, int? maxTokens)
+    {
+        int remaining = Math.Clamp(maxTokens ?? 4096, 1, 16384) * 4, length = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            remaining -= rune.Utf8SequenceLength;
+            if (remaining < 0) break;
+            length += rune.Utf16SequenceLength;
+        }
+        return length;
+    }
+
+    internal static string Limit(string result, int? maxTokens)
+    {
+        var start = result.IndexOf('\n') + 1;
+        if (start == 0) return result;
+        var end = start + ChunkLength(result.AsSpan(start), maxTokens);
+        return end == result.Length ? result : result[..end] + "\n[truncated]";
     }
 
     internal void Stop(string? turn = null)
@@ -62,18 +105,22 @@ internal sealed class ShellJobs(string workspace)
     private sealed class Job
     {
         private readonly Process _process;
+        private readonly Stream _input;
+        private readonly SemaphoreSlim _writer = new(1, 1);
         private readonly StringBuilder _output = new();
         private bool _truncated, _cancelled;
         private string? _exit;
-        public string ID { get; } = Guid.NewGuid().ToString("N");
+        public int ID { get; }
         public string Turn { get; }
         public Task Done { get; }
         public long CompletedAt { get; private set; }
-        public string Status { get { lock (_output) return $"job_id={ID} {_exit ?? "running"}"; } }
+        public string Status { get { lock (_output) return $"session_id={ID} {_exit ?? "running"}"; } }
 
-        public Job(Process process, string turn)
+        public Job(int id, Process process, string turn)
         {
+            ID = id;
             _process = process;
+            _input = process.StandardInput.BaseStream;
             Turn = turn;
             Done = Task.Run(Observe);
         }
@@ -92,19 +139,49 @@ internal sealed class ShellJobs(string workspace)
             }
         }
 
-        public async Task Wait(int seconds, CancellationToken token)
+        public async Task Write(string chars, CancellationToken token)
         {
-            if (seconds == 0) return;
-            try { await Done.WaitAsync(TimeSpan.FromSeconds(seconds), token); }
-            catch (TimeoutException) { }
+            await _writer.WaitAsync(token);
+            try
+            {
+                if (chars == "\u0004") _input.Close();
+                else
+                {
+                    // A child that never reads must not block the agent indefinitely.
+                    await WriteAndFlush(chars, token).WaitAsync(TimeSpan.FromSeconds(5), token);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                lock (_output) _output.AppendLine("[stdin closed]");
+            }
+            catch (TimeoutException)
+            {
+                Stop();
+                lock (_output) _output.AppendLine("[stdin blocked; command stopped]");
+            }
+            catch (OperationCanceledException) { Stop(); throw; }
+            finally { _writer.Release(); }
         }
 
-        public string Report(out bool finished)
+        private async Task WriteAndFlush(string chars, CancellationToken token)
+        {
+            await _input.WriteAsync(Encoding.UTF8.GetBytes(chars).AsMemory(), token);
+            await _input.FlushAsync(token);
+        }
+
+        public string Report(int? maxTokens, out bool finished)
         {
             lock (_output)
             {
-                finished = _exit != null;
-                return (_exit ?? Status) + "\n" + (_truncated ? "[truncated]\n" : "") + _output;
+                var text = _output.ToString();
+                var length = ChunkLength(text, maxTokens);
+                _output.Remove(0, length);
+                finished = _exit != null && _output.Length == 0;
+                var status = finished ? _exit : Status + (_output.Length > 0 ? " more_output=True" : "");
+                var skipped = _truncated ? "[truncated]\n" : "";
+                _truncated = false;
+                return status + "\n" + skipped + text[..length];
             }
         }
 
@@ -121,6 +198,7 @@ internal sealed class ShellJobs(string workspace)
                     _output.Append(buffer, 0, count);
                     if (_output.Length <= 65536) continue;
                     _output.Remove(0, _output.Length - 65536);
+                    if (char.IsLowSurrogate(_output[0])) _output.Remove(0, 1);
                     _truncated = true;
                 }
             }
@@ -131,7 +209,6 @@ internal sealed class ShellJobs(string workspace)
             string result;
             try
             {
-                _process.StandardInput.Close();
                 await Task.WhenAll(Task.Run(() => Drain(_process.StandardOutput.BaseStream, false)),
                     Task.Run(() => Drain(_process.StandardError.BaseStream, true)), _process.WaitForExitAsync());
                 result = $"exit_code={_process.ExitCode} timed_out=False";
@@ -145,6 +222,7 @@ internal sealed class ShellJobs(string workspace)
             {
                 _exit = _cancelled ? result + " cancelled=True" : result;
                 CompletedAt = Stopwatch.GetTimestamp();
+                _input.Dispose();
                 _process.Dispose();
             }
         }

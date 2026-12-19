@@ -5,6 +5,7 @@ import type { ToolDetailsModel } from '../components/ToolDetails.tsx'
 import type { TodoBaseline } from './todo-history.ts'
 import { todosDetail } from './details-card-model.ts'
 import { parsedToolCall } from './raw-tool-call.ts'
+import { planItems } from '../toolviews/plan-summary.ts'
 
 /**
  * Compare this write with its predecessor in the loaded call history.
@@ -22,13 +23,15 @@ export function todoDiffModel(
 ): { details: ToolDetailsModel; summary: string | null } | null {
   if (!('kind' in block) || block.isError) return null
   const call = parsedToolCall(block)
-  const current = call?.name === 'todo_write' ? todosDetail(call.args, t) : null
+  const current = call?.name === 'update_plan' ? todosDetail({ todos: planItems(call.args) }, t)
+    : call?.name === 'todo_write' ? todosDetail(call.args, t) : null
   if (current === null) return null
+  const explanation = typeof call?.args.explanation === 'string' ? call.args.explanation.trim() : ''
   const previous: ToolDetailsModel | null = baseline?.todos === undefined ? null : { items: baseline.todos.map(todo => ({
     title: todo.content, status: { value: todo.status, label: t(`detail.todo.${todo.status}`) }, fields: [],
   })) }
   if (baseline === undefined || (previous === null && hasMore)) {
-    return { details: { ...current, caption: t('todo.diff.unavailable') }, summary: null }
+    return { details: { ...current, caption: explanation || t('todo.diff.unavailable') }, summary: null }
   }
   const previousByTitle = new Map(previous?.items.map(item => [item.title, item]))
   const currentTitles = new Set(current.items.map(item => item.title))
@@ -71,7 +74,7 @@ export function todoDiffModel(
     summary: summary || t('todo.diff.noChanges'),
     details: {
       items,
-      caption: t(previous === null ? 'todo.diff.initial' : 'todo.diff.compare'),
+      caption: explanation || t(previous === null ? 'todo.diff.initial' : 'todo.diff.compare'),
       empty: current.items.length === 0 && previous === null ? t('detail.todo.empty') : t('todo.diff.noChanges'),
       ...unchanged.length === 0 ? {} : { unchanged: { label: t('todo.diff.unchanged', { count: unchanged.length }), items: unchanged } },
     },

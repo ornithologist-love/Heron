@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Mxc.Sdk.V1;
 
-// Policy comes from the host. The tool exposes only the command.
+// Policy comes from the host. A workdir can narrow, never expand, the allowed roots.
 internal sealed class MXCSandbox(string workspace, bool readOnly, string[]? additionalRoots = null)
 {
     public static bool ReadOnly(string mode) => mode switch
@@ -18,21 +18,23 @@ internal sealed class MXCSandbox(string workspace, bool readOnly, string[]? addi
     private static readonly string PowerShell = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe");
 
-    internal static string[] Arguments(string command)
+    internal static string[] Arguments(string command, bool pipedInput = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
         if (command.Contains('\0')) throw new ArgumentException("Invalid shell command.");
-        return Windows
-            ? [File.Exists(PowerShell) ? PowerShell : Path.Combine(WindowsRoot, @"System32\WindowsPowerShell\v1.0\powershell.exe"),
-                "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand",
-                Convert.ToBase64String(Encoding.Unicode.GetBytes("[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command))]
-            : ["/bin/bash", "-c", command];
+        if (!Windows) return ["/bin/bash", "-c", command];
+        var encoding = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ";
+        if (pipedInput) encoding += "[Console]::InputEncoding=[Text.Encoding]::UTF8; ";
+        return [File.Exists(PowerShell) ? PowerShell : Path.Combine(WindowsRoot, @"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand",
+            Convert.ToBase64String(Encoding.Unicode.GetBytes(encoding + command))];
     }
 
-    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken)
+    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken, string? workdir = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await ExecuteAsync(Arguments(command), workspace, SpawnStdio.Pipes, async child =>
+        var cwd = string.IsNullOrWhiteSpace(workdir) ? workspace : Path.GetFullPath(workdir, workspace);
+        return await ExecuteAsync(Arguments(command), cwd, SpawnStdio.Pipes, async child =>
         {
             // Headless stdin carries live approvals and steering, never forward it to a command.
             child.StandardInput?.Dispose();
@@ -73,13 +75,17 @@ internal sealed class MXCSandbox(string workspace, bool readOnly, string[]? addi
     private ContainerRequest Request(string[] argv, string cwd, string? scratch)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
-        var relative = Path.GetRelativePath(root, cwd);
-        if (!Path.IsPathFullyQualified(workspace) || !Directory.Exists(root) || Path.GetPathRoot(root) == root ||
-            Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
+        var roots = new[] { root }.Concat(additionalRoots ?? []).ToArray();
+        var parent = roots.FirstOrDefault(directory =>
+        {
+            var relative = Path.GetRelativePath(directory, cwd);
+            return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar);
+        });
+        if (!Path.IsPathFullyQualified(workspace) || !Directory.Exists(root) || Path.GetPathRoot(root) == root || parent == null)
             throw new ArgumentException("Expected a workspace directory containing the working directory.");
+        if (cwd != parent) cwd = WorkspaceFiles.Resolve(parent, cwd);
 
         var files = new FilesystemPolicy();
-        var roots = new[] { root }.Concat(additionalRoots ?? []).ToArray();
         foreach (var directory in roots)
         {
             (readOnly ? files.ReadonlyPaths : files.ReadwritePaths).Add(directory);
@@ -120,12 +126,42 @@ internal sealed class MXCSandbox(string workspace, bool readOnly, string[]? addi
                 paths.Add(dir);
                 files.ReadonlyPaths.Add(dir);
             }
+            // Grant the two known installation trees, not arbitrary host PATH entries.
+            var programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var git = Path.Combine(programs, "Git");
+            if (File.Exists(Path.Combine(git, "cmd", "git.exe")))
+            {
+                paths.Add(Path.Combine(git, "cmd"));
+                files.ReadonlyPaths.Add(git);
+            }
+            var dotnet = Path.Combine(programs, "dotnet");
+            if (File.Exists(Path.Combine(dotnet, "dotnet.exe")))
+            {
+                paths.Add(dotnet);
+                files.ReadonlyPaths.Add(dotnet);
+                env["DOTNET_CLI_HOME"] = scratch!;
+                env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+                env["DOTNET_GENERATE_ASPNET_CERTIFICATE"] = "false";
+            }
+            // Standalone rg is often installed in a user bin directory. Only its
+            // executable belongs to the sandbox, never the other files beside it.
+            foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            {
+                var dir = entry.Trim('"');
+                if (!Path.IsPathFullyQualified(dir) || dir.Replace('/', '\\').StartsWith(@"\\", StringComparison.Ordinal)) continue;
+                var rg = Path.Combine(dir, "rg.exe");
+                if (!File.Exists(rg) || File.GetAttributes(rg).HasFlag(FileAttributes.ReparsePoint)) continue;
+                paths.Add(dir);
+                files.ReadonlyPaths.Add(rg);
+                break;
+            }
             env["PATH"] = string.Join(Path.PathSeparator, paths);
             env["SystemRoot"] = WindowsRoot;
+            env["TEMP"] = env["TMP"] = scratch!;
             env["LOCALAPPDATA"] = scratch!;
             env["USERPROFILE"] = scratch!;
             env["PATHEXT"] = ".COM;.EXE;.BAT;.CMD";
-            env["ProgramFiles"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            env["ProgramFiles"] = programs;
             env["ComSpec"] = Path.Combine(Environment.SystemDirectory, "cmd.exe");
             env["POWERSHELL_TELEMETRY_OPTOUT"] = "1";
             env["POWERSHELL_UPDATECHECK"] = "Off";

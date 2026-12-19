@@ -164,6 +164,7 @@ internal sealed class TurnStore : IDisposable
         public Action<string>? OnSummary { get; set; }
         public Action<FunctionCallContent>? OnCall { get; set; }
         public Action<ChatMessage[]>? OnStep { get; set; }
+        internal WorkspaceImage? Images { get; set; }
         public Func<CancellationToken, Task>? AdmitSteering { get; set; }
         public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default) =>
@@ -227,6 +228,7 @@ internal sealed class TurnStore : IDisposable
                 if (!hasReply) throw new InvalidOperationException(EmptyReply);
             }
 
+            var images = Images?.Take();
             if (Read<Completion>(path) is { } cached)
             {
                 if (cached.Policy != null && cached.Policy != Hash(role)) throw new InvalidDataException("Agent role changed during recovery.");
@@ -252,7 +254,8 @@ internal sealed class TurnStore : IDisposable
                 ChatStreamPolicy.Summary.Value = OnSummary;
                 try
                 {
-                    await foreach (var frame in InnerClient.GetStreamingResponseAsync(history, options, cancellationToken))
+                    var request = images == null ? history : [.. history, images];
+                    await foreach (var frame in InnerClient.GetStreamingResponseAsync(request, options, cancellationToken))
                         yield return frame;
                 }
                 finally { ChatStreamPolicy.Summary.Value = previous; }

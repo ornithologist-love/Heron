@@ -1,3 +1,5 @@
+import type { TodoItem } from '@deepseek-ai/dsh-client-ui-conversation/client'
+
 /**
  * Pure plan derivation for the todo_write row's one-line summary. Several items
  * may be `in_progress` at once — parallel work runs concurrent tasks, so a
@@ -15,6 +17,19 @@
 export interface PlanItemLike {
   content?: unknown
   status?: unknown
+}
+
+/** Convert a complete update_plan input to the existing task panel's list. */
+export function planItems(args: unknown): TodoItem[] | undefined {
+  if (typeof args !== 'object' || args === null || !('plan' in args) || !Array.isArray(args.plan)) return undefined
+  const todos: TodoItem[] = []
+  for (const entry of args.plan) {
+    if (typeof entry?.step !== 'string' || !entry.step.trim()) return undefined
+    const status = entry.status
+    if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') return undefined
+    todos.push({ content: entry.step.trim(), status })
+  }
+  return todos
 }
 
 /**

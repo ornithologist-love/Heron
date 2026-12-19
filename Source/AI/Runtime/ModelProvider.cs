@@ -22,6 +22,9 @@ internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyDictionary<string, (int Window, int Output)>? ModelLimits { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlySet<string> TextOnlyModels { get; init; } = new HashSet<string>();
+
     public static Uri Server(string value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         (uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback) &&

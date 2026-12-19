@@ -51,7 +51,7 @@ export interface TerminalCardModel {
    */
   copy:
     | { readonly kind: 'shell'; readonly command: string; readonly description: string | undefined }
-    | { readonly kind: 'terminal-send'; readonly text: string; readonly sessionId: string }
+    | { readonly kind: 'terminal-send'; readonly text: string; readonly sessionId: string; readonly poll?: boolean }
 }
 
 interface LocalizedTerminalCardModel {
@@ -76,12 +76,13 @@ export function localizeTerminalCardModel(
       description: model.copy.description,
     }
   }
+  const session = t('terminal.session', { sessionId: model.copy.sessionId })
   return {
     card: {
-      command: model.copy.text === '' ? t('terminal.sendInput') : model.copy.text,
+      command: model.copy.poll ? session : model.copy.text === '' ? t('terminal.sendInput') : model.copy.text,
       ...model.card,
     },
-    description: t('terminal.session', { sessionId: model.copy.sessionId }),
+    description: session,
   }
 }
 
@@ -198,6 +199,14 @@ interface ShellCall {
 }
 
 function shellCall(name: string, args: Record<string, unknown>): ShellCall | null {
+  if (name === 'exec_command' || name === 'shell_command') {
+    const command = name === 'exec_command' ? args.cmd : args.command
+    if (typeof command !== 'string' || !command.trim()) return null
+    return {
+      kind: 'shell', command, description: undefined, persistent: false, background: false,
+      workdir: typeof args.workdir === 'string' ? args.workdir : undefined,
+    }
+  }
   if (name !== 'bash' && name !== 'pwsh') return null
   const { command, description, timeoutMs, workdir, run_in_background: background } = args
   if (typeof command !== 'string' || command.trim() === '') return null
@@ -271,6 +280,13 @@ interface TerminalSendCall {
 }
 
 function terminalSendCall(name: string, args: Record<string, unknown>): TerminalSendCall | null {
+  if (name === 'write_stdin' || name === 'shell_job') {
+    const id = name === 'write_stdin' ? args.session_id : args.id
+    const chars = name === 'write_stdin' ? args.chars : args.cancel ? '\x03' : ''
+    if ((typeof id !== 'string' && typeof id !== 'number') || id === '' || typeof chars !== 'string') return null
+    const text = chars === '\x03' ? 'Ctrl+C' : chars === '\x04' ? 'Ctrl+D' : chars
+    return { kind: 'terminal-send', sessionId: String(id), text, background: false }
+  }
   if (name !== 'terminal_send') return null
   const { sessionId, text, submit, run_in_background: background } = args
   if (typeof sessionId !== 'string' || sessionId === '' || typeof text !== 'string') return null
@@ -298,6 +314,15 @@ function parseExitStatus(text: string): { output: string; exitCode?: number | nu
   return { output: text, exitCode: 0 }
 }
 
+/** A yielded session has output and a handle but no process exit status yet. */
+function processStatus(output: string): ReturnType<typeof parseExitStatus> {
+  const exit = /^exit_code=(-?\d+)(?: timed_out=False)?(?:\r?\n|$)/i.exec(output)
+  if (exit) return { output: output.slice(exit[0].length), exitCode: Number(exit[1]) }
+  // Preserve timeout, error and cancellation diagnostics in the terminal.
+  const diagnostic = /^exit_code=(-?\d+)\s/i.exec(output)
+  return diagnostic ? { output, exitCode: Number(diagnostic[1]) } : { output }
+}
+
 /**
  * Derive terminal props for supported shell and terminal-send calls, including
  * nested PTC dispatch calls. Standard shell results parse their final status
@@ -317,10 +342,11 @@ export function terminalCardModel(
   if (parsed === null) return null
   const call = shellCall(parsed.name, parsed.args) ?? terminalSendCall(parsed.name, parsed.args)
   if (call === null || (call.kind === 'terminal-send' && call.background)) return null
+  const processTool = ['exec_command', 'write_stdin', 'shell_command', 'shell_job'].includes(parsed.name)
 
   const copy: TerminalCardModel['copy'] = call.kind === 'shell'
     ? { kind: 'shell', command: call.command, description: call.description }
-    : { kind: 'terminal-send', text: call.text, sessionId: call.sessionId }
+    : { kind: 'terminal-send', text: call.text, sessionId: call.sessionId, poll: processTool && !call.text }
   const workdir = call.kind === 'shell' ? call.workdir : undefined
   const absoluteRequestCwd = workdir !== undefined && isAbsoluteWorkspacePath(workdir) ? normalizeSegments(workdir) : undefined
   const cwd = 'kind' in block
@@ -346,7 +372,7 @@ export function terminalCardModel(
   }
   const output = singleResultText(block)
   if (output === undefined) return null
-  const status = call.kind === 'terminal-send' ? { output } : parseExitStatus(output)
+  const status = processTool ? processStatus(output) : call.kind === 'terminal-send' ? { output } : parseExitStatus(output)
   return {
     copy,
     card: {

@@ -10,7 +10,7 @@ internal sealed class WorkspaceFileStore(string workspace, string[] members) : A
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     // The MAF provider validates relative paths before calling the store.
-    private static string Prefix(string root) => "@root-" + TurnStore.Hash(root)[..12];
+    internal static string Prefix(string root) => "@root-" + TurnStore.Hash(root)[..12];
 
     public static string Describe(string workspace, string[] members) =>
         "Workspace root: " + workspace + ". Use absolute paths in shell commands. For workspace file tools and apply_patch use these relative prefixes for additional directories:\n"

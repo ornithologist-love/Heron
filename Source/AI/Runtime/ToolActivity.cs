@@ -17,6 +17,7 @@ internal sealed class ToolActivity(ITurnChannel channel, string? parent, Cancell
                 "file_access_edit" or "file_access_delete" => "fileName",
             "ls" or "grep" or "file_access_ls" or "file_access_grep" => "directory",
             "load_skill" => "skillName",
+            "view_image" => "path",
             "read_skill_resource" => "resourceName",
             _ => null
         };
@@ -24,7 +25,8 @@ internal sealed class ToolActivity(ITurnChannel channel, string? parent, Cancell
         if (detail?.Length > 512 || detail?.Any(char.IsControl) == true) detail = null;
         _pending[call.CallId] = (call.Name, detail);
         if (channel is BrowserRun web)
-            web.ToolRow(ID(call.CallId), call.Name, "running", parent, detail, Preview(call.Arguments ?? new Dictionary<string, object?>()), null);
+            web.ToolRow(ID(call.CallId), call.Name, "running", parent, detail,
+                Preview(call.Arguments ?? new Dictionary<string, object?>(), call.Name == SessionPlan.ToolName ? 32768 : 4096), null);
         else channel.Activity(ID(call.CallId), call.Name, "running", parent, detail);
     }
 
@@ -49,7 +51,7 @@ internal sealed class ToolActivity(ITurnChannel channel, string? parent, Cancell
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
     };
 
-    private static string Preview(object value)
+    private static string Preview(object value, int limit = 4096)
     {
         try
         {
@@ -60,7 +62,6 @@ internal sealed class ToolActivity(ITurnChannel channel, string? parent, Cancell
                 _ => JsonSerializer.Serialize(value, PreviewJson)
             };
             if (text.Length == 0) return "（无输出）";
-            const int limit = 4096;
             if (text.Length > limit)
                 text = text[..(char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit)] + "…（已截断）";
             return Regex.Replace(text,

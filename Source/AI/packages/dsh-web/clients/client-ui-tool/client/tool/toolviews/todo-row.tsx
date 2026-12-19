@@ -8,7 +8,7 @@ import { todoDiffModel } from '../models/todo-diff-model.ts'
 import { toolRowModel } from '../models/tool-call-model.ts'
 import { ToolRow } from '../components/ToolRow.tsx'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
-import { planSummary, type PlanItemLike } from './plan-summary.ts'
+import { planItems, planSummary, type PlanItemLike } from './plan-summary.ts'
 
 type TodoHistoryInjected = { hooks: { todoHistory: HostObservable<TodoHistory | undefined> } }
 type TodoRowProps = ToolCallViewProps & PropsLocale<'conversation'> & InjectFace<TodoHistoryInjected>
@@ -39,7 +39,7 @@ function summarize(argsRaw: string | null, t: TodoRowProps['t']): RowSummary | n
   // Valid JSON with invalid todo fields (null root, non-array todos, null items —
   // a rejected tool/call retains such args verbatim): same generic fallback.
   if (typeof parsed !== 'object' || parsed === null) return null
-  const todos = (parsed as { todos?: unknown }).todos
+  const todos = planItems(parsed) ?? (parsed as { todos?: unknown }).todos
   if (!Array.isArray(todos) || !todos.every(isItem)) return null
   const { done, total, activeContent, activeExtra } = planSummary(todos)
   const head = t('todo.completed', { done, total })

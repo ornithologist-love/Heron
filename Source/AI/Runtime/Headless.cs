@@ -145,22 +145,36 @@ internal static class RuntimeTools
             var description = local
                 ? $"Run a local {shell} command as the current user, starting in the workspace. No sandbox. Timeout 30 seconds."
                 : $"Run a sandboxed {shell} command in the {(config.ReadOnly ? "read-only" : "writable")} workspace. No network. Timeout 30 seconds.";
-            Func<string, CancellationToken, Task<string>> run = local
-                ? new LocalShell(config.Workspace).RunShellAsync
-                : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync;
             if (local && foreground && profile.Root && config.Jobs is { } jobs)
             {
-                Task<string> Shell(string command, bool background = false, CancellationToken cancellationToken = default)
-                    => jobs.Run(command, background, config.TurnID, cancellationToken);
-                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(Shell, name: "shell_command",
-                    description: $"Run a local {shell} command in the workspace. No sandbox. Use for files, rg, builds and tests. " +
-                    "Use background=true for long commands. After 30s foreground commands continue as jobs. " +
-                    "Use shell_job for output, wait or cancel. Run directly, never detach via WMI, Start-Process or a new terminal for background work.")));
-                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(jobs.Manage, name: "shell_job",
-                    description: "List this chat's jobs, or pass id to read recent output and exit status. Set waitSeconds (0-30) to wait or cancel=true to stop its process tree.")));
+                Task<string> Exec(string cmd, string? workdir = null, int yield_time_ms = 10000, int? max_output_tokens = null,
+                    CancellationToken cancellationToken = default)
+                    => jobs.Run(cmd, workdir, yield_time_ms, max_output_tokens, config.TurnID, cancellationToken);
+                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(Exec, name: "exec_command",
+                    description: $"Run a local {shell} command in workdir (defaults to the workspace). No sandbox. " +
+                    "After yield_time_ms (0-30000), use write_stdin with the returned session_id for more output or input. " +
+                    "max_output_tokens is approximate. Pipes only. Run directly, never detach via WMI, Start-Process or another terminal.")));
+                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(jobs.WriteStdin, name: "write_stdin",
+                    description: "Write chars to a command's stdin and read new output. Use empty chars to poll, a newline to submit a line, " +
+                    "U+0003 to stop the process tree or U+0004 to close stdin. Poll session_id 0 to list this chat's sessions.")));
             }
-            else tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(run, name: foreground ? "shell_command" : "run_shell", description: description +
-                (foreground ? " Use for reading files, listing directories and searching with rg." : ""))));
+            else
+            {
+                Task<string> Run(string command, string? workdir, CancellationToken token) => local
+                    ? new LocalShell(config.Workspace).RunShellAsync(command, token, workdir)
+                    : new MXCSandbox(config.Workspace, config.ReadOnly, config.AdditionalRoots).RunShellAsync(command, token, workdir);
+                async Task<string> Once(string cmd, string? workdir = null, int? max_output_tokens = null,
+                    CancellationToken cancellationToken = default)
+                {
+                    var result = await Run(cmd, workdir, cancellationToken);
+                    return ShellJobs.Limit(result, max_output_tokens);
+                }
+                Task<string> Legacy(string command, CancellationToken cancellationToken) => Run(command, null, cancellationToken);
+                tools.Add(new ApprovalRequiredAIFunction(foreground
+                    ? AIFunctionFactory.Create(Once, name: "exec_command", description: description +
+                        " Use cmd for reading files and searching. Optional workdir and approximate max_output_tokens. No stdin or background jobs.")
+                    : AIFunctionFactory.Create(Legacy, name: "run_shell", description: description)));
+            }
         }
         if ((config?.MCP ?? web?.Servers) is { Length: > 0 } || mcp.DesktopTools.Length > 0)
         {

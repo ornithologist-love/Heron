@@ -152,19 +152,21 @@ internal sealed class WebModels(WebSettings settings)
                 Uri.TryCreate(Value(channel, "base_url"), UriKind.Absolute, out var endpoint) &&
                 endpoint == ModelProvider.Server(binding.Login.Endpoint) ? new ProviderLogin(entry.Name, binding.Login, binding.WebPath) : null;
             var limits = new Dictionary<string, (int Window, int Output)>();
+            var textOnly = new HashSet<string>(StringComparer.Ordinal);
             foreach (var row in models.EnumerateArray())
             {
-                bool Flag(string field)
+                bool Flag(string field, JsonValueKind expected = JsonValueKind.True)
                 {
                     var aliased = product?.ModelFieldAliases?.GetValueOrDefault(field);
                     foreach (var name in new[] { aliased, field, field.Replace("heron_ai_", "ksfai_") }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
-                        if (row.TryGetProperty(name!, out var value) && value.ValueKind == JsonValueKind.True) return true;
+                        if (row.TryGetProperty(name!, out var value) && value.ValueKind == expected) return true;
                     return false;
                 }
                 if (Flag("heron_ai_agent_unsupported") || Value(row, "id") is not { Length: > 0 } id) continue;
                 try
                 {
-                    var provider = ModelProvider.Resolve(root, entry.Name, id, identity?.Endpoint, limits);
+                    if (Flag("heron_ai_multimodal", JsonValueKind.False)) textOnly.Add(id);
+                    var provider = ModelProvider.Resolve(root, entry.Name, id, identity?.Endpoint, limits) with { TextOnlyModels = textOnly };
                     (CodexAgent.CodexEffort[]? Efforts, bool ExplicitOff) ReadEfforts()
                     {
                         foreach (var logical in new[] { "heron_ai_wire_effort", "heron_ai_effort" })

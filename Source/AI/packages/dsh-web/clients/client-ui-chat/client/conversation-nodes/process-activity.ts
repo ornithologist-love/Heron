@@ -8,16 +8,16 @@ import type { ToolCallBlock } from '../contract/snapshot.ts'
 
 function activity(name: string): RunningProcessActivity {
   if (name === 'read') return 'read'
-  if (name === 'read_image') return 'readImage'
+  if (name === 'read_image' || name === 'view_image') return 'readImage'
   if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) return 'search'
   if (name === 'write') return 'write'
   if (name === 'edit' || name === 'apply_patch') return 'edit'
-  if (['bash', 'pwsh', 'exec_command', 'write_stdin'].includes(name) || name.startsWith('terminal_')) return 'commands'
+  if (['bash', 'pwsh', 'exec_command', 'write_stdin', 'shell_command', 'shell_job'].includes(name) || name.startsWith('terminal_')) return 'commands'
   if (name === 'run_code') return 'code'
   if (name === 'web_search') return 'webSearch'
   if (name === 'web_fetch') return 'webFetch'
   if (name === 'subagent' || name.startsWith('subagent_')) return 'subagents'
-  if (['todo_write', 'create_goal', 'update_goal', 'get_goal'].includes(name)) return 'plan'
+  if (['todo_write', 'update_plan', 'create_goal', 'update_goal', 'get_goal'].includes(name)) return 'plan'
   if (name === 'ask_user_question' || name === 'request_user_input') return 'questions'
   return 'tools'
 }
@@ -27,7 +27,7 @@ const LIVE_TOOL_DETAIL_PREFIX_CHARS = 512
 const LIVE_TOOL_DETAIL_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const LIVE_TOOL_DETAIL_KEYS = [
   'title', 'description', 'objective', 'task', 'task_name', 'name', 'question', 'questions', 'prompt', 'message',
-  'command', 'cmd', 'queries', 'query', 'pattern', 'url', 'uri', 'file_path', 'path', 'target', 'action', 'status',
+  'command', 'cmd', 'explanation', 'queries', 'query', 'pattern', 'url', 'uri', 'file_path', 'path', 'target', 'action', 'status',
 ] as const
 
 interface NormalizedDetail {

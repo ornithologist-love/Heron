@@ -51,7 +51,10 @@ internal sealed class CommandHooks
         string? source = null)
     {
         if (!_events.TryGetValue(name, out var groups)) return true;
-        var tool = call?.Name is "run_shell" or "shell_command" ? "Bash" : call?.Name;
+        var tool = call?.Name is "run_shell" or "exec_command" or "write_stdin" ? "Bash" : call?.Name;
+        var arguments = call?.Arguments;
+        if (call?.Name == "exec_command" && arguments?.TryGetValue("cmd", out var command) == true)
+            arguments = new Dictionary<string, object?>(arguments) { ["command"] = command };
         var match = tool ?? source ?? (id == "main" ? null : role);
         var blocking = name is "UserPromptSubmit" or "PreToolUse" or "PermissionRequest";
         string? input = null;
@@ -71,7 +74,7 @@ internal sealed class CommandHooks
                         hook_event_name = name, session_id = _run.SessionID, turn_id = _run.TurnID,
                         cwd = _run.Workspace, model = _run.Provider.Model, transcript_path = (string?)null,
                         agent_id = id, agent_type = role, source, prompt, last_assistant_message = answer,
-                        tool_name = tool, tool_use_id = call?.CallId, tool_input = call?.Arguments, tool_response = response
+                        tool_name = tool, tool_use_id = call?.CallId, tool_input = arguments, tool_response = response
                     }, Bridge.Json);
                     var (code, output) = await Execute(hook, input, token);
                     if (blocking && code == 2) return false;

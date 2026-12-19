@@ -10,12 +10,14 @@ internal sealed class LocalShell(string workspace)
         "TEMP", "TMP", "TMPDIR", "LANG", "ProgramFiles", "ComSpec", "PATHEXT", "WINDIR", "SystemDrive"
     };
 
-    internal Process Start(string command)
+    internal Process Start(string command, string? workdir = null)
     {
-        var argv = MXCSandbox.Arguments(command);
+        var argv = MXCSandbox.Arguments(command, pipedInput: true);
         var start = new ProcessStartInfo(argv[0])
         {
-            WorkingDirectory = workspace, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = string.IsNullOrWhiteSpace(workdir) ? workspace : Path.GetFullPath(workdir, workspace),
+            UseShellExecute = false, CreateNoWindow = true,
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (var arg in argv.Skip(1)) start.ArgumentList.Add(arg);
@@ -26,12 +28,12 @@ internal sealed class LocalShell(string workspace)
         return Process.Start(start) ?? throw new InvalidOperationException("本机命令启动失败。");
     }
 
-    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken)
+    public async Task<string> RunShellAsync(string command, CancellationToken cancellationToken, string? workdir = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        using var child = Start(command);
+        using var child = Start(command, workdir);
         try
         {
             child.StandardInput.Close();

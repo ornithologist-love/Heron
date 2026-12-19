@@ -1,6 +1,7 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { attachment } from './api.js'
 import { isSurfaceEligibleType } from '../wire/session/surface.ts'
+import { planItems } from '../clients/client-ui-tool/client/tool/toolviews/plan-summary.ts'
 
 const imageLimits = {
   maxImageBytes: 8 * 1024 * 1024, maxImagesPerMessage: 8, maxMessageImageBytes: 9 * 1024 * 1024,
@@ -142,9 +143,15 @@ class Journal {
         continue
       }
       if (running && ['waiting', 'approved', 'running'].includes(tool.status)) continue
+      const update = tool.text === 'update_plan'
+      const accepted = update && tool.status === 'completed' && tool.toolOutput === 'Plan updated'
+      if (accepted && !tool.parent && call.todos) {
+        this.todos = call.todos
+        this.event('todo/write', { todos: this.todos }, tool.ended ?? call.started)
+      }
       this.event('tool/result', { turn: call.turn, step: call.step, message: {
         id: this.id + '/' + i, role: 'tool', source: { kind: 'tool', callId: call.callId },
-        toolCallId: call.callId, isError: ['failed', 'interrupted', 'denied'].includes(tool.status),
+        toolCallId: call.callId, isError: update ? !accepted : ['failed', 'interrupted', 'denied'].includes(tool.status),
         content: [{ type: 'text', text: tool.toolOutput ?? (tool.detail || ({
           denied: '已拒绝', interrupted: '已中断', failed: '工具执行失败',
         }[tool.status] ?? '未记录工具输出')) }],
@@ -174,7 +181,7 @@ class Journal {
     for (; this.index < round.items.length; this.index++) {
       const item = round.items[this.index]
       if (item.role === 'error') continue
-      if (item.role !== 'tool') this.results(round, running)
+      if (item.role !== 'tool' || item.text === 'update_plan') this.results(round, running)
       if (item.role === 'compaction') {
         if (item.status !== 'manual') this.checkpoint(item)
         continue
@@ -236,7 +243,8 @@ class Journal {
         this.event('step/end', this.position)
         this.position = null
       } else if (item.role === 'tool') {
-        const external = typeof item.id === 'string' && (item.id.startsWith('codex/') || item.id.startsWith('acp-'))
+        // Child tools keep their full owner-prefixed ID for updates and interruption.
+        const external = typeof item.id === 'string' && /(?:^|:)(?:codex\/|acp-)/.test(item.id)
         const callId = this.id + '/' + item.id
         // Older snapshots lack per-call clocks. Start live timers on first sight;
         // a settled call without a start time has no measurable duration.
@@ -251,7 +259,11 @@ class Journal {
             id: callId, kind, title: item.text, status, started, ...(detail ? { detail } : {}),
           } }, item.ended ?? started)
         } else {
-          this.pending.set(this.index, { ...this.position, callId, started })
+          let todos
+          if (item.text === 'update_plan' && item.toolInput) {
+            try { todos = planItems(JSON.parse(item.toolInput)) } catch { /* Truncated preview: keep the raw call. */ }
+          }
+          this.pending.set(this.index, { ...this.position, callId, started, todos })
           this.event('tool/call', { ...this.position, callId, name: item.text,
             arguments: item.toolInput ?? (item.parent ? JSON.stringify({ parent: item.parent,
               ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') }, started)
@@ -288,6 +300,7 @@ class Journal {
     }
     if (first) {
       this.open = true
+      if (this.todos) projections.values.todos = this.todos
       send({ type: 'snapshot', cursor: this.cursor, records, hasMore: false, projections,
         header: { version: 2, id: data.chat.id, createdAt: data.rounds[0]?.started ?? data.chat.updated,
           cwd: data.chat.workspace, isSeeded: Boolean(data.seed?.length) },
@@ -339,9 +352,11 @@ export function installSessions(ctx, host) {
       ],
     }))
   }
-  function projections(chat) {
+  function projections(chat, includeTodos = true) {
     const model = info.models.find(m => m.id === chat.model)
+    const todos = includeTodos && activity.get(chat.id)?.todos
     return { asOfSeq: chat.updated, values: {
+      ...(todos ? { todos } : {}),
       agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
       contextPressure: { pressureTokens: chat.contextTokens ?? undefined, contextWindow: model?.window ?? undefined },
@@ -356,7 +371,7 @@ export function installSessions(ctx, host) {
       sessionId: chat.id, cwd: chat.workspace, updatedAt: chat.updated, running: Boolean(chat.active),
       ...(chat.parentSessionId ? { parentSessionId: chat.parentSessionId, origin: 'subagent' } : {}),
       agentAvailable: true, formatStatus: 'current', blank: chat.blank,
-      projections: { kind: 'sequenced', ...projections(chat) },
+      projections: { kind: 'sequenced', ...projections(chat, false) },
     }
   }
   let modelIds = new Set(info.models.map(model => model.id))
@@ -433,7 +448,15 @@ export function installSessions(ctx, host) {
         }
         publish(data.chat)
         for (const request of data.opens ?? []) emit('sidebar/open', request)
+        const first = !journal.open
         journal.accept(data, projections(data.chat), send)
+        // The chat timestamp can remain unchanged over several tool updates.
+        if (journal.todos !== log.todos) {
+          log.todos = journal.todos
+          log.todoSeq = Math.max(data.chat.updated, (log.todoSeq ?? -1) + 1)
+          if (!first) for (const notify of controls) notify({ type: 'projection', sessionId: id, seq: log.todoSeq,
+            changes: [{ key: 'todos', val: log.todos }] })
+        }
         host.approval?.(data.chat, data.pending ?? null)
       }, () => emit('api-session/error', id, '连接中断，正在重新连接…'))
       return () => {

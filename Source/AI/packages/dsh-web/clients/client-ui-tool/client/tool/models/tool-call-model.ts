@@ -46,6 +46,9 @@ export const VARIANT_TITLE_KEYS = {
 const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   bash: 'bash',
   exec_command: 'bash',
+  write_stdin: 'bash',
+  shell_command: 'bash',
+  shell_job: 'bash',
   // The PowerShell twin is a shell tool: the bash row family (icon, colors)
   // with its own title from TOOL_TITLE_KEYS, not the generic `others` row.
   pwsh: 'bash',
@@ -55,6 +58,7 @@ const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   // Left unclassified it falls to `others`, which titles the row generically and
   // derives no filePath — so the path the row advertises as openable never is.
   read_image: 'read',
+  view_image: 'read',
   web_fetch: 'read',
   web_search: 'search',
   grep: 'search',
@@ -84,7 +88,9 @@ const TOOL_TITLE_KEYS: Record<string, ToolTitleKey> = {
   cordis_undefine: 'tool.title.removeCordis',
   pwsh: 'tool.title.pwsh',
   read_image: 'tool.title.readImage',
+  view_image: 'tool.title.readImage',
   todo_write: 'todo.rowTitle',
+  update_plan: 'todo.rowTitle',
   ask_user_question: 'ask.rowTitle',
   create_goal: 'tool.title.createGoal',
   get_goal: 'tool.title.getGoal',
@@ -244,7 +250,7 @@ function pickString(args: Record<string, unknown>, keys: readonly string[]): str
 
 /** Summary key preference per variant (args-derived; result-derived summaries are a ledger item). */
 const SUMMARY_KEYS: Record<ToolRowVariant, readonly string[]> = {
-  bash: ['description', 'command'],
+  bash: ['description', 'command', 'cmd'],
   read: ['path', 'file_path', 'url'],
   search: ['query', 'pattern', 'url'],
   write: ['path', 'file_path'],

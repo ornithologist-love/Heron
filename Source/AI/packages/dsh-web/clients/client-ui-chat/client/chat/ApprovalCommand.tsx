@@ -18,7 +18,8 @@ export function commandOf(call: ApprovalToolCall | undefined): string | undefine
   if (call === undefined) return undefined
   try {
     const args = JSON.parse(call.argsRaw) as Record<string, unknown>
-    const command = call.name === 'terminal_send' ? args.text : args.command
+    const command = call.name === 'exec_command' ? args.cmd : call.name === 'write_stdin' ? args.chars
+      : call.name === 'terminal_send' ? args.text : args.command
     return typeof command === 'string' && command.length > 0 ? command : undefined
   } catch {
     return undefined

@@ -11,7 +11,7 @@ internal sealed class ToolExposure
     public readonly AIFunction SearchTool;
 
     public ToolExposure() => SearchTool = AIFunctionFactory.Create(Search, name: "tool_search",
-        description: "Find deferred tools by name or keywords (todos, memory, skill resources/scripts, sidebar, automation, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
+        description: "Find deferred tools by name or keywords (memory, skill resources/scripts, sidebar, automation, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
 
     public bool Visible(AITool tool)
     {
@@ -22,7 +22,8 @@ internal sealed class ToolExposure
     private bool Direct(AITool tool) =>
         (Scheduled && tool.Name is "cancel_schedule" or "list_schedules") ||
         tool.Name.StartsWith("file_access_", StringComparison.Ordinal) ||
-        tool.Name is "shell_command" or "shell_job" or "apply_patch" or "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
+        tool.Name is "exec_command" or "write_stdin" or "apply_patch" or "view_image" or SessionPlan.ToolName or
+            "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
             "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat";
 
     public IList<AITool> Select(IList<AITool> tools, IEnumerable<AITool> external, AgentDefinition role)

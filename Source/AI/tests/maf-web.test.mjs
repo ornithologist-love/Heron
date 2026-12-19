@@ -16,7 +16,7 @@ const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist
 const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
 
 const patch = body => ['apply_patch', { input: '*** Begin Patch\n' + body + '\n*** End Patch' }]
-const readFruit = ['shell_command', { command: 'cat fruit.txt' }]
+const readFruit = ['exec_command', { cmd: 'cat fruit.txt' }]
 
 async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limits, roles, desktop = false, orchestrate = true, peer } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'maf-browser-'))
@@ -247,13 +247,13 @@ test('removing an MCP server preserves chat history across restart', webOptions,
 test('local shell jobs survive turns, expose live output and cancel without opening a console', webOptions, async t => {
   const windows = process.platform === 'win32'
   const command = windows
-    ? 'Write-Output ("window=" + (Get-Process -Id $PID).MainWindowHandle); Start-Sleep 90'
-    : 'echo window=0; sleep 90'
+    ? '$fruit=[Console]::ReadLine(); Write-Output ("window=" + (Get-Process -Id $PID).MainWindowHandle + ":" + $fruit); Start-Sleep 90'
+    : 'read fruit; echo "window=0:$fruit"; sleep 90'
   let id
   const { chat, call, until, seen } = await webFixture(t, (_, step) => {
-    if (step === 1) return ['shell_command', { command, background: true }]
-    if (step === 3) return ['shell_job', { id, waitSeconds: 3 }]
-    if (step === 4) return ['shell_job', { id, cancel: true }]
+    if (step === 1) return ['exec_command', { cmd: command, yield_time_ms: 1 }]
+    if (step === 3) return ['write_stdin', { session_id: id, chars: 'pear\n', yield_time_ms: 3000 }]
+    if (step === 4) return ['write_stdin', { session_id: id, chars: '\u0003' }]
     return 'done'
   }, { orchestrate: false })
   const permission = 'danger-full-access'
@@ -264,11 +264,12 @@ test('local shell jobs survive turns, expose live output and cancel without open
     assert.equal(state.rounds.at(-1).status, 'completed')
   }
   await send()
-  id = JSON.stringify(seen.at(-1).messages).match(/job_id=([a-f0-9]{32}) running/)?.[1]
+  id = Number(JSON.stringify(seen.at(-1).messages).match(/session_id=(\d+) running/)?.[1])
   assert.ok(id)
   await send()
-  assert.match(JSON.stringify(seen[3].messages), /window=0/)
-  assert.match(JSON.stringify(seen[4].messages), /cancelled=True/)
+  assert.match(seen[3].messages.at(-1).content, /window=0:pear/)
+  assert.match(seen[4].messages.at(-1).content, /cancelled=True/)
+  assert.doesNotMatch(seen[4].messages.at(-1).content, /window=0:pear/)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -302,7 +303,7 @@ test('extra directories survive restart, respect revocation and full access skip
   const { chat, call, scheduled, seen, workspace, restart, until } = await webFixture(t, (messages, step) => {
     prefix ??= JSON.stringify(messages).match(/@root-[a-f0-9]+/i)?.[0]
     if (step === 1) return patch('*** Add File: ' + prefix + '/fig.txt\n+pear')
-    if (step === 2) return ['shell_command', { command: "cat '" + path.join(extra, 'pear.txt') + "'" }]
+    if (step === 2) return ['exec_command', { cmd: "cat '" + path.join(extra, 'pear.txt') + "'" }]
     if (step === 3) return patch('*** Update File: ' + prefix + '/fig.txt\n@@\n-pear\n+apple')
     if (step === 5) return patch('*** Delete File: ' + prefix + '/pear.txt')
     return 'done'
@@ -325,8 +326,8 @@ test('extra directories survive restart, respect revocation and full access skip
   await run()
   assert.match(JSON.stringify(seen[2].messages.findLast(m => m.role === 'tool')), /yellow-pear/)
   await restart()
-  const shell = (await until(s => !s.chat.active)).rounds[0].items.find(i => i.text === 'shell_command')
-  assert.match(JSON.parse(shell.toolInput).command, /pear\.txt/)
+  const shell = (await until(s => !s.chat.active)).rounds[0].items.find(i => i.text === 'exec_command')
+  assert.match(JSON.parse(shell.toolInput).cmd, /pear\.txt/)
   assert.match(shell.toolOutput, /yellow-pear/)
   assert.equal((await readFile(path.join(extra, 'fig.txt'), 'utf8')).replace(/^\uFEFF/, ''), 'apple\n')
   assert.equal((await (await folders([], extra)).json()).roots.length, 1)
@@ -462,7 +463,7 @@ test('task-only fanout isolates assignments, routes workers and inherits the cur
   for (const child of children) {
     const input = JSON.stringify(child.messages)
     assert.notEqual(input.includes('inspect-pear'), input.includes('inspect-plum'))
-    assert.match(child.tools.find(t => t.function.name === 'shell_command').function.description, /No sandbox/)
+    assert.match(child.tools.find(t => t.function.name === 'exec_command').function.description, /No sandbox/)
     assert.ok(!child.tools.some(t => t.function.name === 'Spawn'))
   }
 })
@@ -480,7 +481,7 @@ test('task-only Spawn respects the worker read-only ceiling and Handoff carries 
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
   }
   const child = seen.find(c => c.messages.at(-1).content === 'inspect plum')
-  assert.ok(child && !child.tools.some(t => ['shell_command', 'apply_patch'].includes(t.function.name)))
+  assert.ok(child && !child.tools.some(t => ['exec_command', 'write_stdin', 'apply_patch'].includes(t.function.name)))
   const next = seen.find(c => JSON.stringify(c.messages.at(-1).content).includes('check result'))
   assert.ok(next)
   assert.match(JSON.stringify(next.messages), /orchard context/)
@@ -688,7 +689,7 @@ test('provider context overflow retries once with an intact recent tail', webOpt
 test('GPT full access keeps public summaries, progress, tool activity and final text separate', webOptions, async t => {
   const { call, chat, until, seen, restart } = await webFixture(t, (_, step) => {
     if (step !== 1) return 'finished'
-    const tool = ['tool_search', { query: 'todos_get_remaining' }, 'orchard-id']
+    const tool = ['tool_search', { query: 'file_memory_ls' }, 'orchard-id']
     tool.preview = [{ reasoning_summary: 'checking' }, { reasoning_details: [
       { type: 'reasoning.summary', summary: ' fruit' }, { type: 'other', text: 'discard-me' },
     ] }, { content: 'progress' }]
@@ -755,10 +756,51 @@ test('interactive tool loops continue across cold and warm steps beyond the form
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('view_image supplies workspace bytes only to the next inference', {
+  ...webOptions, skip: webOptions.skip || !['win32', 'linux'].includes(process.platform)
+}, async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const { call, chat, seen, workspace, until } = await webFixture(t, (_, step) => {
+    if (step === 1) return ['view_image', { path: './fruit.png' }]
+    if (step === 2) return ['view_image', { path: '../other.png' }]
+    return 'done'
+  }, { orchestrate: false })
+  for (const name of ['fruit.png', '../other.png']) await writeFile(path.join(workspace, name), Buffer.from(png, 'base64'))
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).status, 202)
+  const state = await until(s => s.pending || !s.chat.active)
+  assert.equal(state.rounds[0].status, 'completed')
+  const image = seen[1].messages.at(-1).content.find(part => part.type === 'image_url')
+  assert.equal(image.image_url.url, 'data:image/png;base64,' + png)
+  assert.match(seen[2].messages.at(-1).content, /inside the workspace/)
+  assert.ok(!JSON.stringify([state, seen[2]]).includes(png))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('update_plan replaces the plan, rejects two active steps and survives a restart', webOptions, async t => {
+  const plan = [{ step: 'pick pears', status: 'in_progress' }, { step: 'pick apples', status: 'pending' }]
+  const { call, chat, seen, until, restart } = await webFixture(t, (_, step) => {
+    if (step === 1) return ['update_plan', { plan, explanation: 'fruit' }]
+    if (step === 2) return ['update_plan', { plan: plan.map(item => ({ ...item, status: 'in_progress' })) }]
+    if (step === 4) return ['update_plan', { plan: plan.map(item => ({ ...item, status: 'completed' })) }]
+    return 'done'
+  }, { orchestrate: false })
+  for (const text of ['plan', 'finish']) {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const state = await until(s => s.pending || !s.chat.active)
+    assert.equal(state.rounds.at(-1).status, 'completed')
+    if (text === 'plan') await restart()
+  }
+  assert.match(seen[1].messages.at(-1).content, /Plan updated/)
+  assert.doesNotMatch(seen[2].messages.at(-1).content, /Plan updated/)
+  assert.match(JSON.stringify(seen[3].messages), /pick pears/)
+  assert.match(seen[4].messages.at(-1).content, /Plan updated/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('discovery exposes only requested functions, dispatches them and resets next turn', webOptions, async t => {
   const { call, chat, seen, until } = await webFixture(t, (_, step) => {
-    if (step === 1) return ['tool_search', { query: 'todos_get_remaining' }]
-    if (step === 2) return ['todos_get_remaining', {}]
+    if (step === 1) return ['tool_search', { query: 'file_memory_ls' }]
+    if (step === 2) return ['file_memory_ls', {}]
     return 'done'
   }, { orchestrate: false })
   for (const text of ['inspect', 'again']) {
@@ -766,9 +808,10 @@ test('discovery exposes only requested functions, dispatches them and resets nex
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
   }
   const names = seen.map(r => r.tools.map(t => t.function.name))
-  assert.deepEqual([...names[0]].sort(), ['apply_patch', 'shell_command', 'tool_search'])
+  assert.deepEqual([...names[0]].sort(), ['apply_patch', 'exec_command', 'tool_search', 'update_plan',
+    ...(['win32', 'linux'].includes(process.platform) ? ['view_image'] : [])])
   assert.ok(!names[0].some(n => /^(todos_|file_memory_)/.test(n)))
-  assert.deepEqual(names[1].filter(n => !names[0].includes(n)), ['todos_get_remaining'])
+  assert.deepEqual(names[1].filter(n => !names[0].includes(n)), ['file_memory_ls'])
   assert.equal(seen[2].messages.at(-1).role, 'tool')
   assert.doesNotMatch(JSON.stringify(seen[2].messages.at(-1).content), /not found|failed|error/i)
   assert.deepEqual(names[3], names[0])
@@ -859,7 +902,7 @@ test('scheduled turns isolate authority, preserve history and deduplicate after 
   assert.match(JSON.stringify(seen.at(-1).messages), /apple.*pear.*melon/)
   const tools = seen.at(-1).tools.map(x => x.function.name)
   assert.ok(tools.includes('cancel_schedule'))
-  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'shell_command', 'apply_patch'])
+  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'exec_command', 'write_stdin', 'view_image', 'update_plan', 'apply_patch'])
     assert.ok(!tools.includes(tool), tool)
   await restart()
   assert.deepEqual(await submit(input), result)
@@ -941,7 +984,7 @@ test('session mode controls the actual delegation tools independently of permiss
     const done = await until(s => !s.chat.active, route)
     assert.equal(done.rounds.at(-1).status, 'completed')
     const tools = seen.at(-1).tools.map(tool => tool.function.name)
-    assert.ok(tools.includes('shell_command') && tools.includes('apply_patch'))
+    assert.ok(tools.includes('exec_command') && tools.includes('apply_patch'))
     for (const name of names) assert.equal(tools.includes(name), route === chat, name)
   }
   for (const enabled of [false, true]) {
@@ -1064,7 +1107,7 @@ test('switching model during compression keeps the old request and resumes the c
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('model switch after restart preserves text and removes old tool protocol only once', webOptions, async t => {
   const { call, chat, until, endpoint, seen, restart } = await webFixture(t, (_, step) =>
-    step === 1 || step === 3 ? ['tool_search', { query: 'todos_get_remaining' }, 'fruit-' + step] : 'orchard answer',
+    step === 1 || step === 3 ? ['tool_search', { query: 'file_memory_ls' }, 'fruit-' + step] : 'orchard answer',
     { limits: { model: 'gpt-mock' }, orchestrate: false })
   const { id: model } = await (await call('models', {
     provider: 'fixture', model: 'claude-mock', api: 'openai-completions', endpoint,
@@ -1241,7 +1284,7 @@ test('full access never grants read-only workers write or shell, including after
   for (const { tools } of workers) {
     const names = tools.map(t => t.function.name)
     assert.ok(names.includes('read'))
-    assert.ok(!names.some(n => /^(shell_command|apply_patch|run_shell|file_access_(write|edit|delete))$/.test(n)))
+    assert.ok(!names.some(n => /^(exec_command|write_stdin|apply_patch|run_shell|file_access_(write|edit|delete))$/.test(n)))
   }
 })
 
@@ -1428,7 +1471,7 @@ test('fanout approvals are owned by the live parent, independent of duplicate mo
   for (const worker of seen.slice(3)) {
     const names = worker.tools.map(tool => tool.function.name)
     assert.ok(names.includes('apply_patch'))
-    assert.match(worker.tools.find(t => t.function.name === 'shell_command').function.description, /sandboxed/)
+    assert.match(worker.tools.find(t => t.function.name === 'exec_command').function.description, /sandboxed/)
     assert.ok(!names.includes('Spawn'))
   }
   const answer = (request, allow) => call(route + '/approve', { challenge: request.id, allow })
