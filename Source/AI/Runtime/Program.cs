@@ -40,7 +40,8 @@ if (args.FirstOrDefault() == "--automation")
 }
 if (args is ["--migrate-history", "--dry-run", "--state-dir", var profile])
 {
-    Environment.ExitCode = new HistoryImport(Path.GetFullPath(profile)).DryRun();
+    var state = Path.GetFullPath(profile);
+    Environment.ExitCode = new HistoryImport(new WebSettings { StateDir = state, Workspace = Path.Combine(state, "workspace") }).DryRun();
     return;
 }
 if (args is ["--read-transcript", var transcript])

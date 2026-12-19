@@ -117,8 +117,8 @@ internal sealed record WebSettings
             ModelGatewayMode, AllowAgentOrchestration, servers = servers.Where(s => includeLogins || !s.ActivatedByLogin).Select(s =>
                 new { s.ServerName, s.Transport, s.Command, s.Args, s.Cwd, s.Url }) });
 
-    public string ChatScope(ChannelModel model, string workspace) =>
-        "chat:" + TurnStore.Hash(new { workspace, model.Gateway, ModelGatewayUrl, ModelGatewayMode });
+    public string ChatScope(ChannelModel? model, string workspace) =>
+        "chat:" + TurnStore.Hash(new { workspace, Gateway = model?.Gateway ?? false, ModelGatewayUrl, ModelGatewayMode });
 
     public void ValidateChatScope(ChatDocument chat, ChannelModel model, MCPServer[]? servers = null)
     {

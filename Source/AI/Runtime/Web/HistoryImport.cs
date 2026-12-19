@@ -3,8 +3,9 @@ using System.Text.Json.Nodes;
 using ZstdSharp;
 
 // Treat legacy transcripts as documents. Never load a legacy tool, system message or approval.
-internal sealed class HistoryImport(string state)
+internal sealed class HistoryImport(WebSettings settings)
 {
+    private readonly string state = settings.StateDir;
     private readonly Dictionary<string, string> _files = [];
     public sealed record Entry(string ID, string Title, long Updated);
 
@@ -12,67 +13,71 @@ internal sealed class HistoryImport(string state)
     private sealed record Tables(Dictionary<string, LegacyRoot> Workspaces);
     private sealed record IndexState(string[] WorkspaceIds, string[]? ArchivedSessionIds, string[]? PinnedSessionIds);
     private sealed record LegacyIndex(IndexState Global, Tables Tables);
-    private sealed record Metadata(string? Source);
-    public sealed record Assignment(string Path, bool Archived, string? Title = null);
+    private sealed record Metadata(string? Source, bool AdoptSessions = false);
+    private sealed record Inspection(long Updated, bool Interactive);
+    public sealed record Assignment(string Path, bool Archived, bool Unbound = false);
     private sealed record Projection(ProjectionRecord? Record);
     private sealed record ProjectionRecord(Identity? Identity, Rows? Rows);
     private sealed record Identity(string? Cwd);
     private sealed record Rows(CachedTitle? Title);
     private sealed record CachedTitle(string? Val);
 
-    // The transcript directory also contains background jobs and retired sessions.
-    // Only explicit workspace membership belongs in the interactive chat list.
+    private static T? Optional<T>(string file) where T : class
+    {
+        try { return TurnStore.Read<T>(file); }
+        catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        { return null; }
+    }
+
     public Dictionary<string, Assignment> Restore(Workspaces workspaces, Entry[] entries, bool dryRun = false)
     {
         var result = new Dictionary<string, Assignment>();
         var root = Path.Combine(state, "dsh");
-        LegacyIndex? index;
-        Dictionary<string, Metadata>? metadata;
-        try
-        {
-            index = TurnStore.Read<LegacyIndex>(Path.Combine(root, "storages", "workspace.json"));
-            if (index?.Global?.WorkspaceIds == null || index.Tables?.Workspaces == null) return result;
-            metadata = TurnStore.Read<Dictionary<string, Metadata>>(Path.Combine(root, "heron-ai-workspaces.json"));
-        }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return result;
-        }
-        var archived = new HashSet<string>(index.Global.ArchivedSessionIds ?? []);
+        var index = Optional<LegacyIndex>(Path.Combine(root, "storages", "workspace.json"));
+        var metadataFile = Path.Combine(root, "heron-ai-workspaces.json");
+        var metadata = Optional<Dictionary<string, Metadata>>(metadataFile);
+        var metadataReadable = metadata != null || !File.Exists(metadataFile);
+        var archived = new HashSet<string>(index?.Global?.ArchivedSessionIds ?? []);
+        var pins = index?.Global?.PinnedSessionIds ?? [];
+        var background = new HashSet<string>();
         var personal = new List<(string Path, string? Title)>();
-        foreach (var id in index.Global.WorkspaceIds)
+        foreach (var id in index?.Global?.WorkspaceIds ?? [])
         {
-            if (id == null || !index.Tables.Workspaces.TryGetValue(id, out var row) ||
+            if (id == null || index?.Tables?.Workspaces?.TryGetValue(id, out var row) != true ||
                 row == null || string.IsNullOrWhiteSpace(row.Path)) continue;
-            if (metadata?.GetValueOrDefault(id)?.Source == null) personal.Add((row.Path, row.Title));
+            var meta = metadata?.GetValueOrDefault(id);
+            if (meta is { AdoptSessions: true } or { Source: "automation" })
+            {
+                background.UnionWith(row.SessionIds ?? []);
+                continue;
+            }
+            if (metadataReadable && meta?.Source == null) personal.Add((row.Path, row.Title));
             foreach (var session in row.SessionIds ?? [])
                 if (!string.IsNullOrEmpty(session)) result.TryAdd(session, new(row.Path, archived.Contains(session)));
         }
-        var pinned = (index.Global.PinnedSessionIds ?? []).SelectMany(id =>
+        var pinned = pins.SelectMany(id =>
             entries.Where(e => e.Title == id && result.ContainsKey(id)).Select(ChatID));
-        workspaces.RestorePersonal(personal, pinned, dryRun);
+        if (metadataReadable && index?.Global?.WorkspaceIds != null && index.Tables?.Workspaces != null)
+            workspaces.RestorePersonal(personal, pinned, dryRun);
         // DSH keeps global pins even after their workspace row is removed. Recover only
         // those explicit pins, never infer membership for unattended sessions by folder.
         var recovered = new List<(string Path, string? Title)>();
         var restoredPins = new List<string>();
-        foreach (var id in index.Global.PinnedSessionIds ?? [])
+        foreach (var id in pins)
         {
-            if (string.IsNullOrEmpty(id) || result.ContainsKey(id) || archived.Contains(id) ||
+            if (string.IsNullOrEmpty(id) || result.ContainsKey(id) || background.Contains(id) || archived.Contains(id) ||
                 entries.FirstOrDefault(e => e.Title == id) is not { } entry) continue;
-            try
-            {
-                var cache = TurnStore.Read<Projection>(Path.Combine(root, "storages", "session_projcache", "sessions", id + ".json"));
-                if (cache?.Record?.Identity?.Cwd is not { Length: > 0 } path) continue;
-                var title = cache.Record.Rows?.Title?.Val;
-                result.Add(id, new(path, false, title));
-                recovered.Add((path, null));
-                restoredPins.Add(ChatID(entry));
-            }
-            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+            var path = ProjectionFor(state, id)?.Identity?.Cwd;
+            if (string.IsNullOrWhiteSpace(path)) path = settings.Workspace;
+            else recovered.Add((path, null));
+            result.Add(id, new(path, false));
+            restoredPins.Add(ChatID(entry));
         }
-        if (restoredPins.Count > 0)
+        if (metadataReadable && restoredPins.Count > 0)
             workspaces.RestorePersonal(recovered, restoredPins, dryRun, "dsh-global-pins-imported.json");
-        if (!dryRun)
+        if (dryRun || (settings.ShellToken != null && !settings.GatewayOnly))
+            RestoreUnbound(entries, result, archived, background, dryRun);
+        if (!dryRun && metadataReadable && index?.Tables?.Workspaces != null)
         {
             try
             {
@@ -87,6 +92,82 @@ internal sealed class HistoryImport(string state)
         }
         return result;
     }
+
+    // DSH kept temporary conversations outside workspace.json, alongside jobs and
+    // child agents. A desktop user submission is positive evidence, a cwd is not.
+    private void RestoreUnbound(Entry[] entries, Dictionary<string, Assignment> result,
+        HashSet<string> archived, HashSet<string> background, bool dryRun)
+    {
+        var file = Path.Combine(settings.WebState, "dsh-unbound-index.json");
+        var previous = Optional<Dictionary<string, Inspection>>(file);
+        var checks = new Dictionary<string, Inspection>();
+        foreach (var entry in entries)
+        {
+            if (result.ContainsKey(entry.Title) || background.Contains(entry.Title)) continue;
+            var check = previous?.GetValueOrDefault(entry.ID);
+            if (check?.Updated != entry.Updated)
+            {
+                try { check = new(entry.Updated, Interactive(_files[entry.ID])); }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    Console.Error.WriteLine($"[History] {entry.ID}: {e.GetType().Name}");
+                    continue;
+                }
+            }
+            checks[entry.ID] = check;
+            if (check.Interactive)
+                result.Add(entry.Title, new(settings.Workspace, archived.Contains(entry.Title), Unbound: true));
+        }
+        if (!dryRun && (checks.Count != (previous?.Count ?? 0) ||
+            checks.Any(pair => previous?.GetValueOrDefault(pair.Key) != pair.Value)))
+        {
+            try { TurnStore.Write(file, checks); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { Console.Error.WriteLine($"[History] Index: {e.GetType().Name}"); }
+        }
+    }
+
+    private static bool Interactive(string path)
+    {
+        static bool HasText(JsonElement source, string key) =>
+            source.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(value.GetString());
+
+        foreach (var line in Lines(path))
+        {
+            using var json = JsonDocument.Parse(line);
+            var root = json.RootElement;
+            if (!root.TryGetProperty("type", out var type)) continue;
+            switch (type.GetString())
+            {
+                case "session":
+                    if (root.TryGetProperty("parentSession", out var parent) && parent.ValueKind != JsonValueKind.Null ||
+                        root.TryGetProperty("delegationDepth", out var depth) && depth.ValueKind == JsonValueKind.Number && depth.GetInt32() > 0 ||
+                        root.TryGetProperty("origin", out var origin) && origin.ValueKind == JsonValueKind.String &&
+                            origin.GetString() is "subagent" or "automation") return false;
+                    break;
+                case "user/message":
+                    var data = root.GetProperty("data");
+                    if (!data.TryGetProperty("source", out var source) || !source.TryGetProperty("kind", out var kind) ||
+                        kind.GetString() != "user") continue;
+                    return HasText(source, "rpcId") || HasText(source, "clientTimeZone");
+            }
+        }
+        return false;
+    }
+
+    private static ProjectionRecord? ProjectionFor(string state, string id) =>
+        Optional<Projection>(Path.Combine(state, "dsh", "storages", "session_projcache", "sessions", id + ".json"))?.Record;
+
+    internal string PendingTitle(Entry entry) =>
+        ProjectionFor(state, entry.Title)?.Rows?.Title?.Val is { Length: > 0 } title ? title : "DSH · " + entry.Title;
+
+    // Only the original, untouched migration checkpoint is safe to correct. A
+    // manual archive, rename or other edit advances Updated even within one ms.
+    internal static bool IsAutomaticArchive(ChatDocument doc, Entry entry, Assignment assignment) =>
+        !assignment.Unbound && !assignment.Archived && !doc.Deleted && doc.Archived &&
+        doc.ID == ChatID(entry) && doc.Updated == entry.Updated && doc.Rounds.Count == 0 &&
+        doc.ReadOnly && !doc.ConfirmedFullAccess && doc.Workspace == assignment.Path;
 
     public Entry[] Inventory()
     {
@@ -117,18 +198,23 @@ internal sealed class HistoryImport(string state)
 
     public Transcript Load(string id) => ReadFile(_files[id], state);
 
-    internal static Transcript ReadFile(string path, string? profile = null)
+    private static IEnumerable<string> Lines(string path)
     {
         using var file = File.OpenRead(path);
         using Stream stream = path.EndsWith(".zstd", StringComparison.Ordinal) ? new DecompressionStream(file) : file;
         using var lines = new StreamReader(stream);
+        while (lines.ReadLine() is { } line)
+            if (!string.IsNullOrWhiteSpace(line)) yield return line;
+    }
+
+    internal static Transcript ReadFile(string path, string? profile = null)
+    {
         string? title = null;
         var items = new List<WebItem>();
         var files = new Dictionary<string, Upload[]>();
         var missing = 0;
-        while (lines.ReadLine() is { } line)
+        foreach (var line in Lines(path))
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
             using var json = JsonDocument.Parse(line);
             var root = json.RootElement;
             var type = root.TryGetProperty("type", out var kind) ? kind.GetString() : null;
@@ -162,6 +248,8 @@ internal sealed class HistoryImport(string state)
             }
             items.Add(new(type == "user/message" ? "user" : "assistant", text, message));
         }
+        if (string.IsNullOrWhiteSpace(title) && profile != null)
+            title = ProjectionFor(profile, Path.GetFileName(Path.GetDirectoryName(path))!)?.Rows?.Title?.Val;
         return new(string.IsNullOrWhiteSpace(title) ? "历史会话" : title, items, files, missing);
     }
 
@@ -198,22 +286,26 @@ internal sealed class HistoryImport(string state)
 
     internal int DryRun()
     {
-        var settings = new WebSettings { StateDir = state, Workspace = Path.Combine(state, "workspace") };
         var workspaces = new Workspaces(settings);
         var entries = Inventory();
         var membership = Restore(workspaces, entries, true);
-        int existing = 0, missingWorkspace = 0, ready = 0, archived = 0, messages = 0, attachments = 0, missing = 0, failed = 0;
+        int existing = 0, wouldUnarchive = 0, missingWorkspace = 0, ready = 0, archived = 0, messages = 0, attachments = 0, missing = 0, failed = 0;
         foreach (var entry in entries)
         {
             if (!membership.TryGetValue(entry.Title, out var assignment)) continue;
-            if (File.Exists(Path.Combine(settings.WebState, "chats", ChatID(entry) + ".json"))) { existing++; continue; }
-            var offline = workspaces.ByPath(assignment.Path) == null;
-            if (offline) missingWorkspace++;
             try
             {
+                var existingPath = Path.Combine(settings.WebState, "chats", ChatID(entry) + ".json");
+                if (TurnStore.Read<ChatDocument>(existingPath) is { } doc)
+                {
+                    existing++;
+                    if (IsAutomaticArchive(doc, entry, assignment)) wouldUnarchive++;
+                    continue;
+                }
+                if (workspaces.ByPath(assignment.Path) == null) missingWorkspace++;
                 var t = Load(entry.ID);
                 ready++;
-                if (offline || assignment.Archived) archived++;
+                if (assignment.Archived) archived++;
                 messages += t.Items.Count;
                 attachments += t.Files.Values.Sum(f => f.Length);
                 missing += t.Missing;
@@ -223,7 +315,8 @@ internal sealed class HistoryImport(string state)
         }
         Console.WriteLine(JsonSerializer.Serialize(new { dryRun = true, indexed = membership.Count, files = entries.Length,
             withoutTranscript = membership.Keys.Except(entries.Select(e => e.Title)).Count(),
-            unlisted = entries.Count(e => !membership.ContainsKey(e.Title)), existing, missingWorkspace,
+            unlisted = entries.Count(e => !membership.ContainsKey(e.Title)), unbound = membership.Values.Count(a => a.Unbound),
+            existing, wouldUnarchive, missingWorkspace,
             ready, archived, active = ready - archived, messages, attachments, missing, failed }));
         return failed == 0 ? 0 : 1;
     }

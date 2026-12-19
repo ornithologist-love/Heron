@@ -59,13 +59,29 @@ internal static class WebHost
         var models = new WebModels(settings);
         await models.LoadAsync();
         var workspaces = new Workspaces(settings);
-        var old = new HistoryImport(settings.StateDir);
+        var old = new HistoryImport(settings);
         var history = old.Inventory();
+        var membership = old.Restore(workspaces, history);
+        var transcripts = history.Where(e => membership.ContainsKey(e.Title)).ToDictionary(HistoryImport.ChatID);
+        ChannelModel? HistoryModel() => settings.GatewayOnly ? null :
+            models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
         var chats = new ConcurrentDictionary<string, WebChat>();
         foreach (var path in Directory.EnumerateFiles(chatsPath, "*.json"))
         {
             var doc = TurnStore.Read<ChatDocument>(path)!;
             if (!Guid.TryParseExact(doc.ID, "D", out _) || doc.ID != Path.GetFileNameWithoutExtension(path)) continue;
+            if (settings.ShellToken != null && !settings.GatewayOnly && !doc.Deleted &&
+                transcripts.TryGetValue(doc.ID, out var entry))
+            {
+                var assignment = membership[entry.Title];
+                if (HistoryImport.IsAutomaticArchive(doc, entry, assignment))
+                {
+                    doc.Archived = false;
+                    TurnStore.Write(path, doc);
+                }
+                if (doc.Model.Length == 0 && doc.Rounds.Count == 0 && HistoryModel() is { } model)
+                    doc = doc with { Model = model.ID };
+            }
             var chat = new WebChat(doc, settings);
             if (doc.Rounds.LastOrDefault()?.Status == "running")
             {
@@ -75,11 +91,6 @@ internal static class WebHost
             }
             chats[doc.ID] = chat;
         }
-        // Ordinary history is gated by explicit membership in the DSH workspace index.
-        var membership = old.Restore(workspaces, history);
-        var transcripts = history.Where(e => membership.ContainsKey(e.Title)).ToDictionary(HistoryImport.ChatID);
-        ChannelModel? HistoryModel() => settings.GatewayOnly ? null :
-            models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
         string[] RemotePins()
         {
             try
@@ -102,16 +113,23 @@ internal static class WebHost
             var known = chats.ToArray();
             foreach (var chat in known.Where(p => !p.Value.Deleted && (!remote || p.Value.Permission != WebChat.FullAccess))
                 .OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary();
-            if (transcripts.Count == 0 || HistoryModel() is not { } model) yield break;
+            if (transcripts.Count == 0 || settings.GatewayOnly) yield break;
+            var selected = HistoryModel()?.ID ?? "";
             var ids = known.Select(p => p.Key).ToHashSet();
             foreach (var (id, entry) in transcripts)
-                if (!ids.Contains(id) && workspaces.ByPath(membership[entry.Title].Path) is { } owner) yield return new { id, title = membership[entry.Title].Title ?? "DSH · " + entry.Title, model = model.ID,
-                    workspace = owner.Path, readOnly = true, entry.Updated, archived = membership[entry.Title].Archived, blank = false };
+            {
+                if (ids.Contains(id)) continue;
+                var assignment = membership[entry.Title];
+                var owner = workspaces.ByPath(assignment.Path);
+                if (owner == null && (remote || settings.ShellToken == null)) continue;
+                yield return new { id, title = old.PendingTitle(entry), model = selected,
+                    workspace = owner?.Path ?? assignment.Path, readOnly = true, entry.Updated, assignment.Archived, blank = false };
+            }
         }
         WebChat OpenChat(string id)
         {
             if (chats.TryGetValue(id, out var known)) return known.Deleted ? throw new KeyNotFoundException() : known;
-            if (!transcripts.TryGetValue(id, out var entry) || HistoryModel() is not { } model)
+            if (!transcripts.TryGetValue(id, out var entry) || settings.GatewayOnly)
                 throw new KeyNotFoundException();
             WebChat result;
             lock (entry)
@@ -121,9 +139,10 @@ internal static class WebHost
                 var owner = workspaces.ByPath(assignment.Path);
                 var path = owner?.Path ?? assignment.Path;
                 var transcript = old.Load(entry.ID);
+                var model = HistoryModel();
                 var scope = settings.ChatScope(model, path);
-                var doc = new ChatDocument(id, model.ID, path, true, scope, transcript.Items, [])
-                    { Title = transcript.Title, Updated = entry.Updated, Archived = owner == null || assignment.Archived };
+                var doc = new ChatDocument(id, model?.ID ?? "", path, true, scope, transcript.Items, [])
+                    { Title = transcript.Title, Updated = entry.Updated, Archived = assignment.Archived };
                 HistoryImport.Persist(settings, doc, transcript);
                 result = chats[id] = new WebChat(doc, settings);
             }
@@ -228,6 +247,30 @@ internal static class WebHost
         DockingSessions.Register(app, settings, OpenChat, workspaces, chats, () => models);
         WebCapabilities.Register(app, settings);
         if (settings.AllowAgentOrchestration && !settings.GatewayOnly) AgentEditor.Register(app, settings);
+        // Keep the first view responsive. A view opened during import refreshes
+        // once when all the temporary catalog rows have their actual titles.
+        var historyImport = Task.CompletedTask;
+        if (settings.ShellToken != null && !settings.GatewayOnly && transcripts.Keys.Any(id => !chats.ContainsKey(id)))
+        {
+            historyImport = Task.Run(() =>
+            {
+                foreach (var id in transcripts.Keys)
+                {
+                    if (app.Lifetime.ApplicationStopping.IsCancellationRequested) return;
+                    if (chats.ContainsKey(id)) continue;
+                    // Opening a chat from the UI shares the same per-transcript lock.
+                    try { OpenChat(id); }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    { Console.Error.WriteLine($"[History] {id}: {e.GetType().Name}"); }
+                }
+            });
+        }
+        app.MapGet("/api/history/ready", async (HttpContext ctx) =>
+        {
+            if (Remote(ctx)) throw new UnauthorizedAccessException();
+            await historyImport.WaitAsync(ctx.RequestAborted);
+            return Results.NoContent();
+        });
         app.MapGet("/api/models/pending", (HttpContext ctx) => Remote(ctx) ? 0 : models.Pending);
         app.MapGet("/api/bootstrap", (HttpContext ctx) =>
         {
@@ -241,6 +284,7 @@ internal static class WebHost
             return new
             {
                 pendingLocalModels = remote ? 0 : catalog.Discover(),
+                pendingHistory = !remote && !historyImport.IsCompleted,
                 runtime = "maf", hmr = !remote && hmr?.Active == true,
                 localPicker = settings.ShellToken != null && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
                 models = remote ? available.Select(m => (m with { Gateway = true, Login = null }).Describe(false)).ToArray() : catalog.List(),
@@ -432,9 +476,10 @@ internal static class WebHost
             if (Remote(ctx)) throw new UnauthorizedAccessException();
             WorkspaceFiles.Local(ctx);
             var doc = OpenChat(id).Document;
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (doc.Model.Length == 0) return Array.Empty<object>();
             if (workspaces.ByPath(doc.Workspace) == null) throw new UnauthorizedAccessException();
             var agent = models.Get(doc.Model).Agent;
-            ctx.Response.Headers.CacheControl = "no-store";
             return agent == null ? Array.Empty<object>() : await agent.ListCommandsAsync(doc.Workspace, token);
         });
         app.MapGet("/api/chats/{id}/images/{message}/{index:int}", (string id, string message, int index, HttpContext context) =>
@@ -522,20 +567,6 @@ internal static class WebHost
             startupMs = watch.ElapsedMilliseconds, hmr = hmr?.Active == true };
         if (settings.ReadyFile != null) TurnStore.Write(settings.ReadyFile, ready);
         Bridge.Send(ready);
-        // OpenChat shares a per-transcript lock with a user opening the same chat.
-        // A failed import leaves the source intact and retries on the next launch.
-        if (settings.ShellToken != null && HistoryModel() != null)
-            _ = Task.Run(() =>
-            {
-                foreach (var id in transcripts.Keys)
-                {
-                    if (app.Lifetime.ApplicationStopping.IsCancellationRequested) return;
-                    if (chats.ContainsKey(id)) continue;
-                    try { OpenChat(id); }
-                    catch (Exception e) when (e is not OutOfMemoryException)
-                    { Console.Error.WriteLine($"[History] {id}: {e.GetType().Name}"); }
-                }
-            });
         _ = Task.Run(async () =>
         {
             try
@@ -552,6 +583,7 @@ internal static class WebHost
         var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = app.Lifetime.ApplicationStopping.Register(() => stop.TrySetResult());
         await stop.Task;
+        await historyImport;
         await Task.WhenAll(chats.Values.Select(c => c.Stop()));
         await app.StopAsync(TimeSpan.FromSeconds(3));
     }

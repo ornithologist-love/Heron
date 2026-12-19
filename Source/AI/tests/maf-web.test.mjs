@@ -10,6 +10,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { zstdCompressSync } from 'node:zlib'
 
 const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
 
@@ -108,12 +109,12 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     }
     const headers = { authorization: 'Bearer ' + url.searchParams.get('auth'), 'content-type': 'application/json' }
     assert.equal((await fetch(url.origin + '/api/bootstrap')).status, 401)
-    scheduled = (body, trusted = true, route = 'scheduled-turn') => fetch(url.origin + '/heron-ai-host/' + route, {
-      method: 'POST', headers: trusted ? { ...headers, authorization: 'Bearer ' + shellToken } : headers,
+    scheduled = (body, trusted = true, route = 'scheduled-turn', method = 'POST') => fetch(url.origin + '/heron-ai-host/' + route, {
+      method, headers: trusted ? { ...headers, authorization: 'Bearer ' + shellToken } : headers,
       body: JSON.stringify(body), signal: t.signal
     })
-    return (route, body) => fetch(url.origin + '/api/' + route, {
-      method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body), signal: t.signal
+    return (route, body, method = body ? 'POST' : 'GET') => fetch(url.origin + '/api/' + route, {
+      method, headers, body: JSON.stringify(body), signal: t.signal
     })
   }
   let call = await launch()
@@ -135,13 +136,105 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     }
     assert.fail('stream closed early')
   }
-  async function restart() {
+  async function restart(prepare) {
     await shutdown()
+    await prepare?.(dir)
     call = await launch()
   }
   return { requests, completed, watch, scheduled: (...args) => scheduled(...args), call: (...args) => call(...args), chat, workspace, until, restart, seen,
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
+
+async function legacyChat(dir, id, { parentSession, interactive = true, version = 4 } = {}) {
+  const folder = path.join(dir, 'dsh', 'sessions', 'orchard', id)
+  await mkdir(folder, { recursive: true })
+  const source = interactive ? { kind: 'user', rpcId: crypto.randomUUID() } : { kind: 'user' }
+  const lines = [
+    { type: 'session', version, id, cwd: dir, parentSession },
+    { type: 'session/title', data: { title: id } },
+    { type: 'user/message', data: { source, content: [{ type: 'text', text: 'pick' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'pear' }] } } }
+  ]
+  const data = Buffer.from(lines.map(item => JSON.stringify(item)).join('\n'))
+  await writeFile(path.join(folder, 'session.v' + version + '.jsonl.zstd'), zstdCompressSync(data))
+}
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('DSH history survives late host registration and repairs only unchanged automatic archives', webOptions, async t => {
+  const { workspace, call, restart, scheduled, until } = await webFixture(t, () => 'plum', { desktop: true })
+  const project = path.join(workspace, 'orchard')
+  const catalog = async () => (await (await call('bootstrap')).json()).chats.filter(c => c.workspace === project)
+  const names = ['plum', 'apple', 'pear']
+  await restart(async dir => {
+    await mkdir(project)
+    await mkdir(path.join(dir, 'dsh', 'storages'), { recursive: true })
+    await writeFile(path.join(dir, 'dsh', 'storages', 'workspace.json'), JSON.stringify({
+      global: { workspaceIds: ['fruit'], archivedSessionIds: ['pear'], pinnedSessionIds: ['plum'] },
+      tables: { workspaces: { fruit: { path: project, sessionIds: names } } }
+    }))
+    await writeFile(path.join(dir, 'dsh', 'heron-ai-workspaces.json'), JSON.stringify({ fruit: { source: 'host' } }))
+    for (const name of names) await legacyChat(dir, name)
+  })
+  const initial = await catalog()
+  assert.equal(initial.length, 3)
+  for (const row of initial) await until(() => true, 'chats/' + row.id)
+  const rows = await catalog()
+  const plum = rows.find(c => c.title === 'plum')
+  const apple = rows.find(c => c.title === 'apple')
+  assert.deepEqual(rows.filter(c => c.archived).map(c => c.title), ['pear'])
+  assert.equal((await call('chats/' + plum.id + '/turns', { id: crypto.randomUUID(), text: 'early' })).status, 409)
+  assert.ok((await call('chats/' + apple.id, { archived: true }, 'PATCH')).ok)
+  await restart(async dir => {
+    // Older builds persisted "archived" at the original timestamp before the host sent its roots.
+    const file = path.join(dir, 'maf', 'web', 'chats', plum.id + '.json')
+    const doc = JSON.parse(await readFile(file, 'utf8'))
+    await writeFile(file, JSON.stringify({ ...doc, archived: true }))
+    const report = JSON.parse(execFileSync('dotnet', [dll, '--migrate-history', '--dry-run', '--state-dir', dir], { windowsHide: true }))
+    assert.equal(report.wouldUnarchive, 1)
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).archived, true)
+  })
+  assert.ok((await scheduled({ candidates: [{ id: 'fruit', name: 'Fruit', ready: true,
+    roots: [{ label: 'trees', path: project }] }] }, true, 'workspaces/host', 'PUT')).ok)
+  const active = (await catalog()).filter(c => !c.archived)
+  assert.deepEqual(active.map(c => c.id), [plum.id])
+  assert.deepEqual((await (await call('workspace-layout')).json()).pins, [plum.id])
+  const route = 'chats/' + plum.id
+  const loaded = await until(() => true, route)
+  assert.deepEqual(loaded.seed.map(i => i.text), ['pick', 'pear'])
+  assert.equal(loaded.chat.permission, 'read-only')
+  assert.equal((await call(route + '/turns', { id: crypto.randomUUID(), text: 'more' })).status, 202)
+  assert.equal((await until(s => !s.chat.active, route)).rounds.at(-1).status, 'completed')
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('DSH chats without a workspace index restore only interactive root history, once', webOptions, async t => {
+  const { workspace, call, restart, until, endpoint } = await webFixture(t, () => 'plum',
+    { desktop: true, env: { HERON_MAF_PROVIDER_CATALOG: 'offline' } })
+  await restart(async dir => {
+    await rm(path.join(dir, 'maf', 'web', 'models.json'))
+    await legacyChat(dir, 'plum', { version: 3 })
+    await legacyChat(dir, 'branch', { parentSession: 'plum' })
+    await legacyChat(dir, 'scheduled', { interactive: false })
+  })
+  const catalog = async () => (await (await call('bootstrap')).json()).chats.filter(c => !c.blank)
+  const rows = await catalog()
+  assert.equal(rows.length, 1)
+  const route = 'chats/' + rows[0].id
+  const loaded = await until(() => true, route)
+  assert.equal(loaded.chat.title, 'plum')
+  assert.equal(loaded.chat.workspace, workspace)
+  assert.equal(loaded.chat.archived, false)
+  assert.equal(loaded.chat.model, '')
+  assert.deepEqual(await (await call(route + '/commands')).json(), [])
+  const { id: model } = await (await call('models', { provider: 'fruit', model: 'pear', api: 'openai-completions', endpoint })).json()
+  assert.ok((await call(route + '/configuration', { model })).ok)
+  await restart()
+  assert.deepEqual((await catalog()).map(c => c.id), [rows[0].id])
+  assert.ok((await call(route, { archived: true }, 'PATCH')).ok)
+  assert.ok((await call(route, undefined, 'DELETE')).ok)
+  await restart()
+  assert.deepEqual(await catalog(), [])
+})
 
 // Anchor: Docs/architecture/extensions.md#托管-mcp-connector
 test('optional loopback MCP recovers in the background and reuses the connection across turns and checks', webOptions, async t => {

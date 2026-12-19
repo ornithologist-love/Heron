@@ -146,6 +146,14 @@ export async function apply(ctx) {
   installCapabilities(ctx, host)
   if (host.info.terminalSupported) installTerminal(ctx, host)
   host.publish()
+  if (host.info.pendingHistory) ctx.effect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void api('history/ready', undefined, 'GET', signal).then(() => {
+      if (!signal.aborted && host.info.pendingHistory) return host.refresh()
+    }).catch(error => { if (!signal.aborted) console.warn('History import', error) })
+    return () => controller.abort()
+  }, 'History import')
   if (!remoteHost) ctx.effect(() => {
     let timer, checking = false
     const controller = new AbortController()

@@ -118,7 +118,7 @@ internal static class ModelSettings
                 var directory = models();
                 var model = directory.Get(input.Model ?? doc.Model);
                 var previousModel = model;
-                if (modelChanged && !doc.Blank)
+                if (modelChanged && !doc.Blank && !(doc.Rounds.Count == 0 && doc.Model.Length == 0))
                 {
                     previousModel = directory.Get(doc.Model);
                     if (previousModel.Executor != model.Executor)

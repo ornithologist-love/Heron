@@ -152,12 +152,16 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 | --- | --- |
 | `<stateDir>/maf/web/` | Web 会话、工作区候选、自定义渠道的非密钥配置 |
 | `<stateDir>/maf/sessions/` | MAF 会话、模型消息、工具调用、记忆和子会话快照 |
-| `<stateDir>/dsh/sessions/` | 历史 v4 JSONL 或 Zstd 记录，Web 只读导入用户和助手文本，续聊创建新会话 |
+| `<stateDir>/dsh/sessions/` | 只读的 DSH v3/v4 JSONL 或 Zstd 记录。桌面将用户与助手消息、可校验的附件导入 Web 会话，保留原记录 |
 | `<stateDir>/maf/managed/` | ACP 与自动化记录，按来源隔离，同一 ID 不能跨入口恢复 |
 | `<stateDir>/maf/automation/sessions/` | 自动化工作区和续接元数据 |
 | `<stateDir>/maf/agent-plugins/`、`plugins.json`、`connectors.json` | 个人安装包、启停选择和连接状态 |
 | `<stateDir>/dsh/agent-plugins/` | 原有个人插件和原 Web profile 中的启停选择只读导入 |
 | 当前用户的本地应用数据目录 | 经 Data Protection 保护的原生渠道密钥和 MCP OAuth 令牌 |
+
+桌面按 DSH 工作区索引和全局置顶恢复历史。索引未收录的记录仅在有用户交互标记且属于主会话时进入临时会话，自动化和子会话不随之导入。临时会话使用默认工作区，不按旧记录里的工作目录授予文件访问权。查看历史不依赖模型或宿主项目就绪，续聊时再校验所选模型和已登记的工作区。
+
+迁移按原记录的相对路径生成稳定会话 ID。工作区暂不可用时仍保留旧版归档状态。若旧导入器误将项目会话归档，桌面只纠正仍处于初始只读状态、原始时间戳和工作区均匹配且没有新回合的记录。手动归档、删除和续聊后的记录保持不变。
 
 认证 URL、对话、附件、工具参数、授权和身份数据属于用户私有数据。Web 不导入旧密钥或重放旧工具。工作区须与运行时数据隔离。技能目录与工作区外的可信 MCP 配置通过显式参数或环境变量提供。
 
