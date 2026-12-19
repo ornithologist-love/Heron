@@ -16,9 +16,10 @@ public sealed class TenantRuntimeCollection { }
 public sealed class WorkerReconnectTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_lost_log_acknowledgement_survives_worker_restart_without_duplicates_or_gaps(bool dispatched)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_lost_log_acknowledgement_survives_worker_restart_without_duplicates_or_gaps(bool dispatched, bool deltaReports)
     {
         using var temporary = new TempDirectory();
         var evidence = Path.Combine(temporary.Path, "evidence");
@@ -30,7 +31,7 @@ public sealed class WorkerReconnectTests
         using var registration = host.RegisterTemplate(new MockTemplate());
         var task = new AutomationTask { Id = "mock-task", TemplateId = "mock-template", Name = "Mock" };
         host.Save(task);
-        await using var peer = new WorkerPeer(task, store, evidence, dispatched);
+        await using var peer = new WorkerPeer(task, store, evidence, dispatched, deltaReports);
         var previous = RemoteAutomationEnvironment.CurrentOrNull;
         RemoteAutomationEnvironment.Configure(new()
         {
@@ -62,10 +63,40 @@ public sealed class WorkerReconnectTests
             peer.ReportedFingerprint.Should().Be("mock-revision");
             peer.UploadOffsets.Count.Should().BeGreaterThanOrEqualTo(2);
             peer.UploadOffsets.Take(2).Should().OnlyContain(offset => offset == 0, "the first acknowledgement was lost before persistence");
-            peer.SnapshotReports.Should().Be(dispatched ? 2 : 1,
-                "a dispatched run sends its initial snapshot once and both paths send one final log confirmation");
+            if (deltaReports)
+            {
+                peer.RejectedReports.Should().BePositive("a rejected older report must not block the following delivery");
+                peer.SnapshotReports.Should().Be(1, "a log acknowledgement must not repeat the terminal graph");
+                peer.ConfirmedRevision.Should().Be(1);
+            }
+            else
+                peer.SnapshotReports.Should().Be(dispatched ? 2 : 1,
+                    "a legacy peer requires a full snapshot with its final log confirmation");
         }
         finally { RemoteAutomationEnvironment.Restore(previous); }
+    }
+
+    [Fact]
+    public void Progress_contains_only_changed_nodes_until_the_final_record()
+    {
+        var leaf = new AutomationStepRecord { Key = "leaf", State = AutomationStepState.Running };
+        var stage = new AutomationStepRecord { Key = "stage", Children = [leaf, new() { Key = "other" }] };
+        var first = new AutomationRunRecord
+        {
+            RunId = "mock", Revision = 3, Status = AutomationRunStatus.Running, Steps = [stage],
+            Artifacts = [new() { Id = "attachment", Name = "sample.txt" }], EvidenceDirectories = ["mock-folder"]
+        };
+        RunProgress.View(first).Artifacts.Should().BeEmpty();
+        RunProgress.View(first).EvidenceDirectories.Should().BeEmpty();
+        var baseline = RunProgress.Capture(first)!;
+        var next = first with { Revision = 7, Steps = [stage with { Children = [leaf with { Progress = .5 }, stage.Children[1]] }] };
+        var change = baseline.Diff(next)!.Steps.Should().ContainSingle().Subject;
+        change.Path.Should().Equal(0, 0);
+        change.Step.Progress.Should().Be(.5);
+        baseline.Diff(first with { Revision = 8, Steps = [] }).Should().BeNull();
+        var final = next with { Status = AutomationRunStatus.Succeeded, Revision = 9 };
+        RunProgress.View(final).Should().BeSameAs(final);
+        baseline.Diff(final).Should().BeNull();
     }
 
     private sealed class MockInput { public MockInput() { } }
@@ -86,6 +117,9 @@ public sealed class WorkerReconnectTests
         private readonly AutomationStore _store;
         private readonly string _evidence;
         private readonly bool _dispatched;
+        private readonly bool _deltaReports;
+        public int RejectedReports { get; private set; }
+        public long? ConfirmedRevision { get; private set; }
         private const string RemoteId = "mock-remote-run";
         private bool _created;
         public string Address { get; } = LocalEndpoint.Address();
@@ -96,8 +130,9 @@ public sealed class WorkerReconnectTests
         public TaskCompletionSource LostAcknowledgement { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public WorkerPeer(AutomationTask task, AutomationStore store, string evidence, bool dispatched)
+        public WorkerPeer(AutomationTask task, AutomationStore store, string evidence, bool dispatched, bool deltaReports)
         {
+            _deltaReports = deltaReports;
             _task = task; _store = store; _evidence = evidence; _dispatched = dispatched;
             _listener.Prefixes.Add(Address); _listener.Start();
             _loop = Listen();
@@ -132,6 +167,12 @@ public sealed class WorkerReconnectTests
                     if (!_created)
                     {
                         _created = true;
+                        if (_deltaReports)
+                            _store.Upsert(new()
+                            {
+                                TaskId = _task.Id, RunId = "older", TaskSnapshot = _task, RemoteRequestId = "blocked",
+                                QueuedAt = DateTimeOffset.UtcNow, Status = AutomationRunStatus.Failed, Revision = 4
+                            });
                         _store.Upsert(new()
                         {
                             TaskId = _task.Id, RunId = "mock-local-run", TaskSnapshot = _task,
@@ -144,8 +185,11 @@ public sealed class WorkerReconnectTests
                     response = new
                     {
                         task_catalog = new[] { new { id = _task.Id, name = "Mock", definition_ids = new[] { _task.TemplateId } } },
+                        delta_reports = _deltaReports,
                         requests = _dispatched && !Completed.Task.IsCompleted
-                            ? new object[] { new { id = RemoteId, task_id = _task.Id, state = "accepted" } } : []
+                            ? (_deltaReports ? new[] { "blocked", RemoteId } : new[] { RemoteId })
+                                .Select(id => new { id, task_id = _task.Id, state = "accepted" }).ToArray()
+                            : []
                     };
                 }
                 else
@@ -169,11 +213,22 @@ public sealed class WorkerReconnectTests
                     }
                     else
                     {
-                        if (body.RootElement.TryGetProperty("snapshot", out _)) SnapshotReports++;
+                        if (path.EndsWith("/blocked/report", StringComparison.Ordinal))
+                        {
+                            RejectedReports++;
+                            context.Response.StatusCode = 413;
+                            context.Response.Close();
+                            return;
+                        }
+                        if (body.RootElement.TryGetProperty("snapshot", out var snapshot))
+                        {
+                            SnapshotReports++;
+                            ReportedFingerprint = snapshot.GetProperty("environment_fingerprint").GetProperty("config_revision").GetString();
+                        }
                         if (body.RootElement.TryGetProperty("logs_complete", out var complete) && complete.GetBoolean())
                         {
-                            ReportedFingerprint = body.RootElement.GetProperty("snapshot").GetProperty("environment_fingerprint")
-                                .GetProperty("config_revision").GetString();
+                            if (body.RootElement.TryGetProperty("completed_revision", out var revision))
+                                ConfirmedRevision = revision.GetInt64();
                             Completed.TrySetResult();
                         }
                         response = new { };

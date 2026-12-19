@@ -113,7 +113,7 @@ func (s *service) inventory(actor, selected string, team bool) (Inventory, error
 			if team && !strings.EqualFold(run.CreatedBy, actor) {
 				continue
 			}
-			result.Runs = append(result.Runs, run)
+			result.Runs = append(result.Runs, listRun(run))
 		}
 	}
 	sort.Slice(result.Machines, func(i, j int) bool { return result.Machines[i].MachineName < result.Machines[j].MachineName })
@@ -453,7 +453,7 @@ func (s *service) pollAssigned(name string, assignment assignment, request PollR
 			pool = candidate
 		}
 	}
-	reply := PollReply{TenantID: assignment.TenantID, PoolID: assignment.PoolID,
+	reply := PollReply{TenantID: assignment.TenantID, PoolID: assignment.PoolID, DeltaReports: true,
 		TaskCatalog:                 tenant.registeredTasks(),
 		ResourceCoordinationEnabled: true, Requests: []RunRequest{}, Inspections: []InspectionRequest{}, Controls: []ControlRequest{}, ServerSchedules: []ServerSchedule{}}
 	now := time.Now().UTC()
@@ -608,6 +608,7 @@ func heartbeatOnly(state *tenantState, machine Machine) bool {
 }
 
 type snapshotHeader struct {
+	runTiming
 	RunID           string    `json:"run_id"`
 	TaskID          string    `json:"task_id"`
 	Status          string    `json:"status"`
@@ -671,7 +672,7 @@ func (s *service) report(id string, request ReportRequest) (RemoteRun, error) {
 	if err != nil {
 		return RemoteRun{}, err
 	}
-	if !hasSnapshot && !validRunState(request.State) {
+	if request.Progress == nil && !hasSnapshot && !validRunState(request.State) {
 		return RemoteRun{}, fault(400, "需要 snapshot 或有效 state。")
 	}
 	var output json.RawMessage
@@ -690,93 +691,142 @@ func (s *service) report(id string, request ReportRequest) (RemoteRun, error) {
 	if err != nil {
 		return RemoteRun{}, err
 	}
-	var result RemoteRun
-	err = s.store.change(assignment.TenantID, func(state *tenantState) error {
-		run := state.Runs[id]
-		if run.Source != "local" && run.AcceptedAt == nil {
-			return fault(409, "运行尚未由机器接单。")
+	state := s.store.states[assignment.TenantID]
+	old := state.Runs[id]
+	run := old
+	if run.Source != "local" && run.AcceptedAt == nil {
+		return RemoteRun{}, fault(409, "运行尚未由机器接单。")
+	}
+	localID := request.LocalRunID
+	if request.Progress != nil {
+		if hasSnapshot || request.State != "" || request.Detail != "" || request.LogsComplete || len(output) > 0 || request.CompletedRevision != nil {
+			return RemoteRun{}, fault(400, "增量进度不能携带其他运行状态。")
 		}
-		localID := request.LocalRunID
-		if hasSnapshot {
-			if localID == "" {
-				localID = incoming.RunID
-			}
-			if localID == "" || incoming.RunID != localID || incoming.TaskID != runConfiguration(run) {
-				return fault(409, "本地运行记录与已下发任务不一致。")
-			}
-		}
-		if localID != "" {
-			if run.LocalRunID != "" && run.LocalRunID != localID {
-				return fault(409, "这个请求已关联另一条本地运行记录。")
-			}
-			run.LocalRunID = localID
-		}
-		previous, previousSnapshot, err := snapshotInfo(run.Snapshot)
+		request.Snapshot, err = request.Progress.apply(old, localID)
 		if err != nil {
-			return errors.New("持久运行快照格式无效")
+			return RemoteRun{}, err
 		}
-		nextState := request.State
+		if request.Snapshot == nil {
+			return old, nil
+		}
+		incoming, hasSnapshot, err = snapshotInfo(request.Snapshot)
+		if err != nil {
+			return RemoteRun{}, err
+		}
+	}
+	if hasSnapshot {
+		if localID == "" {
+			localID = incoming.RunID
+		}
+		if localID == "" || incoming.RunID != localID || incoming.TaskID != runConfiguration(run) {
+			return RemoteRun{}, fault(409, "本地运行记录与已下发任务不一致。")
+		}
+	}
+	if localID != "" {
+		if run.LocalRunID != "" && run.LocalRunID != localID {
+			return RemoteRun{}, fault(409, "这个请求已关联另一条本地运行记录。")
+		}
+		run.LocalRunID = localID
+	}
+	previous, previousSnapshot, err := snapshotInfo(run.Snapshot)
+	if err != nil {
+		return RemoteRun{}, errors.New("持久运行快照格式无效")
+	}
+	if request.CompletedRevision != nil {
+		// A server-forced cancellation keeps its own terminal state, even when
+		// the worker finally drains the logs of a different native outcome.
+		discarded := run.CancelRequested && run.State == "cancelled"
+		matches := previousSnapshot && previous.Revision == *request.CompletedRevision && request.State == run.State
+		if !request.LogsComplete || hasSnapshot || !terminal(run.State) || !terminal(request.State) ||
+			localID == "" || old.LocalRunID != localID || len(output) != 0 || (!matches && !discarded) {
+			return RemoteRun{}, fault(409, "日志确认与最终运行版本不一致。")
+		}
+	}
+	nextState := request.State
+	if hasSnapshot {
+		nextState = incoming.Status
+	}
+	accept := !terminal(run.State) || nextState == run.State
+	if previousSnapshot && hasSnapshot && incoming.Revision < previous.Revision {
+		accept = false
+	}
+	// A startup-only acknowledgement cannot erase a native record or rewind it.
+	if !hasSnapshot && previousSnapshot && nextState == "accepted" {
+		accept = false
+	}
+	if accept {
+		if len(run.Subgraph) > 0 && nextState == "succeeded" && len(output) == 0 && len(run.Output) == 0 {
+			return RemoteRun{}, fault(409, "子图成功结果缺少编码输出，必须与终态快照一同上报。")
+		}
+		if len(output) > 0 {
+			if len(run.Subgraph) == 0 {
+				return RemoteRun{}, fault(400, "只有子图调用可以上报编码输出。")
+			}
+			if len(run.Output) > 0 && !bytes.Equal(run.Output, output) {
+				return RemoteRun{}, fault(409, "子图调用已保存不同的编码输出。")
+			}
+			run.Output = output
+		}
+		run.State = nextState
 		if hasSnapshot {
-			nextState = incoming.Status
-		}
-		accept := !terminal(run.State) || nextState == run.State
-		if previousSnapshot && hasSnapshot && incoming.Revision < previous.Revision {
-			accept = false
-		}
-		// A startup-only acknowledgement cannot erase a native record or rewind it.
-		if !hasSnapshot && previousSnapshot && nextState == "accepted" {
-			accept = false
-		}
-		if accept {
-			if len(run.Subgraph) > 0 && nextState == "succeeded" && len(output) == 0 && len(run.Output) == 0 {
-				return fault(409, "子图成功结果缺少编码输出，必须与终态快照一同上报。")
+			run.Snapshot = bytes.Clone(request.Snapshot)
+			if incoming.Launch != nil {
+				run.Parameters = parameters(incoming.Launch.Parameters)
+			} else if incoming.TaskSnapshot != nil {
+				run.Parameters = parameters(incoming.TaskSnapshot.Parameters)
 			}
-			if len(output) > 0 {
-				if len(run.Subgraph) == 0 {
-					return fault(400, "只有子图调用可以上报编码输出。")
-				}
-				if len(run.Output) > 0 && !bytes.Equal(run.Output, output) {
-					return fault(409, "子图调用已保存不同的编码输出。")
-				}
-				run.Output = output
-			}
-			run.State = nextState
-			if hasSnapshot {
-				run.Snapshot = bytes.Clone(request.Snapshot)
-				if incoming.Launch != nil {
-					run.Parameters = parameters(incoming.Launch.Parameters)
-				} else if incoming.TaskSnapshot != nil {
-					run.Parameters = parameters(incoming.TaskSnapshot.Parameters)
-				}
-				run.Detail = incoming.Summary
-				if request.Detail != "" {
-					run.Detail = request.Detail
-				}
-			} else if request.Detail != "" {
+			run.Detail = incoming.Summary
+			if request.Detail != "" {
 				run.Detail = request.Detail
 			}
+		} else if request.Detail != "" {
+			run.Detail = request.Detail
 		}
-		if request.LogsComplete && terminal(run.State) {
-			run.LogsComplete = true
+	}
+	if request.LogsComplete && terminal(run.State) {
+		run.LogsComplete = true
+	}
+	// Only these fields can be changed by an agent report. Do not marshal two
+	// potentially large native snapshots just to detect a replay.
+	changed := run.State != old.State || run.LocalRunID != old.LocalRunID || run.Detail != old.Detail ||
+		run.LogsComplete != old.LogsComplete || !maps.Equal(run.Parameters, old.Parameters) ||
+		!bytes.Equal(run.Output, old.Output) || !bytes.Equal(run.Snapshot, old.Snapshot)
+	if changed {
+		run.Revision++
+		run.UpdatedAt = time.Now().UTC()
+	}
+	if !changed && !terminal(run.State) {
+		return old, nil
+	}
+	// Only running -> running progress has no effects on the task tree,
+	// resource ledger, reviews, or event outboxes. Persist just this run.
+	if changed && hasSnapshot && previousSnapshot && old.State == "running" && run.State == old.State &&
+		previous.Status == old.State && len(old.snapshotLink) != 0 && old.LocalRunID == run.LocalRunID &&
+		maps.Equal(run.Parameters, old.Parameters) && bytes.Equal(run.Output, old.Output) {
+		var link snapshotLink
+		if err := json.Unmarshal(old.snapshotLink, &link); err != nil {
+			return RemoteRun{}, err
 		}
-		old := state.Runs[id]
-		left, _ := json.Marshal(old)
-		right, _ := json.Marshal(run)
-		changed := !bytes.Equal(left, right)
+		if err := s.store.writeSnapshot(assignment.TenantID, run, link.Slot); err != nil {
+			return RemoteRun{}, err
+		}
+		state.Runs[id] = run
+		return run, nil
+	}
+	err = s.store.change(assignment.TenantID, func(next *tenantState) error {
 		if changed {
-			run.Revision++
-			run.UpdatedAt = time.Now().UTC()
-			state.Runs[id] = run
+			next.Runs[id] = run
 		}
-		descendantsChanged := terminal(run.State) && cancelTree(state, run.ID, false)
-		result = run
-		// Resource reaping is driven by run transitions, including descendant cancellations.
+		descendantsChanged := terminal(run.State) && cancelTree(next, run.ID, false)
 		if !changed && !descendantsChanged {
 			return errNoStoreChange
 		}
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return RemoteRun{}, err
+	}
+	return s.store.states[assignment.TenantID].Runs[id], nil
 }
 
 func (s *service) requireAdminRun(actor, selected, id string) (tenantConfig, error) {

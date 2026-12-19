@@ -68,6 +68,7 @@ public sealed record RemoteAutomationServerSchedule
 
 public sealed record RemoteAutomationPoll
 {
+    public bool DeltaReports { get; init; }
     public string TenantId { get; init; } = "";
     public string PoolId { get; init; } = "";
     public bool ResourceCoordinationEnabled { get; init; }

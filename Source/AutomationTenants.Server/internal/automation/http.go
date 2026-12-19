@@ -77,11 +77,14 @@ func sendJSON(w http.ResponseWriter, status int, value any) {
 	_ = encoder.Encode(value)
 }
 
+const maxRunReport = 64 << 20
+
 func readJSON(w http.ResponseWriter, r *http.Request, value any) error {
 	limit := int64(16 << 20)
 	// Run reports carry the complete graph snapshot, including artifact metadata.
-	if _, ok := value.(*ReportRequest); ok {
-		limit = 64 << 20
+	switch value.(type) {
+	case *ReportRequest, *ObservationRequest:
+		limit = maxRunReport
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
@@ -295,7 +298,7 @@ func (s *service) route(w http.ResponseWriter, r *http.Request) (any, error) {
 		if err := readJSON(w, r, &request); err != nil {
 			return nil, err
 		}
-		return s.createChild(request)
+		return childReceipt(s.createChild(request))
 	case strings.HasPrefix(path, agent+"/children/") && r.Method == http.MethodPost:
 		parts := strings.Split(strings.TrimPrefix(path, agent+"/children/"), "/")
 		var request ChildAccessRequest
@@ -303,10 +306,10 @@ func (s *service) route(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 		if len(parts) == 1 {
-			return s.getChild(parts[0], request)
+			return childReceipt(s.getChild(parts[0], request))
 		}
 		if len(parts) == 2 && parts[1] == "stop" {
-			return s.stopChild(parts[0], request)
+			return childReceipt(s.stopChild(parts[0], request))
 		}
 		if len(parts) == 2 && parts[1] == "logs" {
 			return s.childLogs(parts[0], request)
@@ -380,7 +383,13 @@ func (s *service) route(w http.ResponseWriter, r *http.Request) (any, error) {
 			if err := readJSON(w, r, &request); err != nil {
 				return nil, err
 			}
-			return s.report(parts[0], request)
+			run, err := s.report(parts[0], request)
+			if err != nil {
+				return nil, err
+			}
+			// Keep identity and state for existing senders; never echo large payloads.
+			run.Snapshot, run.Output, run.Subgraph, run.Parameters = nil, nil, nil, nil
+			return run, nil
 		}
 		if len(parts) == 2 && parts[1] == "logs" {
 			var request LogsRequest

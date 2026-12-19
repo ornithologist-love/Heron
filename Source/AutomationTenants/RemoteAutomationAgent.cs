@@ -29,6 +29,8 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(30) };
     private readonly Dictionary<string, IDisposable> _startupLeases = [];
+    private readonly Dictionary<string, DateTimeOffset> _retryAfter = [];
+    private bool _deltaReports;
     private string _server = "", _root = "";
     private Dictionary<string, Delivery> _deliveries = [];
     private ObservationJournal _observations = new();
@@ -114,6 +116,8 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             ? JsonSerializer.Deserialize<Dictionary<string, Delivery>>(File.ReadAllText(path), Json) ?? [] : [];
         _root = root;
         _deliveries = deliveries;
+        _retryAfter.Clear();
+        _deltaReports = false;
         LoadControls();
         _observations = LoadObservations();
         SaveObservations();
@@ -193,6 +197,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 RemoteAutomationProtocol.DeploymentCapability, RemoteAutomationProtocol.TenantSourceCapability }.Concat(settings.IsServerHost
                     ? [RemoteAutomationProtocol.ServerCapability] : Array.Empty<string>()).ToArray(), tasks = Catalog(tasks)
         }, token);
+        _deltaReports = mailbox.DeltaReports;
         _taskCatalog = mailbox.TaskCatalog;
         if (_taskCatalog != null) automation.UpdateCloudTaskCatalog(_server, _taskCatalog);
         if (_startupLeases.Count == 0 && (_deployment == null || _deployment.IsCompleted)
@@ -222,165 +227,168 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             _inspection = Task.Run(() => InspectAsync(inspection, server, token), token);
         }
         foreach (var request in mailbox.Requests)
+            await SendIndependentlyAsync(request.Id, () => HandleRequestAsync(request, mailbox, token), token);
+        await SynchronizeObservationsAsync(token);
+    }
+
+    private async Task HandleRequestAsync(RemoteAutomationRequest request, RemoteAutomationPoll mailbox, CancellationToken token)
+    {
+        if (!_deliveries.TryGetValue(request.Id, out var delivery))
         {
-            if (!_deliveries.TryGetValue(request.Id, out var delivery))
+            delivery = new() { TaskId = request.TaskId };
+            _deliveries.Add(request.Id, delivery);
+            Save();
+        }
+        var record = automation.FindRemoteRun(request.TaskId, request.Id);
+        if (record is { Subgraph: not null, EncodedOutput: null, OwnerIsAlive: false } && !Alive(delivery))
+            record = await automation.RecoverSubgraphOutputAsync(record.TaskId, record.RunId, token) ?? record;
+        if (record != null)
+        {
+            if (_startupLeases.Remove(request.Id, out var lease)) lease.Dispose();
+            if (request.CancelRequested && request.CancellationFailure == null && !delivery.StopSent && !record.IsFinished
+                && !mailbox.Controls.Any(control => control.RunId == request.Id))
             {
-                delivery = new() { TaskId = request.TaskId };
-                _deliveries.Add(request.Id, delivery);
+                // One stop enters Pregel Finally; a second stop would interrupt cleanup.
+                automation.CancelRemote(request.TaskId, record.RunId);
+                delivery.StopSent = true;
                 Save();
             }
-            var record = automation.FindRemoteRun(request.TaskId, request.Id);
-            if (record is { Subgraph: not null, EncodedOutput: null, OwnerIsAlive: false } && !Alive(delivery))
-                record = await automation.RecoverSubgraphOutputAsync(record.TaskId, record.RunId, token) ?? record;
-            if (record != null)
-            {
-                if (_startupLeases.Remove(request.Id, out var lease)) lease.Dispose();
-                if (request.CancelRequested && request.CancellationFailure == null && !delivery.StopSent && !record.IsFinished
-                    && !mailbox.Controls.Any(control => control.RunId == request.Id))
+            if (request.CancellationFailure == null && record is
                 {
-                    // One stop enters Pregel Finally; a second stop would interrupt cleanup.
-                    automation.CancelRemote(request.TaskId, record.RunId);
-                    delivery.StopSent = true;
-                    Save();
-                }
-                if (request.CancellationFailure == null && record is
-                    {
-                        Subgraph: not null, Status: AutomationRunStatus.Failed,
-                        SubgraphResult.Status: PregelRunStatus.Completed, EncodedOutput: null
-                    })
-                    await ReportStateAsync(request.Id, "running", "子图已完成，等待读取编码输出", false, token);
-                else
-                    await ReportAsync(request.Id, delivery, record, token, cancellationFailure: request.CancellationFailure);
-                continue;
-            }
-            if (Alive(delivery))
+                    Subgraph: not null, Status: AutomationRunStatus.Failed,
+                    SubgraphResult.Status: PregelRunStatus.Completed, EncodedOutput: null
+                })
+                await ReportStateAsync(request.Id, "running", "子图已完成，等待读取编码输出", false, token);
+            else
+                await ReportAsync(request.Id, delivery, record, token, cancellationFailure: request.CancellationFailure);
+            return;
+        }
+        if (Alive(delivery))
+        {
+            await ReportStateAsync(request.Id, "accepted", "正在加载本机 Pregel 任务", false, token);
+            return;
+        }
+        if (_startupLeases.Remove(request.Id, out var startup)) startup.Dispose();
+        if (delivery.ProcessId != 0)
+        {
+            delivery.Failure = "CLI 在创建执行记录前退出。" + ReadLaunchError(request.Id);
+            Save();
+        }
+        if (delivery.Failure.Length > 0)
+        {
+            await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
+            return;
+        }
+        if (request.CancelRequested)
+        {
+            await ReportStateAsync(request.Id, request.CancellationFailure == null ? "cancelled" : "failed",
+                request.CancellationFailure?.Message ?? "已在执行前停止", true, token);
+            return;
+        }
+        if (request.ScheduledFor != null && settings.LocalScheduleTaskIds.Contains(request.TaskId, StringComparer.Ordinal))
+        {
+            await ReportStateAsync(request.Id, "skipped", "本任务的唯一定时触发方是本机，云端日历请求不执行；手动下发仍可运行。", true, token);
+            return;
+        }
+        if (settings.IsObserveOnly(request.TaskId))
+        {
+            await ReportStateAsync(request.Id, "failed", "此任务在本机运行，云端仅接收记录。", true, token);
+            return;
+        }
+        if (request.ScheduledFor is { } scheduledFor && automation.LocalScheduleRan(request.TaskId, scheduledFor))
+        {
+            await ReportStateAsync(request.Id, "skipped", "本机已在同一时间按本地定时执行，不重复执行", true, token);
+            return;
+        }
+        RemoteAutomationOfficialScripts.Draft? officialDraft = null;
+        var preparingOfficial = false;
+        try
+        {
+            var saved = automation.Tasks.FirstOrDefault(view => view.Task.Id == request.TaskId);
+            if (request.DeploymentCatalogPath is { Length: > 0 } && request.DeploymentSource is { } source)
             {
-                await ReportStateAsync(request.Id, "accepted", "正在加载本机 Pregel 任务", false, token);
-                continue;
-            }
-            if (_startupLeases.Remove(request.Id, out var startup)) startup.Dispose();
-            if (delivery.ProcessId != 0)
-            {
-                delivery.Failure = "CLI 在创建执行记录前退出。" + ReadLaunchError(request.Id);
-                Save();
-            }
-            if (delivery.Failure.Length > 0)
-            {
-                await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
-                continue;
-            }
-            if (request.CancelRequested)
-            {
-                await ReportStateAsync(request.Id, request.CancellationFailure == null ? "cancelled" : "failed",
-                    request.CancellationFailure?.Message ?? "已在执行前停止", true, token);
-                continue;
-            }
-            if (request.ScheduledFor != null && settings.LocalScheduleTaskIds.Contains(request.TaskId, StringComparer.Ordinal))
-            {
-                await ReportStateAsync(request.Id, "skipped", "本任务的唯一定时触发方是本机，云端日历请求不执行；手动下发仍可运行。", true, token);
-                continue;
-            }
-            if (settings.IsObserveOnly(request.TaskId))
-            {
-                await ReportStateAsync(request.Id, "failed", "此任务在本机运行，云端仅接收记录。", true, token);
-                continue;
-            }
-            if (request.ScheduledFor is { } scheduledFor && automation.LocalScheduleRan(request.TaskId, scheduledFor))
-            {
-                await ReportStateAsync(request.Id, "skipped", "本机已在同一时间按本地定时执行，不重复执行", true, token);
-                continue;
-            }
-            RemoteAutomationOfficialScripts.Draft? officialDraft = null;
-            var preparingOfficial = false;
-            try
-            {
-                var saved = automation.Tasks.FirstOrDefault(view => view.Task.Id == request.TaskId);
-                if (request.DeploymentCatalogPath is { Length: > 0 } && request.DeploymentSource is { } source)
+                // Let the in-flight installation finish before admitting another pinned publication.
+                if (_startupLeases.Count != 0 || _deployment is { IsCompleted: false }) return;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                officialDraft = await _officialScripts.PrepareDeploymentAsync(new()
                 {
-                    // Let the in-flight installation finish before admitting another pinned publication.
-                    if (_startupLeases.Count != 0 || _deployment is { IsCompleted: false }) continue;
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    timeout.CancelAfter(TimeSpan.FromMinutes(3));
-                    officialDraft = await _officialScripts.PrepareDeploymentAsync(new()
-                    {
-                        TaskId = request.TaskId, Source = source, CatalogPath = request.DeploymentCatalogPath
-                    }, _server, timeout.Token);
-                }
-                else if (saved != null && _officialScripts.Conflict(saved.Task) is { } conflict)
-                    throw new InvalidOperationException(conflict);
-                if (officialDraft == null && NeedsOfficialPreparation(request.TaskId, saved))
-                {
-                    var preparation = _officialScripts.Prepare(request.TaskId, token, reload: saved != null);
-                    if (!preparation.IsCompleted)
-                        preparingOfficial = true;
-                    else officialDraft = await preparation;
-                }
+                    TaskId = request.TaskId, Source = source, CatalogPath = request.DeploymentCatalogPath
+                }, _server, timeout.Token);
             }
-            catch (Exception error) when (error is AutomationScriptInUseException or AutomationSourceBusyException)
+            else if (saved != null && _officialScripts.Conflict(saved.Task) is { } conflict)
+                throw new InvalidOperationException(conflict);
+            if (officialDraft == null && NeedsOfficialPreparation(request.TaskId, saved))
             {
-                continue;
-            }
-            catch (Exception error) when (!token.IsCancellationRequested)
-            {
-                delivery.Failure = "准备官方流程失败：" + error.Message;
-                Save();
-                await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
-                continue;
-            }
-            if (preparingOfficial)
-            {
-                await ReportStateAsync(request.Id, "accepted", "正在准备所选官方流程", false, token);
-                continue;
-            }
-            // Hold admission until the child has its own persisted run and execution lease.
-            var admission = new AutomationStore(AutomationStore.DefaultRoot).TryAcquireExecution();
-            if (admission == null)
-            {
-                await ReportStateAsync(request.Id, "accepted", "构建机正在维护或安装更新，等待维护结束", false, token);
-                continue;
-            }
-            try
-            {
-                if (officialDraft != null)
-                {
-                    var task = officialDraft.Task with { ScriptInputPath = OfficialInputPath(request.TaskId) };
-                    automation.RegisterInvocationTask(task, request.Parameters, validateInvocation: request.Subgraph is null);
-                }
-                if (request.DeploymentSource is { } pinned)
-                {
-                    var selected = automation.Tasks.FirstOrDefault(view => view.Task.Id == request.TaskId)
-                        ?? throw new InvalidOperationException("已部署流程的本机绑定不存在。");
-                    var entry = automation.Scripts.SavedScriptPath(selected.Task.TemplateId)
-                        ?? throw new InvalidOperationException("已部署流程的本机入口不存在。");
-                    RemoteAutomationOfficialScripts.VerifyDeploymentVersion(entry, pinned);
-                }
-                if (request.Subgraph is { } child && request.DeploymentSource != null)
-                {
-                    var expected = child.GetProperty("root_graph_fingerprint").GetString();
-                    var actual = automation.GraphFingerprint(request.TaskId);
-                    if (string.IsNullOrEmpty(expected) || actual != expected)
-                        throw new InvalidDataException($"同步后根图指纹不一致，机器 {Environment.MachineName}，预期 {expected}，实际 {actual ?? "未加载"}");
-                }
-                token.ThrowIfCancellationRequested();
-                Start(request, delivery);
-                _startupLeases.Add(request.Id, admission);
-            }
-            catch (Exception error)
-            {
-                admission.Dispose();
-                if (delivery.ProcessId != 0)
-                {
-                    // The child may already own the run. Keep polling its durable record instead of
-                    // closing the mailbox because saving the launch journal or process bookkeeping failed.
-                    await ReportStateAsync(request.Id, "accepted", "执行进程已启动，等待本机记录", false, token);
-                    continue;
-                }
-                delivery.Failure = "启动 CLI 失败：" + error.Message;
-                Save();
-                await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
+                var preparation = _officialScripts.Prepare(request.TaskId, token, reload: saved != null);
+                if (!preparation.IsCompleted)
+                    preparingOfficial = true;
+                else officialDraft = await preparation;
             }
         }
-        await SynchronizeObservationsAsync(token);
+        catch (Exception error) when (error is AutomationScriptInUseException or AutomationSourceBusyException)
+        {
+            return;
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            delivery.Failure = "准备官方流程失败：" + error.Message;
+            Save();
+            await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
+            return;
+        }
+        if (preparingOfficial)
+        {
+            await ReportStateAsync(request.Id, "accepted", "正在准备所选官方流程", false, token);
+            return;
+        }
+        // Hold admission until the child has its own persisted run and execution lease.
+        var admission = new AutomationStore(AutomationStore.DefaultRoot).TryAcquireExecution();
+        if (admission == null)
+        {
+            await ReportStateAsync(request.Id, "accepted", "构建机正在维护或安装更新，等待维护结束", false, token);
+            return;
+        }
+        try
+        {
+            if (officialDraft != null)
+            {
+                var task = officialDraft.Task with { ScriptInputPath = OfficialInputPath(request.TaskId) };
+                automation.RegisterInvocationTask(task, request.Parameters, validateInvocation: request.Subgraph is null);
+            }
+            if (request.DeploymentSource is { } pinned)
+            {
+                var selected = automation.Tasks.FirstOrDefault(view => view.Task.Id == request.TaskId)
+                    ?? throw new InvalidOperationException("已部署流程的本机绑定不存在。");
+                var entry = automation.Scripts.SavedScriptPath(selected.Task.TemplateId)
+                    ?? throw new InvalidOperationException("已部署流程的本机入口不存在。");
+                RemoteAutomationOfficialScripts.VerifyDeploymentVersion(entry, pinned);
+            }
+            if (request.Subgraph is { } child && request.DeploymentSource != null)
+            {
+                var expected = child.GetProperty("root_graph_fingerprint").GetString();
+                var actual = automation.GraphFingerprint(request.TaskId);
+                if (string.IsNullOrEmpty(expected) || actual != expected)
+                    throw new InvalidDataException($"同步后根图指纹不一致，机器 {Environment.MachineName}，预期 {expected}，实际 {actual ?? "未加载"}");
+            }
+            token.ThrowIfCancellationRequested();
+            Start(request, delivery);
+            _startupLeases.Add(request.Id, admission);
+        }
+        catch (Exception error)
+        {
+            admission.Dispose();
+            if (delivery.ProcessId != 0)
+            {
+                // The child may already own the run. Keep polling its durable record instead of
+                // closing the mailbox because saving the launch journal or process bookkeeping failed.
+                await ReportStateAsync(request.Id, "accepted", "执行进程已启动，等待本机记录", false, token);
+                return;
+            }
+            delivery.Failure = "启动 CLI 失败：" + error.Message;
+            Save();
+            await ReportStateAsync(request.Id, "failed", delivery.Failure, true, token);
+        }
     }
 
     private void CaptureObservations(IReadOnlyList<AutomationTaskView> tasks)
@@ -436,45 +444,69 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
     {
         if (_taskCatalog == null) return;
         foreach (var observation in _observations.Runs.Values.Where(item => !item.LogsComplete).ToArray())
+            await SendIndependentlyAsync(observation.RunId, () => ObserveAsync(observation, token), token);
+    }
+
+    private async Task ObserveAsync(Observation observation, CancellationToken token)
+    {
+        var record = automation.FindRun(observation.TaskId, observation.RunId);
+        var registered = RegisteredObservation(observation, record);
+        if (registered == null || observation.RemoteId.StartsWith("ignored.", StringComparison.Ordinal))
         {
-            var record = automation.FindRun(observation.TaskId, observation.RunId);
-            var registered = RegisteredObservation(observation, record);
-            if (registered == null || observation.RemoteId.StartsWith("ignored.", StringComparison.Ordinal))
+            if (registered == null) _observations.Runs.Remove(observation.RunId);
+            else observation.LogsComplete = true;
+            SaveObservations();
+            return;
+        }
+        if (record == null)
+        {
+            if (observation.RemoteId.Length > 0)
+                await ReportStateAsync(observation.RemoteId, "unknown", "本机运行记录已清理，无法确认最终结果。", true, token);
+            _observations.Runs.Remove(observation.RunId);
+            SaveObservations();
+            return;
+        }
+        if (observation.RemoteId.Length == 0)
+        {
+            var receipt = await PostAsync<RemoteAutomationObservationReceipt>("observations", new
             {
-                if (registered == null) _observations.Runs.Remove(observation.RunId);
-                else observation.LogsComplete = true;
-                SaveObservations();
-                continue;
-            }
-            if (record == null)
-            {
-                if (observation.RemoteId.Length > 0)
-                    await ReportStateAsync(observation.RemoteId, "unknown", "本机运行记录已清理，无法确认最终结果。", true, token);
-                _observations.Runs.Remove(observation.RunId);
-                SaveObservations();
-                continue;
-            }
-            if (observation.RemoteId.Length == 0)
-            {
-                var receipt = await PostAsync<RemoteAutomationObservationReceipt>("observations", new
-                {
-                    machine_name = Environment.MachineName, task_id = registered.Id,
-                    configuration_id = observation.TaskId, task_name = registered.Name,
-                    local_nickname = record.Launch?.LocalNickname ?? record.TaskSnapshot?.Name ?? observation.TaskName,
-                    script_revision = observation.ScriptRevision, snapshot = record
-                }, token);
-                observation.RemoteId = receipt.Id;
-                observation.CloudTaskId = registered.Id;
-                observation.LastSnapshot = new(record.RunId, record.Revision, false, null);
-                SaveObservations();
-            }
-            if (observation.RemoteId.StartsWith("ignored.", StringComparison.Ordinal))
-            {
-                observation.LogsComplete = true;
-                SaveObservations();
-                continue;
-            }
-            await ReportAsync(observation.RemoteId, observation, record, token, observed: true);
+                machine_name = Environment.MachineName, task_id = registered.Id,
+                configuration_id = observation.TaskId, task_name = registered.Name,
+                local_nickname = record.Launch?.LocalNickname ?? record.TaskSnapshot?.Name ?? observation.TaskName,
+                script_revision = observation.ScriptRevision, snapshot = RunProgress.View(record)
+            }, token);
+            observation.RemoteId = receipt.Id;
+            observation.CloudTaskId = registered.Id;
+            observation.LastSnapshot = new(record.RunId, record.Revision, false, null);
+            observation.Progress = _deltaReports ? RunProgress.Capture(record) : null;
+            SaveObservations();
+        }
+        if (observation.RemoteId.StartsWith("ignored.", StringComparison.Ordinal))
+        {
+            observation.LogsComplete = true;
+            SaveObservations();
+            return;
+        }
+        await ReportAsync(observation.RemoteId, observation, record, token, observed: true);
+    }
+
+    // Keep dispatch sequential: startup leases and the journals are single-writer.
+    // A bad receipt stays pending for retry without blocking other deliveries.
+    private async Task SendIndependentlyAsync(string id, Func<Task> send, CancellationToken token)
+    {
+        if (_retryAfter.TryGetValue(id, out var retry) && retry > DateTimeOffset.UtcNow) return;
+        try
+        {
+            await send();
+            _retryAfter.Remove(id);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested &&
+            error is HttpRequestException or OperationCanceledException or JsonException or InvalidDataException or IOException)
+        {
+            _retryAfter[id] = DateTimeOffset.UtcNow.AddSeconds(error is HttpRequestException { StatusCode: not null } ? 30 : 5);
+            Serilog.Log.ForContext<RemoteAutomationAgent>().Warning(
+                "Remote run {RequestId} delivery will retry independently: {ErrorType} {StatusCode}",
+                id, error.GetType().Name, (error as HttpRequestException)?.StatusCode);
         }
     }
 
@@ -720,13 +752,42 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         // Send status before draining a backlog, so a long reconnect cannot hide task completion.
         if (snapshotChanged)
         {
-            await PostAsync<JsonElement>($"runs/{requestId}/report", new
+            var path = $"runs/{requestId}/report";
+            var baseline = _deltaReports ? delivery.Progress : null;
+            var progress = baseline?.Diff(record);
+            var sent = true;
+            if (progress != null)
             {
-                machine_name = Environment.MachineName, local_run_id = record.RunId,
-                snapshot = record, output = record.EncodedOutput, logs_complete = false
-            }, token);
+                if (progress.Steps.Count == 0 && progress.Summary == baseline!.Summary && progress.Warning == baseline.Warning)
+                    sent = false; // Only logs/artifacts changed. Preserve the server's base revision.
+                else
+                {
+                    try
+                    {
+                        await PostAsync<JsonElement>(path, new
+                        {
+                            machine_name = Environment.MachineName, local_run_id = record.RunId, progress
+                        }, token);
+                    }
+                    catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Conflict)
+                    {
+                        progress = null; // The server lost this base. Re-send this run's current view.
+                    }
+                }
+            }
+            if (progress == null)
+                await PostAsync<JsonElement>(path, new
+                {
+                    machine_name = Environment.MachineName, local_run_id = record.RunId,
+                    snapshot = RunProgress.View(record), output = record.EncodedOutput, logs_complete = false
+                }, token);
             delivery.LastSnapshot = snapshot;
-            PersistDelivery(observed);
+            if (sent)
+            {
+                delivery.Progress = _deltaReports ? RunProgress.Capture(record) : null;
+                delivery.LogsComplete = false;
+                PersistDelivery(observed);
+            }
         }
         var drained = true;
         // Observed desktop runs share the long-lived host process. Completion is the local
@@ -771,12 +832,25 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         {
             if (!delivery.LogsComplete || snapshotChanged)
             {
-                await PostAsync<JsonElement>($"runs/{requestId}/report", new
+                var detail = incompleteTail ? record.Summary + "（日志末尾有未写完的事件，完整日志已同步）" : "";
+                object confirmation = _deltaReports
+                    ? new
+                    {
+                        machine_name = Environment.MachineName, local_run_id = record.RunId,
+                        state = record.Status, completed_revision = record.Revision, logs_complete = true, detail
+                    }
+                    : new
+                    {
+                        machine_name = Environment.MachineName, local_run_id = record.RunId,
+                        snapshot = record, output = record.EncodedOutput, logs_complete = true, detail
+                    };
+                try { await PostAsync<JsonElement>($"runs/{requestId}/report", confirmation, token); }
+                catch (HttpRequestException error) when (_deltaReports && error.StatusCode == System.Net.HttpStatusCode.Conflict)
                 {
-                    machine_name = Environment.MachineName, local_run_id = record.RunId,
-                    snapshot = record, output = record.EncodedOutput, logs_complete = true,
-                    detail = incompleteTail ? record.Summary + "（日志末尾有未写完的事件，完整日志已同步）" : ""
-                }, token);
+                    delivery.LastSnapshot = null;
+                    PersistDelivery(observed);
+                    throw;
+                }
                 delivery.LogsComplete = true;
                 PersistDelivery(observed);
             }
@@ -918,6 +992,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         public string Failure { get; set; } = "";
         public Dictionary<string, long> Offsets { get; set; } = [];
         public SnapshotReceipt? LastSnapshot { get; set; }
+        [JsonIgnore] public RunProgress? Progress { get; set; }
         public bool LogsComplete { get; set; }
         public long TerminalRevision { get; set; } = -1;
         public Dictionary<string, long> TerminalLengths { get; set; } = [];

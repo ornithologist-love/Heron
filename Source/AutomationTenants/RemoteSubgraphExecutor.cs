@@ -116,7 +116,7 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
                         machine_name = Environment.MachineName,
                         tenant_id = resources.TenantId,
                         parent_local_run_id = context.RunId,
-                        parent_snapshot = snapshot,
+                        parent_snapshot = RunProgress.View(snapshot),
                         target_machine_name = request.Target,
                         cancel_requested = stopping,
                         task_id = DispatchTaskId(),

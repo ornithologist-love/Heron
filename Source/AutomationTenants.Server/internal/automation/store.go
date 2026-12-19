@@ -78,6 +78,10 @@ func openStore(c config) (*store, error) {
 			lock.Close()
 			return nil, err
 		}
+		if err := s.restoreSnapshots(state); err != nil {
+			lock.Close()
+			return nil, err
+		}
 		if len(tenant.GlobalResourceKeys) > 0 && state.Resources == nil {
 			state.Resources = &resourceLedger{}
 		}
@@ -137,13 +141,19 @@ var errNoStoreChange = errors.New("tenant state unchanged")
 
 // The caller holds mu. Publish the new memory snapshot only after atomic persistence.
 func (s *store) change(tenant string, apply func(*tenantState) error) error {
-	data, err := json.Marshal(s.states[tenant])
+	index := s.states[tenant].index()
+	data, err := json.Marshal(&index)
 	if err != nil {
 		return err
 	}
 	var next tenantState
 	if err := json.Unmarshal(data, &next); err != nil {
 		return err
+	}
+	for id, run := range next.Runs {
+		original := s.states[tenant].Runs[id]
+		run.Snapshot, run.snapshotLink = original.Snapshot, original.snapshotLink
+		next.Runs[id] = run
 	}
 	// The JSON transaction copy deliberately excludes runtime configuration.
 	if next.Resources != nil {
@@ -159,7 +169,7 @@ func (s *store) change(tenant string, apply func(*tenantState) error) error {
 	next.reapEndedResources(before.Runs, time.Now().UTC())
 	s.recordEvents(tenant, before, &next)
 	s.recordPregelWatchEvents(before, &next)
-	if err := writeAtomic(s.stateFile(tenant), &next); err != nil {
+	if err := s.persistTenant(&next); err != nil {
 		return err
 	}
 	s.states[tenant] = &next

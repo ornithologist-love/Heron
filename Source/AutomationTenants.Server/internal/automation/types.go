@@ -42,6 +42,7 @@ type Machine struct {
 }
 
 type RemoteRun struct {
+	snapshotLink        json.RawMessage      // storage-only reference, never part of the protocol
 	PinnedSource        *DeploymentSource    `json:"pinned_source,omitempty"`
 	DeploymentID        string               `json:"deployment_id,omitempty"`
 	ID                  string               `json:"id"`
@@ -175,6 +176,7 @@ type ChildAccessRequest struct {
 }
 
 type PollReply struct {
+	DeltaReports                bool                `json:"delta_reports,omitempty"`
 	Deployments                 []DeploymentRequest `json:"deployments,omitempty"`
 	TenantID                    string              `json:"tenant_id"`
 	PoolID                      string              `json:"pool_id"`
@@ -248,13 +250,15 @@ type InspectionReport struct {
 }
 
 type ReportRequest struct {
-	MachineName  string          `json:"machine_name"`
-	LocalRunID   string          `json:"local_run_id"`
-	Snapshot     json.RawMessage `json:"snapshot"`
-	State        string          `json:"state"`
-	Detail       string          `json:"detail"`
-	LogsComplete bool            `json:"logs_complete"`
-	Output       json.RawMessage `json:"output,omitempty"`
+	Progress          *progressReport `json:"progress,omitempty"`
+	CompletedRevision *int64          `json:"completed_revision,omitempty"`
+	MachineName       string          `json:"machine_name"`
+	LocalRunID        string          `json:"local_run_id"`
+	Snapshot          json.RawMessage `json:"snapshot"`
+	State             string          `json:"state"`
+	Detail            string          `json:"detail"`
+	LogsComplete      bool            `json:"logs_complete"`
+	Output            json.RawMessage `json:"output,omitempty"`
 }
 
 type LogsRequest struct {

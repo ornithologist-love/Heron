@@ -255,7 +255,7 @@ func (s *store) applyTaskCatalog(tenant tenantConfig, state *tenantState) error 
 	if err := writeAtomic(archive, json.RawMessage(before)); err != nil {
 		return err
 	}
-	return writeAtomic(s.stateFile(tenant.ID), state)
+	return s.persistTenant(state)
 }
 
 func ignoredObservationID(machine, run string) string {
