@@ -102,7 +102,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         Guid.TryParseExact(request.Headers["X-Heron-Tab"].ToString(), "D", out var candidate) && candidate == tab
             ? FullAccess : Permission;
     private BrowserRun? _active;
-    private TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource? _change;
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
 
     private bool _compacting;
@@ -433,12 +433,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
     }
 
-    public void Changed()
-    {
-        var signal = _change;
-        _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        signal.TrySetResult();
-    }
+    // Subscribers share one signal per snapshot. Changes while no one waits
+    // are already reflected in the next snapshot, including during a slow send.
+    public void Changed() => Interlocked.Exchange(ref _change, null)?.TrySetResult();
     // Only unclaimed foreground input survives cancellation. A child's instructions
     // never migrate to its parent or to a different child.
     private void RetainUnclaimed()
@@ -815,7 +812,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             {
                 if (Deleted) return;
                 if (first) RestoreManualMarker();
-                next = _change.Task;
+                next = (_change ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
                 // Include the previous tail when a turn closed and another started within one flush.
                 var from = Math.Max(0, count - 1);
                 data = JsonSerializer.Serialize(new

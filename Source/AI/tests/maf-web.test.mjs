@@ -848,6 +848,28 @@ async function sendTurn({ call, chat, until }, text) {
   return (await until(s => s.rounds.at(-1)?.id === id && !s.chat.active)).rounds.at(-1)
 }
 
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('live subscribers see the same completed turn and reconnecting never repeats inference', webOptions, async t => {
+  const { call, chat, until, seen } = await webFixture(t, () => 'pear', { orchestrate: false })
+  const id = crypto.randomUUID()
+  const subscribe = () => {
+    const ready = Promise.withResolvers()
+    const done = until(state => {
+      ready.resolve()
+      const last = state.rounds.at(-1)
+      return last?.id === id && last.status === 'completed'
+    })
+    return { ready: ready.promise, done }
+  }
+  const readers = [subscribe(), subscribe()]
+  await Promise.all(readers.map(r => r.ready))
+  assert.equal((await call(chat + '/turns', { id, text: 'pick' })).status, 202)
+  const [a, b] = await Promise.all(readers.map(r => r.done))
+  assert.deepEqual(a.rounds, b.rounds)
+  assert.deepEqual((await until(() => true)).rounds, a.rounds)
+  assert.equal(seen.length, 1)
+})
+
 const responses = { limits: { model: 'gpt-mock', api: 'openai-responses' }, orchestrate: false }
 
 function responsesStream(body, step, messages) {
