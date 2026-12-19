@@ -1,18 +1,17 @@
 // Anchor: Docs/architecture/extensions.md
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 
 const win = process.platform === 'win32'
-const host = fileURLToPath(new URL('../dist/app/AIHost/maf/' + (win ? 'HeronAI.exe' : 'Heron.AI.MAF.dll'), import.meta.url))
+const host = runtimeBinary({ appHost: win })
 test('an installed skill requires activation and a reinstall cannot inherit the grant', {
-  timeout: 30000, skip: !existsSync(host) && 'requires npm run build'
+  timeout: 30000
 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'orchard-profile-'))
   t.after(() => rm(root, { recursive: true, force: true }))

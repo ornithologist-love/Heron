@@ -3,15 +3,14 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary()
 
 // A distinct stdio peer per prompt. No actual Codex installation or account is consulted.
 async function peer() {
@@ -191,7 +190,7 @@ async function managerPeer() {
 }
 
 for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via MCP and forks with attachments and tool evidence', {
-  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+  timeout: 30000
 }, async t => {
   const { call, chat, until } = await launch(t, protocol, managerPeer)
   assert.ok((await call(chat + '/configuration', { orchestrate: true })).ok)
@@ -215,7 +214,7 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
 test('Codex scopes child approvals, acknowledges concurrent steering and resumes the exact thread for cancellation', {
-  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+  timeout: 30000
 }, async t => {
   const { chat, call, until, workspace } = await launch(t, 'codex', peer)
   const first = crypto.randomUUID(), second = crypto.randomUUID()
@@ -328,7 +327,7 @@ async function acpPeer() {
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
 test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
-  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+  timeout: 30000
 }, async t => {
   const { chat, call, until } = await launch(t, 'acp', acpPeer, 'agy')
   assert.deepEqual(await (await call(chat + '/commands')).json(), [{ name: 'orchard', description: 'Fruit' }])
@@ -353,7 +352,7 @@ test('ACP negotiates a model on new and load, processes steering during approval
 })
 
 test('AG-UI resumes only its assigned thread, keeps credentials local and rejects incomplete SSE runs', {
-  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+  timeout: 30000
 }, async t => {
   const requests = []
   const server = createServer(async (req, res) => {

@@ -2,17 +2,16 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 import { promisify } from 'node:util'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
-const options = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
+const dll = runtimeBinary()
+const options = { timeout: 35000 }
 
 async function fixture(t, reply, usage) {
   const root = await mkdtemp(path.join(tmpdir(), 'maf-automation-'))

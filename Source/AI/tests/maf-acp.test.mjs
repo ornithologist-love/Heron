@@ -7,13 +7,13 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 import path from 'node:path'
 import os from 'node:os'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary()
 test('ACP cancellation releases a pending approval and only committed turns survive load', {
-  skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
+  timeout: 30000
 }, async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agent-protocol-'))
   const cwd = path.join(root, 'orchard')

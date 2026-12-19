@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 import { zstdCompressSync } from 'node:zlib'
 
-const dll = process.env.HERON_TEST_RUNTIME_DLL || fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary({ override: process.env.HERON_TEST_RUNTIME_DLL })
 
-const webOptions = { skip: !existsSync(dll) && 'requires npm run build', timeout: 35000 }
+const webOptions = { timeout: 35000 }
 
 const patch = body => ['apply_patch', { input: '*** Begin Patch\n' + body + '\n*** End Patch' }]
 const readFruit = ['exec_command', { cmd: 'cat fruit.txt' }]
@@ -1023,7 +1023,7 @@ test('interactive tool loops continue across cold and warm steps beyond the form
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('view_image supplies workspace bytes only to the next inference', {
-  ...webOptions, skip: webOptions.skip || !['win32', 'linux'].includes(process.platform)
+  ...webOptions, skip: !['win32', 'linux'].includes(process.platform)
 }, async t => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const { call, chat, seen, workspace, until } = await webFixture(t, (_, step) => {

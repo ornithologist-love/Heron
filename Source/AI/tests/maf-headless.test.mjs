@@ -2,19 +2,18 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile, readdir, symlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary()
 
 test('skill and delegated workspace reads stay scoped on interactive EOF and unattended runs', {
-  skip: !existsSync(dll) && 'requires the npm run build payload', timeout: 30000
+  timeout: 30000
 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'maf-permission-'))
   const skills = path.join(root, 'skills')

@@ -7,13 +7,13 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary()
 const windows = process.platform === 'win32'
 
 test('MXC enforces workspace grants, strips inherited secrets and blocks host loopback', {
-  skip: !existsSync(dll) && 'requires the npm run build payload', timeout: 60000
+  timeout: 60000
 }, async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'maf-mxc-'))
   const workspace = path.join(root, 'sample space')

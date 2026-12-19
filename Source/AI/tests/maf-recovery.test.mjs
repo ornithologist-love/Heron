@@ -2,18 +2,17 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { runtimeBinary } from './maf-runtime.mjs'
 
-const dll = fileURLToPath(new URL('../dist/app/AIHost/maf/Heron.AI.MAF.dll', import.meta.url))
+const dll = runtimeBinary()
 
 test('crash recovery reuses committed model decisions, child outcomes and host effects', {
-  skip: !existsSync(dll) && 'requires the npm run build payload', timeout: 30000
+  timeout: 30000
 }, async t => {
   const state = await mkdtemp(path.join(tmpdir(), 'maf-fixture-'))
   t.after(() => rm(state, { recursive: true, force: true }))

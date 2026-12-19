@@ -14,7 +14,7 @@
     "build:app": "dotnet publish ../Client.Host/Heron.ClientHost.csproj -c Release",
     "start:app": "dotnet run --project ../Client.Host -- --ai",
     "build:all": "npm run build && npm run build:app",
-    "test": "node --test \"tests/*.test.mjs\" \"packages/**/tests/*.test.mjs\" \"tools/**/tests/*.test.mjs\" \"connectors/**/tests/*.test.mjs\" && npm run test:upstream",
+    "test": "npm run build && node --test \"tests/*.test.mjs\" \"packages/**/tests/*.test.mjs\" \"tools/**/tests/*.test.mjs\" \"connectors/**/tests/*.test.mjs\" && npm run test:upstream",
     "test:upstream": "node --import ./upstream/tests/host-fixtures.mjs --test \"upstream/**/tests/*.test.mjs\""
   },
   "engines": {

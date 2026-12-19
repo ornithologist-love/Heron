@@ -40,4 +40,4 @@ flowchart TB
 ## 构建与验证
 
 - 产品只装配 `packages/dsh-web`、`Runtime`、`packages/agent-plugins` 和宿主显式选择的内容。稳定的浏览器模块 ID 供原组件互相查找，见[扩展架构](extensions.md#5-稳定标识)。
-- `tools/` 下的 Agent 迁移、身份迁移与内容包转换只在显式调用时运行。旧 DSH 宿主源码留在 `upstream/` 供协议和行为对照，原有契约由 `npm run test:upstream` 单独验证。`npm test` 先验证现行产物与独立工具，再运行这套契约。
+- `tools/` 下的 Agent 迁移、身份迁移与内容包转换只在显式调用时运行。旧 DSH 宿主源码留在 `upstream/` 供协议和行为对照，原有契约由 `npm run test:upstream` 单独验证。`npm test` 先通过标准构建校验并复用或更新产物，再运行现行测试与上游契约。直接运行 MAF 测试时，缺失运行时会使测试失败。
