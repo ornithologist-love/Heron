@@ -114,9 +114,9 @@ class Journal {
   }
 
   activityKind(title) {
-    if (/^(命令|ACP · execute)/i.test(title)) return 'command'
-    if (/^(文件|修改|编辑|ACP · (edit|delete|move))/i.test(title)) return 'file'
-    if (/^MCP/i.test(title)) return 'mcp'
+    if (/^(命令|Codex · 命令|ACP · execute)/i.test(title)) return 'command'
+    if (/^(文件|修改|编辑|Codex · 文件修改|ACP · (edit|delete|move))/i.test(title)) return 'file'
+    if (/^(MCP|Codex · MCP)/i.test(title)) return 'mcp'
     return 'tool'
   }
 
@@ -126,7 +126,9 @@ class Journal {
       if (call.external) {
         const nextStatus = tool.status ?? (running ? 'running' : 'completed')
         const nextDetail = tool.detail ?? ''
-        if (nextStatus !== call.status || nextDetail !== call.detail) {
+        if (nextStatus !== call.status || nextDetail !== call.detail || tool.text !== call.title) {
+          call.title = tool.text
+          call.kind = this.activityKind(tool.text)
           call.status = nextStatus
           call.detail = nextDetail
           this.event('agent/activity', { turn: call.turn, step: call.step, provider: call.provider, activity: {
@@ -239,7 +241,7 @@ class Journal {
           const status = item.status ?? (running ? 'running' : 'completed')
           const detail = item.detail ?? ''
           const provider = source?.provider ?? 'external'
-          this.pending.set(this.index, { ...this.position, callId, external: true, kind, status, detail, provider })
+          this.pending.set(this.index, { ...this.position, callId, external: true, kind, status, detail, provider, title: item.text })
           this.event('agent/activity', { ...this.position, provider, activity: {
             id: callId, kind, title: item.text, status, ...(detail ? { detail } : {}),
           } })
@@ -361,6 +363,7 @@ export function installSessions(ctx, host) {
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
     chats.set(chat.id, chat)
+    if (old && (old.model !== chat.model || modelChanged)) emit('commands/change', chat.id)
     const i = info.chats.findIndex(c => c.id === chat.id)
     if (i >= 0) info.chats[i] = chat
     const row = summary(chat)
@@ -481,12 +484,29 @@ export function installSessions(ctx, host) {
 
   async function commands(sessionId) {
     const chat = get(sessionId)
-    if (info.models.find(m => m.id === chat.model)?.externalProtocol) return []
+    const model = info.models.find(m => m.id === chat.model)
+    if (model?.agentCommands) return agentCommands(chat)
+    if (model?.externalProtocol) return []
     const rows = [
       { name: 'compact', description: '压缩当前会话上下文' },
       { name: 'permission', description: '切换权限' },
     ]
     if (!info.skills) return rows
+  const agentCatalogs = new Map()
+  async function agentCommands(chat) {
+    const key = JSON.stringify([chat.model, chat.workspace])
+    if (!agentCatalogs.has(key)) {
+      const request = api('chats/' + encodeURIComponent(chat.id) + '/commands', undefined, 'GET')
+        .then(items => items.filter(c => !['file', 'model'].includes(c.name)).map(c => ({
+          name: c.name, description: c.description || c.name, input: { hint: '输入任务', attachments: true },
+        })))
+      agentCatalogs.set(key, request)
+      const clear = () => agentCatalogs.delete(key)
+      request.then(rows => rows.length ? setTimeout(clear, 60000) : clear(), clear)
+    }
+    return agentCatalogs.get(key)
+  }
+
     rows.push({ name: 'skills', description: '查看可用技能' })
     const skills = await api('skills', undefined, 'GET').catch(() => [])
     for (const skill of skills) {
@@ -504,7 +524,10 @@ export function installSessions(ctx, host) {
       const commandId = crypto.randomUUID()
       const scope = ctx.get('sessions')?.scope(sessionId)
       const notify = (level, text) => scope?.get('conversation')?.input.for(scope).notify(level, text)
-      if (name === 'skills') {
+      const model = info.models.find(m => m.id === get(sessionId).model)
+      if (model?.agentCommands) {
+        await prompt({ requestId: commandId, sessionId, content: [{ type: 'text', text: line }, ...attachments] })
+      } else if (name === 'skills') {
         const names = (await commands(sessionId)).filter(c => c.input).map(c => '/' + c.name)
         notify('info', names.join('  ') || '当前没有可用技能。')
       } else if (name === 'compact') {

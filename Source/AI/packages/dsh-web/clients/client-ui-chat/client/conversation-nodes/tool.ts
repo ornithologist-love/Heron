@@ -33,21 +33,34 @@ function applyExternalActivity(state: ToolState, callId: string, match: Conversa
   if ('detailDelta' in activity) {
     return { ...state, externalDetail: ((state.externalDetail ?? '') + activity.detailDelta).slice(-65536) }
   }
-  const externalDetail = activity.detail ?? state.externalDetail ?? ''
-  const name = activity.kind === 'command' ? 'exec_command' : activity.kind === 'file' ? 'apply_patch' : activity.title
-  const argsRaw = jsonArguments(activity.kind === 'command' ? { command: activity.title } : { title: activity.title })
+  const externalDetail = activity.detail || state.externalDetail || ''
+  const external = /^(ACP|Codex) · ([^·]+?)(?: · ([\s\S]*))?$/.exec(activity.title)
+  const kind = external?.[2]
+  const name = kind === 'read' || kind === '读取' ? 'read'
+    : kind === 'search' || kind === '文件搜索' ? 'grep'
+    : kind === '列目录' ? 'glob'
+    : kind === 'fetch' ? 'web_fetch'
+    : kind === '搜索' ? 'web_search'
+    : kind === '子 Agent' ? 'subagent'
+    : kind === '命令' || activity.kind === 'command' ? 'exec_command'
+    : kind === '文件修改' || activity.kind === 'file' ? 'edit' : kind ?? activity.title
+  const title = external ? external[3] : activity.title === 'ACP' ? undefined : activity.title
+  const argsRaw = jsonArguments(!title ? { description: '未提供操作详情' } : external ? { description: title }
+    : activity.kind === 'command' ? { command: title } : { title })
   const args = PartialArguments.fromText(argsRaw)
   const time = state.root?.time ?? event.time
   const head = { callId, name, args, subCalls: [] }
   if (activity.status === 'running' || activity.status === 'waiting') {
     return { ...state, externalDetail, root: { ...head, phase: 'start', argsRaw, turn, step, time } }
   }
+  const result = externalDetail || (activity.status === 'completed' ? '已完成，未记录结果详情' :
+    activity.status === 'failed' ? '调用失败，未记录错误详情' : '调用已中断')
   return {
     ...state, externalDetail,
     root: {
       ...head, kind: 'tool-result', seq: event.seq, time: event.time,
       call: { name, argsRaw }, callTime: time,
-      content: externalDetail === '' ? [] : [{ type: 'text', text: externalDetail }],
+      content: [{ type: 'text', text: result }],
       isError: activity.status !== 'completed',
     },
   }

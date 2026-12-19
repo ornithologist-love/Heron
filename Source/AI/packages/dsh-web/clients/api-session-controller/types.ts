@@ -119,6 +119,8 @@ export interface ModelReasoning {
 
 /** One model displayed inside its provider group. */
 export interface ModelCatalogModel {
+  /** Opaque runtime identity shared by compatible routes. */
+  readonly executor?: string
   readonly id: string
   readonly name: string
   readonly description?: string

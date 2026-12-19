@@ -519,7 +519,7 @@ async function routePeer() {
 }
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
-test('a chat with history can change models but cannot change its provider or executor', webOptions, async t => {
+test('a chat with history can switch API providers but cannot change its executor', webOptions, async t => {
   const { chat, call, scheduled, until, seen, restart, endpoint } = await webFixture(t, () => 'peach',
     { desktop: true, orchestrate: false, peer: routePeer })
   const initial = (await until(() => true)).chat
@@ -529,7 +529,7 @@ test('a chat with history can change models but cannot change its provider or ex
     return (await res.json()).id
   }
   const same = await addModel('fixture', 'other-model')
-  const other = await addModel('another-provider', 'sample')
+  const other = await addModel('another-provider', 'pear-model')
   const { models } = await (await call('bootstrap')).json()
   const route = protocol => models.find(m => m.externalProtocol === protocol).id
   const configure = async (path, model, expected) => {
@@ -550,14 +550,15 @@ test('a chat with history can change models but cannot change its provider or ex
   await configure(chat, route('acp'), 200)
   await configure(chat, initial.model, 200)
   await submit('apple')
-  for (const target of [other, route('acp'), route('codex')]) await configure(chat, target, 409)
+  for (const target of [route('acp'), route('codex')]) await configure(chat, target, 409)
   assert.equal((await until(() => true)).chat.model, initial.model)
   assert.equal((await configure(chat, same, 200)).id, initial.id)
+  assert.equal((await configure(chat, other, 200)).id, initial.id)
   await restart()
   const resumed = await submit('plum')
   assert.equal(resumed.chat.id, initial.id)
-  assert.equal(resumed.chat.model, same)
-  assert.equal(seen.at(-1).model, 'other-model')
+  assert.equal(resumed.chat.model, other)
+  assert.equal(seen.at(-1).model, 'pear-model')
   assert.match(JSON.stringify(seen.at(-1).messages), /apple.*peach.*plum/)
 
   const created = await call('chats', { model: route('acp'), workspace: 'default', readOnly: true })

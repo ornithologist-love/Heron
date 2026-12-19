@@ -14,6 +14,17 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
     bool SupportsRemoteGateway = false)
 {
     public string ID => Agent?.SessionKey ?? TurnStore.Hash(new { Provider.ID, Provider.Endpoint, Provider.API, Provider.Model });
+    // API history belongs to MAF. Native threads belong to the CLI that opened them.
+    internal string Executor => Agent switch
+    {
+        null => "api",
+        { Protocol: "codex" or "acp" } agent => TurnStore.Hash(new
+        {
+            Provider.ID, agent.Protocol, agent.Command, Args = agent.Args ?? [],
+            Entry = agent.Installed ? null : agent.ID
+        }),
+        _ => ID
+    };
     public bool Personal => !Gateway && Agent == null && Identity == null;
     public bool RemoteMachine(HttpContext context) =>
         WebHost.SharedRemote(context) && Identity is { UsesMachineIdentity: true } && !Gateway && Agent == null;
@@ -36,7 +47,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
-            externalProtocol = Agent?.Protocol, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
+            executor = Executor, externalProtocol = Agent?.Protocol, agentCommands = Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
             Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,
             Custom, Gateway, hasKey,
             providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, KeyLabel, HelpUrl, Picked, Credits, Offer,

@@ -38,13 +38,7 @@ internal static class CodexAgent
             var pump = rpc.ReadAsync(timeout.Token);
             try
             {
-                rpc.RequestAsync("initialize", new
-                {
-                    clientInfo = new { name = "heron_ai", title = "Heron.AI", version = "1.0.0" },
-                    capabilities = new { experimentalApi = true }
-                }, timeout.Token).GetAwaiter().GetResult();
-                rpc.SendAsync(new { method = "initialized" }, timeout.Token).GetAwaiter().GetResult();
-
+                InitializeAsync(rpc, timeout.Token).GetAwaiter().GetResult();
                 var results = new List<CodexModelInfo>();
                 string? cursor = null;
                 for (var page = 0; page < 5; page++)
@@ -103,10 +97,72 @@ internal static class CodexAgent
         catch { return []; }
     }
 
+    private static async Task InitializeAsync(Connection rpc, CancellationToken token)
+    {
+        await rpc.RequestAsync("initialize", new
+        {
+            clientInfo = new { name = "heron_ai", title = "Heron.AI", version = "1.0.0" },
+            capabilities = new { experimentalApi = true }
+        }, token);
+        await rpc.SendAsync(new { method = "initialized" }, token);
+    }
+
+    private sealed record Skill(string Name, string Description, string Path);
+
+    private static async Task<Skill[]> SkillsAsync(Connection rpc, string cwd, CancellationToken token)
+    {
+        var reply = await rpc.RequestAsync("skills/list", new { cwds = new[] { cwd } }, token);
+        var skills = new Dictionary<string, Skill>(StringComparer.Ordinal);
+        foreach (var row in reply.GetProperty("data").EnumerateArray())
+        foreach (var entry in row.GetProperty("skills").EnumerateArray())
+        {
+            if (!entry.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True ||
+                Value(entry, "name") is not { Length: > 0 and <= 128 } name || name.Any(char.IsWhiteSpace) || name.StartsWith('/') ||
+                Value(entry, "path") is not { Length: > 0 } path) continue;
+            skills.TryAdd(name, new(name, Value(entry, "description") ?? name, path));
+        }
+        return skills.Values.ToArray();
+    }
+
+    public static async Task<object[]> ListCommandsAsync(ProcessStartInfo start, CancellationToken token)
+    {
+        using var peer = Process.Start(start) ?? throw new IOException("Codex did not start.");
+        _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        peer.StandardInput.NewLine = "\n";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        var rpc = new Connection(peer);
+        var pump = rpc.ReadAsync(timeout.Token);
+        try
+        {
+            await InitializeAsync(rpc, timeout.Token);
+            var skills = await SkillsAsync(rpc, start.WorkingDirectory, timeout.Token);
+            return skills.Select(s => new { s.Name, s.Description }).ToArray();
+        }
+        finally
+        {
+            timeout.Cancel();
+            try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); } catch { }
+            try { await pump; } catch (OperationCanceledException) { }
+        }
+    }
+
+    private static async Task<object[]> TurnInputAsync(Connection rpc, string cwd, string text, Upload[]? files, CancellationToken token)
+    {
+        if (text.StartsWith('/') && text.Split((char[]?)null, 2)[0][1..] is { Length: > 0 } name && !name.Contains('/'))
+        {
+            // Resolve against the sending process. Never accept a skill path from the browser.
+            var skill = (await SkillsAsync(rpc, cwd, token)).FirstOrDefault(s => s.Name == name);
+            if (skill != null)
+                return [.. ExternalAgent.Input("$" + text[1..], files, true), new { type = "skill", name, path = skill.Path }];
+        }
+        return ExternalAgent.Input(text, files, true);
+    }
+
     public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, Action<string> delta,
         Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token, string model,
         string effort, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?>? registerSteer = null,
-        Action<string>? checkpoint = null, Action<string, string, string>? activity = null, string? serviceTier = null,
+        Action<string>? checkpoint = null, Action<string, string, string, string?>? activity = null, string? serviceTier = null,
         Action<string>? reasoning = null, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
     {
         token.ThrowIfCancellationRequested();
@@ -134,12 +190,7 @@ internal static class CodexAgent
         {
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
             startup.CancelAfter(TimeSpan.FromSeconds(60));
-            await rpc.RequestAsync("initialize", new
-            {
-                clientInfo = new { name = "heron_ai", title = "Heron.AI", version = "1.0.0" },
-                capabilities = new { experimentalApi = true }
-            }, startup.Token);
-            await rpc.SendAsync(new { method = "initialized" }, startup.Token);
+            await InitializeAsync(rpc, startup.Token);
             var options = new Dictionary<string, object>
             {
                 ["cwd"] = cwd, ["model"] = model, ["sandbox"] = permission,
@@ -157,7 +208,7 @@ internal static class CodexAgent
                 throw new InvalidDataException("Unexpected Codex thread.");
             // A missing start receipt must never cause the prompt to be sent to a second thread.
             checkpoint?.Invoke(threadId);
-            var input = ExternalAgent.Input(text, files, true);
+            var input = await TurnInputAsync(rpc, cwd, text, files, startup.Token);
             var started = await rpc.RequestAsync("turn/start", serviceTier != null
                 ? (object)new { threadId, model, effort, serviceTier, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }
                 : new { threadId, model, effort, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
@@ -177,7 +228,7 @@ internal static class CodexAgent
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
                     var receipt = await rpc.RequestAsync("turn/steer",
-                        new { threadId, expectedTurnId = turnId, input = ExternalAgent.Input(message.Text, message.Files, true) }, timeout.Token);
+                        new { threadId, expectedTurnId = turnId, input = await TurnInputAsync(rpc, cwd, message.Text, message.Files, timeout.Token) }, timeout.Token);
                     if (receipt.ValueKind == JsonValueKind.Undefined) return false;
                     if (Value(receipt, "turnId") != turnId) throw new InvalidDataException("Unconfirmed Codex steering.");
                     return true;
@@ -238,7 +289,16 @@ internal static class CodexAgent
                         tool.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 0;
                     if (method == "item/started") activities[key] = title;
                     else activities.Remove(key);
-                    activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed");
+                    string? detail = null;
+                    if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt32(out var number))
+                        detail = $"退出码 {number}";
+                    if (tool.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
+                        detail = string.Join("\n", changes.EnumerateArray().Take(20).Select(c =>
+                        {
+                            var action = c.TryGetProperty("kind", out var change) ? Value(change, "type") : null;
+                            return (action switch { "add" => "新增", "delete" => "删除", _ => "修改" }) + " " + Path.GetFileName(Value(c, "path"));
+                        }));
+                    activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed", detail);
                 }
                 if (owner != threadId)
                 {
@@ -294,7 +354,7 @@ internal static class CodexAgent
                 await peer.WaitForExitAsync();
             }
             await pump;
-            foreach (var (key, title) in activities) activity?.Invoke(key, title, "interrupted");
+            foreach (var (key, title) in activities) activity?.Invoke(key, title, "interrupted", null);
             foreach (var item in approvals.Values)
             {
                 try { await item.Reply; }
@@ -304,17 +364,36 @@ internal static class CodexAgent
         }
     }
 
-    // Store progress labels, not the command line, file contents, tool arguments or output.
-    private static string? ToolTitle(JsonElement item) => Value(item, "type") switch
+    // Keep display metadata only. Never persist shell arguments, patches or raw tool results.
+    private static string? ToolTitle(JsonElement item)
     {
-        "commandExecution" => "Codex · 命令",
-        "fileChange" => "Codex · 文件修改",
-        "mcpToolCall" => "Codex · MCP",
-        "dynamicToolCall" => "Codex · 工具",
-        "webSearch" => "Codex · 搜索",
-        "collabAgentToolCall" => "Codex · 子 Agent",
-        _ => null
-    };
+        var label = Value(item, "type") switch
+        {
+            "commandExecution" => "命令",
+            "fileChange" => "文件修改",
+            "mcpToolCall" => "MCP",
+            "dynamicToolCall" => "工具",
+            "webSearch" => "搜索",
+            "collabAgentToolCall" => "子 Agent",
+            _ => null
+        };
+        if (label == null) return null;
+        var summary = Value(item, "tool");
+        if (label == "命令" && item.TryGetProperty("commandActions", out var actions) && actions.ValueKind == JsonValueKind.Array &&
+            actions.GetArrayLength() == 1)
+        {
+            var action = actions[0];
+            switch (Value(action, "type"))
+            {
+                case "read": label = "读取"; summary = Value(action, "name"); break;
+                case "search": label = "文件搜索"; break;
+                case "listFiles": label = "列目录"; break;
+            }
+        }
+        if (label == "文件修改" && item.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
+            summary = string.Join(", ", changes.EnumerateArray().Take(3).Select(c => Path.GetFileName(Value(c, "path"))));
+        return string.IsNullOrWhiteSpace(summary) ? "Codex · " + label : $"Codex · {label} · {summary}";
+    }
 
     private static async Task ApproveAsync(Connection rpc, JsonElement id, string method, JsonElement data, bool writable,
         TargetAgent? child, Func<FunctionCallContent, TargetAgent?, CancellationToken, Task<bool>> approve, CancellationToken token)

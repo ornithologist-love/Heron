@@ -28,17 +28,6 @@ internal static class ModelSettings
     internal static bool AllowsFullAccess(ChannelModel model) =>
         !model.Gateway && model.Agent is null or { Protocol: "codex" or "acp" };
 
-    private static bool CanKeepExecutor(ChannelModel previous, ChannelModel next)
-    {
-        if (previous.Provider.ID != next.Provider.ID || previous.Provider.API != next.Provider.API ||
-            previous.Gateway != next.Gateway) return false;
-        if (previous.Agent == null && next.Agent == null) return previous.Provider.Endpoint == next.Provider.Endpoint;
-        return previous.Agent is { } source && next.Agent is { Protocol: "codex" or "acp" } target &&
-            source.Protocol == target.Protocol && source.Command == target.Command &&
-            (source.Args ?? []).SequenceEqual(target.Args ?? []) &&
-            (source.Installed && target.Installed || source.ID == target.ID);
-    }
-
     internal static async Task<string[]> Discover(ModelProbe draft, CancellationToken token)
     {
         var url = ModelProvider.Server(draft.Endpoint);
@@ -132,8 +121,8 @@ internal static class ModelSettings
                 if (modelChanged && !doc.Blank)
                 {
                     previousModel = directory.Get(doc.Model);
-                    if (!CanKeepExecutor(previousModel, model))
-                        throw new InvalidOperationException("已有会话只能切换同一渠道和执行器内的模型。要更换渠道或执行器，请新建会话。");
+                    if (previousModel.Executor != model.Executor)
+                        throw new InvalidOperationException("已有会话不能更换执行器，请新建会话。");
                 }
                 if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
                     throw new InvalidOperationException("此会话使用了仅本机可用的模型，请先切换到远程可用模型。");
@@ -163,15 +152,20 @@ internal static class ModelSettings
                     "read-only" or WebChat.FullAccess => true,
                     _ => throw new ArgumentException("无效的工作区权限。")
                 };
-                var scope = doc.Rounds.Count == 0 && (modelChanged || input.Permission != null)
-                    ? settings.ChatScope(model, doc.Workspace)
-                    : doc.Scope;
+                var scope = doc.MigratedScope ?? doc.Scope;
+                if (doc.Rounds.Count == 0 && (modelChanged || input.Permission != null))
+                    scope = settings.ChatScope(model, doc.Workspace);
+                else if (modelChanged && previousModel.Gateway != model.Gateway)
+                {
+                    settings.ValidateChatScope(doc, previousModel);
+                    scope = settings.ChatScope(model, doc.Workspace);
+                }
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);
                 chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast, clearEffort,
                     previousModel.Provider.Model, previousModel.ID, input.Orchestrate);
                 if (input.Permission != null) chat.SetSharedTab(tab);
-                if (input.Model != null || input.Effort != null)
+                if ((input.Model != null || input.Effort != null) && !(model.Agent != null && WebHost.Remote(request.HttpContext)))
                     directory.SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
                 return chat.Summary();
             }
@@ -212,7 +206,7 @@ internal static class ModelSettings
                 {
                     var doc = chat.Document;
                     var full = chat.Permission == WebChat.FullAccess;
-                    chat.Configure(doc.Model, doc.ReadOnly, doc.Scope, full, fast: input.Value.GetBoolean());
+                    chat.Configure(doc.Model, doc.ReadOnly, doc.MigratedScope ?? doc.Scope, full, fast: input.Value.GetBoolean());
                 }
             }
             return Results.Ok(SessionOptionsReply(input.Session, input.Provider, input.Model));

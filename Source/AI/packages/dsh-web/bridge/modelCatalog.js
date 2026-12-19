@@ -54,11 +54,12 @@ export function pickerModels(rows) {
   const cursor = rows[0]?.provider === 'cursor' && rows[0]?.externalProtocol === 'acp'
   const codex = rows[0]?.provider === 'codex' && rows[0]?.externalProtocol === 'codex'
   const shortlist = cursor ? cursorRecommendations(rows) : codex ? codexRecommendations(rows) : []
-  const models = sortModelsByFamily(rows.map(({ model: id, modelName, picked, credits, reasoning, fastServiceTier }) => {
+  const models = sortModelsByFamily(rows.map(({ model: id, modelName, picked, credits, reasoning, fastServiceTier, executor }) => {
     const brand = modelBrand(id) ?? modelBrand(modelName)
     return {
       id, name: modelName || id, recommended: cursor || codex ? shortlist.includes(id) : picked,
       ...reasoning ? { reasoning: reasoning.defaultEffort == null ? { efforts: reasoning.efforts } : reasoning } : {},
+      ...executor ? { executor } : {},
       metadata: {
         ...brand ? { brand } : {},
         ...Number.isFinite(credits) ? { credits } : {},

@@ -75,102 +75,152 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 
     public static CodexAgent.CodexModelInfo[] ListAcpModels(ExternalAgent template)
     {
-        if (string.IsNullOrWhiteSpace(template.Command) || !File.Exists(template.Command)) return [];
+        var sess = ProbeAcpAsync(template, Path.GetTempPath(), false, default).GetAwaiter().GetResult();
+        if (sess.ValueKind != JsonValueKind.Object) return [];
         try
         {
-            var group = template.ProviderGroup ?? template.ID;
-            var args = PrepareAcpArgs(template.Args ?? [], group, "read-only");
-            var start = new ProcessStartInfo(template.Command)
+            var effortOpt = ReasoningOption(sess);
+            var efforts = new List<CodexAgent.CodexEffort>();
+            var defaultEffort = StringField(effortOpt, "currentValue");
+            if (effortOpt.ValueKind == JsonValueKind.Object && effortOpt.TryGetProperty("options", out var effOpts) && effOpts.ValueKind == JsonValueKind.Array)
             {
-                WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
-            };
-            foreach (var arg in args) start.ArgumentList.Add(arg);
-            start.Environment.Clear();
-            foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-                "TEMP", "TMP", "TMPDIR", "LANG" })
-                if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
-            if (template.Env != null) foreach (var pair in template.Env) start.Environment[pair.Key] = pair.Value;
+                foreach (var opt in FlattenOptions(effOpts))
+                {
+                    var eid = StringField(opt, "value");
+                    if (!string.IsNullOrWhiteSpace(eid))
+                        efforts.Add(new(eid, StringField(opt, "name") ?? eid, StringField(opt, "description")));
+                }
+            }
+            var models = new List<CodexAgent.CodexModelInfo>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var modelOpt = ModelOption(sess);
+            if (modelOpt.ValueKind == JsonValueKind.Object && modelOpt.TryGetProperty("options", out var mOpts) && mOpts.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var opt in FlattenOptions(mOpts))
+                {
+                    var mid = StringField(opt, "value");
+                    if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
+                    models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
+                }
+            }
+            else if (sess.TryGetProperty("models", out var mObj) && mObj.TryGetProperty("availableModels", out var avail) && avail.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var opt in avail.EnumerateArray())
+                {
+                    var mid = StringField(opt, "modelId");
+                    if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
+                    models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
+                }
+            }
+            return models.ToArray();
+        }
+        catch (InvalidOperationException) { return []; }
+    }
 
+    internal bool SupportsCommands => Protocol == "codex" || Protocol == "acp" && (ProviderGroup ?? ID) is "agy" or "cursor";
+
+    public async Task<object[]> ListCommandsAsync(string cwd, CancellationToken token)
+    {
+        if (!SupportsCommands) return [];
+        if (Protocol == "codex")
+            return await CodexAgent.ListCommandsAsync(StartInfo(cwd, "read-only"), token);
+        var list = await ProbeAcpAsync(this, cwd, true, token);
+        if (list.ValueKind != JsonValueKind.Array) return [];
+        return list.EnumerateArray().Select(item => new { name = StringField(item, "name"), description = StringField(item, "description") })
+            .Where(c => c.name is { Length: > 0 and <= 128 } name && !name.Any(char.IsWhiteSpace) && !name.StartsWith('/'))
+            .DistinctBy(c => c.name).Take(512).ToArray();
+    }
+
+    private ProcessStartInfo StartInfo(string cwd, string permission)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(Command);
+        var start = new ProcessStartInfo(Command)
+        {
+            WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
+        };
+        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission) : (Args ?? []);
+        foreach (var arg in effectiveArgs) start.ArgumentList.Add(arg);
+        // Do not forward model credentials, host control tokens, proxy settings or injected runtimes.
+        start.Environment.Clear();
+        // PowerShell needs PATHEXT to run .cmd hooks in the existing redirected console.
+        foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+            "TEMP", "TMP", "TMPDIR", "LANG" })
+            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
+        if (Env != null) foreach (var pair in Env) start.Environment[pair.Key] = pair.Value;
+
+        return start;
+    }
+
+    private static async Task<JsonElement> ProbeAcpAsync(ExternalAgent template, string cwd, bool commands, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(template.Command) || !File.Exists(template.Command)) return default;
+        try
+        {
+            var start = template.StartInfo(cwd, "read-only");
             using var peer = Process.Start(start);
-            if (peer == null) return [];
+            if (peer == null) return default;
             _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
             peer.StandardInput.NewLine = "\n";
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
             var seq = 0;
 
-            JsonElement? Request(string method, object @params)
+            var updates = new Dictionary<string, JsonElement>();
+            async Task<JsonElement?> Receive(int? id, string? sessionID = null)
             {
-                var id = ++seq;
-                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params }, Bridge.Json);
-                peer.StandardInput.WriteLine(json);
-                peer.StandardInput.Flush();
-                while (peer.StandardOutput.ReadLineAsync(timeout.Token).GetAwaiter().GetResult() is { } line)
+                while (await peer.StandardOutput.ReadLineAsync(timeout.Token) is { } line)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     try
                     {
                         using var doc = JsonDocument.Parse(line);
                         var root = doc.RootElement;
-                        if (root.TryGetProperty("id", out var rid) && rid.ValueKind == JsonValueKind.Number && rid.GetInt32() == id)
+                        if (commands && StringField(root, "method") == "session/update" &&
+                            root.TryGetProperty("params", out var data) && StringField(data, "sessionId") is { } sid &&
+                            data.TryGetProperty("update", out var update) && StringField(update, "sessionUpdate") == "available_commands_update" &&
+                            update.TryGetProperty("availableCommands", out var list) && list.ValueKind == JsonValueKind.Array)
+                        {
+                            if (sid == sessionID) return list.Clone();
+                            if (id != null) updates[sid] = list.Clone();
+                        }
+                        if (id != null && root.TryGetProperty("id", out var rid) && rid.ValueKind == JsonValueKind.Number && rid.TryGetInt32(out var value) && value == id)
                             return root.TryGetProperty("result", out var res) ? res.Clone() : null;
                     }
-                    catch { }
+                    catch (JsonException) { }
                 }
                 return null;
             }
 
+            async Task<JsonElement?> Request(string method, object @params)
+            {
+                var id = ++seq;
+                var json = JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params }, Bridge.Json);
+                peer.StandardInput.WriteLine(json);
+                peer.StandardInput.Flush();
+                return await Receive(id);
+            }
+
             try
             {
-                var init = Request("initialize", new { protocolVersion = 1, clientCapabilities = new { },
+                var init = await Request("initialize", new { protocolVersion = 1, clientCapabilities = new { },
                     clientInfo = new { name = "Heron.AI", version = "1.0" } });
-                if (init == null) return [];
-                var session = Request("session/new", new { cwd = Path.GetTempPath(), mcpServers = Array.Empty<object>() });
-                if (session is not { ValueKind: JsonValueKind.Object } sess) return [];
+                if (init == null) return default;
+                var session = await Request("session/new", new { cwd, mcpServers = Array.Empty<object>() });
+                if (session is not { ValueKind: JsonValueKind.Object } sess) return default;
 
-                var effortOpt = ReasoningOption(sess);
-                var efforts = new List<CodexAgent.CodexEffort>();
-                var defaultEffort = StringField(effortOpt, "currentValue");
-                if (effortOpt.ValueKind == JsonValueKind.Object && effortOpt.TryGetProperty("options", out var effOpts) && effOpts.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var opt in FlattenOptions(effOpts))
-                    {
-                        var eid = StringField(opt, "value");
-                        if (!string.IsNullOrWhiteSpace(eid))
-                            efforts.Add(new(eid, StringField(opt, "name") ?? eid, StringField(opt, "description")));
-                    }
-                }
-
-                var models = new List<CodexAgent.CodexModelInfo>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                var modelOpt = ModelOption(sess);
-                if (modelOpt.ValueKind == JsonValueKind.Object && modelOpt.TryGetProperty("options", out var mOpts) && mOpts.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var opt in FlattenOptions(mOpts))
-                    {
-                        var mid = StringField(opt, "value");
-                        if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
-                        models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
-                    }
-                }
-                else if (sess.TryGetProperty("models", out var mObj) && mObj.TryGetProperty("availableModels", out var avail) && avail.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var opt in avail.EnumerateArray())
-                    {
-                        var mid = StringField(opt, "modelId");
-                        if (string.IsNullOrWhiteSpace(mid) || !seen.Add(mid)) continue;
-                        models.Add(new(mid, StringField(opt, "name") ?? mid, efforts.ToArray(), defaultEffort, null));
-                    }
-                }
-                return models.ToArray();
+                if (!commands) return sess;
+                if (StringField(sess, "sessionId") is not { Length: > 0 } id) return default;
+                if (updates.TryGetValue(id, out var early)) return early;
+                return await Receive(null, id) ?? default;
             }
             finally
             {
                 try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); } catch { }
             }
         }
-        catch { return []; }
+        catch { return default; }
     }
 
     internal static object[] Input(string text, Upload[]? files, bool codex, bool images = true)
@@ -199,30 +249,15 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         ArgumentException.ThrowIfNullOrWhiteSpace(ID);
         if (Protocol == "ag-ui")
             return await AGUIAgent.RunAsync(this, resumeID, text, channel, checkpoint, token);
-        ArgumentException.ThrowIfNullOrWhiteSpace(Command);
         var cwd = Path.GetFullPath(workspace);
-        var start = new ProcessStartInfo(Command)
-        {
-            WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
-        };
-        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission) : (Args ?? []);
-        foreach (var arg in effectiveArgs) start.ArgumentList.Add(arg);
-        // Do not forward model credentials, host control tokens, proxy settings or injected runtimes.
-        start.Environment.Clear();
-        // PowerShell needs PATHEXT to run .cmd hooks in the existing redirected console.
-        foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-            "TEMP", "TMP", "TMPDIR", "LANG" })
-            if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
-        if (Env != null) foreach (var pair in Env) start.Environment[pair.Key] = pair.Value;
+        var start = StartInfo(cwd, permission);
 
         if (Protocol == "codex")
         {
             var effectiveEffort = string.IsNullOrWhiteSpace(effortOverride) ? (Effort ?? "medium") : effortOverride;
             var tier = FastServiceTier != null ? (fast ? FastServiceTier : "default") : null;
             return await CodexAgent.RunAsync(start, resumeID, text, channel.Text, channel.ApproveAsync, token, Model!, effectiveEffort,
-                permission, registerSteer, checkpoint, (key, title, status) => channel.Activity(key, title, status), tier, channel.Reasoning, files, workflow, additionalRoots);
+                permission, registerSteer, checkpoint, (key, title, status, detail) => channel.Activity(key, title, status, detail: detail), tier, channel.Reasoning, files, workflow, additionalRoots);
         }
 
         using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");
@@ -231,7 +266,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var sequence = 0;
         bool images = false;
         var receivedText = false;
-        var tools = new Dictionary<string, string>();
+        var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail)>();
         string? sessionId = null;
         var permissions = new Dictionary<string, Task>();
         var write = new SemaphoreSlim(1, 1);
@@ -339,14 +374,25 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                         && StringField(tool, "toolCallId") is { Length: > 0 } key)
                     {
                         // Keep raw tool arguments in the live permission prompt, never in the transcript.
-                        var kind = StringField(tool, "kind");
-                        tools[key] = kind is "read" or "edit" or "delete" or "move" or "search" or
-                            "execute" or "think" or "fetch" or "switch_mode" ? "ACP · " + kind : tools.GetValueOrDefault(key, "ACP");
+                        var previousTool = tools.GetValueOrDefault(key);
+                        var kind = StringField(tool, "kind") ?? previousTool.Kind ?? "other";
+                        var title = StringField(tool, "title")?.Trim();
+                        if (string.IsNullOrEmpty(title)) title = previousTool.Title ?? "";
+                        var path = ToolPath(tool) ?? previousTool.Path;
+                        var detail = ToolDetail(tool) ?? previousTool.Detail;
+                        tools[key] = (kind, title.Length > 256 ? title[..256] + "…" : title, path, detail);
+                        var label = kind is "read" or "edit" or "delete" or "move" or "search" or
+                            "execute" or "think" or "fetch" or "switch_mode" ? "ACP · " + kind : "ACP · other";
+                        var summary = tools[key].Title;
+                        if (path != null && kind is "read" or "edit" or "move" or "delete")
+                            summary = summary.Length == 0 || summary.Contains(path, StringComparison.OrdinalIgnoreCase)
+                                ? path : $"{path} — {summary}";
+                        if (summary.Length > 0) label += " · " + summary;
                         var status = StringField(tool, "status") switch
                         {
                             "completed" => "completed", "failed" => "failed", _ => "running"
                         };
-                        channel.Activity("acp-" + TurnStore.Hash(key), tools[key], status);
+                        channel.Activity("acp-" + TurnStore.Hash(key), label, status, detail: detail);
                     }
                     continue;
                 }
@@ -504,6 +550,43 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         }
         return matches.Count == 1 ? matches.Single()
             : throw new ExternalAgentException("ACP 未提供唯一匹配的模型，已停止发送。");
+    }
+
+    private static string? ToolPath(JsonElement tool)
+    {
+        var paths = new List<string>();
+        foreach (var field in new[] { "locations", "content" })
+            if (tool.TryGetProperty(field, out var entries) && entries.ValueKind == JsonValueKind.Array)
+                foreach (var entry in entries.EnumerateArray())
+                    if (StringField(entry, "path") is { Length: > 0 } path)
+                        paths.Add(Path.GetFileName(path));
+        if (paths.Count == 0 && tool.TryGetProperty("rawInput", out var input))
+            foreach (var key in new[] { "file_path", "path", "filePath", "TargetFile", "AbsolutePath" })
+                if (StringField(input, key) is { Length: > 0 } path) { paths.Add(Path.GetFileName(path)); break; }
+        var summary = string.Join(", ", paths.Where(p => p.Length > 0).Distinct().Take(3));
+        return summary.Length == 0 ? null : summary[..Math.Min(256, summary.Length)];
+    }
+
+    private static string? ToolDetail(JsonElement tool)
+    {
+        if (tool.TryGetProperty("content", out var entries) && entries.ValueKind == JsonValueKind.Array)
+        {
+            var changes = new List<string>();
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (StringField(entry, "type") != "diff" || StringField(entry, "path") is not { } path) continue;
+                var before = StringField(entry, "oldText");
+                var after = StringField(entry, "newText");
+                var action = before == null ? "新增" : after == null ? "删除" : "修改";
+                changes.Add($"{action} {Path.GetFileName(path)}");
+                if (changes.Count == 20) break;
+            }
+            if (changes.Count != 0) return string.Join("\n", changes);
+        }
+        if (tool.TryGetProperty("rawOutput", out var output) && output.ValueKind == JsonValueKind.Object &&
+            output.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var exit))
+            return $"退出码 {exit}";
+        return null;
     }
 
     private static string? StringField(JsonElement data, string name) =>

@@ -27,6 +27,12 @@ async function peer() {
     if (method === 'initialize') {
       check.equal(process.env.HERON_MAF_TEST_SECRET, undefined)
       reply({})
+    } else if (method === 'skills/list') {
+      check.deepEqual(params.cwds, [process.cwd()])
+      reply({ data: [{ skills: [
+        { name: 'pick', description: 'Pick fruit', enabled: true, path: 'mock-skill' },
+        { name: 'hidden', enabled: false, path: 'disabled' },
+      ] }] })
     } else if (method === 'thread/start' || method === 'thread/resume') {
       resume = method === 'thread/resume'
       if (resume) check.equal(params.threadId, threadId)
@@ -35,7 +41,8 @@ async function peer() {
       reply({ thread: { id: threadId } })
     } else if (method === 'turn/start') {
       turnId = resume ? 'second' : 'first'
-      check.equal(params.input[0].text, turnId)
+      check.equal(params.input[0].text, resume ? turnId : '$pick first')
+      if (!resume) check.deepEqual(params.input[1], { type: 'skill', name: 'pick', path: 'mock-skill' })
       check.equal(params.effort, 'low')
       check.equal(params.model, 'fixture')
       check.equal(params.sandboxPolicy.type, 'workspaceWrite')
@@ -78,13 +85,13 @@ async function peer() {
   }
 }
 
-async function launch(t, protocol, fixture) {
+async function launch(t, protocol, fixture, providerGroup) {
   const root = await mkdtemp(path.join(tmpdir(), 'agent-external-'))
   const workspace = path.join(root, 'workspace'), config = path.join(root, 'settings.json')
   await mkdir(workspace)
   const transport = typeof fixture === 'function' ? { effort: 'low', command: process.execPath,
     args: ['--input-type=module', '-e', 'await (' + fixture.toString() + ')()'] } : fixture
-  const externalAgents = [{ id: protocol, protocol, model: 'fixture', ...transport }]
+  const externalAgents = [{ id: protocol, protocol, providerGroup, model: 'fixture', ...transport }]
   await writeFile(config, JSON.stringify({ externalAgents, discoverLocalAgents: false }))
   const system = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|windir|systemroot|dotnet_root|temp|tmp)$/i.test(key)))
   const host = spawn('dotnet', [dll, '--web', '--config', config, '--state-dir', root, '--workspace', workspace],
@@ -201,7 +208,8 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   const { chat, call, until, workspace } = await launch(t, 'codex', peer)
   const first = crypto.randomUUID(), second = crypto.randomUUID()
   const turns = chat + '/turns', route = turns + '/' + first
-  assert.equal((await call(turns, { id: first, text: 'first' })).status, 202)
+  assert.deepEqual(await (await call(chat + '/commands')).json(), [{ name: 'pick', description: 'Pick fruit' }])
+  assert.equal((await call(turns, { id: first, text: '/pick first' })).status, 202)
   const { pending } = await until(s => s.pending)
   assert.match(pending.child.name, /^Codex picker · [A-F0-9]{8}$/)
   assert.equal(JSON.parse(pending.arguments).command, 'mock picker')
@@ -241,7 +249,13 @@ async function acpPeer() {
     const respond = result => send({ id, result })
     if (method === 'initialize') respond({ protocolVersion: 1, agentCapabilities: { loadSession: true },
       _meta: { steering: { supported: true, idleBehavior: 'promptRequired' } } })
-    if (method === 'session/new') respond({ sessionId, ...config('unrelated') })
+    if (method === 'session/new') {
+      respond({ sessionId, ...config('unrelated') })
+      for (const sid of ['foreign', sessionId]) send({ method: 'session/update', params: { sessionId: sid,
+        update: { sessionUpdate: 'available_commands_update', availableCommands: [
+          { name: sid === sessionId ? 'orchard' : 'other', description: 'Fruit' }, { name: 'orchard' }, { name: 'invalid name' },
+        ] } } })
+    }
     if (method === 'session/load') {
       check.equal(params.sessionId, sessionId)
       loaded = true
@@ -258,6 +272,15 @@ async function acpPeer() {
       check.equal(params.prompt[0].text, loaded ? 'next' : 'begin')
       if (loaded) { say('plum'); respond({ stopReason: 'end_turn' }); continue }
       pending = id
+      for (const update of [
+        { sessionUpdate: 'tool_call', kind: 'read', title: 'Reading fruit', rawInput: { secret: 'fixture-only' } },
+        { sessionUpdate: 'tool_call_update', status: 'completed' },
+      ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'fruit', ...update } } })
+      for (const update of [
+        { sessionUpdate: 'tool_call', kind: 'edit', locations: [{ path: 'tree/fruit.txt' }] },
+        { sessionUpdate: 'tool_call_update', content: [{ type: 'diff', path: 'tree/fruit.txt', oldText: 'fixture-only', newText: 'apple' }] },
+        { sessionUpdate: 'tool_call_update', status: 'completed' },
+      ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'edit', ...update } } })
       send({ id: 'choice', method: 'session/request_permission', params: { sessionId,
         toolCall: { toolCallId: 't', kind: 'read', title: 'fixture-only' },
         options: [{ kind: 'allow_always', optionId: 'all' }, { kind: 'allow_once', optionId: 'once' }] } })
@@ -280,7 +303,8 @@ async function acpPeer() {
 test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
   skip: !existsSync(dll) && 'requires npm run build', timeout: 30000
 }, async t => {
-  const { chat, call, until } = await launch(t, 'acp', acpPeer)
+  const { chat, call, until } = await launch(t, 'acp', acpPeer, 'agy')
+  assert.deepEqual(await (await call(chat + '/commands')).json(), [{ name: 'orchard', description: 'Fruit' }])
   const first = crypto.randomUUID()
   const turns = chat + '/turns', route = turns + '/' + first
   assert.equal((await call(turns, { id: first, text: 'begin' })).status, 202)
@@ -292,6 +316,8 @@ test('ACP negotiates a model on new and load, processes steering during approval
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'completed'])
   assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
+  assert.ok(rounds[0].items.some(i => i.text === 'ACP · edit · fruit.txt' && i.detail === '修改 fruit.txt' && i.status === 'completed'))
+  assert.ok(rounds[0].items.some(i => i.text === 'ACP · read · Reading fruit' && i.status === 'completed'))
   assert.doesNotMatch(JSON.stringify(rounds), /fixture-only|old-replay/)
 })
 

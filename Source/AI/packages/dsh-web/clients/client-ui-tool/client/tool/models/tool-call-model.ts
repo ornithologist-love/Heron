@@ -45,6 +45,7 @@ export const VARIANT_TITLE_KEYS = {
  */
 const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   bash: 'bash',
+  exec_command: 'bash',
   // The PowerShell twin is a shell tool: the bash row family (icon, colors)
   // with its own title from TOOL_TITLE_KEYS, not the generic `others` row.
   pwsh: 'bash',
@@ -287,7 +288,7 @@ function argumentSummary(
     const path = args.complete('file_path') ? args.text('file_path') : undefined
     // Decoding text can discover an invalid escape and make complete() false.
     const filePath = path !== undefined && path !== '' && args.complete('file_path') ? firstLine(path) : undefined
-    return { summary: filePath === undefined ? '' : abbreviateHomePath(relativizeToCwd(filePath, cwd), home), filePath }
+    return { summary: filePath === undefined ? firstLine(args.text('description') ?? '') : abbreviateHomePath(relativizeToCwd(filePath, cwd), home), filePath }
   }
   const description = args.text('description')
   return { summary: description === undefined ? '' : firstLine(description), filePath: undefined }

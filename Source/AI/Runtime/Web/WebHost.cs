@@ -434,6 +434,16 @@ internal static class WebHost
             return Results.Ok(new { data = image.Base64, image.MediaType });
         });
         app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
+        app.MapGet("/api/chats/{id}/commands", async (string id, HttpContext ctx, CancellationToken token) =>
+        {
+            if (Remote(ctx)) throw new UnauthorizedAccessException();
+            WorkspaceFiles.Local(ctx);
+            var doc = OpenChat(id).Document;
+            if (workspaces.ByPath(doc.Workspace) == null) throw new UnauthorizedAccessException();
+            var agent = models.Get(doc.Model).Agent;
+            ctx.Response.Headers.CacheControl = "no-store";
+            return agent == null ? Array.Empty<object>() : await agent.ListCommandsAsync(doc.Workspace, token);
+        });
         // WebView's HTTP/1.1 connection pool must stay available for prompts and approvals.
         app.MapGet("/chat-stream/{id}", async (string id, HttpContext ctx) =>
         {

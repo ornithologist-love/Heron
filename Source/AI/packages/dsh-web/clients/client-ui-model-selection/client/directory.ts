@@ -173,7 +173,14 @@ export class ModelDirectory {
     // Keep the shared catalog intact for new chats and settings; filter only this session's choices.
     const provider = projected?.next?.provider
     const blank = this.session.getSnapshot().blank
-    const groups = (catalog.value?.groups ?? []).filter(group => blank || group.id === provider)
+    const all = catalog.value?.groups ?? []
+    const executor = all.find(group => group.id === provider)?.models
+      .find(model => model.id === projected?.next?.model)?.executor
+    const groups = blank ? all : all.flatMap(group => {
+      const models = group.models.filter(model => executor === undefined
+        ? group.id === provider : model.executor === executor)
+      return models.length ? [{ ...group, models }] : []
+    })
     const failures = (catalog.value?.failures ?? []).filter(failure => blank || failure.id === provider)
     const reasoning = intended === undefined ? undefined : this.catalog.reasoningFor(intended)
     const effort = intended?.reasoningEffort ?? reasoning?.defaultEffort

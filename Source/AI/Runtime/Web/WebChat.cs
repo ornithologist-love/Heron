@@ -214,7 +214,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
         var reset = previous.Rounds.Count == 0;
-        document = previous with { Model = model, ReadOnly = readOnly, Scope = scope, MigratedScope = scope == previous.Scope ? previous.MigratedScope : null,
+        // Scope keys the original turn store. A route change only moves the validated binding.
+        document = previous with { Model = model, ReadOnly = readOnly, Scope = reset ? scope : previous.Scope,
+            MigratedScope = reset || scope == previous.Scope ? null : scope,
             ConfirmedFullAccess = fullAccess,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
