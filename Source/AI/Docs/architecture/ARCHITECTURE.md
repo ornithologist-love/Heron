@@ -22,6 +22,8 @@ DSH Web 源码由 Heron.AI 直接维护在 `packages/dsh-web/`。`shell-src` 提
 
 ## 2. 启动与插件组合
 
+Web 服务使用动态端口时，直接保留 Kestrel 已绑定且可供浏览器访问的回环套接字，避开特权端口与 [Fetch 禁用端口](https://fetch.spec.whatwg.org/#port-blocking)。显式指定的监听端口保持不变。
+
 Windows x64 发行包内含 .NET 和 ASP.NET Core 8。`Runtime/Heron.AI.csproj` 直接引用同仓的 `Heron.Pregel`，编排工具在 `Runtime/Workflow/` 内随运行时编译。AI 运行包与框架 NuGet 包分别交付。Facade 和自动化宿主直接执行 `AIHost/maf/HeronAI.exe`。开发环境也可用 `dotnet AIHost/maf/Heron.AI.MAF.dll`。Web 服务独占状态目录的写入锁，生成随机浏览器令牌，在标准输出报告就绪。工作区控制使用独立令牌，详见[宿主契约](HOST-INTEGRATION.md)。
 
 同一程序按启动参数提供 Web、无头推理、ACP、自动化和插件管理。构建工具将受信的内容包和 Agent Plugin 投影为 `<app>/AIHost/maf/plugins.json` 与 `<app>/AIHost/maf/plugins/`。运行时从清单、个人安装目录和启停选择生成工具及技能目录。发行包包含 DSH Web 静态资源和许可。

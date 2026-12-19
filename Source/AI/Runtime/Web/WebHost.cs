@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -44,6 +47,37 @@ internal static class WebHost
             try { Bridge.Send(new { @event = "activity", busy = _running > 0 }); }
             catch (IOException) { } // The desktop may already have closed its output pipe.
         }
+    }
+
+    // Custom OS dynamic ranges can overlap https://fetch.spec.whatwg.org/#port-blocking.
+    // Keep rejected sockets bound until Kestrel owns an acceptable socket. Probing a
+    // free port and binding it again would let another process take it in between.
+    internal static void UseBrowserPorts(SocketTransportOptions options)
+    {
+        var bind = options.CreateBoundListenSocket;
+        options.CreateBoundListenSocket = endpoint =>
+        {
+            if (endpoint is not IPEndPoint { Port: 0 }) return bind(endpoint);
+            List<Socket>? rejected = null;
+            try
+            {
+                // Fetch excludes 19 non-privileged ports. Bound retries even on a
+                // system that hands out the same rejected address repeatedly.
+                for (var attempt = 0; attempt < 20; attempt++)
+                {
+                    var socket = bind(endpoint);
+                    if (socket.LocalEndPoint is not IPEndPoint { Port: < 1024 or 1719 or 1720 or 1723 or 2049 or
+                        3659 or 4045 or 4190 or 5060 or 5061 or 6000 or 6566 or >= 6665 and <= 6669 or 6679 or 6697 or 10080 })
+                        return socket;
+                    (rejected ??= []).Add(socket);
+                }
+                throw new IOException("No browser-accessible loopback port available.");
+            }
+            finally
+            {
+                if (rejected != null) foreach (var socket in rejected) socket.Dispose();
+            }
+        };
     }
 
     public static async Task RunAsync(string[] args)
@@ -165,6 +199,7 @@ internal static class WebHost
             ContentRootPath = AppContext.BaseDirectory, WebRootPath = root
         });
         builder.Logging.ClearProviders();
+        builder.Services.Configure<SocketTransportOptions>(UseBrowserPorts);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.AddServerHeader = false;
