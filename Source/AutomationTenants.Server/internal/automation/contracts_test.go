@@ -100,6 +100,30 @@ func seedRun(t *testing.T, s *service, tenant string) string {
 }
 
 // Anchor: Docs/automation-tenants-server.md#durability
+func TestLargeSnapshotIsAcceptedOnlyForRunReports(t *testing.T) {
+	s := mockService(t)
+	id := seedRun(t, s, "orchard")
+	const prefix = "/api/agent/automation/runs/"
+	payload := `{"machine_name":"orchard-box","snapshot":{"run_id":"mock-local","task_id":"job","status":"failed","revision":7,"items":"` +
+		strings.Repeat("x", 16<<20) + `"},"logs_complete":true}`
+	post := func(action string) int {
+		reply := httptest.NewRecorder()
+		s.serve(reply, httptest.NewRequest(http.MethodPost, prefix+id+"/"+action, strings.NewReader(payload)))
+		return reply.Code
+	}
+	if code := post("report"); code != http.StatusOK {
+		t.Fatalf("large run snapshot: HTTP %d", code)
+	}
+	run := s.store.states["orchard"].Runs[id]
+	if run.State != "failed" || !run.LogsComplete || len(run.Snapshot) <= 16<<20 {
+		t.Fatalf("incomplete terminal report: state=%s complete=%t bytes=%d", run.State, run.LogsComplete, len(run.Snapshot))
+	}
+	if code := post("logs"); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("ordinary JSON limit: HTTP %d", code)
+	}
+}
+
+// Anchor: Docs/automation-tenants-server.md#durability
 func TestReportReplayPersistsOnlyWhenRunOrDescendantsChange(t *testing.T) {
 	s := mockService(t)
 	id := seedRun(t, s, "orchard")

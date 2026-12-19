@@ -78,14 +78,26 @@ func sendJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, value any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024*1024)
+	limit := int64(16 << 20)
+	// Run reports carry the complete graph snapshot, including artifact metadata.
+	if _, ok := value.(*ReportRequest); ok {
+		limit = 64 << 20
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
+	decodeError := func(err error, message string) error {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			return fault(http.StatusRequestEntityTooLarge, "请求 JSON 超出大小限制。")
+		}
+		return fault(http.StatusBadRequest, message)
+	}
 	if err := decoder.Decode(value); err != nil {
-		return fault(400, "请求 JSON 格式无效或超出大小限制。")
+		return decodeError(err, "请求 JSON 格式无效。")
 	}
 	var extra any
-	if decoder.Decode(&extra) != io.EOF {
-		return fault(400, "请求必须只有一个 JSON 对象。")
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return decodeError(err, "请求必须只有一个 JSON 对象。")
 	}
 	return nil
 }
