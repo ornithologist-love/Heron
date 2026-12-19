@@ -241,7 +241,7 @@ internal sealed class TurnStore : IDisposable
                 var reduced = await compactor.PrepareAsync(full, InnerClient, options, path, Account, cancellationToken);
                 if (File.Exists(overflowPath + "-summary-0"))
                     reduced = await compactor.PrepareAsync(reduced, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
-                if (!ReferenceEquals(reduced, full)) UseLocalHistory(reduced);
+                if (options?.ConversationId == null || !ReferenceEquals(reduced, full)) UseLocalHistory(reduced);
             }
             // Some providers end an error stream without throwing. Do not commit
             // metadata-only frames, but allow tool-only steps (including handoff).

@@ -97,9 +97,14 @@ internal sealed class ContextCompactor(int window, int output)
     // prefix when estimating pressure, but keep the wire request incremental if it fits.
     public ChatMessage[] FullHistory(ChatMessage[] delta, ChatOptions? options)
     {
-        if (options?.ConversationId == null || StoredHistory == null) return delta;
-        var start = Start(delta);
-        return [.. delta[..start], .. StoredHistory(), .. delta[start..]];
+        if (options?.ConversationId != null && StoredHistory != null)
+        {
+            var start = Start(delta);
+            delta = [.. delta[..start], .. StoredHistory(), .. delta[start..]];
+        }
+        // Earlier checkpoints in this turn are already reflected in the new service cursor.
+        // Apply them to the local fallback before deciding whether we need another summary.
+        return Changed ? Apply(delta) : delta;
     }
 
     // MAF changes source attribution when it moves a request into chat history.
@@ -211,7 +216,6 @@ internal sealed class ContextCompactor(int window, int output)
     public async Task<ChatMessage[]> PrepareAsync(ChatMessage[] messages, IChatClient client, ChatOptions? options,
         string path, Action<UsageDetails> account, CancellationToken token, bool overflow = false, bool manual = false)
     {
-        messages = Apply(messages);
         var available = window - output;
         // Small local windows cannot reserve the full DSH headroom.
         var reserve = available - Headroom > available * .16 ? Headroom : available / 5;

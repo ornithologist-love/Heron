@@ -872,17 +872,18 @@ test('live subscribers see the same completed turn and reconnecting never repeat
 
 const responses = { limits: { model: 'gpt-mock', api: 'openai-responses' }, orchestrate: false }
 
-function responsesStream(body, step, messages) {
+function responsesStream(body, step, messages, tool) {
   return res => {
     const output = messages.map(([id, phase, text]) => ({ id, phase, type: 'message', role: 'assistant', status: 'completed',
       content: [{ type: 'output_text', text, annotations: [], logprobs: [] }] }))
+    if (tool) output.push(tool)
     const response = { id: 'orchard-' + step, object: 'response', model: body.model, created_at: 1,
       status: 'completed', output, tools: [], metadata: {}, parallel_tool_calls: true }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const event = (type, data) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')
     event('response.created', { response: { ...response, status: 'in_progress', output: [] } })
     output.forEach((item, output_index) => {
-      const deltas = messages[output_index][3]
+      const deltas = messages[output_index]?.[3]
       if (deltas) {
         event('response.output_item.added', { item: { ...item, content: [], status: 'in_progress' }, output_index })
         // Some compatible endpoints only declare the phase on the opening frame.
@@ -957,19 +958,31 @@ test('only an explicit missing Responses cursor can retry with the local convers
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('automatic compaction includes remote history and replaces the cursor with a local checkpoint', webOptions, async t => {
-  const fixture = await webFixture(t, (body, step) => responsesStream(body, step,
-    [['m', 'final_answer', step === 2 ? 'orchard notes' : 'fruit']]),
-    { ...responses, limits: { ...responses.limits, window: 60000, output: 36000 } })
+  const fixture = await webFixture(t, (body, step) => {
+    if (step === 3) return responsesStream(body, step, [], {
+      type: 'function_call', id: 'fc-fruit', call_id: 'fruit', status: 'completed',
+      name: 'tool_search', arguments: JSON.stringify({ query: 'file_memory_ls' }),
+    })
+    if (step === 4) return { error: { code: 'previous_response_not_found', message: 'Expired' } }
+    return responsesStream(body, step, [['m', 'final_answer', step === 2 ? 'orchard notes' : 'fruit']])
+  }, { ...responses, limits: { ...responses.limits, window: 60000, output: 36000 } })
   const { seen } = fixture
   assert.equal((await sendTurn(fixture, 'old crop ' + 'a'.repeat(46000))).status, 'completed')
   const round = await sendTurn(fixture, 'new crop ' + 'b'.repeat(36000))
   assert.equal(round.status, 'completed')
   assert.ok(round.items.some(i => i.role === 'compaction' && i.text === 'orchard notes'))
-  assert.ok(seen.slice(1).every(r => !r.previous_response_id))
+  assert.ok(!seen[1].previous_response_id && !seen[2].previous_response_id)
   assert.match(JSON.stringify(seen[1].input), /old crop/)
   assert.doesNotMatch(JSON.stringify(seen[1].input), /new crop/)
   assert.match(JSON.stringify(seen[2].input), /orchard notes.*new crop/)
   assert.doesNotMatch(JSON.stringify(seen[2].input), /old crop/)
+  assert.equal(seen[3].previous_response_id, 'orchard-3')
+  assert.deepEqual(seen[3].input.map(i => i.type), ['function_call_output'])
+  assert.equal(seen.length, 5)
+  assert.ok(!seen[4].previous_response_id)
+  assert.deepEqual(seen[4].input.slice(0, 2), seen[2].input)
+  assert.deepEqual(seen[4].input.slice(2).map(i => [i.type, i.call_id]),
+    [['function_call', 'fruit'], ['function_call_output', 'fruit']])
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
