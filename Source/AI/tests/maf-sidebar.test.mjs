@@ -228,6 +228,18 @@ test('a manual checkpoint arriving after turn end renders once without replaying
   assert.equal(compactionDefinition.buildViewNode({ matches }).data.summary, 'pear')
   assert.equal((await reader.read()).value.event.data.compactionId, 'two')
   await reader.cancel()
+
+  // A continuation starts with a checkpoint alone. No preceding turn sets its clock.
+  host.follow = (_, accept) => {
+    accept({ chat: { ...chat, updated: 1234 }, seed: [round.items[1]], from: 0, rounds: [] })
+    return () => {}
+  }
+  const fresh = host.remote.session.follow({ address: { sessionId: chat.id } }, new AbortController().signal).getReader()
+  const { records } = (await fresh.read()).value
+  assert.deepEqual(records.map(({ event }) => [event.type, event.time]), [
+    ['compaction/start', 1234], ['compaction/summary', 1234], ['compaction/end', 1234],
+  ])
+  await fresh.cancel()
 })
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent

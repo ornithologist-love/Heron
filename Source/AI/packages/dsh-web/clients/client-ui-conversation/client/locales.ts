@@ -7,8 +7,29 @@ export const NS = 'conversation'
 const PLAN_NEXT_ACTION_ZH = '描述你的任务以生成计划'
 const PLAN_NEXT_ACTION_EN = 'describe your task to generate plan'
 
+const historyEN = {
+  'history.hint': 'This conversation is read-only. The selected model will use tokens to summarize it. Only the summary goes into the new chat.',
+  'history.model': 'Summary model',
+  'history.select': 'Choose an API provider and model to continue.',
+  'history.archived': 'Restore this archived DSH conversation to continue in a new chat.',
+  'history.saved': 'This is the original DSH conversation. The summary is saved in the new chat.',
+  'history.continue': 'Summarize and continue in a new chat',
+  'history.busy': 'Summarizing…',
+  'history.open': 'Open continued chat',
+  'history.failed': 'Could not create a summary. Try again.',
+}
+
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'history.hint': '旧会话仅供查看。压缩会消耗所选模型的额度，新会话只带入摘要。',
+  'history.model': '压缩模型',
+  'history.select': '请先选择可用的 API 渠道和模型。',
+  'history.archived': '这条旧版会话已归档，恢复后可压缩并在新会话继续。',
+  'history.saved': '这里保留了旧版会话原文，摘要已保存在新会话中。',
+  'history.continue': '压缩并在新会话继续',
+  'history.busy': '正在压缩历史会话…',
+  'history.open': '打开续聊会话',
+  'history.failed': '压缩未完成，请重试。',
   'quote.remove': '移除引用',
   'shortcut.newline': '换行',
   'shortcut.complementary': '使用互补的 Queue／Steer 方式',
@@ -414,6 +435,7 @@ export type ConversationKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  ...historyEN,
   'quote.remove': 'Remove quote',
   'shortcut.newline': 'New line',
   'shortcut.complementary': 'Use the complementary Queue / Steer action',
@@ -818,6 +840,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...historyEN,
   'quote.remove': '引用を削除',
   'shortcut.newline': '改行',
   'shortcut.complementary': '補助のキュー / 実行中の指示変更を使用',
@@ -1220,6 +1243,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...historyEN,
   'quote.remove': 'Eliminar cotización',
   'shortcut.newline': 'Nueva linea',
   'shortcut.complementary': 'Usar la acción alternativa de poner en cola o redirigir',
@@ -1624,6 +1648,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...historyEN,
   'quote.remove': 'Supprimer le devis',
   'shortcut.newline': 'Nouvelle ligne',
   'shortcut.complementary': 'Utiliser l’action alternative de mise en attente ou de guidage',
@@ -2028,6 +2053,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...historyEN,
   'quote.remove': 'Zitat entfernen',
   'shortcut.newline': 'Neue Zeile',
   'shortcut.complementary': 'Die alternative Aktion zum Vormerken oder Lenken verwenden',
@@ -2432,6 +2458,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...historyEN,
   'quote.remove': 'Удалить цитату',
   'shortcut.newline': 'Новая линия',
   'shortcut.complementary': 'Использовать альтернативное действие: поставить в очередь или направить',
@@ -2836,6 +2863,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...historyEN,
   'quote.remove': 'Remover cotação',
   'shortcut.newline': 'Nova linha',
   'shortcut.complementary': 'Usar a ação alternativa de enfileirar ou orientar',

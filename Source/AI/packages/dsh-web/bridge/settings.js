@@ -63,6 +63,7 @@ function installModelDirectory(host) {
   host.modelSelection = chat => {
     const base = route(host.info.models.find(m => m.id === chat.model))
     const next = base && chat.effort ? { ...base, reasoningEffort: chat.effort } : base
+    if (chat.dshHistory) return { lastUsed: null, next, requiredExecutor: 'api' }
     return { lastUsed: chat.blank ? null : next, next }
   }
   const sharedFull = new Set()
@@ -74,7 +75,7 @@ function installModelDirectory(host) {
   }
   const configure = async (id, change) => {
     const chat = await host.api('chats/' + encodeURIComponent(id) + '/configuration', change)
-    if (change.model != null || change.effort != null) {
+    if (!chat.dshHistory && (change.model != null || change.effort != null)) {
       host.info.defaultModel = chat.model
       host.info.defaultEffort = chat.effort ?? null
     }

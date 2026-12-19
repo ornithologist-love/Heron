@@ -61,8 +61,8 @@ interface EffortChoice {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, resolveText, offersProviderSetup, t, renderSlot }:
-  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
+  { locked, modelOnly, onSelectingChange, available, directory, load, select, resolveText, offersProviderSetup, t, renderSlot }:
+  ModelSelectInjected & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'modelOnly' | 'onSelectingChange'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<
       'conversation.input.model.label' | 'conversation.input.model.options'
       | 'conversation.input.model.icon' | 'conversation.input.model.badge'
@@ -170,6 +170,8 @@ export function ModelSelect(
     ], [reasoning, t])
   const { pending } = state
   const busy = pending !== null
+  const direct = modelOnly || currentChoice === undefined
+  useLayoutEffect(() => { onSelectingChange?.(busy) }, [onSelectingChange, busy])
 
   const reload = (): void => {
     lastActionRef.current = 'load'
@@ -242,8 +244,8 @@ export function ModelSelect(
     triggerRef.current?.focus()
     setQuery('')
     setHighlightedIndex(null)
-    if (currentChoice === undefined) paneFocus.current = 'drill'
-    setPane(currentChoice === undefined ? 'model' : 'root')
+    if (direct) paneFocus.current = 'drill'
+    setPane(direct ? 'model' : 'root')
     setOpen(true)
     reload()
   }
@@ -297,7 +299,7 @@ export function ModelSelect(
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of a drilled pane first, then closes.
-      if (pane !== 'root' && currentChoice !== undefined) back(pane)
+      if (pane !== 'root' && !direct) back(pane)
       else close(true)
       return
     }
@@ -325,7 +327,7 @@ export function ModelSelect(
     if (event.key === 'Tab') {
       if (event.shiftKey) {
         event.preventDefault()
-        if (pane !== 'root' && currentChoice !== undefined) back(pane)
+        if (pane !== 'root' && !direct) back(pane)
         else close(true)
         return
       }

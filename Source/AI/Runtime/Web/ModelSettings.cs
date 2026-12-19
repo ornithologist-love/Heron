@@ -118,7 +118,7 @@ internal static class ModelSettings
                 var directory = models();
                 var model = directory.Get(input.Model ?? doc.Model);
                 var previousModel = model;
-                if (modelChanged && !doc.Blank && !(doc.Rounds.Count == 0 && doc.Model.Length == 0))
+                if (modelChanged && !doc.Blank && doc.DSHSource == null && !(doc.Rounds.Count == 0 && doc.Model.Length == 0))
                 {
                     previousModel = directory.Get(doc.Model);
                     if (previousModel.Executor != model.Executor)
@@ -131,7 +131,7 @@ internal static class ModelSettings
                     if (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration)
                         throw new InvalidOperationException("当前会话不支持切换编排模式。");
                 }
-                if (model.Agent != null && doc.Seed.Count != 0 && doc.Rounds.Count == 0)
+                if (model.Agent != null && (doc.DSHSource != null || doc.Seed.Count != 0 && doc.Rounds.Count == 0))
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
                 if (input.Permission != null && model.Agent?.Protocol is "ag-ui")
                     throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
@@ -165,7 +165,8 @@ internal static class ModelSettings
                 chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast, clearEffort,
                     previousModel.Provider.Model, previousModel.ID, input.Orchestrate);
                 if (input.Permission != null) chat.SetSharedTab(tab);
-                if ((input.Model != null || input.Effort != null) && !(model.Agent != null && WebHost.Remote(request.HttpContext)))
+                if (doc.DSHSource == null && (input.Model != null || input.Effort != null) &&
+                    !(model.Agent != null && WebHost.Remote(request.HttpContext)))
                     directory.SaveDefault(model.ID, clearEffort ? null : effort ?? chat.Document.Effort);
                 return chat.Summary();
             }

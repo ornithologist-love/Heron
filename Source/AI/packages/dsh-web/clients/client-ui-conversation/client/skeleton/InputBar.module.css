@@ -10,6 +10,66 @@
   padding: 0 var(--dsh-composer-side-clearance) 4px;
 }
 
+.history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width);
+  padding: 14px 0 12px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.5;
+}
+
+.historyHint, .historyError {
+  flex-basis: 100%;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.historyError {
+  color: var(--dsw-alias-state-error, var(--dsw-alias-label-primary));
+}
+
+.historyModel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.historyModel > :last-child {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  padding: 3px 6px;
+}
+
+.historyAction {
+  margin-inline-start: auto;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--dsw-alias-label-on-color);
+  background: var(--dsw-alias-button-info-fill);
+  cursor: pointer;
+}
+
+.historyAction:hover:not(:disabled) { background: var(--dsw-alias-button-info-hover); }
+.historyAction:disabled { cursor: default; opacity: 0.65; }
+
+@media (max-width: 600px) {
+  .historyAction { width: 100%; }
+}
+
 .dock {
   display: flex;
   align-items: center;

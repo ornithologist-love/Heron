@@ -9,6 +9,10 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     List<WebItem> Seed, List<WebRound> Rounds)
 {
     public string? MigratedScope { get; set; }
+    // Only uncontinued DSH imports are historical documents. Automation previews,
+    // forks and native conversations can also have seed messages.
+    public string? DSHSource { get; set; }
+    public string? ContinuedFrom { get; init; }
     public long? ContextTokens { get; set; }
     public WebPrompt[] Queue { get; set; } = [];
     public WebPrompt[] NextStep { get; set; } = [];
@@ -23,9 +27,10 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         .SelectMany(r => r.Items).Where(i => i.Role == "tool" ||
             i.Role is "user" or "assistant" && i.Parent is null or "main"));
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool Blank => Seed.Count == 0 && Rounds.Count == 0;
+    public bool Blank => DSHSource == null && Seed.Count == 0 && Rounds.Count == 0;
     public WebPrompt Replay(WebItem item, string state)
     {
+        if (item.Role == "compaction") return new("", ContextCompactor.FormatSummary(item.Text));
         if (item.Role == "tool")
         {
             var detail = item.Detail is { Length: > 8192 } s ? s[..8192] + "…" : item.Detail;
@@ -98,6 +103,84 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
 
     private bool _compacting;
+    internal WebChat? Continuation { get; set; }
+
+    internal async Task<WebChat> ContinueHistoryAsync(WebPrompt prompt, HistoryImport history, WebModels models,
+        Workspaces workspaces, HttpRequest request, Action<WebChat> register, CancellationToken token)
+    {
+        if (!Guid.TryParseExact(prompt.ID, "D", out _) || prompt.Text != "" || prompt.Files != null)
+            throw new ArgumentException("无效的历史续聊请求。");
+        ChatDocument original;
+        ChannelModel model;
+        lock (Sync)
+        {
+            original = document;
+            if (Deleted || original.DSHSource == null) throw new InvalidOperationException("请选择旧版会话。");
+            if (Continuation is { Deleted: false } existing)
+            {
+                if (existing.Document.Archived) throw new InvalidOperationException("续聊会话已归档，请先恢复。");
+                return existing;
+            }
+            if (prompt.Mode == "open-history") throw new InvalidOperationException("续聊会话已删除，请刷新后再试。");
+            if (_compacting) throw new InvalidOperationException("正在压缩历史会话。");
+            if (original.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+            if (original.Seed.Count == 0) throw new InvalidOperationException("当前没有可压缩的历史。");
+            model = models.Get(original.Model);
+            if (model.Agent != null) throw new InvalidOperationException("请先选择 API 模型。");
+            if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
+                throw new UnauthorizedAccessException();
+            settings.ValidateChatScope(original, model);
+            _compacting = true;
+            Changed();
+        }
+        WebHost.Activity(true);
+        try
+        {
+            if (workspaces.ByPath(original.Workspace) == null || !settings.IsWorkspace(original.Workspace))
+                throw new InvalidOperationException("工作区不可用，请先恢复工作区。");
+            var rows = history.ForContinuation(original, token);
+            var (window, output) = model.Provider.Limits();
+            // Only the selected model produces the new checkpoint. A DSH checkpoint
+            // replaces the messages it covers in the input, not the model request.
+            var text = string.Join("\n\n", rows.Select(row => $"{row.Role}: {row.Text}"));
+            using var connection = models.Connect(model, request, original.ID, prompt.ID);
+            using var client = connection.CreateClient();
+            string summary;
+            try { summary = await new ContextCompactor(window, output).SummarizeHistoryAsync(client, text, token); }
+            catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException))
+            {
+                // Provider failures may contain the entire transcript or an authorization header.
+                throw new InvalidOperationException("历史压缩未完成，原会话已保留。请重试或更换模型。");
+            }
+            // The MAF reducer skips a one-message history. Use RunBudget's text
+            // estimate until the first native turn reports its actual input.
+            var tokens = (Encoding.UTF8.GetByteCount(ContextCompactor.FormatSummary(summary)) + 2L) / 3;
+            lock (workspaces.Sync)
+            lock (Sync)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Deleted || document.Archived || workspaces.ByPath(original.Workspace) == null)
+                    throw new InvalidOperationException("会话或工作区已变更。");
+                var child = new ChatDocument(Guid.NewGuid().ToString(), original.Model, original.Workspace,
+                    original.ReadOnly || original.ConfirmedFullAccess, settings.ChatScope(model, original.Workspace),
+                    [new("compaction", summary, prompt.ID, Status: "manual")], [])
+                {
+                    Title = string.Concat(SingleLine(document.Title).EnumerateRunes().Take(72)) + " · 续聊",
+                    ContinuedFrom = original.ID, ContextTokens = tokens, Effort = original.Effort,
+                    Fast = original.Fast, Orchestrate = original.Orchestrate
+                };
+                var chat = new WebChat(child, settings);
+                chat.Save();
+                register(chat);
+                return Continuation = chat;
+            }
+        }
+        finally
+        {
+            lock (Sync) { _compacting = false; Changed(); }
+            WebHost.Activity(false);
+        }
+    }
 
 #pragma warning disable MAAI001
     public async Task<object> CompactAsync(WebModels models, HttpRequest request, CancellationToken token)
@@ -163,6 +246,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public object Summary()
     {
         lock (Sync) return new { document.ID, Title = SingleLine(document.Title), document.Model, document.Workspace,
+            dshHistory = document.DSHSource != null, compactingHistory = document.DSHSource != null && _compacting,
+            hasContinuation = Continuation is { Deleted: false },
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
             steering = _active?.Steering, document.ContextTokens,
             document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
@@ -428,6 +513,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     // Only a completed local turn may wake a batch without a new HTTP request.
     public void Start(WebPrompt? incoming, WebModels models, HttpRequest? request, Workspaces workspaces, string? fallbackTurn)
     {
+        if (document.DSHSource != null)
+            throw new InvalidOperationException("旧版会话仅供查看，请压缩后在新会话中继续。");
         if (incoming is { } input)
         {
             if (!Guid.TryParseExact(input.ID, "D", out _) || input.Text == null || input.Text.Length > 500_000 ||

@@ -169,12 +169,12 @@ export class ModelDirectory {
     if (this.disposed) return
     const catalog = this.catalog.store.getSnapshot()
     const projected = modelSelectionProjection(this.projected.getSnapshot())
-    const intended = projected?.next ?? catalog.value?.default
+    const intended = projected?.next ?? (projected?.requiredExecutor ? undefined : catalog.value?.default)
     // Keep the shared catalog intact for new chats and settings; filter only this session's choices.
     const provider = projected?.next?.provider
     const blank = this.session.getSnapshot().blank
     const all = catalog.value?.groups ?? []
-    const executor = all.find(group => group.id === provider)?.models
+    const executor = projected?.requiredExecutor ?? all.find(group => group.id === provider)?.models
       .find(model => model.id === projected?.next?.model)?.executor
     const groups = blank ? all : all.flatMap(group => {
       const models = group.models.filter(model => executor === undefined
@@ -199,8 +199,8 @@ export class ModelDirectory {
       })
       return
     }
-    const selection = projected.next ?? catalog.value.default
-    const routable = catalog.value.groups.some(group => group.id === selection.provider
+    const selection = intended ?? null
+    const routable = selection !== null && groups.some(group => group.id === selection.provider
       && group.models.some(model => model.id === selection.model))
     this.store.set({
       current: selection,

@@ -117,6 +117,7 @@ function hostPathBridge(): HostPathBridge | undefined {
 
 interface WorkspaceNavigation {
   openSession(sessionId: SessionId): void
+  selection: { getSnapshot(): { sessionId?: SessionId } }
   openWorkspace(
     workspaceId: Parameters<ConversationInjected['selectWorkspace']>[0],
     beforeOpen: (sessionId: SessionId) => void,
@@ -497,6 +498,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           stop: undefined,
           retry: undefined,
           compact: undefined,
+          continueHistory: undefined,
           hooks: {
             stopShortcut,
             busyEnter: submissionPolicy.busyEnter,
@@ -578,6 +580,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           },
         stop: () => { stop(sessionId) },
         retry: (failureSeq) => { inputHub.retry(sessionId, failureSeq) },
+        continueHistory: async () => {
+          const child = await sessions.fork({ sessionId, allowMigration: true })
+          // A long checkpoint must not steal focus after the user switches chats.
+          if (workspaceNavigation.selection.getSnapshot().sessionId === sessionId)
+            workspaceNavigation.openSession(child)
+        },
         compact: () => {
           // The host executor logs the command lifecycle; its outcome renders as a flow node.
           sessions.binding(sessionId)?.session.command('/compact').catch((_error: unknown) => {

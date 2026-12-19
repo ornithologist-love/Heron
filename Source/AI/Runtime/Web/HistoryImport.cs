@@ -198,6 +198,72 @@ internal sealed class HistoryImport(WebSettings settings)
 
     public Transcript Load(string id) => ReadFile(_files[id], state);
 
+    // Read old checkpoints only on explicit continuation. The immutable imported
+    // transcript remains authoritative if the old files were removed or edited.
+    public IReadOnlyList<WebItem> ForContinuation(ChatDocument doc, CancellationToken token)
+    {
+        if (doc.DSHSource == null || !_files.TryGetValue(doc.DSHSource, out var path)) return doc.Seed;
+        try
+        {
+            var surface = new CheckpointSurface();
+            var rows = ReadFile(path, checkpoints: surface, token: token).Items;
+            if (surface.Applied && rows.Count == doc.Seed.Count &&
+                rows.Zip(doc.Seed).All(pair => pair.First.Role == pair.Second.Role && pair.First.Text == pair.Second.Text))
+                return surface.Messages.Select(row => row.Item).ToArray();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or
+            InvalidOperationException or FormatException or KeyNotFoundException or ZstdException) { }
+        return doc.Seed;
+    }
+
+    private sealed class CheckpointSurface
+    {
+        public readonly List<(long Seq, WebItem Item)> Messages = [];
+        public bool Applied { get; private set; }
+        private sealed record Checkpoint(string ID, HashSet<long> Replaced, string Text, long Seq);
+        private Checkpoint? _pending;
+        private bool _landed;
+
+        public void Observe(JsonElement root, string? type)
+        {
+            // DSH follows a summary with the replacement user message. Later
+            // summaries refer to that message by its new (often higher) seq.
+            if (_pending != null && type == "user/message" &&
+                root.GetProperty("data").TryGetProperty("source", out var source) &&
+                source.GetProperty("kind").GetString() == "compact-checkpoint" &&
+                source.GetProperty("compactionId").GetString() == _pending.ID &&
+                root.GetProperty("seq").GetInt64() == _pending.Seq)
+                _landed = true;
+            if (type is not ("compaction/summary" or "compaction/end")) return;
+            var data = root.GetProperty("data");
+            if (data.GetProperty("compactionId").GetString() is not { Length: > 0 } id) return;
+            if (type == "compaction/summary")
+            {
+                _pending = null;
+                _landed = false;
+                if (!data.TryGetProperty("shadowedSeqs", out var seqs)) return;
+                var text = string.Join("\n", data.GetProperty("summary").EnumerateArray()
+                    .Where(p => p.GetProperty("type").GetString() == "text").Select(p => p.GetProperty("text").GetString()));
+                if (!string.IsNullOrWhiteSpace(text) && !(data.TryGetProperty("committed", out var saved) &&
+                    saved.ValueKind == JsonValueKind.False))
+                    _pending = new(id, seqs.EnumerateArray().Select(n => n.GetInt64()).ToHashSet(),
+                        text, root.GetProperty("seq").GetInt64() + 1);
+                return;
+            }
+            var pending = _pending;
+            _pending = null;
+            if (!_landed || pending is not { } checkpoint || checkpoint.ID != id ||
+                data.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null ||
+                data.TryGetProperty("status", out var status) && status.GetString() != "completed") return;
+            // A shadowedRange is a pair of surface positions, not a numeric interval.
+            var first = Messages.FindIndex(row => checkpoint.Replaced.Contains(row.Seq));
+            if (first < 0) return;
+            Messages.RemoveAll(row => checkpoint.Replaced.Contains(row.Seq));
+            Messages.Insert(first, (checkpoint.Seq, new("compaction", checkpoint.Text)));
+            Applied = true;
+        }
+    }
+
     private static IEnumerable<string> Lines(string path)
     {
         using var file = File.OpenRead(path);
@@ -207,7 +273,9 @@ internal sealed class HistoryImport(WebSettings settings)
             if (!string.IsNullOrWhiteSpace(line)) yield return line;
     }
 
-    internal static Transcript ReadFile(string path, string? profile = null)
+    internal static Transcript ReadFile(string path, string? profile = null) => ReadFile(path, null, default, profile);
+
+    private static Transcript ReadFile(string path, CheckpointSurface? checkpoints, CancellationToken token, string? profile = null)
     {
         string? title = null;
         var items = new List<WebItem>();
@@ -215,9 +283,11 @@ internal sealed class HistoryImport(WebSettings settings)
         var missing = 0;
         foreach (var line in Lines(path))
         {
+            token.ThrowIfCancellationRequested();
             using var json = JsonDocument.Parse(line);
             var root = json.RootElement;
             var type = root.TryGetProperty("type", out var kind) ? kind.GetString() : null;
+            checkpoints?.Observe(root, type);
             if (type is not ("user/message" or "assistant/message" or "session/title")) continue;
             var data = root.GetProperty("data");
             if (type == "session/title") { title = data.GetProperty("title").GetString(); continue; }
@@ -247,6 +317,7 @@ internal sealed class HistoryImport(WebSettings settings)
                 catch (ArgumentException) { missing += uploads.Count; }
             }
             items.Add(new(type == "user/message" ? "user" : "assistant", text, message));
+            checkpoints?.Messages.Add((root.GetProperty("seq").GetInt64(), items[^1]));
         }
         if (string.IsNullOrWhiteSpace(title) && profile != null)
             title = ProjectionFor(profile, Path.GetFileName(Path.GetDirectoryName(path))!)?.Rows?.Title?.Val;

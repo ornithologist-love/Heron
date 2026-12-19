@@ -289,7 +289,10 @@ class Journal {
     this.send = first ? entry => (entry.type === 'event' ? records : frames).push(entry) : send
     // Historical models may have left the catalog. The renderer uses empty strings for unknown provenance.
     const source = projections.values.modelSelection?.next ?? { provider: '', model: '' }
-    if (first && data.seed?.length) {
+    if (first && data.seed?.length === 1 && data.seed[0].role === 'compaction') {
+      this.time = data.rounds[0]?.started ?? data.chat.updated
+      this.checkpoint(data.seed[0])
+    } else if (first && data.seed?.length) {
       this.append({ id: 'seed', started: data.rounds[0]?.started ?? data.chat.updated,
         items: data.seed, status: 'completed', seed: true }, source)
     }
@@ -352,13 +355,20 @@ export function installSessions(ctx, host) {
       ],
     }))
   }
+  // Agent status and the live input channel can change between durable saves.
+  // Use a monotonic projection cursor without changing the sidebar's last-message time.
+  const revisions = new Map()
   function projections(chat, includeTodos = true) {
     const model = info.models.find(m => m.id === chat.model)
     const todos = includeTodos && activity.get(chat.id)?.todos
-    return { asOfSeq: chat.updated, values: {
+    return { asOfSeq: revisions.get(chat.id) ?? chat.updated, values: {
       ...(todos ? { todos } : {}),
       agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
+      dshHistory: chat.dshHistory ? {
+        busy: Boolean(chat.compactingHistory), continued: Boolean(chat.hasContinuation), archived: Boolean(chat.archived),
+        modelReady: model?.executor === 'api',
+      } : null,
       contextPressure: { pressureTokens: chat.contextTokens ?? undefined, contextWindow: model?.window ?? undefined },
       subagentCatalog: chat.subagentCatalog ?? [],
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
@@ -378,10 +388,13 @@ export function installSessions(ctx, host) {
   function publish(chat, modelChanged = false) {
     const old = chats.get(chat.id)
     if (old && (old.updated > chat.updated || (old.updated === chat.updated && !modelChanged &&
+      old.dshHistory === chat.dshHistory && old.compactingHistory === chat.compactingHistory &&
+      old.hasContinuation === chat.hasContinuation &&
       old.contextTokens === chat.contextTokens && old.active === chat.active && old.title === chat.title && old.model === chat.model &&
       old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
+    revisions.set(chat.id, Math.max(chat.updated, (revisions.get(chat.id) ?? old?.updated ?? -1) + 1))
     chats.set(chat.id, chat)
     if (old && (old.model !== chat.model || modelChanged)) emit('commands/change', chat.id)
     const i = info.chats.findIndex(c => c.id === chat.id)
@@ -390,7 +403,7 @@ export function installSessions(ctx, host) {
     emit('api-session/added', row)
     if (old?.active !== chat.active) emit('api-session/status', chat.id, row.running)
     if (old?.updated !== chat.updated) emit('api-session/activity', chat.id, chat.updated)
-    for (const send of controls) send({ type: 'projection', sessionId: chat.id, seq: chat.updated,
+    for (const send of controls) send({ type: 'projection', sessionId: chat.id, seq: row.projections.asOfSeq,
       changes: Object.entries(row.projections.values).map(([key, val]) => ({ key, val })) })
   }
   host.publishChat = publish
@@ -404,6 +417,7 @@ export function installSessions(ctx, host) {
     modelIds = nextIds
     for (const id of chats.keys()) if (!ids.has(id)) {
       chats.delete(id)
+      revisions.delete(id)
       emit('api-session/removed', id)
     }
   })
@@ -453,7 +467,7 @@ export function installSessions(ctx, host) {
         // The chat timestamp can remain unchanged over several tool updates.
         if (journal.todos !== log.todos) {
           log.todos = journal.todos
-          log.todoSeq = Math.max(data.chat.updated, (log.todoSeq ?? -1) + 1)
+          log.todoSeq = Math.max(revisions.get(id) ?? data.chat.updated, (log.todoSeq ?? -1) + 1)
           if (!first) for (const notify of controls) notify({ type: 'projection', sessionId: id, seq: log.todoSeq,
             changes: [{ key: 'todos', val: log.todos }] })
         }
@@ -611,8 +625,17 @@ export function installSessions(ctx, host) {
       const items = info.chats.filter(c => c.title.toLowerCase().includes(query.toLowerCase()))
       return { items: items.slice(0, 20).map(c => ({ sessionId: c.id, snippet: c.title })), hasMore: items.length > 20 }
     }),
-    fork: rpc(async ({ sessionId, atSeq }) => {
-      const id = get(sessionId).id
+    fork: rpc(async ({ sessionId, atSeq, allowMigration }) => {
+      const chat = get(sessionId)
+      const id = chat.id
+      if (chat.dshHistory) {
+        if (!allowMigration || atSeq !== undefined) throw Error('请从旧会话底部压缩后继续。')
+        const child = await api('chats/' + encodeURIComponent(id) + '/turns', {
+          id: crypto.randomUUID(), text: '', mode: chat.hasContinuation ? 'open-history' : 'compact-history',
+        })
+        await host.refresh()
+        return { sessionId: child.id }
+      }
       const turns = atSeq === undefined ? undefined : activity.get(id)?.boundaries.get(atSeq)
       const unavailable = () => new RemoteError('session/fork-unavailable', '没有可分叉的已结束回合。', { sessionId })
       if (atSeq !== undefined && turns === undefined) throw unavailable()

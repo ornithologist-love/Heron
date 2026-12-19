@@ -44,6 +44,8 @@ export function installFacade(ctx, host) {
       const conversation = ctx.get('conversation')
       if (!conversation) throw Error('会话输入服务尚未就绪。')
       const shell = conversation.input.shell(sessionId)
+      // Read-only DSH transcripts have a continuation button and no editor root.
+      if (host.info.chats.some(chat => chat.id === sessionId && chat.dshHistory)) return shell
       await waitFor(() => shell.editor.getRootElement() !== null, [
         { subscribe: update => shell.editor.registerRootListener(() => update()) },
       ], signal)

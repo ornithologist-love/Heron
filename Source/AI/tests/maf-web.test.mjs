@@ -145,7 +145,7 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     endpoint: 'http://127.0.0.1:' + model.address().port + '/v1' }
 }
 
-async function legacyChat(dir, id, { parentSession, interactive = true, version = 4 } = {}) {
+async function legacyChat(dir, id, { parentSession, interactive = true, version = 4, events = [] } = {}) {
   const folder = path.join(dir, 'dsh', 'sessions', 'orchard', id)
   await mkdir(folder, { recursive: true })
   const source = interactive ? { kind: 'user', rpcId: crypto.randomUUID() } : { kind: 'user' }
@@ -153,15 +153,16 @@ async function legacyChat(dir, id, { parentSession, interactive = true, version 
     { type: 'session', version, id, cwd: dir, parentSession },
     { type: 'session/title', data: { title: id } },
     { type: 'user/message', data: { source, content: [{ type: 'text', text: 'pick' }] } },
-    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'pear' }] } } }
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'pear' }] } } },
+    ...events
   ]
-  const data = Buffer.from(lines.map(item => JSON.stringify(item)).join('\n'))
+  const data = Buffer.from(lines.map((item, seq) => JSON.stringify({ ...item, seq })).join('\n'))
   await writeFile(path.join(folder, 'session.v' + version + '.jsonl.zstd'), zstdCompressSync(data))
 }
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('DSH history survives late host registration and repairs only unchanged automatic archives', webOptions, async t => {
-  const { workspace, call, restart, scheduled, until } = await webFixture(t, () => 'plum', { desktop: true })
+  const { workspace, call, restart, scheduled, until, seen } = await webFixture(t, () => 'plum', { desktop: true })
   const project = path.join(workspace, 'orchard')
   const catalog = async () => (await (await call('bootstrap')).json()).chats.filter(c => c.workspace === project)
   const names = ['plum', 'apple', 'pear']
@@ -188,7 +189,7 @@ test('DSH history survives late host registration and repairs only unchanged aut
     // Older builds persisted "archived" at the original timestamp before the host sent its roots.
     const file = path.join(dir, 'maf', 'web', 'chats', plum.id + '.json')
     const doc = JSON.parse(await readFile(file, 'utf8'))
-    await writeFile(file, JSON.stringify({ ...doc, archived: true }))
+    await writeFile(file, JSON.stringify({ ...doc, archived: true, dshSource: undefined }))
     const report = JSON.parse(execFileSync('dotnet', [dll, '--migrate-history', '--dry-run', '--state-dir', dir], { windowsHide: true }))
     assert.equal(report.wouldUnarchive, 1)
     assert.equal(JSON.parse(await readFile(file, 'utf8')).archived, true)
@@ -202,8 +203,69 @@ test('DSH history survives late host registration and repairs only unchanged aut
   const loaded = await until(() => true, route)
   assert.deepEqual(loaded.seed.map(i => i.text), ['pick', 'pear'])
   assert.equal(loaded.chat.permission, 'read-only')
-  assert.equal((await call(route + '/turns', { id: crypto.randomUUID(), text: 'more' })).status, 202)
-  assert.equal((await until(s => !s.chat.active, route)).rounds.at(-1).status, 'completed')
+  assert.equal(loaded.chat.dshHistory, true)
+  assert.equal((await call(route + '/turns', { id: crypto.randomUUID(), text: 'more' })).status, 409)
+  assert.equal((await call(route + '/fork', {})).status, 409)
+  assert.equal((await call(route + '/compact', {})).status, 409)
+  assert.equal(seen.length, 0)
+  const resume = async () => (await call(route + '/turns', { id: crypto.randomUUID(), mode: 'compact-history', text: '' })).json()
+  const { id } = await resume()
+  assert.ok(id && id !== plum.id)
+  assert.equal(seen.length, 1)
+  assert.match(JSON.stringify(seen[0].messages), /pick.*pear/)
+  assert.ok(!seen[0].tools?.length)
+  await restart()
+  assert.equal((await resume()).id, id)
+  assert.equal(seen.length, 1)
+  assert.deepEqual((await until(() => true, route)).seed, loaded.seed)
+  const continued = 'chats/' + id
+  const state = await until(() => true, continued)
+  assert.equal(state.chat.workspace, project)
+  assert.ok(state.chat.contextTokens > 0)
+  assert.deepEqual(state.seed.map(i => [i.role, i.text]), [['compaction', 'plum']])
+  assert.equal((await call(continued + '/turns', { id: crypto.randomUUID(), text: 'more' })).status, 202)
+  assert.equal((await until(s => !s.chat.active, continued)).rounds.at(-1).status, 'completed')
+  const input = seen.at(-1).messages.filter(m => m.role === 'user').map(m => m.content).join(' ')
+  assert.match(input, /plum[\s\S]*more/)
+  assert.doesNotMatch(input, /pick|pear/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('DSH continuation asks the selected model to summarize only the checkpoint and uncovered tail', webOptions, async t => {
+  const { restart, call, seen, until, endpoint, chat } = await webFixture(t, () => 'ripe', { desktop: true })
+  const summary = [{ type: 'text', text: 'orchard notes' }]
+  const checkpoint = [
+    { type: 'compaction/summary', data: { compactionId: 'fruit', summary, shadowedSeqs: [2, 3] } },
+    { type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'fruit' }, content: summary } },
+    { type: 'compaction/end', data: { compactionId: 'fruit' } }
+  ]
+  await restart(async dir => {
+    await legacyChat(dir, 'complete', { events: checkpoint })
+    await legacyChat(dir, 'partial', { events: [...checkpoint,
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'plant plums' }] } }
+    ] })
+  })
+  await call('history/ready')
+  const { id: model } = await (await call('models', { provider: 'grove', model: 'citrus', api: 'openai-completions', endpoint })).json()
+  assert.ok((await call(chat + '/configuration', { model: (await until(() => true)).chat.model })).ok)
+  const { chats, defaultModel } = await (await call('bootstrap')).json()
+  assert.notEqual(defaultModel, model)
+  const resume = async title => {
+    const route = 'chats/' + chats.find(c => c.title === title).id
+    assert.ok((await call(route + '/configuration', { model })).ok)
+    const { id } = await (await call(route + '/turns', { id: crypto.randomUUID(), mode: 'compact-history', text: '' })).json()
+    const state = await until(() => true, 'chats/' + id)
+    assert.equal(state.chat.model, model)
+    assert.equal(state.seed[0].text, 'ripe')
+    assert.equal(seen.at(-1).model, 'citrus')
+  }
+  await resume('complete')
+  await resume('partial')
+  assert.equal(seen.length, 2)
+  assert.match(JSON.stringify(seen[0].messages), /orchard notes/)
+  assert.match(JSON.stringify(seen[1].messages), /orchard notes.*plant plums/)
+  assert.doesNotMatch(JSON.stringify(seen), /pick|pear/)
+  assert.equal((await (await call('bootstrap')).json()).defaultModel, defaultModel)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

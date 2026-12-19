@@ -452,7 +452,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
         'conversation.input.model': {
             kind: 'single';
             scope: 'session';
-            owner: InputControlOwnerProps;
+            owner: InputControlOwnerProps & {
+                modelOnly?: boolean;
+                onSelectingChange?: (selecting: boolean) => void;
+            };
         };
     }
     interface SlotFactoryMap {
@@ -731,6 +734,7 @@ export interface ComposerBarInjected {
     retry: ((failureSeq: SessionSeq) => void) | undefined;
     /** Run the human `/compact` command for this Session; absent without a session. */
     compact: (() => void) | undefined;
+    continueHistory: (() => Promise<void>) | undefined;
     hooks: {
         /** Readable sequence while the fixed Stop command is registered. */
         stopShortcut: ObservableSnapshot<readonly string[]>;

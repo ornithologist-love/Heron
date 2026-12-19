@@ -2,6 +2,8 @@
 
 Heron.AI 是可独立运行或由 WebView 宿主承载的本地 AI 产品。MAF 处理模型和工具调用，[Heron.AI.Workflow](../../Docs/pregel.md#agent-编排工具) 将多 Agent 编排请求转成 Heron.Pregel 执行的动态子图，Web 使用原版 DSH 工作台、会话和设置界面。公共版支持会话、工作区、Skills、MCP、外部 ACP Agent 和历史导入。
 
+旧版 DSH 会话可以直接查阅。要继续之前的工作，在「压缩模型」里选择渠道和模型，点击「压缩并在新会话继续」。原文和附件保留在旧会话，新会话顶部可展开查看模型生成的摘要。
+
 ## 本地开发
 
 环境与依赖固定版本见 [开发指南](DEVELOPMENT.md)。在 Heron 仓的 `Source/AI` 目录执行以下命令。

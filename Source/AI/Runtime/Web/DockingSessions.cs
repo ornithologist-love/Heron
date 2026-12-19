@@ -35,6 +35,8 @@ internal static class DockingSessions
                 var doc = parent.Document;
                 if (doc.Archived || doc.Deleted || doc.ParentSessionId != null)
                     throw new InvalidOperationException("请从主会话打开临时对话。");
+                if (doc.DSHSource != null)
+                    throw new InvalidOperationException("请压缩旧版会话后再继续。");
                 var model = models().Get(doc.Model);
                 if (model.Agent != null || model.Gateway)
                     throw new InvalidOperationException("此渠道不支持派生对话。");

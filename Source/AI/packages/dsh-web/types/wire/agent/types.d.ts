@@ -76,6 +76,8 @@ export interface ModelSelection {
 }
 /** Client view of the durable model-selection fold. */
 export interface ModelSelectionProjection {
+    /** The session requires this executor even if its saved model is unavailable. */
+    readonly requiredExecutor?: string;
     /** Selection used by the latest recorded model request. */
     readonly lastUsed: ModelSelection | null;
     /** Selection the next model step uses; null while the Agent's initial options supply the route. */

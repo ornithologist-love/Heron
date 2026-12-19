@@ -43,6 +43,19 @@ import css from './InputBar.module.css'
 
 export type InputBarProps = ComposerBarProps
 
+interface DSHHistory {
+  busy: boolean
+  continued: boolean
+  archived: boolean
+  modelReady: boolean
+}
+
+declare module '@deepseek-ai/dsh-session-projection/types' {
+  interface SessionProjectionMap {
+    dshHistory: DSHHistory | null
+  }
+}
+
 /** Reports whether a controls occupant mounted the meter it was offered. */
 function PlacedMeter({ onPlaced, children }: { onPlaced: (placed: boolean) => void; children: ReactNode }) {
   useLayoutEffect(() => {
@@ -52,7 +65,57 @@ function PlacedMeter({ onPlaced, children }: { onPlaced: (placed: boolean) => vo
   return <>{children}</>
 }
 
-export const InputBar = memo(function InputBar({
+export const InputBar = memo(function InputBar(props: InputBarProps) {
+  const history = props.useProjection('dshHistory')
+  return history && props.sessionId
+    ? <HistoryBar key={props.sessionId} {...props} history={history} />
+    : <MessageBar {...props} />
+})
+
+function HistoryBar({ history, renderSlot, continueHistory, t, disabled, useAccess }: InputBarProps & { history: DSHHistory }) {
+  const [pending, setPending] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [error, setError] = useState('')
+  const busy = pending || history.busy
+  const denied = useAccess('session/prompt') === false
+  const archived = history.archived && !history.continued
+  const canContinue = history.continued || (history.modelReady && !selecting)
+  async function resume() {
+    if (!continueHistory || busy || !canContinue) return
+    setPending(true)
+    setError('')
+    try { await continueHistory() }
+    catch (cause) {
+      const detail = (cause as { rpcError?: Error })?.rpcError
+      setError(detail?.message || (cause instanceof Error ? cause.message : t('history.failed')))
+    } finally { setPending(false) }
+  }
+  return (
+    <div className={css.root} data-dsh-history>
+      <div className={css.history}>
+        <span className={css.historyHint} role="status">
+          {archived ? t('history.archived') : history.continued ? t('history.saved') : t('history.hint')}
+        </span>
+        {!archived && !denied && <>
+          {!history.continued && <div className={css.historyModel}>
+            <span>{t('history.model')}</span>
+            {renderSlot('conversation.input.model', {
+              locked: busy || Boolean(disabled), modelOnly: true, onSelectingChange: setSelecting,
+            })}
+          </div>}
+          <button className={css.historyAction} type="button" onClick={resume}
+            disabled={busy || disabled || !canContinue || !continueHistory} aria-busy={busy}>
+            {history.continued ? t('history.open') : busy ? t('history.busy') : t('history.continue')}
+          </button>
+          {!history.continued && !history.modelReady && <span className={css.historyHint}>{t('history.select')}</span>}
+        </>}
+        {error && <span className={css.historyError} role="alert">{error}</span>}
+      </div>
+    </div>
+  )
+}
+
+const MessageBar = memo(function MessageBar({
   useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload, registerFileIntake,
   toggleCommandMenu, stop, retry, compact, t,

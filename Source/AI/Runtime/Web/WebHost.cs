@@ -89,8 +89,18 @@ internal static class WebHost
                 try { model = models.Get(doc.Model).Provider.Model; } catch (InvalidOperationException) { }
                 chat.Recover(model);
             }
+            // Earlier builds persisted the same deterministic ID. Classify after
+            // interrupted-turn recovery, without rewriting the whole catalog at boot.
+            if (!doc.Deleted && doc.DSHSource == null && transcripts.TryGetValue(doc.ID, out var legacy) &&
+                !doc.Rounds.Any(round => round.Status == "completed"))
+                doc.DSHSource = legacy.ID;
             chats[doc.ID] = chat;
         }
+        foreach (var child in chats.Values)
+            if (!child.Deleted && child.Document.ContinuedFrom is { } source && chats.TryGetValue(source, out var parent))
+                parent.Continuation = child;
+        bool CanViewRemote(WebChat chat, HttpContext ctx) =>
+            chat.Permission != WebChat.FullAccess || PersonalRemote(ctx);
         string[] RemotePins()
         {
             try
@@ -122,7 +132,7 @@ internal static class WebHost
                 var assignment = membership[entry.Title];
                 var owner = workspaces.ByPath(assignment.Path);
                 if (owner == null && (remote || settings.ShellToken == null)) continue;
-                yield return new { id, title = old.PendingTitle(entry), model = selected,
+                yield return new { id, title = old.PendingTitle(entry), model = selected, dshHistory = true,
                     workspace = owner?.Path ?? assignment.Path, readOnly = true, entry.Updated, assignment.Archived, blank = false };
             }
         }
@@ -142,7 +152,7 @@ internal static class WebHost
                 var model = HistoryModel();
                 var scope = settings.ChatScope(model, path);
                 var doc = new ChatDocument(id, model?.ID ?? "", path, true, scope, transcript.Items, [])
-                    { Title = transcript.Title, Updated = entry.Updated, Archived = assignment.Archived };
+                    { Title = transcript.Title, Updated = entry.Updated, Archived = assignment.Archived, DSHSource = entry.ID };
                 HistoryImport.Persist(settings, doc, transcript);
                 result = chats[id] = new WebChat(doc, settings);
             }
@@ -182,8 +192,7 @@ internal static class WebHost
                 req.Headers["X-Dsh-Model-Remote"] = "1";
                 context.Items[typeof(Heron.AI.MAF.WebProductContext)] = product;
                 if (req.Path.StartsWithSegments("/api/chats") && req.RouteValues["id"] is string chatId &&
-                    chats.TryGetValue(chatId, out var target) && target.Permission == WebChat.FullAccess &&
-                    !product.PersonalRemote)
+                    chats.TryGetValue(chatId, out var target) && !CanViewRemote(target, context))
                 { res.StatusCode = 403; return; }
             }
             else if (req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" ||
@@ -374,7 +383,8 @@ internal static class WebHost
             // An incompatible model falls back to read-only, not to wider write access.
             var readOnly = preset switch { "workspace-write" => false, "read-only" or WebChat.FullAccess => true, _ => input.ReadOnly };
             var doc = new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, seed, [])
-                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate, ConfirmedFullAccess = fullAccess };
+                { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate,
+                    ConfirmedFullAccess = fullAccess, DSHSource = input.History };
             var chat = new WebChat(doc, settings, input.Preview && (input.Automation != null || input.History != null));
             chat.Save();
             chats[id] = chat;
@@ -444,6 +454,7 @@ internal static class WebHost
             {
                 var doc = source.Document;
                 if (doc.Deleted) throw new KeyNotFoundException();
+                if (doc.DSHSource != null) throw new InvalidOperationException("请压缩旧版会话后再继续。");
                 var count = input.Turns ?? doc.Rounds.TakeWhile(r => r.Status != "running").Count();
                 if (count < 0 || count > doc.Rounds.Count || (count == 0 && doc.Seed.Count == 0)
                     || doc.Rounds.Take(count).Any(r => r.Status == "running"))
@@ -511,9 +522,17 @@ internal static class WebHost
             });
         app.MapPost("/api/chats/{id}/compact", (string id, HttpRequest request, CancellationToken token) =>
             OpenChat(id).CompactAsync(models, request, token));
-        app.MapPost("/api/chats/{id}/turns", (string id, WebPrompt prompt, HttpRequest request) =>
+        app.MapPost("/api/chats/{id}/turns", async (string id, WebPrompt prompt, HttpRequest request, CancellationToken token) =>
         {
             var chat = OpenChat(id);
+            // Keep the same authenticated model route and request identity as an ordinary turn.
+            if (prompt.Mode is "compact-history" or "open-history")
+            {
+                var child = await chat.ContinueHistoryAsync(prompt, old, models, workspaces, request,
+                    created => chats[created.Document.ID] = created, token);
+                if (Remote(request.HttpContext) && !CanViewRemote(child, request.HttpContext)) throw new UnauthorizedAccessException();
+                return Results.Ok(new { child.Document.ID });
+            }
             workspaces.Start(chat, prompt, models, request);
             return Results.Accepted(value: new { prompt.ID });
         });
