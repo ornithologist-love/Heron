@@ -427,13 +427,6 @@ internal static class WebHost
         {
             return OpenChat(id).Edit(edit);
         });
-        app.MapGet("/api/chats/{id}/images/{message}/{index:int}", (string id, string message, int index, HttpContext context) =>
-        {
-            context.Response.Headers.CacheControl = "no-store";
-            var image = OpenChat(id).Image(message, index);
-            return Results.Ok(new { data = image.Base64, image.MediaType });
-        });
-        app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
         app.MapGet("/api/chats/{id}/commands", async (string id, HttpContext ctx, CancellationToken token) =>
         {
             if (Remote(ctx)) throw new UnauthorizedAccessException();
@@ -444,6 +437,13 @@ internal static class WebHost
             ctx.Response.Headers.CacheControl = "no-store";
             return agent == null ? Array.Empty<object>() : await agent.ListCommandsAsync(doc.Workspace, token);
         });
+        app.MapGet("/api/chats/{id}/images/{message}/{index:int}", (string id, string message, int index, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var image = OpenChat(id).Image(message, index);
+            return Results.Ok(new { data = image.Base64, image.MediaType });
+        });
+        app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
         // WebView's HTTP/1.1 connection pool must stay available for prompts and approvals.
         app.MapGet("/chat-stream/{id}", async (string id, HttpContext ctx) =>
         {

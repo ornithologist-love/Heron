@@ -482,16 +482,6 @@ export function installSessions(ctx, host) {
     return { accepted: true }
   }
 
-  async function commands(sessionId) {
-    const chat = get(sessionId)
-    const model = info.models.find(m => m.id === chat.model)
-    if (model?.agentCommands) return agentCommands(chat)
-    if (model?.externalProtocol) return []
-    const rows = [
-      { name: 'compact', description: '压缩当前会话上下文' },
-      { name: 'permission', description: '切换权限' },
-    ]
-    if (!info.skills) return rows
   const agentCatalogs = new Map()
   async function agentCommands(chat) {
     const key = JSON.stringify([chat.model, chat.workspace])
@@ -507,6 +497,16 @@ export function installSessions(ctx, host) {
     return agentCatalogs.get(key)
   }
 
+  async function commands(sessionId) {
+    const chat = get(sessionId)
+    const model = info.models.find(m => m.id === chat.model)
+    if (model?.agentCommands) return agentCommands(chat)
+    if (model?.externalProtocol) return []
+    const rows = [
+      { name: 'compact', description: '压缩当前会话上下文' },
+      { name: 'permission', description: '切换权限' },
+    ]
+    if (!info.skills) return rows
     rows.push({ name: 'skills', description: '查看可用技能' })
     const skills = await api('skills', undefined, 'GET').catch(() => [])
     for (const skill of skills) {
