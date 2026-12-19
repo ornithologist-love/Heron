@@ -1,3 +1,4 @@
+using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
 using System.Text;
@@ -19,6 +20,7 @@ internal sealed class ContextCompactor(int window, int output)
     public string? Summary => _steps.LastOrDefault()?.Text;
     public Action<string>? OnSummary { get; init; }
     public IReadOnlySet<string>? Unsampled { get; init; }
+    public Func<IEnumerable<ChatMessage>>? StoredHistory { private get; set; }
 
     public static string FormatSummary(string text) =>
         $"Earlier conversation checkpoint. Continue from the messages below.\n<compacted-summary>\n{text}\n</compacted-summary>";
@@ -35,9 +37,30 @@ internal sealed class ContextCompactor(int window, int output)
         return meter.Total;
     }
 
+    // MAF sends only new messages while a service conversation ID is present. A cursor
+    // is valid only on the route that issued it, and only for the original history.
+    public static async Task<AgentSession> BindHistoryAsync(AIAgent agent, AgentSession session, InMemoryChatHistoryProvider history,
+        ModelProvider provider, string previousModel, CancellationToken token, bool compact = false)
+    {
+        const string key = "Heron.AI.HistoryRoute";
+        var route = provider.RouteID();
+        session.StateBag.TryGetValue<string>(key, out var previous, Bridge.Json);
+        var switched = previous == null ? previousModel != provider.Model : previous != route;
+        if ((switched || compact || previous == null) && session is ChatClientAgentSession { ConversationId: not null })
+        {
+            // ConversationId is read-only. Keep the SDK state bag, including plans and local tools.
+            var local = System.Text.Json.JsonSerializer.SerializeToElement(new { stateBag = session.StateBag.Serialize() });
+            session = await agent.DeserializeSessionAsync(local, cancellationToken: token);
+        }
+        if (switched)
+            history.SetMessages(session, PortableHistory(history.GetMessages(session)));
+        session.StateBag.SetValue(key, route, Bridge.Json);
+        return session;
+    }
+
     // Provider-specific reasoning, tool IDs and approval frames cannot be replayed across
     // model protocols. Keep the checkpoint and visible conversation, including attachments.
-    public static List<ChatMessage> PortableHistory(IEnumerable<ChatMessage> messages)
+    private static List<ChatMessage> PortableHistory(IEnumerable<ChatMessage> messages)
     {
         var result = new List<ChatMessage>();
         foreach (var message in messages)
@@ -70,6 +93,15 @@ internal sealed class ContextCompactor(int window, int output)
     private static int Start(ChatMessage[] messages) =>
         messages.TakeWhile(m => m.Role == ChatRole.System).Count();
 
+    // A Responses request with a cursor contains just the delta. Include the committed
+    // prefix when estimating pressure, but keep the wire request incremental if it fits.
+    public ChatMessage[] FullHistory(ChatMessage[] delta, ChatOptions? options)
+    {
+        if (options?.ConversationId == null || StoredHistory == null) return delta;
+        var start = Start(delta);
+        return [.. delta[..start], .. StoredHistory(), .. delta[start..]];
+    }
+
     // MAF changes source attribution when it moves a request into chat history.
     private static string Digest(IEnumerable<ChatMessage> messages) =>
         TurnStore.Hash(messages.Select(m => new { m.Role, m.Contents }));
@@ -93,9 +125,10 @@ internal sealed class ContextCompactor(int window, int output)
         ChatOptions controls, Action<UsageDetails>? account, CancellationToken token)
     {
         controls.ToolMode = ChatToolMode.None;
-        var response = await client.GetStreamingResponseAsync(
-            [.. messages, new ChatMessage(ChatRole.User, Instruction)], controls, token)
-            .ToChatResponseAsync(token);
+        controls.ConversationId = null;
+        var stream = client.GetStreamingResponseAsync(
+            [.. messages, new ChatMessage(ChatRole.User, Instruction)], controls, token);
+        var response = await AssistantMessages.ResolveResponseText(stream, previews: false).ToChatResponseAsync(token);
         if (response.Usage != null) account?.Invoke(response.Usage);
         token.ThrowIfCancellationRequested();
         // A clean EOF may still leave a partial text prefix. Only a normal stop can replace history.

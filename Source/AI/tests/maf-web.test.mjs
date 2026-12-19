@@ -842,36 +842,112 @@ test('provider context overflow retries once with an intact recent tail', webOpt
   assert.equal(recent.find(m => m.role === 'tool').tool_call_id, 'read-fruit')
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md
-test('GPT Responses accepts complete items without deltas and requires more than a preamble', webOptions, async t => {
-  const { call, chat, until, seen } = await webFixture(t, (body, step) => res => {
-    const message = (id, phase) => ({ id, phase, type: 'message', role: 'assistant', status: 'completed',
-      content: [{ type: 'output_text', text: id, annotations: [], logprobs: [] }] })
-    const output = [message('checking', 'commentary')]
-    if (step === 1) output.push(message('pear', 'final_answer'))
+async function sendTurn({ call, chat, until }, text) {
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+  return (await until(s => s.rounds.at(-1)?.id === id && !s.chat.active)).rounds.at(-1)
+}
+
+const responses = { limits: { model: 'gpt-mock', api: 'openai-responses' }, orchestrate: false }
+
+function responsesStream(body, step, messages) {
+  return res => {
+    const output = messages.map(([id, phase, text]) => ({ id, phase, type: 'message', role: 'assistant', status: 'completed',
+      content: [{ type: 'output_text', text, annotations: [], logprobs: [] }] }))
     const response = { id: 'orchard-' + step, object: 'response', model: body.model, created_at: 1,
       status: 'completed', output, tools: [], metadata: {}, parallel_tool_calls: true }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const event = (type, data) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')
     event('response.created', { response: { ...response, status: 'in_progress', output: [] } })
-    output.forEach((item, output_index) => event('response.output_item.done', { item, output_index }))
+    output.forEach((item, output_index) => {
+      const deltas = messages[output_index][3]
+      if (deltas) {
+        event('response.output_item.added', { item: { ...item, content: [], status: 'in_progress' }, output_index })
+        // Some compatible endpoints only declare the phase on the opening frame.
+        delete item.phase
+        for (const delta of deltas)
+          event('response.output_text.delta', { item_id: item.id, output_index, content_index: 0, delta, logprobs: [] })
+      }
+      event('response.output_item.done', { item, output_index })
+    })
     event('response.completed', { response })
     res.end()
-  }, { limits: { model: 'gpt-mock', api: 'openai-responses' }, orchestrate: false })
-  const send = async text => {
-    const id = crypto.randomUUID()
-    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
-    return (await until(s => s.rounds.some(r => r.id === id && r.status !== 'running'))).rounds.at(-1)
   }
-  const first = await send('count')
+}
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('GPT Responses accepts complete items without deltas and requires more than a preamble', webOptions, async t => {
+  const fixture = await webFixture(t, (body, step) => {
+    const messages = [['p', 'commentary', 'checking']]
+    if (step === 1) messages.push(['m', 'final_answer', 'pear'])
+    return responsesStream(body, step, messages)
+  }, responses)
+  const { seen } = fixture
+  const first = await sendTurn(fixture, 'count')
   assert.equal(first.status, 'completed')
   assert.deepEqual(seen[0].reasoning, { summary: 'auto' })
   assert.deepEqual(first.items.filter(i => i.role === 'assistant').map(i => [i.text, i.phase]),
     [['checking', 'commentary'], ['pear', 'final_answer']])
-  const progressOnly = await send('continue')
+  const progressOnly = await sendTurn(fixture, 'continue')
   assert.equal(progressOnly.status, 'failed')
   assert.equal(progressOnly.items.at(-1).errorCode, 'MALFORMED_RESPONSE')
   assert.equal(seen.length, 2)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('switching API routes after restart carries the corrected answer, never the old cursor or preview', webOptions, async t => {
+  const alias = 'orchard'
+  const fixture = await webFixture(t, (body, step) =>
+    body.input ? responsesStream(body, step, [
+      ['p', 'commentary', 'checking', ['checking']], ['m', 'final_answer', 'ripe', ['un', 'ripe']],
+    ]) : 'done', { ...responses, limits: { ...responses.limits, model: alias } })
+  const { call, chat, seen, restart, endpoint } = fixture
+  const first = await sendTurn(fixture, 'inspect')
+  assert.equal(first.status, 'completed')
+  assert.deepEqual(first.items.filter(i => i.role === 'assistant').map(i => i.text), ['checking', 'ripe'])
+  await restart()
+  const { id: model } = await (await call('models', {
+    provider: 'garden', model: alias, api: 'openai-completions', endpoint,
+  })).json()
+  assert.ok(model)
+  assert.ok((await call(chat + '/configuration', { model })).ok)
+  assert.equal((await sendTurn(fixture, 'continue')).status, 'completed')
+  assert.deepEqual(seen.at(-1).messages.filter(m => m.role !== 'system').map(m => m.content), ['inspect', 'ripe', 'continue'])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('only an explicit missing Responses cursor can retry with the local conversation', webOptions, async t => {
+  const fixture = await webFixture(t, (body, step) => {
+    if (step === 2) return { error: { code: 'previous_response_not_found', message: 'Expired' } }
+    if (step > 3) return { error: { code: 'invalid_request_error', message: 'Unrelated previous_response_not_found' } }
+    return responsesStream(body, step, [['m', 'final_answer', 'pear']])
+  }, responses)
+  const { seen } = fixture
+  assert.equal((await sendTurn(fixture, 'pick')).status, 'completed')
+  assert.equal((await sendTurn(fixture, 'more')).status, 'completed')
+  assert.equal(seen[1].previous_response_id, 'orchard-1')
+  assert.doesNotMatch(JSON.stringify(seen[1].input), /pick|pear/)
+  assert.ok(!seen[2].previous_response_id)
+  assert.deepEqual(seen[2].input.flatMap(i => i.content.map(part => part.text)), ['pick', 'pear', 'more'])
+  assert.equal((await sendTurn(fixture, 'last')).status, 'failed')
+  assert.equal(seen.length, 4)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('automatic compaction includes remote history and replaces the cursor with a local checkpoint', webOptions, async t => {
+  const fixture = await webFixture(t, (body, step) => responsesStream(body, step,
+    [['m', 'final_answer', step === 2 ? 'orchard notes' : 'fruit']]),
+    { ...responses, limits: { ...responses.limits, window: 60000, output: 36000 } })
+  const { seen } = fixture
+  assert.equal((await sendTurn(fixture, 'old crop ' + 'a'.repeat(46000))).status, 'completed')
+  const round = await sendTurn(fixture, 'new crop ' + 'b'.repeat(36000))
+  assert.equal(round.status, 'completed')
+  assert.ok(round.items.some(i => i.role === 'compaction' && i.text === 'orchard notes'))
+  assert.ok(seen.slice(1).every(r => !r.previous_response_id))
+  assert.match(JSON.stringify(seen[1].input), /old crop/)
+  assert.doesNotMatch(JSON.stringify(seen[1].input), /new crop/)
+  assert.match(JSON.stringify(seen[2].input), /orchard notes.*new crop/)
+  assert.doesNotMatch(JSON.stringify(seen[2].input), /old crop/)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -1257,23 +1333,18 @@ test('command hooks can deny a child tool without running it or losing parent ev
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('a disconnected checkpoint stream cannot replace committed history, even after restart', webOptions, async t => {
-  const { call, chat, until, restart, seen } = await webFixture(t, (_, step) => step === 3
+  const fixture = await webFixture(t, (_, step) => step === 3
     ? { preview: [{ content: 'partial harvest' }], disconnect: true } : 'ready', { orchestrate: false })
-  async function send(text) {
-    const id = crypto.randomUUID()
-    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
-    const state = await until(s => s.rounds.at(-1)?.id === id && !s.chat.active)
-    assert.equal(state.rounds.at(-1).status, 'completed')
-  }
-  await send('first planting')
-  await send('last planting')
+  const { call, chat, until, restart, seen } = fixture
+  assert.equal((await sendTurn(fixture, 'first planting')).status, 'completed')
+  assert.equal((await sendTurn(fixture, 'last planting')).status, 'completed')
   const failed = await call(chat + '/compact', {})
   assert.equal(failed.status, 409)
   assert.doesNotMatch(await failed.text(), /partial harvest/)
   await restart()
   const state = await until(() => true)
   assert.ok(!state.rounds.some(r => r.items.some(i => i.role === 'compaction')))
-  await send('inspect')
+  assert.equal((await sendTurn(fixture, 'inspect')).status, 'completed')
   const history = JSON.stringify(seen.at(-1).messages)
   assert.match(history, /first planting.*last planting.*inspect/)
   assert.doesNotMatch(history, /partial harvest/)

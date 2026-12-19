@@ -27,35 +27,81 @@ internal sealed class AssistantMessages(ITurnChannel channel, string prefix = ""
     }
 
 #pragma warning disable OPENAI001, SCME0001
-    // Some compatible gateways emit only output_item.done/response.completed.
-    // Pass missing text through the same validation as ordinary model deltas.
-    public static async IAsyncEnumerable<ChatResponseUpdate> FillResponseGaps(IAsyncEnumerable<ChatResponseUpdate> stream)
+    // Responses deltas are previews. Feed the completed item through normal validation
+    // exactly once, even if a gateway sends both item.done and response.completed.
+    // This also covers corrected (including shorter) and snapshot-only messages.
+    private sealed record ResolvedText(string? Phase);
+    private sealed class Draft
     {
-        Dictionary<string, StringBuilder>? received = null;
+        public readonly StringBuilder Text = new();
+        public string? Phase;
+    }
+    public static bool PreviewOnly(ChatResponseUpdate frame) =>
+        frame.RawRepresentation is StreamingResponseOutputTextDeltaUpdate { ItemId.Length: > 0 }
+            or ResolvedText { Phase: "commentary" };
+
+    public static async IAsyncEnumerable<ChatResponseUpdate> ResolveResponseText(
+        IAsyncEnumerable<ChatResponseUpdate> stream, bool previews)
+    {
+        Dictionary<string, Draft>? pending = null;
+        HashSet<string>? settled = null;
+        Draft GetDraft(string id)
+        {
+            pending ??= [];
+            if (!pending.TryGetValue(id, out var draft)) pending[id] = draft = new();
+            return draft;
+        }
         await foreach (var frame in stream)
         {
+            if (frame.RawRepresentation is StreamingResponseOutputItemAddedUpdate
+                { Item: MessageResponseItem { Role: MessageRole.Assistant, Id.Length: > 0 } added } &&
+                settled?.Contains(added.Id) != true)
+                GetDraft(added.Id).Phase ??= Phase(added);
             if (frame.RawRepresentation is StreamingResponseOutputTextDeltaUpdate delta && !string.IsNullOrEmpty(delta.ItemId))
             {
-                received ??= [];
-                if (!received.TryGetValue(delta.ItemId, out var value)) received[delta.ItemId] = value = new();
-                value.Append(delta.Delta);
+                if (settled?.Contains(delta.ItemId) == true) continue;
+                GetDraft(delta.ItemId).Text.Append(delta.Delta);
+                if (previews) yield return frame;
+                continue;
             }
             foreach (var message in CompletedMessages(frame))
             {
                 if (message.Role != MessageRole.Assistant || string.IsNullOrEmpty(message.Id)) continue;
+                if (!(settled ??= []).Add(message.Id)) continue;
                 var full = string.Concat(message.Content.Select(c => c.Text));
-                var seen = received?.GetValueOrDefault(message.Id);
-                var count = seen?.Length ?? 0;
-                if (full.Length <= count || seen != null && !full.StartsWith(seen.ToString(), StringComparison.Ordinal)) continue;
-                (received ??= [])[message.Id] = new(full);
-                yield return new ChatResponseUpdate(ChatRole.Assistant, full[count..])
+                var phase = Phase(message);
+                if (pending != null && pending.Remove(message.Id, out var prior))
                 {
-                    MessageId = message.Id, ResponseId = frame.ResponseId, ConversationId = frame.ConversationId,
-                    ModelId = frame.ModelId, CreatedAt = frame.CreatedAt
-                };
+                    if (full.Length == 0) full = prior.Text.ToString();
+                    phase ??= prior.Phase;
+                }
+                if (full.Length != 0 && (previews || phase != "commentary"))
+                    yield return Resolved(frame, message.Id, full, phase);
+            }
+            // Some gateways send a turn receipt without repeating any output items.
+            if (frame.RawRepresentation is StreamingResponseCompletedUpdate && pending is { Count: > 0 })
+            {
+                foreach (var (id, draft) in pending)
+                    if (draft.Text.Length > 0 && (previews || draft.Phase != "commentary"))
+                        yield return Resolved(frame, id, draft.Text.ToString(), draft.Phase);
+                pending.Clear();
             }
             yield return frame;
         }
+    }
+
+    private static ChatResponseUpdate Resolved(ChatResponseUpdate frame, string id, string text, string? phase) =>
+        new(ChatRole.Assistant, text)
+        {
+            MessageId = id, ResponseId = frame.ResponseId, ConversationId = frame.ConversationId,
+            ModelId = frame.ModelId, CreatedAt = frame.CreatedAt, RawRepresentation = new ResolvedText(phase)
+        };
+
+    private static string? Phase(MessageResponseItem message)
+    {
+        // The pinned SDK retains the wire phase in its JSON extension fields.
+        message.Patch.TryGetValue("$.phase"u8, out string? phase);
+        return phase;
     }
 
     private static IEnumerable<MessageResponseItem> CompletedMessages(ChatResponseUpdate update) =>
@@ -69,19 +115,15 @@ internal sealed class AssistantMessages(ITurnChannel channel, string prefix = ""
     public void Observe(ChatResponseUpdate update)
     {
         _calls |= update.Contents.Any(c => c is FunctionCallContent or ToolApprovalRequestContent);
-        if (update.RawRepresentation is StreamingResponseOutputItemAddedUpdate { Item: MessageResponseItem added })
-            Record(added, false);
-        foreach (var message in CompletedMessages(update)) Record(message, true);
-        if (update.Text.Length > 0 && (update.Role == null || update.Role == ChatRole.Assistant))
+        if (update.RawRepresentation is StreamingResponseOutputItemAddedUpdate
+            { Item: MessageResponseItem { Role: MessageRole.Assistant, Id.Length: > 0 } added })
+            Update(added.Id, Phase(added), null, false);
+        if (update.RawRepresentation is ResolvedText resolved)
+            Update(update.MessageId!, resolved.Phase, update.Text, true);
+        else if (update.RawRepresentation is StreamingResponseOutputTextDeltaUpdate { ItemId.Length: > 0 } delta)
+            Update(delta.ItemId, null, delta.Delta, false);
+        else if (update.Text.Length > 0 && (update.Role == null || update.Role == ChatRole.Assistant))
             Update(update.MessageId ?? "text", null, update.Text, false);
-    }
-
-    private void Record(MessageResponseItem message, bool completed)
-    {
-        if (string.IsNullOrEmpty(message.Id) || message.Role != MessageRole.Assistant) return;
-        // The pinned SDK retains the wire phase in its JSON extension fields.
-        message.Patch.TryGetValue("$.phase"u8, out string? phase);
-        Update(message.Id, phase, completed ? string.Concat(message.Content.Select(c => c.Text)) : null, completed);
     }
 #pragma warning restore OPENAI001, SCME0001
 

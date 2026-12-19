@@ -332,7 +332,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             instructions += "\n" + WorkspaceFileStore.Describe(direct.Workspace, direct.AdditionalRoots);
         var gpt = root && browser != null && direct != null &&
             (role.Model ?? selected?.Provider.Model ?? direct.Provider.Model).StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
-        if (gpt) client.StructuredOutput = browser as BrowserRun;
+        var responses = (selected?.Provider ?? direct?.Provider)?.API == "openai-responses";
+        if (gpt || (root && responses)) client.StructuredOutput = browser as BrowserRun;
         if (gpt && (selected?.Provider ?? direct!.Provider).API == "openai-completions")
             client.OnSummary = browser!.Reasoning;
         if (gpt)
@@ -419,8 +420,14 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         if (persist && saved == null && browser is BrowserRun branch) saved = branch.ForkHistory();
         var session = saved is { } state ? await agent.DeserializeSessionAsync(state, cancellationToken: token)
             : await agent.CreateSessionAsync(token);
-        if (persist && saved != null && history != null && browser is BrowserRun && store.PreviousModel != model)
-            history.SetMessages(session, ContextCompactor.PortableHistory(history.GetMessages(session)));
+        if (persist && history != null && browser is BrowserRun)
+        {
+            var provider = selected?.Provider ?? direct!.Provider;
+            session = await ContextCompactor.BindHistoryAsync(agent, session, history,
+                provider with { Model = role.Model ?? provider.Model }, store.PreviousModel, token);
+        }
+        if (compactor != null && history != null && responses)
+            compactor.StoredHistory = () => history.GetMessages(session);
         plan?.Bind(session, history);
         var child = root ? null : new TargetAgent(id, name);
         using var registration = _input?.Register(id, name, agent, session);

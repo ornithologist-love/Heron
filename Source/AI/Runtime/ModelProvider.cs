@@ -6,6 +6,8 @@ using System.ClientModel;
 // Same directory contract as the Web ProviderRegistry. Only the host selects a catalog and channel.
 internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string Model, int? Window = null, int? Output = null)
 {
+    public string RouteID() => TurnStore.Hash(new { ID, Endpoint, API, Model });
+
     // DSH's direct DeepSeek and OpenAI-compatible adapters have different fallbacks.
     // A routed model's explicit output limit always wins, even above half the window.
     public const int DefaultWindow = 1_000_000;

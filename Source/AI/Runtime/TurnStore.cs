@@ -163,6 +163,19 @@ internal sealed class TurnStore : IDisposable
         : DelegatingChatClient(budget.Wrap(inner, role, agentId, childBudget))
     {
         private sealed record Completion(string Input, JsonElement[] Updates, JsonElement? Reply, string? Policy = null);
+
+        private static bool MissingPreviousResponse(System.ClientModel.ClientResultException error)
+        {
+            if (error.Status is not (400 or 404) || error.GetRawResponse() is not { } response) return false;
+            try
+            {
+                using var body = JsonDocument.Parse(response.Content.ToMemory());
+                return body.RootElement.TryGetProperty("error", out var detail) &&
+                    detail.TryGetProperty("code", out var code) && code.ValueEquals("previous_response_not_found");
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
+        }
+
         private int _step;
         public BrowserRun? StructuredOutput { get; set; }
         public Action<string>? OnSummary { get; set; }
@@ -215,11 +228,20 @@ internal sealed class TurnStore : IDisposable
                     live.ReportPressure(usage.InputTokenCount.Value);
             }
             var overflowPath = path + "-overflow";
+            var full = compactor?.FullHistory(history, options) ?? history;
+            void UseLocalHistory(ChatMessage[] messages)
+            {
+                history = messages;
+                if (options?.ConversationId == null) return;
+                options = options.Clone();
+                options.ConversationId = null;
+            }
             if (compactor != null)
             {
-                history = await compactor.PrepareAsync(history, InnerClient, options, path, Account, cancellationToken);
+                var reduced = await compactor.PrepareAsync(full, InnerClient, options, path, Account, cancellationToken);
                 if (File.Exists(overflowPath + "-summary-0"))
-                    history = await compactor.PrepareAsync(history, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
+                    reduced = await compactor.PrepareAsync(reduced, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
+                if (!ReferenceEquals(reduced, full)) UseLocalHistory(reduced);
             }
             // Some providers end an error stream without throwing. Do not commit
             // metadata-only frames, but allow tool-only steps (including handoff).
@@ -274,15 +296,25 @@ internal sealed class TurnStore : IDisposable
                 bool hasNext;
                 var retry = false;
                 try { hasNext = await stream.MoveNextAsync(); }
+                catch (System.ClientModel.ClientResultException error) when (options?.ConversationId != null &&
+                    full.Length > history.Length && MissingPreviousResponse(error))
+                {
+                    // The service rejected the cursor before accepting any work. Retry the same
+                    // input on this route once. An ambiguous transport failure never qualifies.
+                    UseLocalHistory(full);
+                    hasNext = false;
+                    retry = true;
+                }
                 catch (System.ClientModel.ClientResultException error) when (compactor != null &&
                     error.Status is 400 or 413 or 422 &&
                     (error.Message.Contains("context_length_exceeded", StringComparison.OrdinalIgnoreCase) ||
                      error.Message.Contains("maximum context length", StringComparison.OrdinalIgnoreCase)) &&
                     !File.Exists(overflowPath + "-summary-0"))
                 {
-                    var reduced = await compactor.PrepareAsync(history, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
-                    if (ReferenceEquals(reduced, history)) throw;
-                    history = reduced;
+                    var previous = options?.ConversationId == null ? history : full;
+                    var reduced = await compactor.PrepareAsync(previous, InnerClient, options, overflowPath, Account, cancellationToken, overflow: true);
+                    if (ReferenceEquals(reduced, previous)) throw;
+                    UseLocalHistory(reduced);
                     hasNext = false;
                     retry = true;
                 }
@@ -305,7 +337,7 @@ internal sealed class TurnStore : IDisposable
                     var prefix = new System.Text.StringBuilder();
                     var tagged = false;
                     var released = false;
-                    var stream = output == null ? Stream() : AssistantMessages.FillResponseGaps(Stream());
+                    var stream = output == null ? Stream() : AssistantMessages.ResolveResponseText(Stream(), previews: true);
                     await foreach (var frame in DeepSeekPadding.Filter(stream))
                     {
                         if (released) { yield return frame; continue; }
@@ -351,17 +383,18 @@ internal sealed class TurnStore : IDisposable
                 // The Harness writes its local conversation ID and author into the yielded
                 // object. Persist the provider frame before that mutation.
                 output?.Observe(update);
+                if (output != null && AssistantMessages.PreviewOnly(update)) continue;
                 CheckCalls(update, false);
                 hasReply |= IsReply(update);
                 updates.Add(JsonSerializer.SerializeToElement(update, Bridge.Json));
                 yield return update;
             }
-            RequireReply();
             // SDK streams can end at EOF after yielding valid text. Committing
             // that prefix would also acknowledge any steering in this request.
             if (finish == ChatFinishReason.Length) throw new InvalidOperationException(TruncatedReply);
             if (finish == null && model == null) throw new InvalidOperationException(IncompleteReply);
             if (output?.OnlyProgress == true) throw new InvalidOperationException(ProgressOnly);
+            RequireReply();
             output?.Finish(api: true);
             Write(path, new Completion(input, updates.ToArray(), model?.Reply, Hash(role)));
             if (agentId == "main" && browser is BrowserRun live) live.ConfirmInputs(history);

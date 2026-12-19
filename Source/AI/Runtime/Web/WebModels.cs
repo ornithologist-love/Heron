@@ -13,7 +13,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
     decimal? Credits = null, CodexAgent.CodexEffort[]? Efforts = null, string? DefaultEffort = null, bool ExplicitOffEffort = false,
     bool SupportsRemoteGateway = false)
 {
-    public string ID => Agent?.SessionKey ?? TurnStore.Hash(new { Provider.ID, Provider.Endpoint, Provider.API, Provider.Model });
+    public string ID => Agent?.SessionKey ?? Provider.RouteID();
     // API history belongs to MAF. Native threads belong to the CLI that opened them.
     internal string Executor => Agent switch
     {

@@ -214,11 +214,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var history = new InMemoryChatHistoryProvider();
             var agent = new HarnessAgent(client, new HarnessAgentOptions { Name = store.Previous.Owner, ChatHistoryProvider = history });
             var session = await agent.DeserializeSessionAsync(saved, cancellationToken: token);
+            session = await ContextCompactor.BindHistoryAsync(agent, session, history, model.Provider,
+                store.PreviousModel, token, compact: true);
             var (window, output) = model.Provider.Limits();
             var compactor = new ContextCompactor(window, output);
             var messages = history.GetMessages(session);
-            if (store.PreviousModel != model.Provider.Model)
-                messages = ContextCompactor.PortableHistory(messages);
             var reduced = await compactor.PrepareAsync(messages.ToArray(), client, null,
                 store.ManualCheckpoint, _ => { }, token, manual: true);
             if (!compactor.Changed) throw new InvalidOperationException("历史较短，暂无可压缩的内容。");
