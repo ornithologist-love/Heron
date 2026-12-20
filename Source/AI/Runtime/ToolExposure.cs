@@ -18,6 +18,14 @@ internal sealed class ToolExposure
         lock (_visible) return _visible.Contains(tool.Name);
     }
 
+    // A fixed role has no search step. Seed names only, so the live MCP catalog
+    // still supplies the function, refresh generation and approval wrapper.
+    public void BindFixedTools(AgentDefinition role)
+    {
+        if (role.AllowedTools is { } names && !role.Allows(SearchTool.Name))
+            _visible.UnionWith(names);
+    }
+
     public bool Scheduled { get; init; }
     private bool Direct(AITool tool) =>
         (Scheduled && tool.Name is "cancel_schedule" or "list_schedules") ||

@@ -51,7 +51,7 @@ internal sealed class ToolActivity(ITurnChannel channel, string? parent, Cancell
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
     };
 
-    private static string Preview(object value, int limit = 4096)
+    internal static string Preview(object value, int limit = 4096)
     {
         try
         {

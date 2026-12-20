@@ -62,7 +62,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public bool Fast { get; set; }
     // Existing conversations may have delegated work or a persisted handoff owner.
     public bool Orchestrate { get; init; } = true;
-    // The original conversation key stays stable when an idle session changes permissions or models.
+    // The original conversation key stays stable across permission and model changes.
     public bool? InitialReadOnly { get; init; }
     public string? InitialModel { get; init; }
     public string? InitialModelID { get; init; }
@@ -108,6 +108,20 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 
     private bool _compacting;
     internal WebChat? Continuation { get; set; }
+    private string? _historySuggestion;
+    private string SelectedModel(bool remote) => remote ? document.Model : _historySuggestion ?? document.Model;
+
+    internal void SuggestHistoryModel(ChatDocument snapshot, string? model)
+    {
+        lock (Sync)
+        {
+            if (!ReferenceEquals(document, snapshot) || _compacting || Continuation is { Deleted: false } ||
+                _historySuggestion == model) return;
+            // Keep the local suggestion out of the stored transcript and remote views.
+            _historySuggestion = model;
+            Changed();
+        }
+    }
 
     internal async Task<WebChat> ContinueHistoryAsync(WebPrompt prompt, HistoryImport history, WebModels models,
         Workspaces workspaces, HttpRequest request, Action<WebChat> register, CancellationToken token)
@@ -129,7 +143,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (_compacting) throw new InvalidOperationException("正在压缩历史会话。");
             if (original.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
             if (original.Seed.Count == 0) throw new InvalidOperationException("当前没有可压缩的历史。");
-            model = models.Get(original.Model);
+            var selected = SelectedModel(WebHost.Remote(request.HttpContext));
+            if (prompt.HistoryModel != null && prompt.HistoryModel != selected)
+                throw new InvalidOperationException("压缩模型已变更，请确认后重试。");
+            model = models.Get(selected);
             if (model.Agent != null) throw new InvalidOperationException("请先选择 API 模型。");
             if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
                 throw new UnauthorizedAccessException();
@@ -165,7 +182,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 token.ThrowIfCancellationRequested();
                 if (Deleted || document.Archived || workspaces.ByPath(original.Workspace) == null)
                     throw new InvalidOperationException("会话或工作区已变更。");
-                var child = new ChatDocument(Guid.NewGuid().ToString(), original.Model, original.Workspace,
+                var child = new ChatDocument(Guid.NewGuid().ToString(), model.ID, original.Workspace,
                     original.ReadOnly || original.ConfirmedFullAccess, settings.ChatScope(model, original.Workspace),
                     [new("compaction", summary, prompt.ID, Status: "manual")], [])
                 {
@@ -247,9 +264,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     }
 #pragma warning restore MAAI001
 
-    public object Summary()
+    public object Summary(bool remote = false)
     {
-        lock (Sync) return new { document.ID, Title = SingleLine(document.Title), document.Model, document.Workspace,
+        lock (Sync) return new { document.ID, Title = SingleLine(document.Title), Model = SelectedModel(remote), document.Workspace,
             dshHistory = document.DSHSource != null, compactingHistory = document.DSHSource != null && _compacting,
             hasContinuation = Continuation is { Deleted: false },
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
@@ -257,12 +274,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
             Permission, readOnly = !_fullAccess && document.ReadOnly,
             effort = document.Effort, fast = document.Fast,
+            runningSelection = _active == null ? null : document.Rounds[^1].Selection,
             orchestrate = settings.AllowAgentOrchestration && document.Orchestrate,
-            document.Updated, document.Archived, active = _active?.ID,
+            document.Updated, document.Archived, active = _active?.ID, canSteer = _active?.CanSteer,
             blank = document.Blank };
     }
 
-    public object Edit(EditChat edit)
+    public object Edit(EditChat edit, bool remote = false)
     {
         lock (Sync)
         {
@@ -280,7 +298,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (document.Archived && !previous.Archived && settings.Desktop != null)
                 Bridge.Send(new { @event = "session-archived", sessionID = document.ID });
             Changed();
-            return Summary();
+            return Summary(remote);
         }
     }
 
@@ -315,8 +333,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             InitialModelID = reset ? null : previous.InitialModelID ?? initialModelId };
         try { Save(); }
         catch { document = previous; throw; }
+        _historySuggestion = null;
         if (fullAccess) _fullAccess = true;
-        else RevokeFullAccess();
+        else if (_fullAccess) RevokeFullAccess();
         Changed();
     }
 
@@ -525,15 +544,21 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         return await run.SteerAsync("main", item, promote: true) ? null : "session/steer-unavailable";
     }
 
+    internal void ValidateControl(HttpRequest request)
+    {
+        if (_active?.AllowsControl(request.HttpContext) == false ||
+            (_active?.SharedFullAccess == true && RequestPermission(request) != FullAccess))
+            throw new UnauthorizedAccessException();
+        if ((_active?.External == true && !WebHost.RemoteAgents(request.HttpContext)) ||
+            (_fullAccess && !WebHost.PersonalRemote(request.HttpContext)))
+            HostFeatures.Local(settings, request);
+    }
+
     public BrowserRun Current(string id, HttpRequest request)
     {
         lock (Sync)
         {
-            if (_active?.AllowsControl(request.HttpContext) == false ||
-                (_active?.SharedFullAccess == true && RequestPermission(request) != FullAccess))
-                throw new UnauthorizedAccessException();
-            if (_active?.External == true || (_fullAccess && !WebHost.PersonalRemote(request.HttpContext)))
-                HostFeatures.Local(settings, request);
+            ValidateControl(request);
             return _active != null && _active.ID == id ? _active :
                 throw new InvalidOperationException("该回合已结束。");
         }
@@ -628,8 +653,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var needsTitle = document.Rounds.Count == 0 && document.Title == "新会话" && !string.IsNullOrWhiteSpace(rows[0].Text);
             if (needsTitle)
                 document.Title = string.Concat(SingleLine(rows[0].Text).EnumerateRunes().Take(42));
+            var orchestrate = settings.AllowAgentOrchestration && document.Orchestrate && item.Agent?.Protocol != "ag-ui";
             var round = new WebRound(prompt.ID, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), rows)
             {
+                Selection = new(provider.ID, provider.Model, document.Effort, document.Fast, orchestrate),
                 // A queued batch contains foreground input even when it starts without a new HTTP prompt.
                 InputPermission = item.Agent == null && prompt.Schedule == null ? permission : null,
                 Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null
@@ -666,7 +693,6 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
             WebHost.Activity(true);
-            var orchestrate = settings.AllowAgentOrchestration && document.Orchestrate && item.Agent?.Protocol != "ag-ui";
             run.Completion = Task.Run(() => run.ExecuteAsync(setup, orchestrate));
             if (needsTitle && local && !preview && prompt.Schedule == null && document.CreatedByTaskID == null)
             {
@@ -723,7 +749,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 
     // A new subscriber gets the full history, then only the current turn. Slow readers
     // coalesce updates instead of growing a per-client queue. Reconnect never starts a new run.
-    public async Task StreamAsync(HttpContext context)
+    public async Task StreamAsync(HttpContext context, Func<bool>? canView)
     {
         var token = context.RequestAborted;
         context.Response.ContentType = "text/event-stream";
@@ -731,7 +757,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         {
             await context.Response.WriteAsync("data: " + data + "\n\n", token);
             await context.Response.Body.FlushAsync(token);
-        }, token);
+        }, token, canView);
     }
 
     public async Task FollowAsync(WebSocket socket, CancellationToken aborted)
@@ -800,7 +826,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { }
     }
 
-    private async Task PublishAsync(Func<string, Task> send, CancellationToken token)
+    private async Task PublishAsync(Func<string, Task> send, CancellationToken token, Func<bool>? canView = null)
     {
         var first = true;
         var count = 0;
@@ -811,7 +837,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             string data;
             lock (Sync)
             {
-                if (Deleted) return;
+                // A blank chat can switch to a restricted executor after a viewer subscribed.
+                if (Deleted || canView?.Invoke() == false) return;
                 if (first) RestoreManualMarker();
                 next = (_change ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
                 // Include the previous tail when a turn closed and another started within one flush.
@@ -819,7 +846,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 data = JsonSerializer.Serialize(new
                 {
                     images = document.Attachments.Keys.Where(projected.Add).ToDictionary(id => id, ImageReferences),
-                    chat = Summary(), from, rounds = document.Rounds.Skip(from), opens = _opens.ToArray(),
+                    chat = Summary(remote: canView != null), from, rounds = document.Rounds.Skip(from), opens = _opens.ToArray(),
                     seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets
                 }, Bridge.Json);
                 _opens.Clear();

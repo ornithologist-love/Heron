@@ -1583,14 +1583,24 @@ body[data-dsh-sidebar-dragging] .panel {
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 20px;
+  gap: 4px;
+  height: 26px;
+  border: 0;
+  cursor: pointer;
   padding: 0 6px;
   border-radius: var(--dsw-radius-xs);
   background: var(--dsw-alias-fill-tsp-secondary);
-  font: var(--dsw-font-xxxs-11);
-  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
+
+.runtimeModeChip:hover:not(:disabled),
+.runtimeModeChip[aria-expanded='true'] { background: var(--dsw-alias-fill-tsp-primary); }
+.runtimeModeChip:disabled { cursor: default; opacity: .7; }
+.runtimeModeChip [role='alert'] { color: var(--dsw-alias-label-danger); }
+.runtimeModeOption { display: flex; flex-direction: column; gap: 3px; padding: 3px 0; }
+.runtimeModeOption small { font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); white-space: normal; }
 
 .runtimeModeChip[data-runtime-mode='orchestrated'] {
   color: var(--dsw-alias-brand-primary);

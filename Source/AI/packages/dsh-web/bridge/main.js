@@ -154,7 +154,7 @@ export async function apply(ctx) {
     }).catch(error => { if (!signal.aborted) console.warn('History import', error) })
     return () => controller.abort()
   }, 'History import')
-  if (!remoteHost) ctx.effect(() => {
+  ctx.effect(() => {
     let timer, checking = false
     const controller = new AbortController()
     function schedule() {
@@ -168,7 +168,7 @@ export async function apply(ctx) {
         const pending = await api('models/pending', undefined, 'GET', controller.signal)
         if (!controller.signal.aborted && pending !== host.info.pendingLocalModels) await host.refresh()
       } catch (error) {
-        if (!controller.signal.aborted) console.warn('Local model discovery', error)
+        if (!controller.signal.aborted) console.warn('Host model discovery', error)
       } finally {
         checking = false
         schedule()
@@ -177,7 +177,7 @@ export async function apply(ctx) {
     const unsubscribe = host.subscribe(schedule)
     schedule()
     return () => { controller.abort(); clearTimeout(timer); unsubscribe() }
-  }, 'Local model discovery')
+  }, 'Host model discovery')
   if (!remoteHost && host.info.hmr) ctx.inject(['modules'], scope => {
     const controller = new AbortController()
     const seen = new Map()

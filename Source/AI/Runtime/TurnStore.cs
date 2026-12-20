@@ -4,7 +4,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-internal sealed record ChildSession(string ID, string Agent, string Turn, string? Route = null);
+internal sealed record ChildSession(string ID, string Agent, string Turn, string? Route = null,
+    string? Worker = null, string? Thread = null, int Revision = 0);
 internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null,
     string? Model = null);
 
@@ -73,11 +74,14 @@ internal sealed class TurnStore : IDisposable
 
     public void Dispose() => _lease.Dispose();
     // A child checkpoint is immutable. Only the committed conversation publishes handles.
-    public void SaveChild(string id, string agent, JsonElement session, string? route)
+    public void SaveChild(ChildSession child, JsonElement session)
     {
-        Write(Path.Combine(_turn, "session-" + id), session);
-        Write(Path.Combine(_turn, "child-" + id), new ChildSession(id, agent, ID, route));
+        Write(Path.Combine(_turn, "session-" + child.ID), session);
+        Write(Path.Combine(_turn, "child-" + child.ID), child);
     }
+
+    public ChildSession SavedChild(string id) => Read<ChildSession>(Path.Combine(_turn, "child-" + id))
+        ?? throw new InvalidDataException("Missing child checkpoint.");
 
     public JsonElement LoadChild(ChildSession child) =>
         JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(
@@ -87,8 +91,10 @@ internal sealed class TurnStore : IDisposable
     {
         var children = Directory.EnumerateFiles(_turn, "child-*")
             .Where(path => !path.EndsWith(".tmp", StringComparison.Ordinal))
-            .Select(path => Read<ChildSession>(path)!).OrderBy(child => child.ID, StringComparer.Ordinal)
-            .Concat(Previous.Children ?? []).DistinctBy(child => child.ID).Take(16).ToArray();
+            .Select(path => Read<ChildSession>(path)!).OrderByDescending(child => child.Revision)
+            .ThenBy(child => child.ID, StringComparer.Ordinal).Concat(Previous.Children ?? [])
+            .DistinctBy(child => (child.Worker, child.Worker == null ? child.ID : null))
+            .OrderByDescending(child => child.Worker != null).Take(16).ToArray();
         Write(Path.Combine(_turn, "answer"), result with { Children = children });
     }
     public Conversation Commit()
@@ -181,6 +187,7 @@ internal sealed class TurnStore : IDisposable
         public Action<string>? OnSummary { get; set; }
         public Action<FunctionCallContent>? OnCall { get; set; }
         public Action<ChatMessage[]>? OnStep { get; set; }
+        public AgentWorkflowTools? Workflow { get; set; }
         internal WorkspaceImage? Images { get; set; }
         public Func<CancellationToken, Task>? AdmitSteering { get; set; }
         public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -374,9 +381,46 @@ internal sealed class TurnStore : IDisposable
                         : "Use the provided native function calling interface, never XML tool tags. If the tool is unavailable, answer with the available evidence.")];
                 }
             }
+            // If the manager tries to finish while tasks are outstanding, the only operation
+            // the host can schedule here is the normal Wait on each of its own live handles.
+            // Route those calls through the Harness so approvals, tool history and replay agree.
+            async IAsyncEnumerable<ChatResponseUpdate> JoinBeforeFinal()
+            {
+                var ids = model == null && options?.Tools?.Any(t => t.Name == "Wait") == true
+                    ? Workflow?.PendingTaskIds() : null;
+                List<ChatResponseUpdate>? held = ids is { Length: > 0 } ? [] : null;
+                await foreach (var frame in ValidatedStream())
+                {
+                    if (held != null)
+                    {
+                        if (!frame.Contents.Any(c => c is FunctionCallContent or ToolApprovalRequestContent))
+                        {
+                            held.Add(frame);
+                            continue;
+                        }
+                        foreach (var item in held) yield return item;
+                        held = null;
+                    }
+                    yield return frame;
+                }
+                if (held == null) yield break;
+                if (held.LastOrDefault(f => f.FinishReason != null)?.FinishReason != ChatFinishReason.Stop)
+                {
+                    foreach (var item in held) yield return item;
+                    yield break;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                var waits = new ChatResponseUpdate { Role = ChatRole.Assistant, FinishReason = ChatFinishReason.ToolCalls };
+                foreach (var usage in held.SelectMany(f => f.Contents).OfType<UsageContent>()) waits.Contents.Add(usage);
+                foreach (var taskId in ids!)
+                    waits.Contents.Add(new FunctionCallContent("join_" + Hash(new { store.ID, scope, step, taskId })[..24],
+                        "Wait", new Dictionary<string, object?> { ["taskId"] = taskId }));
+                yield return waits;
+            }
+
             var updates = new List<JsonElement>();
             ChatFinishReason? finish = null;
-            await foreach (var update in ValidatedStream())
+            await foreach (var update in JoinBeforeFinal())
             {
                 if (update.FinishReason != null) finish = update.FinishReason;
                 foreach (var usage in update.Contents.OfType<UsageContent>()) Account(usage.Details);

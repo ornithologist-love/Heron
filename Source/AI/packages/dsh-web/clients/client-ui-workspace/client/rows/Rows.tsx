@@ -10,7 +10,7 @@ import { scheduleTitle, useSessionSchedules } from './sessionSchedules.ts'
  * `sidebar.workspaces.session.row.action` list. Session and Workspace
  * hover cards are suppressed while their menu is open.
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
@@ -38,6 +38,45 @@ const DRAG_PREVIEW_PROPERTIES = [
 
 /** The standard locale seat, prop-passed from the browser root. */
 type RowTranslate = WorkspaceBrowserProps['t']
+
+/** Keep child transcripts attached to their parent, outside ordering and pagination. */
+export function AgentBranch({ agents, currentId, selected, onOpen, children, t }: {
+  agents: SessionNode['agents']
+  currentId?: string
+  selected: boolean
+  onOpen: (id: SessionNode['id']) => void
+  children: (toggle: ReactNode) => ReactNode
+  t: RowTranslate
+}) {
+  const [override, setOverride] = useState<boolean>()
+  if (!agents?.length) return children(null)
+  const expanded = override ?? (selected || agents.some(child => child.id === currentId || child.running))
+  const toggle = <button type="button" className={css.agentToggle}
+    aria-expanded={expanded} title={expanded ? t('sessions.collapse') : t('sessions.expand', { n: agents.length })}
+    onPointerDown={event => event.stopPropagation()}
+    onClick={event => { event.stopPropagation(); setOverride(!expanded) }}>
+    <IconTriangleRightFillRegular size={10} />{agents.length}
+  </button>
+  return <>
+    {children(toggle)}
+    {expanded && <div role="group" className={css.agentGroup}>
+      {agents.map(child => {
+        const state = child.status === 'failed' ? 'error' : child.status === 'interrupted' ? 'warning'
+          : child.status === 'waiting' ? 'idle' : child.running ? 'ongoing' : 'done'
+        const progress = child.rounds && child.rounds > 1 ? `${child.round}/${child.rounds}` : ''
+        const title = [child.label, child.operation, progress, child.status, child.task].filter(Boolean).join(' · ')
+        return <button key={child.id} type="button" className={css.agentRow} title={title}
+          data-row-key={`subagent:${child.id}`} aria-current={currentId === child.id ? 'page' : undefined}
+          onClick={() => onOpen(child.id)}>
+          <StateDot state={state} />
+          <span className={css.agentLabel}>{child.label || child.operation || t('session.untitled')}</span>
+          {child.task && <span className={css.agentTask}>{child.task}</span>}
+          {progress && <span>{progress}</span>}
+        </button>
+      })}
+    </div>}
+  </>
+}
 
 /**
  * Child-seat renderer threaded from the browser root: the row's action lists,
@@ -726,7 +765,7 @@ export function SessionNodeItem({
     rowRef.current?.scrollIntoView({ block: 'nearest' })
     onReveal()
   }, [onReveal])
-  const ownRow = (
+  const ownRow = (toggle: ReactNode) => (
     <div
       ref={rowRef}
       data-row-key={rowKey ?? `session:${node.id}`}
@@ -811,6 +850,7 @@ export function SessionNodeItem({
       >
         {title}
       </span>
+      {toggle}
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available; external navigation
           rows cannot act on local Session content. */}
@@ -852,8 +892,9 @@ export function SessionNodeItem({
     </div>
   )
   return (
-    <HoverCard
-      anchor={ownRow}
+    <AgentBranch agents={navigationOnly ? undefined : node.agents} currentId={currentId} selected={selected} onOpen={onOpen} t={t}>
+    {toggle => <HoverCard
+      anchor={ownRow(toggle)}
       content={<SessionHoverContent
         node={node}
         cwd={row.cwd === undefined ? undefined : abbreviateHomePath(row.cwd, home)}
@@ -867,6 +908,7 @@ export function SessionNodeItem({
       copyText={row.blank || row.title === '' ? undefined : row.title}
       copyLabel={t('copy')}
       copiedLabel={t('hover.copied')}
-    />
+    />}
+    </AgentBranch>
   )
 }

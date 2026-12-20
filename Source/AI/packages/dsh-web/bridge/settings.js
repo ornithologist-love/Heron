@@ -63,8 +63,10 @@ function installModelDirectory(host) {
   host.modelSelection = chat => {
     const base = route(host.info.models.find(m => m.id === chat.model))
     const next = base && chat.effort ? { ...base, reasoningEffort: chat.effort } : base
-    if (chat.dshHistory) return { lastUsed: null, next, requiredExecutor: 'api' }
-    return { lastUsed: chat.blank ? null : next, next }
+    const active = chat.runningSelection
+    const lastUsed = active ? { ...route(active), ...(active.reasoningEffort && { reasoningEffort: active.reasoningEffort }) }
+      : chat.blank ? null : next
+    return chat.dshHistory ? { lastUsed: null, next, requiredExecutor: 'api' } : { lastUsed, next }
   }
   const sharedFull = new Set()
   host.permissionSelection = chat => {

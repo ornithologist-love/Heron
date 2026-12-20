@@ -471,11 +471,11 @@ export function ModelSelect(
         type="button"
         className={css.trigger}
         style={anchorStyle}
-        aria-label={triggerAria}
+        aria-label={state.nextTurn ? `${triggerLabel} · ${t('trigger.nextTurn')}` : triggerAria}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
-        title={triggerLabel}
+        title={state.nextTurn ? `${triggerLabel} · ${t('trigger.nextTurn')}` : triggerLabel}
         aria-busy={busy}
         data-selection-focus={selectionFocus ? '' : undefined}
         onBlur={() => { setSelectionFocus(false) }}
@@ -497,6 +497,7 @@ export function ModelSelect(
           {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
         </span>
         {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+        {state.nextTurn && <span className={css.triggerEffort}>{t('trigger.nextTurn')}</span>}
         {busy
           ? <StateDot state="ongoing" />
           : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}

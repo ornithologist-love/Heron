@@ -242,7 +242,8 @@ const MessageBar = memo(function MessageBar({
   const workspaceTrigger = inert && !removed && onRequestWorkspace !== undefined
   const editorDisabled = removed || (locked && !workspaceTrigger)
   const editable = live && !locked && !machineBusy
-  const steeringAvailable = subagent === null || subagent.address.mode === 'continuable'
+  const canInject = useProjection('inbox', inbox => inbox?.canSteer !== false)
+  const steeringAvailable = canInject !== false && (subagent === null || subagent.address.mode === 'continuable')
   const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.length > 0
 
@@ -505,6 +506,7 @@ const MessageBar = memo(function MessageBar({
   // (the gate never consults plan mode), so the actionable hint wins.
     : canSteerQueue
       ? t('placeholder.steerQueue')
+      : running && !steeringAvailable && (input?.queue.length ?? 0) > 0 ? t('queue.steer.unavailable')
       : planActive ? t('placeholder.plan') : t('placeholder.default'))
 
   const commandsControl = (

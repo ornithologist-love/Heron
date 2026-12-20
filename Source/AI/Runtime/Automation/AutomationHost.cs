@@ -91,8 +91,20 @@ internal static class AutomationHost
         var synthesis = Flag("synthesisOnly");
         if (access is not ("full" or "ask" or "none") || synthesis && access != "none")
             throw new RequestError("权限设置无效，冻结证据归纳仅允许 access=none。");
-        if (Text("thoughtLevel") is not (null or "" or "off"))
-            throw new RequestError("当前自动化运行时仅支持默认或关闭思考级别。");
+        if (resume == null && !metadata && !preflight &&
+            Environment.GetEnvironmentVariable("HERON_AI_AUTOMATION_TASK_ID") is { Length: > 0 } task &&
+            task == Text("taskId"))
+        {
+            if (Environment.GetEnvironmentVariable("HERON_AI_AUTOMATION_MODEL") is { Length: > 0 } routeOverride)
+            {
+                request.Remove("provider");
+                request["model"] = routeOverride;
+            }
+            if (Environment.GetEnvironmentVariable("HERON_AI_AUTOMATION_EFFORT") is { Length: > 0 } effort)
+                request["thoughtLevel"] = effort;
+        }
+        if (Text("thoughtLevel") is not (null or "" or "off" or "low" or "medium" or "high" or "xhigh" or "max" or "minimal"))
+            throw new RequestError("无效的自动化思考级别。");
         var mcp = List("mcp");
         var required = (flags.Length > 1 ? flags[1..] : mcp ?? List("requiredMcpServers") ?? []).Distinct().ToArray();
         if (required.Concat(mcp ?? []).Any(n => !Regex.IsMatch(n, @"\A[A-Za-z0-9_-]{1,32}\z") || n.Contains("__")))
@@ -227,7 +239,8 @@ internal static class AutomationHost
             new { version = 1, sessionId, turnId, data }, Bridge.Json));
         var result = await agent.RunAsync(sessionId, resume != null, turnId, text,
             (call, stop) => ApproveAsync(directory, access, gate, call, stop), token,
-            events: Environment.GetEnvironmentVariable("HERON_MAF_EVENTS") == "1" ? Emit : null);
+            events: Environment.GetEnvironmentVariable("HERON_MAF_EVENTS") == "1" ? Emit : null,
+            thoughtLevel: Text("thoughtLevel"));
         if (string.IsNullOrWhiteSpace(result) || result.Length > 120000)
             throw new RequestError("AI 未返回结果正文或结果超过 120000 字符。");
         await AtomicTextAsync(Path.Combine(directory, output), result, token);

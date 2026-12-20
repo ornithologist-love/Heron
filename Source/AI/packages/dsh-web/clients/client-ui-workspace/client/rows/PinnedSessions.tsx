@@ -14,7 +14,7 @@ import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/c
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { WorkspacePresentationIcon } from '../presentation.ts'
-import { SessionStatusDots, sessionStatuses, timeLabel } from './Rows.tsx'
+import { AgentBranch, SessionStatusDots, sessionStatuses, timeLabel } from './Rows.tsx'
 import { sessionNode, type SessionNode } from '../tree.ts'
 import css from './WorkspaceBrowser.module.css'
 
@@ -24,7 +24,7 @@ export interface PinnedCard {
   readonly title: string
   readonly updatedAt: number
   /** Live run, child runs, unread completion and pending interaction, as Session rows show them. */
-  readonly status: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed'>
+  readonly status: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed' | 'agents'>
   readonly workspaceTitle: string | undefined
   readonly workspaceIcon: WorkspacePresentationIcon | undefined
 }
@@ -119,8 +119,8 @@ export function PinnedSessions({
         const statuses = sessionStatuses(card.status, t)
         const primary = statuses[0]
         return (
-          <div
-            key={card.id}
+          <AgentBranch key={card.id} agents={card.status.agents} currentId={currentId} selected={card.id === currentId} onOpen={onOpen} t={t}>
+          {toggle => <div
             role="button"
             aria-selected={card.id === currentId}
             data-row-key={`pinned:${card.id}`}
@@ -154,6 +154,7 @@ export function PinnedSessions({
               {primary.state !== 'idle' && <SessionStatusDots statuses={statuses} />}
               {renderSlot('sidebar.session.row.icon', { sessionId: card.id, size: 16 })}
               <span className={css.pinnedCardTitle}>{card.title || t('session.untitled')}</span>
+              {toggle}
               <span className={css.pinnedCardTime}>{primary.trailingLabel ?? timeLabel(card.updatedAt, now, t)}</span>
             </span>
             {card.workspaceTitle !== undefined && (
@@ -174,7 +175,8 @@ export function PinnedSessions({
               })}
               {renderSlot('sidebar.workspaces.session.row.action', { sessionId: card.id, displayTitle: card.title })}
             </span>
-          </div>
+          </div>}
+          </AgentBranch>
         )
       })}
     </section>

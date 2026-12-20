@@ -29,6 +29,12 @@ export type KnownSubagentCatalogFields = {
 export type SubagentCatalogEntry = {
     readonly id: SessionId;
     readonly createdAt: number;
+    readonly operation?: string;
+    readonly task?: string;
+    readonly status?: string;
+    readonly running?: boolean;
+    readonly round?: number;
+    readonly rounds?: number;
 } & (KnownSubagentCatalogFields | {
     readonly mode: 'unknown';
     readonly label?: string;

@@ -131,8 +131,19 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
         _otherTools = [.. _dispatcher.AdditionalTools ?? []];
     }
 
-    public async Task ConnectAsync(MCPServer[] servers, CancellationToken token, Persistent? persistent = null)
+    public async Task ConnectAsync(MCPServer[] servers, CancellationToken token, Persistent? persistent = null,
+        string? localWorkspace = null)
     {
+        // Bind trusted local-only processes before the first probe. Never let a tool argument select the root.
+        if (servers.Any(s => s.LocalWorkspaceOnly))
+        {
+            servers = servers.Where(s => !s.LocalWorkspaceOnly || !string.IsNullOrEmpty(localWorkspace))
+                .Select(s => !s.LocalWorkspaceOnly ? s : s with
+                {
+                    Env = new Dictionary<string, string>(s.Env ?? [], StringComparer.OrdinalIgnoreCase)
+                        { ["HERON_MCP_WORKSPACE"] = Path.GetFullPath(localWorkspace!) }
+                }).ToArray();
+        }
         _owned = servers.Where(s => persistent == null || !s.KeepAlive).Select(server => new Connection(server)).ToArray();
         _connections = persistent == null ? _owned : [.. _owned, .. persistent.Borrow(servers)];
         await Task.WhenAll(_owned.Select(c => c.ConnectAsync(token)));

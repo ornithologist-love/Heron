@@ -17,6 +17,10 @@ internal sealed record Upload(string Name, string MediaType, string Base64, int?
 }
 internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null, string? Permission = null, string? Mode = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HistoryModel { get; init; }
+    // Transport-only barrier. A peer may stream the next answer immediately after accepting a follow-up.
+    internal Task Recorded { get; init; } = Task.CompletedTask;
     [System.Text.Json.Serialization.JsonIgnore]
     public ScheduledTurn? Schedule { get; init; }
 
@@ -33,10 +37,15 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
         return message;
     }
 }
+internal sealed record WebAgent(string Thread, string Operation, string Assignment, int Seat, int Round, int Rounds);
 internal sealed record WebItem(string Role, string Text, string? ID = null, string? Parent = null,
     string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null,
     long? Started = null, long? Ended = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WebAgent? Agent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TextOffset { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Phase { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -58,8 +67,11 @@ internal sealed record WebItem(string Role, string Text, string? ID = null, stri
         return string.Concat(parts.Select(i => i.Text));
     }
 }
+internal sealed record TurnSelection(string Provider, string Model, string? ReasoningEffort, bool Fast, bool Orchestrate);
 internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
 {
+    // Captured before dispatch. Model and tool choices can change while the worker is still starting.
+    public TurnSelection? Selection { get; init; }
     // A comparison key for unfinished foreground input, never an authorization.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? InputPermission { get; init; }
@@ -115,6 +127,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public Task Completion { get; set; } = Task.CompletedTask;
     public string ID => round.ID;
     public bool External => connection.Agent != null;
+    public bool CanSteer => round.Schedule == null && !Lifetime.IsCancellationRequested && !_closed.Contains("main") &&
+        (_externalSteer != null || _agents.ContainsKey("main"));
     public TargetAgent[] Targets => _externalSteer == null
         ? _agents.Select(kv => new TargetAgent(kv.Key, kv.Value.Name)).ToArray()
         : [new("main", connection.Agent!.ID)];
@@ -216,20 +230,52 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public void Activity(string id, string title, string status, string? parent = null, string? detail = null)
         => ToolRow(id, title, status, parent, detail, null, null);
 
+    // A child has a separate transcript. Keep its text off the manager's assistant stream.
+    private readonly Dictionary<string, int> _agentRows = [];
+
+    public void AgentText(string id, string delta, bool replace = false)
+    {
+        lock (chat.Sync)
+        {
+            if (!_agentRows.TryGetValue(id, out var index)) return;
+            var row = round.Items[index];
+            round.Items[index] = row with { Detail = replace ? delta : row.Detail + delta };
+            chat.Changed();
+        }
+    }
+
     public void ToolRow(string id, string title, string status, string? parent, string? detail,
-        string? input, string? output)
+        string? input, string? output, WebAgent? agent = null)
     {
         lock (chat.Sync)
         {
             var index = round.Items.FindIndex(item => item.ID == id && item.Role == "tool");
             var previous = index < 0 ? null : round.Items[index];
+            if (agent != null && previous?.Agent == null)
+            {
+                agent = agent with { Assignment = ToolActivity.Preview(agent.Assignment) };
+                // One thread per speaker seat, even for two speakers with the same role.
+                if (agent.Operation == "GroupChat" && agent.Round > 1 &&
+                    round.Items.FirstOrDefault(i => i.Parent == parent && i.Agent?.Seat == agent.Seat)?.Agent is { } first)
+                    agent = agent with { Thread = first.Thread };
+                else if (agent.Operation == "ContinueAgent" &&
+                    chat.Document.Rounds.SelectMany(r => r.Items).FirstOrDefault(i => i.ID == agent.Thread)?.Agent is { } resumed)
+                    agent = agent with { Thread = resumed.Thread };
+                _agentRows[id] = index < 0 ? round.Items.Count : index;
+            }
             // A provider can report just a result, or append details after completion.
             // Never infer a tool's start from the enclosing turn.
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var active = status is "running" or "waiting" or "approved";
             var row = new WebItem("tool", title, id, parent, status, detail ?? previous?.Detail,
                 input ?? previous?.ToolInput, output ?? previous?.ToolOutput,
-                previous?.Started ?? (active ? now : null), active ? null : previous?.Ended ?? now);
+                previous?.Started ?? (active ? now : null), active ? null : previous?.Ended ?? now)
+            {
+                Agent = previous?.Agent ?? agent,
+                // The web journal replays the child text around its own tools, in original order.
+                TextOffset = previous?.TextOffset ?? (parent != null && _agentRows.TryGetValue(parent, out var owner)
+                    ? round.Items[owner].Detail?.Length ?? 0 : null)
+            };
             if (index < 0) round.Items.Add(row);
             else round.Items[index] = row;
             chat.Changed();
@@ -267,6 +313,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public async Task<bool> SteerAsync(string target, WebPrompt item, bool promote = false)
     {
         await _steerGate.WaitAsync();
+        TaskCompletionSource? recorded = null;
         try
         {
             Func<WebPrompt, CancellationToken, Task<bool>>? external;
@@ -281,7 +328,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 external = target == "main" ? _externalSteer : null;
                 input = _agents.GetValueOrDefault(target).Input;
                 if (input == null && external == null) return false;
-                if (external != null) Files(item.Files);
+                if (external != null)
+                {
+                    Files(item.Files);
+                    recorded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
                 if (promote) Promoting = item.ID;
                 if (input != null) _steering.Add((item, item.Item(target)));
             }
@@ -290,7 +341,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             {
                 accepted = input != null
                     ? await input.SteerAsync(target, item.Message())
-                    : await external!(item, Lifetime.Token);
+                    : await external!(item with { Recorded = recorded!.Task }, Lifetime.Token);
             }
             catch when (external != null)
             {
@@ -329,6 +380,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         finally
         {
             lock (chat.Sync) Promoting = null;
+            recorded?.TrySetResult();
             _steerGate.Release();
         }
     }
@@ -382,7 +434,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         try
         {
             if (await input.HasPendingAsync(target)) return false;
-            _closed.Add(target);
+            lock (chat.Sync)
+            {
+                _closed.Add(target);
+                if (target == "main") chat.Changed();
+            }
             return true;
         }
         finally { _steerGate.Release(); }
@@ -453,7 +509,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
             text = $"Previous conversation for reference:\n{history}\n\nCurrent user request:\n{text}";
         }
-        var permission = !writable ? "read-only" : prompt.Schedule == null ? chat.Permission :
+        var permission = !writable ? "read-only" : FullAccess ? WebChat.FullAccess : prompt.Schedule == null ? chat.Permission :
             chat.Document.ReadOnly || prompt.Permission != "workspace-write" ? "read-only" : "workspace-write";
         if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
             text = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + "\n" + text;
@@ -465,7 +521,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     chat.Document.ExternalSession = id;
                     chat.Save();
                 }
-            }, chat.Document.Effort, chat.Document.Fast, uploads, workflow, AdditionalRoots);
+            }, round.Selection?.ReasoningEffort, round.Selection?.Fast == true, uploads, workflow, AdditionalRoots);
         return Answer;
     }
 
@@ -531,7 +587,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             await _steerGate.WaitAsync();
             try
             {
-                _closed.Add("main");
+                lock (chat.Sync) _closed.Add("main");
                 finish(status);
                 Lifetime.Dispose();
             }

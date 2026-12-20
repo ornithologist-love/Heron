@@ -34,6 +34,9 @@ internal static class WebHost
         ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { PersonalRemote: true };
     internal static bool SharedRemote(HttpContext ctx) =>
         ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { SharedRemote: true };
+    internal static bool RemoteAgents(HttpContext ctx) =>
+        ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct product &&
+        product.CanUseRemoteAgents(ctx);
     private static readonly object ActivityLock = new();
     private static int _running;
 
@@ -134,8 +137,8 @@ internal static class WebHost
             if (!child.Deleted && child.Document.ContinuedFrom is { } source && chats.TryGetValue(source, out var parent))
                 parent.Continuation = child;
         bool CanViewRemote(WebChat chat, HttpContext ctx) =>
-            chat.Permission != WebChat.FullAccess || PersonalRemote(ctx);
-        string[] RemotePins()
+            (chat.Permission != WebChat.FullAccess || PersonalRemote(ctx)) && models.CanViewRemote(chat.Document, ctx);
+        string[] RemotePins(HttpContext ctx)
         {
             try
             {
@@ -143,7 +146,7 @@ internal static class WebHost
                 if (layout?["pins"] is System.Text.Json.Nodes.JsonArray pins)
                     return pins.Select(p => p?.ToString()).OfType<string>().Where(id =>
                         chats.TryGetValue(id, out var chat) ? !chat.Deleted && !chat.Document.Archived &&
-                            chat.Document.ParentSessionId == null : transcripts.TryGetValue(id, out var entry) &&
+                            chat.Document.ParentSessionId == null && CanViewRemote(chat, ctx) : transcripts.TryGetValue(id, out var entry) &&
                             !membership[entry.Title].Archived && workspaces.ByPath(membership[entry.Title].Path) != null)
                         .Distinct().ToArray();
             }
@@ -152,11 +155,11 @@ internal static class WebHost
             return [];
         }
 
-        IEnumerable<object> ListChats(bool remote)
+        IEnumerable<object> ListChats(HttpContext? remote)
         {
             var known = chats.ToArray();
-            foreach (var chat in known.Where(p => !p.Value.Deleted && (!remote || p.Value.Permission != WebChat.FullAccess))
-                .OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary();
+            foreach (var chat in known.Where(p => !p.Value.Deleted && (remote == null || CanViewRemote(p.Value, remote)))
+                .OrderByDescending(p => p.Value.Document.Updated)) yield return chat.Value.Summary(remote: remote != null);
             if (transcripts.Count == 0 || settings.GatewayOnly) yield break;
             var selected = HistoryModel()?.ID ?? "";
             var ids = known.Select(p => p.Key).ToHashSet();
@@ -165,7 +168,7 @@ internal static class WebHost
                 if (ids.Contains(id)) continue;
                 var assignment = membership[entry.Title];
                 var owner = workspaces.ByPath(assignment.Path);
-                if (owner == null && (remote || settings.ShellToken == null)) continue;
+                if (owner == null && (remote != null || settings.ShellToken == null)) continue;
                 yield return new { id, title = old.PendingTitle(entry), model = selected, dshHistory = true,
                     workspace = owner?.Path ?? assignment.Path, readOnly = true, entry.Updated, assignment.Archived, blank = false };
             }
@@ -315,30 +318,33 @@ internal static class WebHost
             await historyImport.WaitAsync(ctx.RequestAborted);
             return Results.NoContent();
         });
-        app.MapGet("/api/models/pending", (HttpContext ctx) => Remote(ctx) ? 0 : models.Pending);
+        app.MapGet("/api/models/pending", (HttpContext ctx) => Remote(ctx) && !RemoteAgents(ctx) ? 0 : models.Pending);
         app.MapGet("/api/bootstrap", (HttpContext ctx) =>
         {
             var remote = Remote(ctx);
             var personal = remote && product?.PersonalRemote == true;
             var gatewayOnly = settings.GatewayOnly || remote;
             var catalog = models;
+            var pending = !remote || RemoteAgents(ctx) ? catalog.Discover() : 0;
             var available = remote ? catalog.Options.Where(m => m.RemoteAvailable(ctx, settings))
-                .OrderByDescending(m => m.RemoteMachine(ctx)).ThenByDescending(m => m.ID == catalog.MachineDefault).ToArray() : [];
+                .OrderByDescending(m => m.RemoteMachine(ctx)).ThenByDescending(m => m.ID == catalog.MachineDefault)
+                .ThenBy(m => m.Agent != null).ToArray() : [];
             var selected = remote ? available.FirstOrDefault()?.ID : catalog.Default;
             return new
             {
-                pendingLocalModels = remote ? 0 : catalog.Discover(),
+                pendingLocalModels = pending,
                 pendingHistory = !remote && !historyImport.IsCompleted,
                 runtime = "maf", hmr = !remote && hmr?.Active == true,
                 localPicker = settings.ShellToken != null && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
-                models = remote ? available.Select(m => (m with { Gateway = true, Login = null }).Describe(false)).ToArray() : catalog.List(),
+                models = remote ? available.Select(m => (m with { Gateway = m.Agent == null, Login = null })
+                    .Describe(false, remote: true)).ToArray() : catalog.List(),
                 defaultModel = selected, defaultEffort = selected == catalog.Default ? catalog.DefaultEffort : null,
                 channels = remote ? [] : catalog.Channels(), catalog.Notice, gatewayOnly,
                 team = remote ? null : product?.Features, settings.AllowAgentOrchestration,
                 fileRevealSupported = !remote && WorkspaceFiles.CanReveal(settings),
                 terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !gatewayOnly,
-                workspaces = workspaces.List(), chats = ListChats(remote && !personal),
-                personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins() : null,
+                workspaces = workspaces.List(), chats = ListChats(remote ? ctx : null),
+                personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins(ctx) : null,
                 history = remote ? [] : history, plugins = settings.Plugins.Describe(), skills = !remote && settings.SkillRoots.Length > 0,
                 mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
                     Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
@@ -425,7 +431,7 @@ internal static class WebHost
             chats[id] = chat;
             return chat.Summary();
         });
-        Quota.Register(app, settings, () => models, product);
+        var hasBalance = Quota.Register(app, settings, () => models, product);
         CodexHost.Register(app, settings, () => models, async token =>
         {
             await pluginGate.WaitAsync(token);
@@ -513,9 +519,9 @@ internal static class WebHost
             chats[child.ID] = chat;
             return Results.Ok(chat.Summary());
         });
-        app.MapPatch("/api/chats/{id}", (string id, EditChat edit) =>
+        app.MapPatch("/api/chats/{id}", (string id, EditChat edit, HttpContext ctx) =>
         {
-            return OpenChat(id).Edit(edit);
+            return OpenChat(id).Edit(edit, remote: Remote(ctx));
         });
         app.MapGet("/api/chats/{id}/commands", async (string id, HttpContext ctx, CancellationToken token) =>
         {
@@ -534,14 +540,33 @@ internal static class WebHost
             var image = OpenChat(id).Image(message, index);
             return Results.Ok(new { data = image.Base64, image.MediaType });
         });
-        app.MapGet("/api/chats/{id}/events", (string id, HttpContext ctx) => OpenChat(id).StreamAsync(ctx));
+        // Resolve only for a viewed, untouched import. An explicit picker change advances
+        // Updated, including on older builds. Never probe credentials during bulk import.
+        async Task<WebChat> OpenForView(string id, HttpContext ctx)
+        {
+            var chat = OpenChat(id);
+            var doc = chat.Document;
+            if (doc.DSHSource != null && !Remote(ctx) && !settings.GatewayOnly && !doc.Archived &&
+                doc.Rounds.Count == 0 && chat.Continuation is not { Deleted: false } &&
+                transcripts.TryGetValue(id, out var entry) && doc.Updated == entry.Updated)
+            {
+                var suggestion = await models.HistoryCompactionModelAsync(hasBalance, ctx.RequestAborted);
+                chat.SuggestHistoryModel(doc, suggestion);
+            }
+            return chat;
+        }
+        app.MapGet("/api/chats/{id}/events", async (string id, HttpContext ctx) =>
+        {
+            var chat = await OpenForView(id, ctx);
+            await chat.StreamAsync(ctx, Remote(ctx) ? () => CanViewRemote(chat, ctx) : null);
+        });
         // WebView's HTTP/1.1 connection pool must stay available for prompts and approvals.
         app.MapGet("/chat-stream/{id}", async (string id, HttpContext ctx) =>
         {
             var ws = ctx.WebSockets;
             if (!ws.IsWebSocketRequest || ws.WebSocketRequestedProtocols is not ["heron-chat", var key] ||
                 !Same(key, secret)) throw new UnauthorizedAccessException();
-            var chat = OpenChat(id);
+            var chat = await OpenForView(id, ctx);
             using var socket = await ws.AcceptWebSocketAsync("heron-chat");
             await chat.FollowAsync(socket, ctx.RequestAborted);
         });

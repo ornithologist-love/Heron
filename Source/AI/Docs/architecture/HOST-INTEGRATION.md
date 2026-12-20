@@ -272,7 +272,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 
 ### Web 调用本机 Agent
 
-非独占网关模式在模型选择器和「设置 → Agent 工具」列出已安装的 Codex、Cursor 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 只接收文本，不接受附件或导入的历史，也不能申请本机完全权限。
+非独占网关模式在模型选择器和「设置 → Agent 工具」列出已安装的 Codex、Cursor 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。
 
 远程请求由宿主通过 `IWebProduct.CanUseRemoteAgents` 逐次授权，默认拒绝。授权后，远程模型列表和发现进度包含目标机的 Codex 与 ACP，允许查看和操作其会话。AG-UI 仅本机可用。浏览器按模型 ID 选择已登记的 Agent，启动命令、登录和凭据保留在目标机，远程选择不会修改本机默认 Agent 或推理强度。
 
@@ -281,7 +281,8 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 Codex 和 ACP 的网页搜索、网页访问复用 API 工具的展示。仅在有明确网页标识时将搜索归为 `web_search`，普通文件搜索仍归为 `grep`。可展示查询词和上游提供的结构化来源摘要，来源地址去掉查询参数和片段。未返回详情时不生成占位结果。工具按每次调用独立计时，补充详情不重置时间，缺少开始事件时不从整轮开始时间推算。
 
 - Codex 使用原生 app-server，默认模型为 `gpt-6-luna`，推理强度为 `low`。只读会话拒绝越权请求，工作区修改模式下由当前父会话接收本线程和已登记子线程的审批。插话按当前 threadId 和 turnId 发送，收到同一回合的回执才确认送达。
-- Cursor 使用 ACP，默认选择 `grok-4.7`。每次新建或加载会话都从服务端选项目录解析模型值。无法唯一匹配时停止发送。只有初始化明确声明支持 `_session/steering` 且空闲时返回 `promptRequired` 的 Agent 才接受即时插话。其他 Agent 可在当前回合结束后通过 `session/load` 处理排队消息。审批只允许本次操作，外部进程自行执行权限策略。
+- Cursor 使用 ACP，默认选择 `grok-4.7`。每次新建或加载会话都从服务端选项目录解析模型值。无法唯一匹配时停止发送。审批只允许本次操作，外部进程自行执行权限策略。
+- ACP 优先使用初始化明确声明且空闲行为为 `promptRequired` 的 `_session/steering` 扩展。Antigravity ACP Server 还支持用同一会话的 `session/prompt` 追加消息。收到前一个请求的 `end_turn` 后切换到新请求的回复 ID，保持当前回合和模型。其余 Agent 在回合结束后用 `session/load` 处理队列。运行期间选中的新模型在下次加载会话时协商。
 - 宿主在可信的 `--config` 文件中用 `discoverLocalAgents: false` 关闭发现。显式 `externalAgents` 条目优先于同名安装项。进程型条目提供 `id`、可执行文件绝对路径 `command` 和可选的 `args`、`env`、`model`。默认协议为 `acp`。原生 Codex 使用 `protocol: "codex"`、`args: ["app-server", "--stdio"]` 和明确的 `model`，可指定 `effort`。浏览器只能选择已登记的入口。
 
 ### Web 调用 AG-UI 服务

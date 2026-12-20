@@ -256,7 +256,7 @@ const SUMMARY_KEYS: Record<ToolRowVariant, readonly string[]> = {
   write: ['path', 'file_path'],
   edit: ['path', 'file_path'],
   code: ['description'],
-  others: [],
+  others: ['task', 'topic'],
 }
 
 
@@ -267,6 +267,9 @@ function deriveSummary(variant: ToolRowVariant, argsRaw: string): string {
   if (variant === 'search' && Array.isArray(args.queries)) {
     const queries = args.queries.filter((query: unknown): query is string => typeof query === 'string' && query !== '')
     if (queries.length > 0) return queries.map(firstLine).join(', ')
+  }
+  if (variant === 'others' && Array.isArray(args.tasks) && args.tasks.length && args.tasks.every(task => typeof task === 'string')) {
+    return args.tasks.map(firstLine).join(' · ')
   }
   const picked = pickString(args, SUMMARY_KEYS[variant])
   if (picked !== undefined) return firstLine(picked)

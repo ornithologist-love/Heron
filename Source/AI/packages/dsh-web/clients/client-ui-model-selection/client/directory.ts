@@ -19,6 +19,8 @@ import type { ModelCatalogDirectory } from './catalog.ts'
 export interface ModelDirectoryState {
   /** Saved selection, retained even when its provider or model leaves the catalog. */
   current: ModelSelection | null
+  /** The current turn keeps its original route until it finishes. */
+  nextTurn?: boolean
   /** Saved effort caption retained when the selected model is unavailable. */
   retainedEffort?: string
   /** Whether the current selection is present in the available catalog; null while unresolved. */
@@ -64,16 +66,17 @@ export class ModelDirectory {
     private readonly available: () => boolean,
     private readonly catalog: ModelCatalogDirectory,
     private readonly projected: ObservableSnapshot<unknown>,
-    private readonly session: ObservableSnapshot<{ readonly blank: boolean }>,
+    private readonly session: ObservableSnapshot<{ readonly blank: boolean; readonly running: boolean }>,
     private readonly track?: TrackProductEvent,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
-    let blank = session.getSnapshot().blank
+    let { blank, running } = session.getSnapshot()
     this.unsubscribeSession = session.subscribe(() => {
-      const next = session.getSnapshot().blank
-      if (blank === next) return
-      blank = next
+      const next = session.getSnapshot()
+      if (blank === next.blank && running === next.running) return
+      blank = next.blank
+      running = next.running
       this.syncInputs()
     })
     this.syncInputs()
@@ -200,10 +203,13 @@ export class ModelDirectory {
       return
     }
     const selection = intended ?? null
+    const active = projected.lastUsed
     const routable = selection !== null && groups.some(group => group.id === selection.provider
       && group.models.some(model => model.id === selection.model))
     this.store.set({
       current: selection,
+      nextTurn: this.session.getSnapshot().running && !!active && !!selection && (active.provider !== selection.provider ||
+        active.model !== selection.model || active.reasoningEffort !== selection.reasoningEffort),
       ...retainedEffort === undefined ? {} : { retainedEffort },
       routable,
       groups,

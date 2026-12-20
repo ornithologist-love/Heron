@@ -111,7 +111,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
     public async Task<string> RunAsync(string sessionID, bool resume, string turnID, string prompt,
         Func<FunctionCallContent, CancellationToken, Task<bool>> approve, CancellationToken token,
         Action<string>? delta = null, Action<string,string,string,string?,string?>? progress = null, Upload[]? files = null,
-        Action<object>? events = null)
+        Action<object>? events = null, string? thoughtLevel = null)
     {
         if (!synthesisOnly && skills is { Length: > 0 } &&
             skills.Except((await ReadSkillsAsync(token)).Select(s => s.Name)).Any())
@@ -123,6 +123,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         var config = new Headless(provider, settings.State, sessionID, turnID, true, workspace != null, access == "none",
             workspace, null, synthesisOnly ? [] : servers, window, output)
         {
+            ReasoningEffort = thoughtLevel,
             UnattendedChildren = kind == "automation", NoTools = synthesisOnly, Restricted = restricted || access == "none", PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = settings.SkillRoots, SelectedSkills = skills
         };
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);

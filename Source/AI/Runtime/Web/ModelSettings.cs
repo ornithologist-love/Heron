@@ -111,7 +111,13 @@ internal static class ModelSettings
             lock (chat.Sync)
             {
                 var doc = chat.Document;
-                if (doc.Archived || chat.Active) throw new InvalidOperationException("请先停止当前回合或恢复已归档的会话。");
+                if (doc.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+                if (chat.Active)
+                {
+                    chat.ValidateControl(request);
+                    if (input.Permission != null)
+                        throw new InvalidOperationException("请在当前回合结束后切换权限。");
+                }
                 var modelChanged = input.Model != null && input.Model != doc.Model;
                 if (input.Model == null && input.Permission == null && input.Effort == null && input.Fast == null && input.Orchestrate == null)
                     throw new ArgumentException("请指定会话配置。");
@@ -139,6 +145,8 @@ internal static class ModelSettings
                 var full = input.Permission == WebChat.FullAccess ||
                     (input.Permission == null && chat.Permission == WebChat.FullAccess && fullAllowed);
                 var sharedFull = full && WebHost.SharedRemote(request.HttpContext);
+                if (chat.Active && chat.Permission == WebChat.FullAccess && (!full || sharedFull))
+                    throw new InvalidOperationException("目标模型不支持保留本轮完全权限，请在本轮结束后切换。");
                 if ((full || chat.Permission == WebChat.FullAccess) && !sharedFull && !WebHost.PersonalRemote(request.HttpContext))
                     HostFeatures.Local(settings, request);
                 if (input.Permission == WebChat.FullAccess && (!input.ConfirmFullAccess || !fullAllowed))

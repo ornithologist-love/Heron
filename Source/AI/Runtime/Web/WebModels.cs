@@ -38,16 +38,19 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
             context.Items[Login] = match = Login.CanReuse(owner);
         return match is true ? owner : null;
     }
-    public bool RemoteAvailable(HttpContext context, WebSettings settings) =>
-        WebHost.SharedRemote(context) && settings.ModelGatewayUrl == null
+    public bool RemoteAvailable(HttpContext context, WebSettings settings)
+    {
+        if (Agent != null) return Agent.Protocol is "codex" or "acp" && WebHost.RemoteAgents(context);
+        return WebHost.SharedRemote(context) && settings.ModelGatewayUrl == null
             ? RemoteMachine(context) || RemoteOwner(context) != null
             : SupportsRemoteGateway;
-    public object Describe(bool hasKey)
+    }
+    public object Describe(bool hasKey, bool remote = false)
     {
         var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
-            executor = Executor, externalProtocol = Agent?.Protocol, agentCommands = Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
+            executor = Executor, externalProtocol = Agent?.Protocol, agentCommands = !remote && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
             Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,
             Custom, Gateway, hasKey,
             providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, KeyLabel, HelpUrl, Picked, Credits, Offer,
@@ -97,10 +100,38 @@ internal sealed class WebModels(WebSettings settings)
     public ChannelModel Get(string id) => _models.TryGetValue(id, out var value) ? value :
         throw new InvalidOperationException("请先选择可用模型。");
 
+    public bool CanViewRemote(ChatDocument chat, HttpContext context) =>
+        _models.TryGetValue(chat.Model, out var model)
+            ? model.Agent == null || model.RemoteAvailable(context, settings)
+            : chat.ExternalSession == null || WebHost.RemoteAgents(context);
+
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
-        Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels);
+        Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels,
+        string[]? HistoryCompactionModels);
 
     private string[] _titleModels = [];
+    private ChannelModel[] _historyModels = [];
+
+    internal async Task<string?> HistoryCompactionModelAsync(
+        Func<ChannelModel, CancellationToken, Task<bool>> hasBalance, CancellationToken token)
+    {
+        foreach (var model in _historyModels)
+        {
+            if (!_models.TryGetValue(model.ID, out var current) || !ReferenceEquals(current, model)) continue;
+            if (model.Identity is { } identity)
+            {
+                if (identity.Available && (!identity.HasQuota || await hasBalance(model, token))) return model.ID;
+                continue;
+            }
+            try
+            {
+                if (model.Login?.StoredGrantUsable ?? !string.IsNullOrWhiteSpace(model.Provider.Key())) return model.ID;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException)
+            { /* Unreadable local credentials cannot provide a default. */ }
+        }
+        return null;
+    }
 
     public IEnumerable<ChannelModel> TitleCandidates(ChannelModel current)
     {
@@ -267,6 +298,10 @@ internal sealed class WebModels(WebSettings settings)
             }
             AddCatalog(directory, product, Path.GetFileName(folder));
             _titleModels = product?.TitleModels ?? [];
+            // Bind to the installed product's API endpoints before any custom or external models are added.
+            _historyModels = (product?.HistoryCompactionModels ?? []).Select(route =>
+                _models.Values.FirstOrDefault(m => !m.Gateway && m.Agent == null &&
+                    $"{m.Provider.ID}/{m.Provider.Model}" == route)).OfType<ChannelModel>().ToArray();
             if (!settings.GatewayOnly && product?.ProviderBindings != null)
                 foreach (var (id, binding) in product.ProviderBindings)
                     if (binding is { Auth: "api-key", Discover: not null } && Regex.IsMatch(id, @"\A[a-z0-9-]{1,64}\z"))
@@ -524,13 +559,19 @@ internal sealed class WebModels(WebSettings settings)
         finally { _edit.Release(); }
     }
 
-    // Unmanaged build hosts accept only a machine channel or owner-bound SSO.
     public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
     {
         var grant = request.Headers["x-dsh-model-grant"].ToString();
-        if (!settings.GatewayOnly && !request.Headers.ContainsKey("x-dsh-model-remote") &&
+        if (!settings.GatewayOnly && !WebHost.Remote(request.HttpContext) && !request.Headers.ContainsKey("x-dsh-model-remote") &&
             !request.Headers.ContainsKey("x-dsh-model-grant"))
         {
+            return model.Local();
+        }
+        if (model.Agent != null)
+        {
+            // Only the authenticated product adapter can authorize a registered process.
+            // An API gateway grant is neither required nor forwarded to the CLI.
+            if (!model.RemoteAvailable(request.HttpContext, settings)) throw new UnauthorizedAccessException();
             return model.Local();
         }
         if (model.RemoteMachine(request.HttpContext))

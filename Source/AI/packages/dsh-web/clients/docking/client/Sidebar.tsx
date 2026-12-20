@@ -163,16 +163,18 @@ export function Sidebar(props: {
   )
   const sessionWorkspacePath = useMemo(() => {
     if (current === undefined) return undefined
+    // A child shares its parent's tabs and files. Only the parent is a workspace member.
+    const member = sessionList.byId[current]?.parentId ?? current
     try {
       const wsSnapshot = workspaceCatalog ?? ctx.get('workspaces')?.list.getSnapshot()
       if (wsSnapshot !== undefined) {
-        const owner = wsSnapshot.items.find(ws => ws.sessionIds.some(id => id === current))
+        const owner = wsSnapshot.items.find(ws => ws.sessionIds.some(id => id === member))
         if (owner?.path !== undefined && owner.path !== '') return owner.path
       }
     } catch {
       // Optional workspaces service
     }
-    const listedCwd = center === undefined ? sessionList.byId?.[current]?.cwd : undefined
+    const listedCwd = center === undefined ? sessionList.byId[member]?.cwd : undefined
     return typeof listedCwd === 'string' && listedCwd !== '' ? listedCwd : undefined
   }, [ctx, current, sessionList, center, workspaceCatalog])
 
@@ -654,7 +656,23 @@ export function Sidebar(props: {
     // Session tabs carry the session's runtime mode; the native header that
     // labels it is not rendered inside the workbench.
     if (tab.type === SESSION_TAB_TYPE) {
-      return <RuntimeModeChip mode={sessionRuntimeMode(sessionList, tab.id)} />
+      const session = sessionList.byId[tab.id]
+      const parent = session?.origin === 'subagent' ? session.parentId : undefined
+      if (parent) {
+        const workspace = ctx.get('uiWorkspace') as { openSession(id: string): void }
+        return <button type="button" className={css.runtimeModeChip}
+          title={sessionList.byId[parent]?.displayTitle || t('returnToParent')}
+          onClick={() => workspace.openSession(parent)}>← {t('returnToParent')}</button>
+      }
+      return <RuntimeModeChip key={tab.id} mode={sessionRuntimeMode(sessionList, tab.id)}
+        runningMode={session?.running ? sessionRuntimeMode(sessionList, tab.id, 'runningAgentPreset') : undefined}
+        configure={async agentPreset => {
+          const remote = ctx.get('remote') as { session: {
+            configure(input: { sessionId: string; agentPreset: string }): Promise<{ ok: boolean; error?: Error }>
+          } }
+          const reply = await remote.session.configure({ sessionId: tab.id, agentPreset })
+          if (!reply.ok) throw reply.error
+        }} />
     }
     const descriptor = ctx.get('betterSidebar')?.getTab(tab.type)
     if (descriptor?.rightActions === undefined || shellScope === undefined) return null

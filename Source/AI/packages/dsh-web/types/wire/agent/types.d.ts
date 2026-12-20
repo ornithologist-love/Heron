@@ -32,6 +32,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 export type InboxTarget = 'next-turn' | 'next-step';
 /** Complete pending Inbox value reconstructed from durable splices. */
 export interface InboxState {
+    readonly canSteer?: boolean;
     readonly 'next-turn': readonly UserMessage[];
     readonly 'next-step': readonly UserMessage[];
 }
@@ -42,6 +43,7 @@ export interface InboxState {
  * field), so the typed projection table keeps this JSON-safe form.
  */
 export interface InboxWireState {
+    readonly canSteer?: boolean;
     readonly 'next-turn': readonly JsonValue[];
     readonly 'next-step': readonly JsonValue[];
 }

@@ -105,7 +105,8 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
     const { sessionId } = readTools()
     const selected = navigation.selection.getSnapshot()
     const layoutKey = tools.getWorkspaceKey()
-    const workspace = workspaces.getSnapshot().items.find(item => sessionId !== undefined && item.sessionIds.includes(sessionId))
+    const member = sessionId === undefined ? undefined : sessions.list.getSnapshot().byId[sessionId]?.parentId ?? sessionId
+    const workspace = workspaces.getSnapshot().items.find(item => member !== undefined && item.sessionIds.includes(member))
     creation.set({ busy: true, error: '' })
     try {
       const id = await sessions.create({ workspaceId: workspace?.workspaceId, fresh: true })

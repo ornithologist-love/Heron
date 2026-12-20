@@ -13,8 +13,14 @@ internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child) : IT
     public void AssistantMessage(WebItem item)
     {
         item.UpsertAssistant(_messages);
+        if (parent is BrowserRun run)
+            run.AgentText(child.ID, string.Join("\n\n", _messages.Select(i => i.Text)), replace: true);
     }
-    public void Text(string delta) => _answer.Append(delta);
+    public void Text(string delta)
+    {
+        _answer.Append(delta);
+        if (parent is BrowserRun run) run.AgentText(child.ID, delta);
+    }
     public void Activity(string id, string title, string status, string? owner = null, string? detail = null) =>
         parent.Activity(child.ID + ":" + id, title, status, child.ID, detail);
     public Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? target, CancellationToken token) =>
@@ -246,6 +252,8 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return blocks.ToArray();
     }
 
+    private sealed record FollowUp(int ID, TaskCompletionSource<bool> Receipt, Task Recorded);
+
     public async Task<string> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
         CancellationToken token, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?> registerSteer,
         Action<string> checkpoint, string? effortOverride = null, bool fast = false, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
@@ -278,15 +286,22 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var steerReplies = new System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource<bool>>();
         using var promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         var canSteer = false;
+        var promptSteering = false;
+        var promptOpen = false;
+        FollowUp? nextPrompt = null;
+
+        Task WriteFrame(object frame, CancellationToken ct) =>
+            peer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(frame, Bridge.Json).AsMemory(), ct);
 
         async Task Send(object message, CancellationToken ct)
         {
             await write.WaitAsync(ct);
-            try { await peer.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message, Bridge.Json).AsMemory(), ct); }
+            try { await WriteFrame(message, ct); }
             finally { write.Release(); }
         }
 
-        // The DSH ACP extension is opt-in. A second session/prompt is never a steer.
+        // ACP extensions are opt-in. Antigravity accepts a new prompt on the active session
+        // and immediately ends the previous RPC. Keep consuming the same turn under the new ID.
         async Task<bool> Steer(WebPrompt message, CancellationToken ct)
         {
             if (promptLifetime.IsCancellationRequested) return false;
@@ -294,6 +309,20 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             var id = Interlocked.Increment(ref sequence);
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (promptSteering)
+            {
+                await write.WaitAsync(timeout.Token);
+                try
+                {
+                    if (!promptOpen || nextPrompt != null) return false;
+                    var prompt = Input(message.Text, message.Files, false, images);
+                    await WriteFrame(new { jsonrpc = "2.0", id, method = "session/prompt",
+                        @params = new { sessionId, prompt } }, timeout.Token);
+                    nextPrompt = new(id, receipt, message.Recorded);
+                }
+                finally { write.Release(); }
+                return await receipt.Task.WaitAsync(timeout.Token);
+            }
             steerReplies[id] = receipt;
             try
             {
@@ -329,7 +358,11 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         {
             var id = Interlocked.Increment(ref sequence);
             await Send(new { jsonrpc = "2.0", id, method, @params = parameters }, ct);
-            if (method == "session/prompt" && canSteer) registerSteer(Steer);
+            if (method == "session/prompt" && (canSteer || promptSteering))
+            {
+                promptOpen = true;
+                registerSteer(Steer);
+            }
             while (await peer.StandardOutput.ReadLineAsync(ct) is { } line)
             {
                 ct.ThrowIfCancellationRequested();
@@ -340,6 +373,40 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 var hasID = frame.TryGetProperty("id", out var replyID);
                 if (StringField(frame, "method") is not { } incoming)
                 {
+                    if (promptSteering && method == "session/prompt" && hasID && replyID.TryGetInt32(out var ack))
+                    {
+                        // Serialize end-of-turn with the write so the peer cannot acknowledge
+                        // the old prompt before the replacement ID has been installed.
+                        FollowUp? accepted = null;
+                        await write.WaitAsync(ct);
+                        try
+                        {
+                            if (ack == id)
+                            {
+                                if (nextPrompt != null && frame.TryGetProperty("result", out var ended) &&
+                                    StringField(ended, "stopReason") == "end_turn")
+                                {
+                                    accepted = nextPrompt;
+                                    nextPrompt = null;
+                                    id = accepted.ID;
+                                }
+                                else promptOpen = false;
+                            }
+                            else if (ack == nextPrompt?.ID && frame.TryGetProperty("error", out _))
+                            {
+                                nextPrompt.Receipt.TrySetResult(false);
+                                nextPrompt = null;
+                                continue;
+                            }
+                        }
+                        finally { write.Release(); }
+                        if (accepted != null)
+                        {
+                            accepted.Receipt.TrySetResult(true);
+                            await accepted.Recorded.WaitAsync(ct);
+                            continue;
+                        }
+                    }
                     if (hasID && replyID.TryGetInt32(out var reply) && steerReplies.TryGetValue(reply, out var receipt))
                     {
                         var outcome = frame.TryGetProperty("result", out var result) ? StringField(result, "outcome") : null;
@@ -434,6 +501,8 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             canSteer = init.TryGetProperty("_meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
                 meta.TryGetProperty("steering", out var steering) && StringField(steering, "idleBehavior") == "promptRequired" &&
                 steering.TryGetProperty("supported", out var supported) && supported.ValueKind == JsonValueKind.True;
+            promptSteering = !canSteer && init.TryGetProperty("agentInfo", out var info) &&
+                StringField(info, "name") == "Antigravity ACP Server";
             images = init.TryGetProperty("agentCapabilities", out var caps) &&
                 caps.TryGetProperty("promptCapabilities", out var prompts) &&
                 prompts.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.True;

@@ -67,6 +67,20 @@ export function installFacade(ctx, host) {
     await inputFor(value.sessionId)
     return { sessionId: value.sessionId }
   }
+  async function selectSubagent({ parentSessionId, childSessionId }) {
+    if (!parentSessionId || !childSessionId) throw Error('无效的子会话参数。')
+    let address = ctx.sessions.subagentAddress(childSessionId)
+    if (!address) {
+      await host.refresh()
+      await ctx.sessions.refresh()
+      address = ctx.sessions.subagentAddress(childSessionId)
+    }
+    if (address?.parentSessionId !== parentSessionId || address.mode !== 'one-shot') {
+      throw Error('该会话中未找到对应的子任务。')
+    }
+    ctx.uiWorkspace.openSession(address)
+    return true
+  }
   function isSessionVisible(value) {
     if (typeof value?.sessionId !== 'string' || document.hidden) return false
     // Split panes leave all their selected tabs visible, regardless of which pane has focus.
@@ -161,6 +175,7 @@ export function installFacade(ctx, host) {
           : request.action === 'sidebar-command' ? (menuKey === request.value.key && menu?.select(request.value.id), true)
           : request.action === 'sidebar-dismiss' ? (menuKey === request.value.key && menu?.dispose(), true)
           : request.action === 'select-session' ? (ctx.uiWorkspace.openSession(request.value), true)
+          : request.action === 'select-subagent' ? await selectSubagent(request.value)
           : request.action === 'toggle-workspace' ? window.dispatchEvent(new CustomEvent('heron-toggle-workspace', { detail: request.value }))
           : request.action === 'new-session' ? (ctx.uiWorkspace.startSession(), true)
           : request.action === 'settings-refresh' ? (await host.refresh(), await host.reloadPreferences(), host.emit('plugin-manager/changed'), true)

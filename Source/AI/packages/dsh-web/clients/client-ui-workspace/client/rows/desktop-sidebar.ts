@@ -32,14 +32,18 @@ export function desktopCatalog({
   title: (node: SessionNode) => string
   time: (updatedAt: number) => string
 }) {
+  const selection = selected === undefined ? undefined : list.byId[selected]
+  const selectedAgent = selection?.origin === 'subagent' ? selected : undefined
+  const selectedParent = selectedAgent ? selection?.parentId : selected
   const session = (node: SessionNode) => {
     const row = list.byId[node.id]
     const model = list.projectionsBySession?.[node.id]?.values?.modelSelection ?? row?.projectionValues?.modelSelection
     const route = row?.running ? model?.lastUsed ?? model?.next : model?.next ?? model?.lastUsed
     return {
-      row: { kind: 'session', id: node.id, title: title(node), selected: selected === node.id, archived: node.archived,
+      row: { kind: 'session', id: node.id, title: title(node), selected: selectedParent === node.id, archived: node.archived,
         icon: route?.provider, time: node.blank ? '' : time(node.updatedAt), ...(!node.blank && sessionActions?.(node)) },
       blank: !!node.blank, title: node.title, updatedAt: node.updatedAt, workspace: workspaceLabel(node.cwd),
+      ...(node.agents ? { agents: node.agents } : {}),
       attention: !!(node.running || node.runningSubagentCount || node.pendingInteraction || node.completed),
     }
   }
@@ -71,6 +75,7 @@ export function desktopCatalog({
   })
   const archived = rowState.archivedFilter === 'only'
   const catalog = {
+    selectedAgent,
     hidden: !!presentation.external?.hideLocalWorkspaces, flat, folders, sessions: nodes.map(node => session(node)),
     archived, limit, cards: visibleCards, parents: Object.fromEntries(parents),
     toolbar: { kind: 'heading', searchable: true, ...toolbar, title: flat ? t('section.sessions') : t('section.workspaces') },

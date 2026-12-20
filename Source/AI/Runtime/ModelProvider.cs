@@ -132,7 +132,11 @@ internal sealed class ProtectedStore(string purpose, string id)
         "Heron.AI", purpose, id);
     private IDataProtector Protector => Protection.Value.CreateProtector(purpose, id);
 
-    public void Remove() => File.Delete(_path);
+    public void Remove()
+    {
+        try { File.Delete(_path); }
+        catch (DirectoryNotFoundException) { } // No prior sign-in to clear on first API key setup.
+    }
     public T? Read<T>() where T : class => File.Exists(_path)
         ? JsonSerializer.Deserialize<T>(Protector.Unprotect(File.ReadAllBytes(_path))) : null;
 

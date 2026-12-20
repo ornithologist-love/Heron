@@ -5,7 +5,7 @@ using Heron.Pregel;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
-internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge, string model, HostTool[] native,
+internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge, string model, HostTool[] native,
     TurnStore store, RunBudget budget, ITurnChannel? browser = null)
 {
     // All sibling workflows in this session turn share one Pregel resource pool.
@@ -23,8 +23,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
     private LiveInput? _input;
     private readonly MCPHost _mcp = new();
     private readonly ProviderWeb.TurnLimit _webLimit = new();
-    private string ChildID(string scope) => TurnStore.Hash(new { store.ID, scope });
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ChildSession> _continuations = new();
+    private string ChildID(string scope) => ActiveSpawn?.Checkpoint ?? TurnStore.Hash(new { store.ID, scope });
     public bool Executed { get; private set; }
 
     public void Emit(string text)
@@ -48,7 +47,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         await using var connections = _mcp;
         var external = browser as BrowserRun;
         if (external?.External != true && direct?.NoTools != true && (direct?.MCP ?? web?.Servers) is { Length: > 0 } servers)
-            await connections.ConnectAsync(servers, token, direct?.PersistentMcp);
+            await connections.ConnectAsync(servers, token, direct?.PersistentMcp,
+                external is { LocalAgents: true } && direct is { Interactive: true, Scheduled: false } ? direct.Workspace : null);
         var owner = store.Previous.Owner;
         var leader = _catalog.Roles[owner];
         bool Eligible(AgentDefinition role)
@@ -72,20 +72,20 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 roster.Add(graph.Name, async (turn, stop) =>
                 {
                     var id = ChildID(turn.Context.InvocationId.Value);
-                    var parent = CurrentCall?.CallId;
-                    browser?.Activity(id, graph.Name, "running", parent);
+                    var call = CurrentCall;
+                    ReportAgent(turn, id, call, "running");
                     try
                     {
                         var result = await handler(turn, stop);
-                        browser?.Activity(id, graph.Name, "completed", parent);
+                        ReportAgent(turn, id, call, "completed", result);
                         return result;
                     }
                     catch (PregelException e) when (e.Code == "node_exception" && !stop.IsCancellationRequested)
                     {
-                        browser?.Activity(id, graph.Name, "failed", parent);
+                        ReportAgent(turn, id, call, "failed");
                         throw new AgentTaskException("graph_failed", "Delegated graph node failed.");
                     }
-                    catch { browser?.Activity(id, graph.Name, stop.IsCancellationRequested ? "interrupted" : "failed", parent); throw; }
+                    catch { ReportAgent(turn, id, call, stop.IsCancellationRequested ? "interrupted" : "failed"); throw; }
                 });
                 instructions += $" Delegate to {graph.Name} via Spawn or Fanout only: {graph.Description}. ";
             }
@@ -110,41 +110,18 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 if (taskFirst)
                     instructions += " Delegate work directly without inventing personas. Use Spawn(task) or Fanout(tasks) with one self-contained task per worker. " +
                         "Omit agent names unless you need a specific capability. Give parallel writers disjoint files. ";
-                instructions += " Answer single-step questions and make small edits to one known file directly. " +
-                    "Do not Spawn or start GroupChat for routine work, redundant opinions or tasks you can finish directly. " +
-                    "Use Fanout for parallel evidence gathering and Spawn for isolated long-context retrieval. " +
-                    "Fanout can repeat a role. " +
+                instructions += " Honor explicit requests for Fanout or GroupChat when available. Otherwise answer single-step questions and make small edits to one known file directly. " +
+                    "Do not Spawn or start GroupChat for routine work or redundant opinions by default. " +
+                    "For parallel evidence gathering use Fanout (roles may repeat), for isolated long-context retrieval use Spawn. " +
                     "For independent cross-checks use reviewer, and for an explicit change of responsibility use Handoff. " +
-                    $"Use GroupChat only when independent reviewers need to reconcile conflicting evidence, for 1 to {AgentWorkflowTools.MaxGroupChatRounds} rounds. " +
+                    $"Use GroupChat for requested discussions or to reconcile conflicting evidence, for 1 to {AgentWorkflowTools.MaxGroupChatRounds} rounds. " +
                     $"Spawn allows {AgentWorkflowTools.MaxPendingSpawns} outstanding tasks and {AgentWorkflowTools.MaxSpawnsPerTurn} total per turn, including ContinueAgent. " +
                     "Collect results with Wait before starting more. If a limit is reached, finish with the evidence available. " +
                     $"Approved agents: {string.Join(", ", roster.Keys)}. " +
                     "Pass the goal and key workspace paths or artifact references, not full file contents. Ask for findings with evidence paths. " +
                     "Include constraints on length, language and output format verbatim in the delegated task or GroupChat topic. " +
                     "Pass the exact task ID from Spawn to Wait. Never construct a graph or write a tool call as message text.";
-                functions = (taskFirst ? tools.WithDefaultWorker("implementer") : tools.Functions).Select(f => new Operation(AIFunctionFactory.Create(f), direct == null, browser)).ToArray();
-                if (store.Previous.Children is { Length: > 0 } children)
-                {
-                    var saved = children.Where(child => roster.ContainsKey(child.Agent) &&
-                        _catalog.Roles.TryGetValue(child.Agent, out var definition) && definition.Lifetime == AgentLifetime.Persistent &&
-                        child.Route == SessionRoute(child.Agent)).ToDictionary(child => child.ID);
-                    string ContinueAgent(string sessionId, string task, CancellationToken cancellationToken)
-                    {
-                        if (!saved.TryGetValue(sessionId, out var previous))
-                            throw new ArgumentException("Unknown child session.");
-                        var call = CurrentCall!;
-                        if (!_continuations.TryAdd(call.CallId, previous))
-                            throw new InvalidOperationException("Duplicate continuation call.");
-                        try { return tools.Spawn(previous.Agent, task, cancellationToken); }
-                        catch { _continuations.TryRemove(call.CallId, out _); throw; }
-                    }
-                    if (saved.Count != 0)
-                    {
-                        instructions += " Use ContinueAgent(sessionId, task) to resume a previous child, then Wait on the returned task ID. " +
-                            "Available child sessions: " + string.Join(", ", saved.Values.Select(c => $"{c.Agent}={c.ID}"));
-                        functions = [.. functions, new Operation(AIFunctionFactory.Create(ContinueAgent, name: "ContinueAgent"), direct == null, browser)];
-                    }
-                }
+                functions = BindWorkers(tools, roster, taskFirst, ref instructions);
             }
             if (_catalog.IsHost(owner) && browser is BrowserRun { External: false, OpenTool: { } open }) functions = [.. functions, open];
             if (direct?.Scheduled == true && _catalog.IsHost(owner) && browser is BrowserRun { Desktop: { } desktop })
@@ -189,13 +166,27 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         }
     }
 
+    private void ReportAgent(AgentTurn turn, string id, FunctionCallContent? call, string status, string? detail = null)
+    {
+        if (browser is BrowserRun live && call != null)
+        {
+            var spawn = ActiveSpawn;
+            var thread = spawn?.Previous?.Thread ?? spawn?.Previous?.ID ?? id;
+            var title = spawn?.Worker is { } worker ? $"{worker} · {turn.Agent}" : turn.Agent;
+            live.ToolRow(id, title, status, call.CallId, status == "failed" ? null : detail,
+                null, status == "failed" ? detail : null,
+                new(thread, call.Name, turn.Assignment, turn.Seat, turn.Round, turn.Rounds));
+        }
+        else browser?.Activity(id, turn.Agent, status, call?.CallId, detail);
+    }
+
     private async Task<string> Speak(AgentTurn turn, CancellationToken token)
     {
         var id = ChildID(turn.Context.InvocationId.Value);
         var call = CurrentCall;
         void Report(string status, string? detail = null)
         {
-            if (browser != null) browser.Activity(id, turn.Agent, status, call?.CallId, detail);
+            if (browser != null) ReportAgent(turn, id, call, status, detail);
             else if (direct == null)
                 Bridge.Send(new { kind = "activity", id, title = turn.Agent, status, parentId = call?.CallId, detail });
             else Console.Error.WriteLine($"[Pregel] {turn.Agent} {status}");
@@ -215,8 +206,8 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 (call?.Name == "Handoff" ? "Take over the conversation and answer the user directly. " :
                     "Return only your own result, evidence and blockers. ") +
                 "Honor the task's language and output format. " + browser?.Instructions;
-            ChildSession? previous = null;
-            if (call?.Name == "ContinueAgent" && !_continuations.TryGetValue(call.CallId, out previous))
+            var previous = ActiveSpawn?.Previous;
+            if (call?.Name == "ContinueAgent" && previous == null)
                 throw new InvalidOperationException("Missing child session for continuation.");
             var reply = await Run(turn.Context, turn.Agent, instructions, assignment, [], false, token,
                 call?.Name is "Spawn" or "ContinueAgent", previous,
@@ -289,7 +280,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                     !writable || direct.ReadOnly ? "read-only" :
                         profile.LocalShell && direct.FullAccess ? WebChat.FullAccess : "workspace-write",
                     _ => { }, _ => { }, effortLevel);
-                if (spawned) store.SaveChild(workerID, name, JsonSerializer.SerializeToElement(session), SessionRoute(name));
+                if (spawned) SaveChild(workerID, name, JsonSerializer.SerializeToElement(session));
                 return channel.Answer;
             }, token);
         }
@@ -323,6 +314,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
         var id = root ? "main" : ChildID(scope);
         using var client = new TurnStore.JournalClient(transport, store, scope, budget, role, id, childBudget, mcp,
             hosted ? bridge : null, web?.Endpoint != null, browser, compactor, _webLimit);
+        if (root && direct != null) client.Workflow = workflow;
         if (functions.Any(ProviderWeb.IsWebTool))
             instructions += $"\nWeb search and webpage fetch share a limit of {ProviderWeb.TurnLimit.Maximum} requests per turn. " +
                 "When web tools are no longer available, answer using the evidence already gathered and state any uncertainty.";
@@ -409,7 +401,10 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 new TodoProvider(new() { SuppressTodoListMessage = true })];
         }
         if (role.AllowedTools != null)
+        {
+            mcp.Exposure?.BindFixedTools(role);
             options.ChatOptions.Tools = options.ChatOptions.Tools!.Where(t => role.Allows(t.Name)).ToList();
+        }
         var agent = new HarnessAgent(client, options);
         var runner = _hooks?.Attach(agent, id, name) ?? agent;
         if (!root && _hooks != null) await _hooks.Emit("SubagentStart", token, id, name, prompt: prompt);
@@ -478,6 +473,7 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
                 if (string.IsNullOrEmpty(update.Text)) continue;
                 if (client.StructuredOutput != null) continue;
                 if (root) Emit(update.Text);
+                else if (browser is BrowserRun live) live.AgentText(id, update.Text);
                 text.Append(update.Text);
             }
             if (pending.Count == 0)
@@ -533,9 +529,9 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             }
             _session = await agent.SerializeSessionAsync(session, cancellationToken: token);
         }
-        else if (spawned)
-            store.SaveChild(id, name, await agent.SerializeSessionAsync(session, cancellationToken: token), SessionRoute(name));
         if (!root && _hooks != null) await _hooks.Emit("SubagentStop", token, id, name, answer: text.ToString());
+        if (spawned)
+            SaveChild(id, name, await agent.SerializeSessionAsync(session, cancellationToken: token));
         return client.StructuredOutput?.Answer ?? text.ToString();
     }
 #pragma warning restore MAAI001, MEAI001
@@ -548,21 +544,25 @@ internal sealed class TurnRuntime(Headless? direct, WebTurn? web, Bridge bridge,
             if (browser is BrowserRun { External: true })
                 ExternalCall.Value = new FunctionCallContent(Guid.NewGuid().ToString("N"), Name);
             var id = CurrentCall!.CallId;
-            void Report(string status)
+            void Report(string status, object? result = null)
             {
-                if (browser != null) browser.Activity(id, Name, status);
+                if (browser is BrowserRun web)
+                    web.ToolRow(id, Name, status, null, null,
+                        status == "running" ? ToolActivity.Preview(arguments) : null,
+                        result == null ? null : ToolActivity.Preview(result));
+                else if (browser != null) browser.Activity(id, Name, status);
                 else if (hosted) Bridge.Send(new { kind = "activity", id, title = Name, status });
                 else if (status == "running") Console.Error.WriteLine($"[MAF] {Name}");
             }
             var run = browser as BrowserRun;
-            using var interrupt = run != null && Name != "Spawn"
+            using var interrupt = run != null && Name is not ("Spawn" or "ContinueAgent")
                 ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
             if (interrupt != null) run!.TrackCall(id, interrupt);
             Report("running");
             try
             {
                 var result = await base.InvokeCoreAsync(arguments, interrupt?.Token ?? cancellationToken);
-                Report("completed");
+                Report("completed", result);
                 return result;
             }
             catch (OperationCanceledException) when (interrupt?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)

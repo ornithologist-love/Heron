@@ -22,6 +22,7 @@ internal sealed record MCPServer
     internal bool ActivatedByLogin { get; init; }
     public bool FailOnStartupError { get; init; }
     public bool KeepAlive { get; init; }
+    public bool LocalWorkspaceOnly { get; init; }
     public int ToolCallTimeoutMs { get; init; } = 60_000;
     public sealed record OAuthConfig(string? ClientId, string? ClientSecret, string[]? Scopes,
         Uri? RegisteredRedirectUri, SavedTokens? Tokens);
@@ -54,6 +55,8 @@ internal sealed record MCPServer
             if (!Regex.IsMatch(server.ServerName, @"\A[a-zA-Z0-9_-]+\z") || server.ServerName.Contains("__") ||
                 !servers.TryAdd(server.ServerName, server) || server.ToolCallTimeoutMs <= 0)
                 throw new ArgumentException("Invalid or duplicate MCP server name or timeout.");
+            if (server.LocalWorkspaceOnly && (server.Transport != "stdio" || string.IsNullOrWhiteSpace(server.Command)))
+                throw new ArgumentException("Local workspace binding requires a trusted stdio command.");
             if (server.KeepAlive && (server.Transport != "streamable-http" || server.Command != null ||
                 server.FailOnStartupError || server.AuthType != null || server.OAuth != null || server.Headers != null ||
                 server.BearerToken != null || server.BearerTokenEnv != null ||

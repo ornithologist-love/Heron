@@ -13,7 +13,10 @@ test('native new session delegates once to workspace navigation without preselec
   })
   t.after(() => { delete globalThis.window })
   const dispose = installFacade({
-    sessions: { list: { getSnapshot: () => ({ byId: { item: { title: 'Sample' } } }) } },
+    sessions: {
+      list: { getSnapshot: () => ({ byId: { item: { title: 'Sample' } } }) },
+      subagentAddress: id => ({ parentSessionId: 'item', childSessionId: id, mode: 'one-shot' }),
+    },
     contextMenus: { resolve: ({ value }) => ({
       source: { getSnapshot: () => [{ id: 'pin', label: 'Pin' }] },
       select: id => calls.push([value.sessionId, id]), dispose() {},
@@ -36,6 +39,11 @@ test('native new session delegates once to workspace navigation without preselec
   await request('sidebar-command', { key: 'stale', id: 'pin' })
   await request('sidebar-command', { key: 'one', id: 'pin' })
   assert.deepEqual(calls.slice(2), [['item', 'pin']])
+  const child = { parentSessionId: 'item', childSessionId: 'seat' }
+  await request('select-subagent', { ...child, parentSessionId: 'other' })
+  assert.equal(messages.at(-1).ok, false)
+  await request('select-subagent', child)
+  assert.deepEqual(calls.slice(3), [{ ...child, mode: 'one-shot' }])
   window.addEventListener('heron-sidebar-rename', event => {
     event.preventDefault()
     event.detail.result = Promise.resolve({ initial: 'Sample' })
@@ -117,6 +125,9 @@ async function sidebarModule(entry = "export * from './rows/desktop-sidebar.ts';
     bundle: true, format: 'esm', write: false, jsx: 'automatic', loader: { '.module.css': 'text' },
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'no-browser-uploads', setup(builder) {
+      // Load the actual dropdown without pulling in the unrelated Markdown browser runtime.
+      builder.onLoad({ filter: /ui-primitives[\\/]index\.ts$/ }, () => ({ contents:
+        "export { Menu } from './Menu.tsx'; export { IconChevronDownOutlineRegular } from './icons/index.tsx'" }))
       builder.onLoad({ filter: /bridge[\\\\/]api\.js$/ }, () => ({ contents: 'export const attachment = null' }))
     } }],
   })
@@ -177,6 +188,13 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.deepEqual(catalog.sessions.map(s => s.row.id), ['pinned', 'active'])
   assert.equal(catalog.sessions.find(s => s.row.selected).row.id, 'active')
   assert.deepEqual(accounts.get('sample').map(s => s.id), ['active'])
+  byId.child.parentId = 'active'
+  const agents = [{ id: 'child', mode: 'one-shot', label: 'Worker', running: true }]
+  input.list.projectionsBySession.active = { values: { subagentCatalog: agents } }
+  const selected = desktopCatalog({ ...input, selected: 'child' }).catalog
+  assert.equal(selected.selectedAgent, 'child')
+  assert.deepEqual(selected.sessions.find(s => s.row.selected).agents, agents)
+  assert.deepEqual(selected.sessions.map(s => s.row.id), ['pinned', 'active'])
   assert.equal(desktopCatalog({ ...input, groupExpansion: { sample: false } }).catalog.folders[0].expanded, false)
   assert.equal(desktopCatalog({ ...input, flat: true }).catalog.cards.length, 0)
   const order = sessionDragOrder(ids, catalog.sessions.map(s => s.row), { sessionId: 'active', pinned: false }, { id: 'pinned', half: 'after' })
@@ -334,7 +352,7 @@ test('workbench rename uses the tab Session and checks access again before openi
 })
 
 // Anchor: Docs/architecture/dsh-customization.md#仓内组件
-test('workbench session tabs show the runtime mode the session projection publishes', async () => {
+test('workbench session tabs show the runtime mode the session projection publishes', async t => {
   const { sessionRuntimeMode, runtimeModeOf, RuntimeModeChip, createElement, renderToStaticMarkup } = await sidebarModule(`
     export { sessionRuntimeMode, runtimeModeOf } from '../../docking/client/runtime-mode.ts'
     export { RuntimeModeChip } from '../../docking/client/runtime-mode-chip.tsx'
@@ -353,8 +371,105 @@ test('workbench session tabs show the runtime mode the session projection publis
   assert.equal(sessionRuntimeMode({ byId: {} }, 'one'), undefined)
   assert.equal(sessionRuntimeMode(listed, undefined), undefined)
   assert.equal(sessionRuntimeMode(undefined, 'one'), undefined)
+  globalThis.document = { activeElement: null }
+  t.after(() => { delete globalThis.document })
   const chip = renderToStaticMarkup(createElement(RuntimeModeChip, { mode: 'orchestrated' }))
   assert.match(chip, /data-runtime-mode="orchestrated"/)
   assert.match(chip, /编排模式|Orchestrated mode/)
+  assert.match(chip, /aria-haspopup="menu"/)
+  const switching = renderToStaticMarkup(createElement(RuntimeModeChip, { mode: 'solo', runningMode: 'orchestrated' }))
+  assert.doesNotMatch(switching, /disabled/)
+  assert.match(switching, /下轮生效|Next turn/)
   assert.equal(renderToStaticMarkup(createElement(RuntimeModeChip, { mode: undefined })), '')
+})
+
+// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+test('terminal builtin registers as a multi-instance content tab for center left/right docking', async t => {
+  globalThis.window = Object.assign(new EventTarget(), {
+    innerWidth: 1400, innerHeight: 900,
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+  })
+  t.after(() => { delete globalThis.window })
+
+  const root = path.join(import.meta.dirname, '../packages/dsh-web')
+  const built = await build({
+    stdin: {
+      contents: `
+        export { builtinTabs } from './builtins/tabs.tsx'
+        export { tabSurface, createBetterSidebarService } from './service.ts'
+        export { createSidebarStore, allLeaves } from './state.ts'
+      `,
+      resolveDir: path.join(root, 'clients/docking/client'),
+    },
+    alias: Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, path.join(root, file)])),
+    bundle: true, format: 'esm', write: false, jsx: 'automatic', loader: { '.module.css': 'text' },
+    define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{
+      name: 'stub-tab-views',
+      setup(builder) {
+        builder.onLoad({ filter: /ui-primitives[\\/]index\.ts$/ }, () => ({
+          contents: 'export const IconCodeOutlineRegular = () => null, IconPanelLeftOutlineRegular = () => null, FileTypeIcon = () => null',
+        }))
+        builder.onLoad({ filter: /builtins[\\/]tab-icons\.tsx$/ }, () => ({
+          contents: 'export const changesTabIcon = null, filesTabIcon = null, sidechatTabIcon = null, tasksTabIcon = null, terminalTabIcon = null',
+        }))
+        builder.onLoad({ filter: /(EditorHost|open-with-settings|CommitModelSettings|ChangesTab|DiffTab|SubagentView|NativeSidechatTab|terminal-lazy|TerminalShellChip|sidebar-file|api)\.(tsx|ts)$/ }, () => ({
+          contents: 'export const EditorHost = () => null, OpenWithSettings = () => null, CommitModelSettings = () => null, ChangesTab = () => null, opCountOf = () => 0, DiffTab = () => null, SubagentView = () => null, NativeSidechatTab = () => null, sidechatThreadIdOf = () => undefined, LazyTerminalBottom = () => null, TerminalShellChip = () => null, openSidebarFile = () => {}, api = { sidechatDispose: async () => {} }',
+        }))
+      },
+    }],
+  })
+  const { builtinTabs, tabSurface, createSidebarStore, createBetterSidebarService, allLeaves } =
+    await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64'))
+
+  const requests = []
+  let service
+  const ctx = {
+    get: name => {
+      if (name === 'betterSidebar') return service
+      if (name === 'terminalAccess') return { blocked: () => undefined, request: (sid, cid) => requests.push([sid, cid]) }
+      if (name === 'webTerminals') return { view() {}, close() {}, recover: async () => [] }
+      return undefined
+    },
+  }
+  const store = createSidebarStore({ load: () => null, save: () => {} })
+  store.setSession('session-1', 'C:/repo')
+  t.after(() => store.dispose?.())
+  service = createBetterSidebarService(store, ctx)
+  const terminal = builtinTabs(ctx).find(tab => tab.id === 'terminal-bottom')
+  assert.ok(terminal)
+  assert.equal(terminal.bottomOnly, undefined)
+  assert.equal(terminal.multiple, true)
+  assert.equal(tabSurface(terminal, { id: 'terminal-bottom', type: 'terminal-bottom', title: 'Terminal' }), 'content')
+  service.registerTab(terminal)
+
+  // Seed a conversation tab in the center canvas so opening a terminal auto-splits beside it.
+  store.reduce(s => ({
+    ...s,
+    panels: {
+      ...s.panels,
+      center: {
+        side: 'center',
+        size: 0,
+        open: true,
+        tree: { kind: 'leaf', id: 'pane-center', tabs: [{ id: 'session-1', type: 'workspace-conversation', title: 'Chat' }], active: 'session-1' },
+      },
+    },
+    activePane: 'pane-center',
+  }))
+
+  service.openTab({ type: 'terminal-bottom' }, { sessionId: 'session-1', cwd: 'C:/repo' })
+  service.openTab({ type: 'terminal-bottom' }, { sessionId: 'session-1', cwd: 'C:/repo' })
+
+  const state = store.getSnapshot().state
+  const centerLeaves = allLeaves(state.panels.center.tree)
+  assert.equal(centerLeaves.length, 2)
+  assert.deepEqual(centerLeaves[0].tabs.map(t => t.type), ['workspace-conversation'])
+  const opened = centerLeaves[1].tabs
+  assert.equal(opened.length, 2)
+  assert.notEqual(opened[0].id, opened[1].id)
+  assert.notEqual(opened[0].meta.terminalInstance, opened[1].meta.terminalInstance)
+  assert.equal(opened[1].title, `${opened[0].title} 2`)
+  assert.equal(requests.length, 2)
+  assert.equal(allLeaves(state.panels.right.tree).flatMap(l => l.tabs).length, 0)
 })

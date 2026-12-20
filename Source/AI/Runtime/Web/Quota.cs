@@ -13,6 +13,8 @@ internal static class Quota
     private sealed record Product(Board? Quota);
     private sealed record Board(string Id, string Name, Uri Endpoint, Uri HelpUrl, Uri AuthorizationUrl);
     private sealed record CachedEntry(object Snapshot, DateTimeOffset ExpiresAt);
+    private sealed record HostedBalance(object Snapshot, bool Available);
+    private static object Display(object value) => value is HostedBalance balance ? balance.Snapshot : value;
     internal sealed record Edit(string Provider, string Action, Dictionary<string, string>? Values);
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
@@ -30,7 +32,8 @@ internal static class Quota
     private static ProtectedStore Credentials(WebSettings settings, Board board) =>
         new("quota", TurnStore.Hash(new { settings.State, board.Id, board.Endpoint }));
 
-    public static void Register(WebApplication app, WebSettings settings, Func<WebModels> current, Heron.AI.MAF.IWebProduct? product)
+    public static Func<ChannelModel, CancellationToken, Task<bool>> Register(
+        WebApplication app, WebSettings settings, Func<WebModels> current, Heron.AI.MAF.IWebProduct? product)
     {
         var cache = new ConcurrentDictionary<string, CachedEntry>(StringComparer.Ordinal);
         var pending = new ConcurrentDictionary<string, Lazy<Task<object>>>(StringComparer.Ordinal);
@@ -59,6 +62,22 @@ internal static class Quota
         app.MapGet("/heron-ai-host/quota/usage", Usage);
         app.MapPost("/api/quota/config", Configure);
         app.MapPost("/heron-ai-host/quota/config", Configure);
+        return HasBalanceAsync;
+
+        // Reuse the quota board's cached or in-flight check. A slow billing service
+        // must not hold up opening the transcript or cause a model request.
+        async Task<bool> HasBalanceAsync(ChannelModel model, CancellationToken token)
+        {
+            var id = model.Provider.ID;
+            if (cache.TryGetValue(id, out var entry) && entry.ExpiresAt > DateTimeOffset.UtcNow)
+                return entry.Snapshot is HostedBalance { Available: true };
+            try
+            {
+                var result = await Refresh(id, ct => BalanceAsync(model, ct)).WaitAsync(TimeSpan.FromSeconds(1), token);
+                return result is HostedBalance { Available: true };
+            }
+            catch (TimeoutException) { return false; }
+        }
 
         async Task<IResult> Usage(HttpContext context, string? provider, string? fast, string? refresh, CancellationToken token)
         {
@@ -94,7 +113,7 @@ internal static class Quota
                 foreach (var source in sources)
                 {
                     if (cache.TryGetValue(source.Id, out var entry) && entry.ExpiresAt > now)
-                        cached.Add(entry.Snapshot);
+                        cached.Add(Display(entry.Snapshot));
                     else
                     {
                         _ = Refresh(source.Id, source.Read);
@@ -108,8 +127,8 @@ internal static class Quota
             async Task<object> LoadAsync(string id, Func<CancellationToken, Task<object>> read)
             {
                 if (!forceRefresh && cache.TryGetValue(id, out var entry) && entry.ExpiresAt > now)
-                    return entry.Snapshot;
-                return await Refresh(id, read).WaitAsync(token);
+                    return Display(entry.Snapshot);
+                return Display(await Refresh(id, read).WaitAsync(token));
             }
 
             var snapshots = await Task.WhenAll(sources.Select(s => LoadAsync(s.Id, s.Read)));
@@ -153,7 +172,7 @@ internal static class Quota
             long? limit = unlimited ? null : balance.GetProperty("limit_tokens").GetInt64();
             long? remaining = unlimited ? null : balance.GetProperty("remaining_tokens").GetInt64();
             if (used < 0 || reserved < 0 || limit < 0 || remaining < 0) throw new InvalidDataException();
-            return new
+            return new HostedBalance(new
             {
                 id, name, order = 20, state = "ready", configured = true, plan = "公共 Token", unlimited,
                 updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -162,7 +181,7 @@ internal static class Quota
                 note = $"已用 {used:N0} · 预留 {reserved:N0}" + (remaining == null ? "" : $" · 可用 {remaining:N0}"),
                 metrics = new[] { new { kind = "amount", label = reserved > 0 ? "已用及预留" : "已用",
                     used = checked(used + reserved), limit, format = "tokens" } }
-            };
+            }, unlimited || remaining > 0);
         }
         catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Unauthorized) { return Error(identity.Hint); }
         catch (Exception) when (!token.IsCancellationRequested) { return Error("无法读取公共模型额度，请稍后重试。"); }

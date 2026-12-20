@@ -215,7 +215,8 @@ internal static class WebCapabilities
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 await using var host = new MCPHost();
-                await host.ConnectAsync([server with { FailOnStartupError = true }], timeout.Token);
+                await host.ConnectAsync([server with { FailOnStartupError = true }], timeout.Token,
+                    localWorkspace: settings.Workspace);
                 return Results.Ok(new { tools = host.Catalog.OfType<AIFunction>().Select(t => t.Name).Order().ToArray() });
             }
             catch (Exception ex) when (!token.IsCancellationRequested && MCPServer.ConnectionIssue(ex) is { } reason)

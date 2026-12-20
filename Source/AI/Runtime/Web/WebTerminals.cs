@@ -10,7 +10,77 @@ internal sealed class WebTerminals
     private const int MaxInput = 32 * 1024, MaxBuffer = 256 * 1024, MaxCols = 500, MaxRows = 200;
     private sealed record Request(string? Id, int Cols, int Rows, string? ShellPath, string? Data, long Offset, string? Title);
     private sealed record Shell(string Path, string Name, string[] Args);
+    private static readonly HashSet<string> TerminalEnvironmentKeys = new(LocalShell.EnvironmentKeys, StringComparer.OrdinalIgnoreCase)
+    {
+        "ProgramFiles(x86)", "ProgramData", "PSModulePath", "USERNAME", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH"
+    };
     private readonly Dictionary<string, Terminal> _items = [];
+
+    private static Shell[] DiscoverShells()
+    {
+        var result = new List<Shell>(3);
+        if (FindPowerShell7() is { } pwsh) result.Add(new Shell(pwsh, "PowerShell 7", ["-NoLogo"]));
+        if (FindWindowsPowerShell() is { } powershell) result.Add(new Shell(powershell, "PowerShell", ["-NoLogo"]));
+        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        if (File.Exists(cmd)) result.Add(new Shell(cmd, "cmd", ["/d"]));
+        if (result.Count == 0) result.Add(new Shell(cmd, "cmd", ["/d"]));
+        return [.. result];
+    }
+
+    private static string? FindPowerShell7()
+    {
+        var candidates = new List<string>();
+        foreach (var root in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        })
+        {
+            if (!string.IsNullOrWhiteSpace(root))
+                candidates.Add(Path.Combine(root, "PowerShell", "7", "pwsh.exe"));
+        }
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+            candidates.Add(Path.Combine(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"));
+        return FirstExistingExecutable(candidates, "pwsh.exe");
+    }
+
+    private static string? FindWindowsPowerShell()
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Environment.SystemDirectory))
+            candidates.Add(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
+        return FirstExistingExecutable(candidates, "powershell.exe");
+    }
+
+    private static string? FirstExistingExecutable(IEnumerable<string> preferred, string fileName)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in preferred)
+        {
+            if (TryResolveFile(candidate, seen) is { } resolved) return resolved;
+        }
+        var pathVar = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathVar)) return null;
+        foreach (var entry in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var trimmed = entry.Trim('"');
+            if (string.IsNullOrWhiteSpace(trimmed)) continue;
+            if (TryResolveFile(Path.Combine(trimmed, fileName), seen) is { } resolved) return resolved;
+        }
+        return null;
+    }
+
+    private static string? TryResolveFile(string candidate, HashSet<string> seen)
+    {
+        try
+        {
+            var full = Path.GetFullPath(candidate);
+            if (!seen.Add(full)) return null;
+            return File.Exists(full) ? full : null;
+        }
+        catch (Exception) { return null; }
+    }
 
     public void CloseAll()
     {
@@ -40,12 +110,12 @@ internal sealed class WebTerminals
 
     private async Task<IResult> Invoke(string method, Request input, string cwd, CancellationToken token)
     {
-        var shell = new Shell(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "cmd", ["/d"]);
+        var shells = DiscoverShells();
         switch (method)
         {
             case "environment": return Results.Json(new { cwd, maxCols = MaxCols, maxRows = MaxRows,
                 maxInputBytes = MaxInput, maxBufferedBytes = MaxBuffer, scrollback = 2000 });
-            case "shells": return Results.Json(new[] { shell });
+            case "shells": return Results.Json(shells);
             case "list": return Results.Json(_items.Values.Select(t => t.Info()).ToArray());
         }
         if (!Guid.TryParseExact(input.Id, "D", out _)) throw new ArgumentException("终端 ID 无效。");
@@ -61,7 +131,10 @@ internal sealed class WebTerminals
         {
             if (method != "create") throw new KeyNotFoundException();
             if (_items.Count >= 8) throw new InvalidOperationException("当前会话已有 8 个终端。");
-            if (input.ShellPath != null && input.ShellPath != shell.Path) throw new ArgumentException("未知终端。");
+            var shell = string.IsNullOrWhiteSpace(input.ShellPath)
+                ? shells[0]
+                : shells.FirstOrDefault(s => string.Equals(s.Path, input.ShellPath, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new ArgumentException("未知终端。");
             terminal = new Terminal(id, shell, WorkspaceFiles.Resolve(cwd, "."), input.Cols, input.Rows);
             _items.Add(id, terminal);
         }
@@ -105,7 +178,7 @@ internal sealed class WebTerminals
             {
                 Name = shell.Name, App = shell.Path, CommandLine = shell.Args, Cwd = cwd, Cols = cols, Rows = rows,
                 Environment = Environment.GetEnvironmentVariables().Keys.Cast<string>()
-                    .Where(k => !LocalShell.EnvironmentKeys.Contains(k))
+                    .Where(k => !TerminalEnvironmentKeys.Contains(k))
                     .ToDictionary(k => k, _ => "")
             };
             _pty = PtyProvider.SpawnAsync(options, CancellationToken.None).GetAwaiter().GetResult();

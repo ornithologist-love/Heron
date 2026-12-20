@@ -85,6 +85,18 @@ async function fixture(t, reply, usage) {
 }
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('a process override selects the model and wire effort only for the requested task', options, async t => {
+  const { run, seen } = await fixture(t, () => ({ content: 'pear' }))
+  const env = { HERON_AI_AUTOMATION_TASK_ID: 'fruit', HERON_AI_AUTOMATION_MODEL: 'fixture/sample',
+    HERON_AI_AUTOMATION_EFFORT: 'low' }
+  await run({ taskId: 'fruit', prompt: 'pick fruit', model: 'unknown/absent' }, {}, env)
+  assert.equal(seen[0].model, 'sample')
+  assert.equal(seen[0].reasoning_effort, 'low')
+  await run({ taskId: 'other', prompt: 'pick fruit' }, {}, env)
+  assert.equal(seen[1].reasoning_effort, undefined)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('unattended usage is metered but capped only by explicit policy', options, async t => {
   const { run } = await fixture(t, () => ({ content: 'pear' }),
     { prompt_tokens: 300000, completion_tokens: 10, total_tokens: 300010 })

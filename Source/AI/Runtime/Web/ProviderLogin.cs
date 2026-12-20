@@ -18,6 +18,10 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
     private Attempt? _attempt;
     public string Label => config.Label;
     public bool SignedIn => _store.Read<Grant>() != null;
+    private static bool Usable(Grant grant) =>
+        grant.Expiry > DateTimeOffset.UtcNow || !string.IsNullOrEmpty(grant.RefreshToken);
+    // Local connections use a manual key only if there is no saved sign-in.
+    public bool? StoredGrantUsable => _store.Read<Grant>() is { } grant ? Usable(grant) : null;
     // Only inspect an SSO grant obtained from the pinned login endpoint and
     // saved in ProtectedStore. Display names and pasted keys are not identities.
     private static bool Matches(Grant grant, string owner)
@@ -44,8 +48,7 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
     {
         try
         {
-            return _store.Read<Grant>() is { } grant &&
-                (grant.Expiry > DateTimeOffset.UtcNow || !string.IsNullOrEmpty(grant.RefreshToken)) && Matches(grant, owner);
+            return _store.Read<Grant>() is { } grant && Usable(grant) && Matches(grant, owner);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException)
         { return false; }

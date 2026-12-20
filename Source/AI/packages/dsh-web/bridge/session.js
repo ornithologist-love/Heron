@@ -1,5 +1,6 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { attachment } from './api.js'
+import { childTranscript } from './child-transcript.js'
 import { isSurfaceEligibleType } from '../wire/session/surface.ts'
 import { planItems } from '../clients/client-ui-tool/client/tool/toolviews/plan-summary.ts'
 
@@ -268,8 +269,12 @@ class Journal {
             try { todos = planItems(JSON.parse(item.toolInput)) } catch { /* Truncated preview: keep the raw call. */ }
           }
           this.pending.set(this.index, { ...this.position, callId, started, todos })
-          this.event('tool/call', { ...this.position, callId, name: item.text,
-            arguments: item.toolInput ?? (item.parent ? JSON.stringify({ parent: item.parent,
+          const agent = item.agent
+          const seat = agent && (agent.operation === 'GroupChat' || agent.operation === 'Fanout')
+          const assignment = agent && JSON.stringify({ task: agent.assignment,
+            ...(seat && { seat: agent.seat }), ...(agent.rounds > 1 && { round: agent.round, rounds: agent.rounds }) })
+          this.event('tool/call', { ...this.position, callId, name: seat ? item.text + ' #' + agent.seat : item.text,
+            arguments: item.toolInput ?? assignment ?? (item.parent ? JSON.stringify({ parent: item.parent,
               ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') }, started)
         }
       }
@@ -301,7 +306,10 @@ class Journal {
         items: data.seed, status: 'completed', seed: true }, source)
     }
     for (const [offset, round] of data.rounds.entries()) {
-      if (data.from + offset >= this.completed) this.append(round, source)
+      if (data.from + offset >= this.completed) {
+        const selected = round.selection
+        this.append(round, selected ? { provider: selected.provider, model: selected.model } : source)
+      }
       // A manual checkpoint can land after turn/end. Never replay the turn.
       for (const item of round.items) if (item.role === 'compaction' && item.status === 'manual') this.checkpoint(item)
     }
@@ -369,6 +377,7 @@ export function installSessions(ctx, host) {
       ...(todos ? { todos } : {}),
       agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
+      runningAgentPreset: chat.runningSelection ? (chat.runningSelection.orchestrate ? 'orchestrated' : 'solo') : null,
       dshHistory: chat.dshHistory ? {
         busy: Boolean(chat.compactingHistory), continued: Boolean(chat.hasContinuation), archived: Boolean(chat.archived),
         modelReady: model?.executor === 'api',
@@ -377,7 +386,8 @@ export function installSessions(ctx, host) {
       subagentCatalog: chat.subagentCatalog ?? [],
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
       sessionListMetadata: { blank: chat.blank, lastPromptAt: chat.blank ? null : chat.updated },
-      inbox: { 'next-turn': inboxRows(chat.queued), 'next-step': inboxRows(chat.steering) }, imageLimits, conversationContinuation: null,
+      inbox: { 'next-turn': inboxRows(chat.queued), 'next-step': inboxRows(chat.steering),
+        ...(chat.canSteer != null ? { canSteer: chat.canSteer } : {}) }, imageLimits, conversationContinuation: null,
     } }
   }
   function summary(chat) {
@@ -392,9 +402,10 @@ export function installSessions(ctx, host) {
   function publish(chat, modelChanged = false) {
     const old = chats.get(chat.id)
     if (old && (old.updated > chat.updated || (old.updated === chat.updated && !modelChanged &&
+      old.contextTokens === chat.contextTokens && old.active === chat.active && old.canSteer === chat.canSteer &&
+      old.title === chat.title && old.model === chat.model &&
       old.dshHistory === chat.dshHistory && old.compactingHistory === chat.compactingHistory &&
       old.hasContinuation === chat.hasContinuation &&
-      old.contextTokens === chat.contextTokens && old.active === chat.active && old.title === chat.title && old.model === chat.model &&
       old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
@@ -441,6 +452,7 @@ export function installSessions(ctx, host) {
     const id = get(child ? address.parentSessionId : address.sessionId).id
     const key = child ?? id
     const journal = new Journal()
+    const positions = new Map()
     const log = { boundaries: journal.boundaries, events: [], listeners: new Set() }
     activity.set(key, log)
     journal.onTool = event => {
@@ -450,21 +462,16 @@ export function installSessions(ctx, host) {
     }
     return stream(signal, send => {
       const stop = host.follow(id, data => {
+        publish(data.chat)
         if (child) {
-          const round = data.rounds.find(r => r.items.some(i => i.role === 'tool' && i.id === child))
-          if (!round) return
-          const agent = round.items.find(i => i.id === child)
-          const items = round.items.filter(i => i.role === 'tool' && i.parent === child)
-          const running = round.status === 'running' && ['waiting', 'running'].includes(agent.status)
-          if (!running && agent.detail) items.push({ role: 'assistant', text: agent.detail })
-          const chat = { ...data.chat, id: child, title: agent.text, parentSessionId: id, subagentCatalog: [],
-            active: running ? round.id : null, queued: [], steering: [] }
-          const status = running ? 'running' : agent.status === 'interrupted' ? 'cancelled' :
-            agent.status === 'failed' ? 'failed' : 'completed'
-          journal.accept({ chat, from: 0, rounds: [{ ...round, status, items }] }, projections(chat), send)
+          const transcript = childTranscript(data, child, positions)
+          if (transcript) {
+            const value = projections(transcript.chat)
+            value.values.agentPreset = null
+            journal.accept(transcript, value, send)
+          }
           return
         }
-        publish(data.chat)
         for (const request of data.opens ?? []) emit('sidebar/open', request)
         const first = !journal.open
         journal.accept(data, projections(data.chat), send)
@@ -490,6 +497,12 @@ export function installSessions(ctx, host) {
   async function create({ sessionId, workspaceId, cwd, fresh = false }) {
     const workspace = workspaceId ?? (cwd ? host.workspaceId(cwd) : host.defaultWorkspace())
     if (!workspace) throw Error('请选择已授权的工作区。')
+    // A remote host may have only CLI models and still be discovering them on first open.
+    if (info.gatewayOnly && !info.models.length && info.pendingLocalModels > 0) {
+      for await (const catalog of host.snapshots(AbortSignal.timeout(15000), () => info)) {
+        if (catalog.models.length || !catalog.pendingLocalModels) break
+      }
+    }
     const preset = host.defaultPermission()
     const existing = sessionId ? get(sessionId) : !fresh && info.chats.find(c =>
       c.blank && !c.archived && !c.active && preset !== 'danger-full-access' && c.permission === preset &&
@@ -500,6 +513,8 @@ export function installSessions(ctx, host) {
       return { sessionId: existing.id }
     }
     const model = host.defaultModel()
+    if (!model && info.gatewayOnly)
+      throw Error(info.pendingLocalModels > 0 ? '正在读取目标机器的模型，请稍后重试。' : '目标机器暂无可用模型。')
     if (!model) throw Error('请先在设置中添加模型。')
     const effort = host.defaultEffort?.()
     const chat = await api('chats', { workspace, model, useDefaultPermission: !info.gatewayOnly, readOnly: preset === 'read-only', ...(effort ? { effort } : {}) })
@@ -519,11 +534,11 @@ export function installSessions(ctx, host) {
       if (receipt?.sessionId !== sessionId) throw Error('附件已失效，请重新选择。')
       return { ...await attachment(receipt.file), width: receipt.ref.width, height: receipt.ref.height }
     }))
-    if (chat.active && mode === 'steer')
+    if (chat.active && mode === 'steer' && chat.canSteer !== false)
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
         permission, queueIfClosed: true }, 'POST', signal)
     else
-      await api(path, { id: requestId, text, files, mode, permission }, 'POST', signal)
+      await api(path, { id: requestId, text, files, mode: chat.active ? 'queue' : mode, permission }, 'POST', signal)
     for (const part of parts) receipts.delete(part.receiptId)
     return { accepted: true }
   }
@@ -636,6 +651,7 @@ export function installSessions(ctx, host) {
         if (!allowMigration || atSeq !== undefined) throw Error('请从旧会话底部压缩后继续。')
         const child = await api('chats/' + encodeURIComponent(id) + '/turns', {
           id: crypto.randomUUID(), text: '', mode: chat.hasContinuation ? 'open-history' : 'compact-history',
+          historyModel: chat.model,
         })
         await host.refresh()
         return { sessionId: child.id }

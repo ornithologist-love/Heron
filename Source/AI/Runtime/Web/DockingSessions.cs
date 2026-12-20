@@ -70,8 +70,8 @@ internal static class DockingSessions
             lock (root.Sync)
             {
                 var live = new Dictionary<string, object>();
-                foreach (var child in Children(root.Document))
-                    live[child.ID!] = new { running = Busy(child), text = child.Detail ?? "" };
+                foreach (var child in Threads(root.Document))
+                    live[child.ID] = new { running = child.Running, text = child.Item.Detail ?? "" };
                 return new { live };
             }
         });
@@ -86,14 +86,20 @@ internal static class DockingSessions
                     foreach (var group in round.Items.Where(IsChild).GroupBy(i => i.Parent))
                     {
                         var operation = round.Items.FirstOrDefault(i => i.ID == group.Key);
-                        var status = group.Any(Busy) ? "running" :
+                        var status = group.Any(Busy) || operation != null && Busy(operation) ? "running" :
                             group.Any(i => i.Status == "failed") ? "failed" :
                             group.Any(i => i.Status == "interrupted") ? "cancelled" : "completed";
-                        var members = group.Select((i, seq) => new { seq, label = i.Text, childId = i.ID,
-                            outcome = i.Status switch { "running" or "waiting" => null, "interrupted" => "cancelled", _ => i.Status } }).ToArray();
+                        var phases = group.GroupBy(i => i.Agent?.Round ?? 1).OrderBy(g => g.Key).Select(phase => new
+                        {
+                            members = phase.OrderBy(i => i.Agent?.Seat).Select((i, seq) => new
+                            {
+                                seq, label = Label(i), childId = ThreadID(i),
+                                outcome = i.Status switch { "running" or "waiting" => null, "interrupted" => "cancelled", _ => i.Status }
+                            }).ToArray()
+                        }).ToArray();
                         runs.Add(new { runId = round.ID + "/" + group.Key, name = operation?.Text ?? round.Owner,
                             originSessionId = root.Document.ID, status, startedSeq = runs.Count, startedAt = round.Started,
-                            phases = new[] { new { members } } });
+                            phases });
                     }
                 }
                 return new { runs };
@@ -102,13 +108,53 @@ internal static class DockingSessions
     }
 
     private static bool Busy(WebItem item) => item.Status is "running" or "waiting";
-    // Nested tool activities use <child>/<call>. They are not additional agents.
+    // Legacy child IDs are 32 hexadecimal digits. Nested API and ACP calls use '/' and ':' respectively.
     private static bool IsChild(WebItem item) => item is { Role: "tool", ID: not null, Parent: not null }
-        && !item.ID.Contains('/');
-    private static IEnumerable<WebItem> Children(ChatDocument document) =>
-        document.Rounds.SelectMany(round => round.Items).Where(IsChild);
+        && (item.Agent != null || item.ID.Length == 32 && item.ID.All(char.IsAsciiHexDigit));
 
-    public static object[] Catalog(ChatDocument document) => document.Rounds.SelectMany(round =>
-        round.Items.Where(IsChild).Select(i => (object)new { id = i.ID, label = i.Text, createdAt = round.Started,
-            mode = "one-shot", running = Busy(i) })).ToArray();
+    private static string ThreadID(WebItem item) => item.Agent?.Thread ?? item.ID!;
+    private static string Label(WebItem item) => item.Agent is { Operation: "Fanout" or "GroupChat" } agent
+        ? $"{item.Text} #{agent.Seat}" : item.Text;
+
+    private sealed record ChildThread(string ID, WebItem Item, long CreatedAt, string? Status)
+    {
+        public bool Running => Status is "running" or "waiting";
+    }
+
+    private static IEnumerable<ChildThread> Threads(ChatDocument document)
+    {
+        var threads = new Dictionary<string, ChildThread>();
+        foreach (var round in document.Rounds)
+        {
+            foreach (var batch in round.Items.Where(IsChild).GroupBy(i => i.Parent))
+            {
+                var operation = round.Items.FirstOrDefault(i => i.ID == batch.Key);
+                foreach (var item in batch.OrderBy(i => i.Agent?.Seat))
+                {
+                    var id = ThreadID(item);
+                    var status = item.Status;
+                    if (item.Agent is { Operation: "GroupChat" } participant && participant.Round < participant.Rounds &&
+                        status == "completed" && operation != null)
+                        status = Busy(operation) ? "waiting" : operation.Status;
+                    var created = threads.TryGetValue(id, out var prior) ? prior.CreatedAt : item.Started ?? round.Started;
+                    threads[id] = new(id, item, created, status);
+                }
+            }
+        }
+        return threads.Values;
+    }
+
+    private static string? Preview(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (text.Length > 96) text = text[..(char.IsHighSurrogate(text[95]) ? 95 : 96)] + "…";
+        return text.ReplaceLineEndings(" ").Trim();
+    }
+
+    public static object[] Catalog(ChatDocument document) => Threads(document).Select(child => (object)new
+    {
+        child.ID, label = Label(child.Item), child.CreatedAt, mode = "one-shot", child.Running, child.Status,
+        operation = child.Item.Agent?.Operation, task = Preview(child.Item.Agent?.Assignment),
+        round = child.Item.Agent?.Round, rounds = child.Item.Agent?.Rounds
+    }).ToArray();
 }

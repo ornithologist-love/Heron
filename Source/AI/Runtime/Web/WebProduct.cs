@@ -20,6 +20,7 @@ public interface IWebProduct : IDisposable
     bool AcceptRemote(HttpRequest request) => false;
     bool PersonalRemote => false;
     bool SharedRemote => false;
+    bool CanUseRemoteAgents(HttpContext context) => false;
     string? RemoteLoginOwner(HttpContext context, string provider) => null;
     Uri? RemoteModelGateway => null;
     string? LegacyQuotaToken(string provider, Uri endpoint) => null;

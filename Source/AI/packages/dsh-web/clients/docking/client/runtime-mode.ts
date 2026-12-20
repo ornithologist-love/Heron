@@ -8,13 +8,15 @@
 /** The two runtime modes the Host publishes as a session's `agentPreset`. */
 export type RuntimeMode = 'solo' | 'orchestrated'
 
+type ModeValues = { readonly agentPreset?: unknown; readonly runningAgentPreset?: unknown }
+
 /** Structural slice of the session-list feed this reader touches. */
 export interface RuntimeModeFeed {
   byId?: Readonly<Record<string, {
-    projectionValues?: { readonly agentPreset?: unknown }
+    projectionValues?: ModeValues
   } | undefined>>
   projectionsBySession?: Readonly<Record<string, {
-    values?: { readonly agentPreset?: unknown }
+    values?: ModeValues
   } | undefined>>
 }
 
@@ -40,8 +42,9 @@ export function runtimeModeOf(value: unknown): RuntimeMode | undefined {
 export function sessionRuntimeMode(
   feed: RuntimeModeFeed | undefined,
   sessionId: string | undefined,
+  field: keyof ModeValues = 'agentPreset',
 ): RuntimeMode | undefined {
   if (feed === undefined || sessionId === undefined) return undefined
-  return runtimeModeOf(feed.byId?.[sessionId]?.projectionValues?.agentPreset)
-    ?? runtimeModeOf(feed.projectionsBySession?.[sessionId]?.values?.agentPreset)
+  return runtimeModeOf(feed.byId?.[sessionId]?.projectionValues?.[field])
+    ?? runtimeModeOf(feed.projectionsBySession?.[sessionId]?.values?.[field])
 }

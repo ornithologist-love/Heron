@@ -294,9 +294,8 @@ export class InputHub implements SessionInputResolver {
   /**
    * Submit every still-pending queued message through QueueDock Steer, in FIFO
    * request order — the same operation as the queue dock's per-row button.
-   * An Agent stopping before a command (`session/steer-unavailable`) or a row already
-   * claimed by the agent (`session/queue-item-not-found`) converges silently, while a
-   * genuine failure surfaces as one composer notice. Repeated triggers
+   * An unavailable channel leaves the unclaimed messages queued and shows one notice.
+   * Only rows already claimed by the agent converge silently. Repeated triggers
    * (e.g. two rapid empty-draft chords) rely on that `session/queue-item-not-found`
    * convergence: the snapshot may still list a row the host already steered,
    * and the duplicate Steer is a silent no-op.
@@ -310,7 +309,11 @@ export class InputHub implements SessionInputResolver {
     for (const item of queued) {
       const result = await session.updateQueue(item.id, { kind: 'steer' })
       if (result.ok) continue
-      if (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found') return
+      if (result.error.code === 'session/queue-item-not-found') continue
+      if (result.error.code === 'session/steer-unavailable') {
+        shell.notify('info', this.t('queue.steer.unavailable'))
+        return
+      }
       shell.notify('error', this.t('queue.steerFailed'))
       return
     }

@@ -136,7 +136,7 @@ export const BUILTIN_PRESETS: readonly WorkbenchPreset[] = [
     labelKey: 'layoutPresetCoding',
     panels: {
       left: { open: true, size: 300, slotTypes: ['editor', 'git'] },
-      right: { open: true, size: 420, slotTypes: ['terminal-bottom'] },
+      right: { open: false, size: PANEL_SIDE_META.right.defaultSize, slotTypes: [] },
     },
     floats: [],
   },

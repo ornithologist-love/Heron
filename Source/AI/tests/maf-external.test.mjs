@@ -325,6 +325,67 @@ async function acpPeer() {
   }
 }
 
+async function promptSteeringPeer() {
+  const { createInterface } = await import('node:readline')
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  const sessionId = 'sample'
+  let previous, count = 0, loaded = false, effort = 'low'
+  const options = () => ({ sessionId, configOptions: [
+    { id: 'picker', category: 'model', currentValue: 'fixture', options: [{ name: 'fixture', value: 'fixture' }] },
+    { id: 'effort', category: 'reasoning', currentValue: effort },
+  ] })
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line)
+    if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true },
+      agentInfo: { name: 'Antigravity ACP Server' } } })
+    if (method === 'session/new') send({ id, result: options() })
+    if (method === 'session/load' && params.sessionId === sessionId) { loaded = true; send({ id, result: options() }) }
+    if (method === 'session/set_config_option' && params.configId === 'effort') {
+      effort = params.value
+      send({ id, result: options() })
+    }
+    if (method !== 'session/prompt') continue
+    if (previous !== undefined) send({ id: previous, result: { stopReason: 'end_turn' } })
+    previous = id
+    if (!loaded && ++count !== 3) continue
+    send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: effort + ':' + params.prompt.at(-1).text } } } })
+    send({ id, result: { stopReason: 'end_turn' } })
+  }
+}
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+test('native ACP follow-ups hand over the reply ID without completing the parent turn or duplicating queued input', {
+  timeout: 30000
+}, async t => {
+  const { chat, call, until } = await launch(t, 'acp', promptSteeringPeer)
+  const permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { permission, confirmFullAccess: true })).ok)
+  const messages = ['red', 'green', 'blue'].map(text => ({ text, permission, mode: 'queue', id: crypto.randomUUID() }))
+  assert.equal((await call(chat + '/turns', messages[0])).status, 202)
+  const first = await until(s => s.chat.canSteer)
+  const configure = patch => call(chat + '/configuration', { model: first.chat.model, ...patch })
+  assert.equal((await configure({ permission: 'read-only' })).status, 409)
+  const saved = await configure({ effort: 'high' })
+  assert.equal(saved.status, 200)
+  assert.equal((await saved.json()).active, messages[0].id)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), permission, mode: 'queue', text: 'gold' })).status, 202)
+  for (const message of messages.slice(1)) {
+    assert.equal((await call(chat + '/turns', message)).status, 202)
+    const response = await call(chat + '/queue/' + message.id, { kind: 'steer' })
+    assert.equal((await response.json()).errorCode, null)
+  }
+  const { chat: summary } = await until(s => !s.chat.active)
+  assert.equal(summary.queued.length, 0)
+  assert.equal(summary.permission, permission)
+  const { rounds } = await until(() => true)
+  assert.equal(rounds.length, 2)
+  assert.deepEqual(rounds[0].items.map(item => item.role), ['user', 'user', 'user', 'assistant'])
+  assert.deepEqual(rounds[0].items.slice(0, 3).map(item => item.id), messages.map(item => item.id))
+  assert.equal(rounds[0].items.at(-1).text, 'low:blue')
+  assert.equal(rounds[1].items.at(-1).text, 'high:gold')
+})
+
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
 test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
   timeout: 30000

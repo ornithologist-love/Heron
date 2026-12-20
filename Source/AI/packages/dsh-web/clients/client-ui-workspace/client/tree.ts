@@ -11,6 +11,7 @@ import type {
   SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SubagentCatalogEntry } from '@deepseek-ai/dsh-subagent/client'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 
@@ -43,6 +44,7 @@ function mainSessionId(list: SessionListState): SessionId | undefined {
 /** One top-level session row in a group or the flat list. */
 export interface SessionNode {
   id: SessionId
+  agents?: readonly SubagentCatalogEntry[]
   /** Stored title, or empty; the renderer localizes blank and unnamed row labels. */
   title: string
   /** The provisional blank session (renderer shows the localized New Session title). */
@@ -385,7 +387,7 @@ function runningChildCount(list: SessionListState, parentId: SessionId, statuses
         const status = list.externalSubagentStatuses?.[child.id]
         return status?.parentSessionId === parentId && status.state === 'running' ? count + 1 : count
       }
-      return (statuses.get(child.id)?.running ?? list.byId[child.id]?.running) === true ? count + 1 : count
+      return (child.running ?? statuses.get(child.id)?.running ?? list.byId[child.id]?.running) === true ? count + 1 : count
     },
     0,
   ) ?? 0
@@ -410,8 +412,12 @@ export function sessionNode(
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+  const agents = !archived.has(s.id)
+    ? list.projectionsBySession[s.id]?.values.subagentCatalog?.filter(child => child.mode === 'one-shot')
+    : undefined
   return {
     id: s.id,
+    ...(agents?.length ? { agents } : {}),
     title: sessionTitle(s),
     blank: s.blank,
     running: status?.running ?? s.running,

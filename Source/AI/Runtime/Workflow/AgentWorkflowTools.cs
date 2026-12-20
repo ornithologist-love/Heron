@@ -18,6 +18,10 @@ public sealed record AgentWorkflowResult(string Owner, IReadOnlyList<AgentMessag
 public sealed record AgentTurn(string Agent, string Task, IReadOnlyList<AgentMessage> History, PregelNodeContext Context)
 {
     public int? SpeakerSeat { get; init; }
+    internal string Assignment { get; init; } = Task;
+    internal int Seat { get; init; } = 1;
+    internal int Round { get; init; } = 1;
+    internal int Rounds { get; init; } = 1;
 }
 public delegate Task<string> AgentHandler(AgentTurn turn, CancellationToken token);
 
@@ -95,6 +99,11 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     }
     /// <summary>When set, the host should forward this result and stop the current manager turn.</summary>
     public AgentWorkflowResult? Transfer { get; private set; }
+
+    internal string[] PendingTaskIds()
+    {
+        lock (_pending) return _pending.Keys.Order(StringComparer.Ordinal).ToArray();
+    }
 
     [Description("Start an approved agent. Wait collects the result and releases one concurrency slot, not the turn quota.")]
     public string Spawn(string agent, string task, CancellationToken cancellationToken)
@@ -229,14 +238,18 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
             var handler = _agents[name];
             var seat = i % plan.Agents.Length + 1;
             var round = i / plan.Agents.Length + 1;
-            var assignment = plan.Tasks != null ? plan.Tasks[i] : numbered
+            var task = plan.Tasks?[i] ?? plan.Task;
+            var assignment = plan.Tasks != null ? task : numbered
                 ? $"You are participant {seat} of {plan.Agents.Length}. If there are numbered assignments, take assignment {seat}.\n{plan.Task}"
                 : plan.Task;
             if (plan.Kind == Operation.GroupChat) assignment = $"Round {round} of {plan.Rounds}. " + assignment;
             var speaker = graph.Node($"turn-{i:D3}", async (context, token) =>
             {
                 var turn = new AgentTurn(name, assignment, context.Read(history), context)
-                { SpeakerSeat = plan.Kind == Operation.GroupChat ? seat : null };
+                {
+                    SpeakerSeat = plan.Kind == Operation.GroupChat ? seat : null,
+                    Seat = seat, Round = round, Rounds = plan.Rounds, Assignment = task
+                };
                 AgentMessage reply;
                 try { reply = new(name, await handler(turn, token).ConfigureAwait(false)); }
                 catch (AgentTaskException error) when (!token.IsCancellationRequested)

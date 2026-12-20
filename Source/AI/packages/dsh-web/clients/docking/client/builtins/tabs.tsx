@@ -32,11 +32,12 @@ import { DiffTab } from '../DiffTab.tsx'
 import { SubagentView } from '../SubagentView.tsx'
 import { NativeSidechatTab, sidechatThreadIdOf } from '../NativeSidechatTab.tsx'
 import { LazyTerminalBottom } from '../terminal-lazy.tsx'
+import { TerminalShellChip } from '../TerminalShellChip.tsx'
 import { INSTANCE_FIELD, bottomTerminalContentId, closeBottomTerminal, webTerminals } from '../terminal-client.ts'
 import { api } from '../api.ts'
 import { sidechatTabsModeOf } from '../prefs.ts'
 import { SIDECHAT_TABS_DEFAULT, SIDECHAT_TABS_SETTING } from '../../prefs-shared.ts'
-import { allLeaves, allStateLeaves } from '../state.ts'
+import { allStateLeaves } from '../state.ts'
 import type { Context } from '../../context-types.ts'
 import type { TabDescriptor } from '../service.ts'
 
@@ -296,42 +297,45 @@ export function builtinTabs(ctx: Context): readonly TabDescriptor[] {
       component: NativeSidechatTab,
     },
     {
-      // The bottom workbench's terminal (#774). NOT the host's right-Sidebar
-      // terminal: the plugin owns no PTY, this page is a self-drawn xterm
-      // driven by the host's session-scoped terminal service
-      // (src/client/terminal-client.ts), and the two terminals are separate
-      // processes on purpose. `bottomOnly` is what keeps this type out of the
-      // host's guide — a second "Terminal" capsule there would be the
-      // shadowing the mount lane pins as absent.
+      // Session-scoped xterm terminal driven by the host's terminal service
+      // (src/client/terminal-client.ts). Registered as a regular `content` tab
+      // so it opens in the Center Canvas (auto-splitting beside the conversation
+      // and supporting left/right splits, drag-docking, and independent tabs)
+      // without occupying a slot in the Right Inspector. Keeps the legacy
+      // `terminal-bottom` type id so persisted layouts and host bindings keep
+      // working seamlessly.
       id: 'terminal-bottom',
+      surface: 'content',
       title: () => t('terminal'),
       description: () => ctx.get?.('terminalAccess')?.blocked(ctx.get('betterSidebar')?.getSnapshot().sessionId) ?? t('guideDescTerminal'),
       icon: terminalTabIcon,
       // Below the four host-facing pages (10..35) and above the hidden diff
       // tab: the terminal is a secondary tool, but a visible menu row.
       order: 40,
-      bottomOnly: true,
       multiple: true,
-      // Multiple bottom terminals per session workbench (#774 follow-up).
-      // Dropping the old `single: true` is the whole point: each open now
-      // MINTS its own tab (unique id + `meta.terminalInstance`), so the +
-      // menu stacks as many live shells as the host grants slots for, and
-      // two tabs never share one host process (terminal-client.ts keys the
-      // host binding by instance+run).
+      // Multiple terminals per session workbench: each open mints its own
+      // independent tab (unique id + `meta.terminalInstance`), so two tabs
+      // never share one host process (terminal-client.ts keys the host binding
+      // by instance+run).
       createTab: (state, seed) => {
-        // The right inspector has one icon per tool. Selecting it again
-        // focuses its terminal. The explicit + menu still opens new tabs.
-        if (seed?.target === 'right') {
-          const tab = allLeaves(state.panels.right.tree).flatMap(leaf => leaf.tabs)
-            .find(candidate => candidate.type === 'terminal-bottom')
-          if (tab) return { tab }
-        }
         const instance = freshId()
+        const baseTitle = seed?.title !== undefined && seed.title.trim() !== '' ? seed.title : t('terminal')
+        const existingTitles = new Set(
+          allStateLeaves(state).flatMap(leaf => leaf.tabs)
+            .filter(candidate => candidate.type === 'terminal-bottom')
+            .map(candidate => candidate.title),
+        )
+        let title = baseTitle
+        if (existingTitles.has(title)) {
+          let index = 2
+          while (existingTitles.has(`${baseTitle} ${index}`)) index += 1
+          title = `${baseTitle} ${index}`
+        }
         ctx.get?.('terminalAccess')?.request(ctx.get('betterSidebar')?.getSnapshot().sessionId, bottomTerminalContentId(0, instance))
         return { tab: {
           id: `terminal-bottom:${freshId()}`,
           type: 'terminal-bottom',
-          title: t('terminal'),
+          title,
           meta: { [INSTANCE_FIELD]: instance },
         } }
       },
@@ -339,8 +343,9 @@ export function builtinTabs(ctx: Context): readonly TabDescriptor[] {
       // without the host terminal controller): a missing service shows a
       // disabled menu row instead of a terminal that cannot start.
       available: (ctx, scope) => webTerminals(ctx) !== undefined && !ctx.get('terminalAccess')?.blocked(scope.sessionId),
-      // The bottom terminal never declares a title override: the tab strip
-      // reads the descriptor's own title.
+      rightActions: (ctx, scope, _state, tab, paneId) => (
+        <TerminalShellChip ctx={ctx} scope={scope} tab={tab} paneId={paneId} />
+      ),
       component: LazyTerminalBottom,
       // Unmounting the view deliberately leaves the shell running (the host's
       // "a view survives DOM unmount" contract, and what makes a reload

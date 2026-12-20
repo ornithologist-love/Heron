@@ -273,7 +273,8 @@ function visibleSessions(list: SessionListState, presentation: WorkspacePresenta
   return {
     ...list,
     ids: list.ids.filter(visible),
-    byId: Object.fromEntries(Object.entries(list.byId).filter(([id]) => visible(id))),
+    byId: Object.fromEntries(Object.entries(list.byId).filter(([id, row]) =>
+      visible(row.origin === 'subagent' && row.parentId ? row.parentId : id))),
   }
 }
 
