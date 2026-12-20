@@ -36,7 +36,7 @@ public sealed class PluginPackage
         Manifest = manifest;
     }
 
-    public static PluginPackage Read(string manifestPath)
+    internal static PluginManifest ReadManifest(string manifestPath)
     {
         var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(manifestPath), Json)
             ?? throw new InvalidDataException("Plugin manifest is null.");
@@ -49,6 +49,13 @@ public sealed class PluginPackage
                 || string.IsNullOrWhiteSpace(m.EntryType))
             || manifest.Modules.Select(m => m.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != manifest.Modules.Length)
             throw new InvalidDataException("Plugin modules must have unique names and entry types.");
+        return manifest;
+    }
+
+    public static PluginPackage Read(string manifestPath) => Open(manifestPath, ReadManifest(manifestPath));
+
+    internal static PluginPackage Open(string manifestPath, PluginManifest manifest)
+    {
         var package = new PluginPackage(Path.GetDirectoryName(Path.GetFullPath(manifestPath))!, manifest);
         foreach (var module in manifest.Modules)
             if (!File.Exists(package.ResolveFile(module.Assembly)))

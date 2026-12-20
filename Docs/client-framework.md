@@ -27,6 +27,16 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
   - **桌面基础设施**：涵盖运行日志、诊断窗口、实时日志查看器、原生 WebView 环境与生命周期、字体回退、Velopack 更新与安装目录占用检查、桌面通知、主题切换、开机自启与单实例激活。宿主在使用日志或 WebView 存储前通过 `ClientHostProfile.Configure` 注入显示名称、日志前缀、目录路径及主题持久化回调。包内随附 WebView2 Core 互操作程序集及许可证，确保源码构建与 NuGet 消费获得一致的运行时文件。日志默认级别为 `Information`（`Microsoft` 类别为 `Warning`），可通过环境变量 `HERON_LOG_LEVEL`、`HERON_LOG_OVERRIDES` 或 `ClientLogging.Levels` 覆盖。
   - **页面承载与隐藏保活**：`PluginPageHost` 将声明常驻的页面（如原生 WebView）叠放在同一布局格内，切换导航或隐藏插件时保持挂载状态与后台任务生命周期，仅当前激活页面可见且可接收命中测试（Hit Test）。常规原生页由 `NativePageDeck` 承载：首次访问时懒创建并常驻于视觉树，切页仅切换 `IsVisible` 而不卸载视觉树或重建控件，同时通过 `NativePageActivity` 响应可见性变化暂停/恢复页内刷新；插件通过 `TryReleaseView` 成功释放视图时，宿主同步移除对应缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时可显式清理对应缓存视图。
 
+<a id="settings-pages"></a>
+
+## 设置中心
+
+宿主用 `ShellSettingsNavigator.AddPage` 声明独立页面，用 `AddDiagnostics` 托管诊断面板。页面首次选中时创建，切换时保留。隐藏设置窗口时调用 `SuspendPagesAsync`，先移除正文和标题操作，再释放面板。重新打开时调用 `ResumePages`，同一面板的上次释放完成后才可再次创建。退出宿主须等待释放完成。
+
+插件通过 `context.Export(new ClientSettingsGroup(...))` 导出设置分组。宿主在注册表变更时将 `ImportVisible<ClientSettingsGroup>()` 交给 `SetPluginGroups`。分组按 Order 和插件 ID 排序，组内按声明顺序显示。用 `Select("插件ID/页面ID")` 直达。搜索匹配分组、标题和 ID，仅过滤菜单。移除插件时释放其页面，保留其他插件的实例，当前页失效时回到首个可用页，没有可用页时清空选择。
+
+`PluginsPageView` 绑定 `PluginsPageViewModel`，统一显示插件状态、错误和启停开关。宿主可用 `HeaderContent` 替换默认标题和消息，放置导入入口与产品专属操作。
+
 <a id="install-root-check"></a>
 
 ## 安装目录占用检查
@@ -46,7 +56,9 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## ShellWindow 主窗口外壳
 
-`ShellWindow` 是完整的宿主主窗口框架，由四部分构成：自绘标题栏（侧栏折叠按钮、`TitleIcon` 插槽、`TitleContent` 插槽、主题切换按钮、右侧操作区插槽及系统最小化/最大化/关闭按钮）、可折叠导航侧栏（含底部用户卡片）、中央页面工作区以及底部状态栏。
+最小窗口只需 `new ShellWindow { Title = "Example", PageContent = view }`。未设置 `TitleContent` 时显示窗口标题。没有导航项、侧栏内容、主操作或用户信息时，侧栏和折叠按钮隐藏，正文不预留左边距。没有状态项和底栏内容时，底栏不占高度。集合由空变为非空时布局同步更新。
+
+`ShellSidecar` 由窗口托管，组合 `SidebarAction` 主操作、`SidebarHeader` 自定义头部、`NavigationItems` 工具列表、`SidebarContent` 工作区和底部用户菜单。设置 `NavigationItemViewModel.IsListed = false` 可隐藏重复入口，同时保留程序选中能力。对于可观察导航集合，订阅 `NavigationReordered` 即可启用框架拖排，宿主用 `SidebarOrder.Merge` 保存页面键，重新加载时用 `SidebarOrder.Apply` 恢复。提供 `NavigationItemMoved` 时由宿主接管移动。
 
 - **右侧面板**：通过 `RegisterAIChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
@@ -117,6 +129,10 @@ Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原�
 <a id="packaging-policy-and-atomic-delivery"></a>
 
 ## 打包策略与原子交付
+
+`PluginBuildPlan` 依照版型、目标平台与必需依赖选择源码项目，外部包优先于同 ID 源码。并行编译时可通过 `SourceProjects` 暂缓解析版型声明的外部插件，最终交付仍须用实际包解析完整依赖图。显式指定宿主与包清单时，组装器不扫描本地编译输出。
+
+`PluginEditionPackaging` 在交付暂存目录中共享子进程依赖，移动入口前先核对所有入口和依赖内容，冲突时保留原文件。未声明文件检查合并同一插件各模块的依赖清单，子进程使用独立清单，动态加载例外按相对路径指定。
 
 Windows 下，`ClientProductAssembler` 切换整包目录或回滚时遇到访问拒绝、共享冲突或锁冲突，仅在源目录仍存在且目标路径不存在时重试改名，累计等待最多 2 秒。重试期间复用已校验的暂存内容，持续失败则保留原有回滚及错误处理。
 

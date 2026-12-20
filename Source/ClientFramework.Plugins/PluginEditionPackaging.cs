@@ -1,10 +1,9 @@
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Heron.ClientFramework.Plugins;
 
-public static class PluginEditionPackaging
+public static partial class PluginEditionPackaging
 {
     /// <summary>Writes only the pinned dependency closure to a fresh destination. Never deletes an existing payload.</summary>
     public static PluginEditionLock Copy(
@@ -74,7 +73,7 @@ public static class PluginEditionPackaging
         // ResourceManager uses the shared parent's load context to locate its satellite.
         // Keep resources that differ even when their assembly identities match.
         return CanUseHostFile(pluginParent, hostParent) && CanUseHostFile(file, hostSatellite)
-            && SHA256.HashData(File.ReadAllBytes(file)).SequenceEqual(SHA256.HashData(File.ReadAllBytes(hostSatellite)));
+            && SameContent(file, hostSatellite);
     }
 
     private static bool CanUseHostFile(string pluginFile, string hostFile)
@@ -91,7 +90,7 @@ public static class PluginEditionPackaging
             return true;
         }
 
-        return SHA256.HashData(File.ReadAllBytes(pluginFile)).SequenceEqual(SHA256.HashData(File.ReadAllBytes(hostFile)));
+        return SameContent(pluginFile, hostFile);
     }
 
     private static AssemblyName? TryReadAssemblyName(string path)

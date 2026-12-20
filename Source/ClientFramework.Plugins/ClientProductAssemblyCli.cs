@@ -7,6 +7,7 @@ public sealed record ClientProductAssemblyCliProfile
     public string DiagnosticSource { get; init; } = "Heron.Client.Build";
     public string DiagnosticCode { get; init; } = "HRC001";
     public string SourcePluginsRelativePath { get; init; } = Path.Combine("Source", "Client", "Plugins");
+    public Func<string, IEnumerable<string>>? AdditionalSources { get; init; }
     public string HostApiRelativePath { get; init; } = Path.Combine("Source", "Client", "Client", "host-api.json");
     public required string WindowsHostExecutable { get; init; }
     public required string UnixHostExecutable { get; init; }
@@ -33,32 +34,13 @@ public static class ClientProductAssemblyCli
             if (configuration is not ("Debug" or "Release"))
                 throw new ArgumentException("Configuration must be Debug or Release.");
 
-            var external = edition.GetExternalPackageDirectories(options.GetValueOrDefault("--plugin-package", []))
-                .Select(path => PluginPackage.Read(Path.Combine(Path.GetFullPath(path), "plugin.json"))).ToArray();
-            var externalIds = external.Select(package => package.Manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            var sourcePluginsRoot = Path.Combine(repository, profile.SourcePluginsRelativePath);
-            var sourceDirectories = (options.ContainsKey("--host") && options.ContainsKey("--plugin-package"))
-                || edition.Plugins.Length == 0
-                || !Directory.Exists(sourcePluginsRoot)
+            var external = PluginBuildPlan.ExternalPackages(edition, options.GetValueOrDefault("--plugin-package", []));
+            var explicitPackages = options.ContainsKey("--host") && options.ContainsKey("--plugin-package");
+            var sources = explicitPackages || edition.Plugins.Length == 0
                 ? Enumerable.Empty<string>()
-                : Directory.EnumerateDirectories(sourcePluginsRoot)
-                    .Where(path =>
-                    {
-                        var manifestPath = Path.Combine(path, "bin", configuration, "net8.0", "plugin.json");
-                        if (!File.Exists(manifestPath)) return false;
-                        var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(manifestPath),
-                            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })!;
-                        return !externalIds.Contains(manifest.Id) && edition.SupportsPlugin(manifest.Id, edition.TargetPlatform!);
-                    });
-
-            var packages = sourceDirectories
-                .Select(path => Path.Combine(path, "bin", configuration, "net8.0", "plugin.json"))
-                .Where(File.Exists)
-                .Select(PluginPackage.Read)
-                .Where(package => !externalIds.Contains(package.Manifest.Id))
-                .Concat(external)
-                .ToArray();
+                : PluginBuildPlan.Discover(Path.Combine(repository, profile.SourcePluginsRelativePath),
+                    profile.AdditionalSources?.Invoke(repository));
+            var packages = PluginBuildPlan.BuiltPackages(edition, sources, configuration, external).ToArray();
 
             var fileFilter = profile.FileFilterFactory?.Invoke(configuration, edition.TargetPlatform)
                 ?? (configuration == "Debug" ? PlatformRuntimeFileFilter.ForPlatform(edition.TargetPlatform) : null);
