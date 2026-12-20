@@ -205,6 +205,8 @@ Windows Facade 只在自己的顶层应用文档注入 `dshDesktop.nativeBrowser
 
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
+ClientFramework.Desktop 内置 `WorkspaceSidebarView`、`AISidebar` 和 `SidebarCommands`。宿主提供页面导航与可选的来源图标映射。插件启动时调用 `Attach` 订阅目录和会话状态，卸载时调用 `Detach` 释放订阅和时钟。AI 会话模板由同一框架注册到宿主提供的 Pregel 自动化实例。
+
 原生菜单使用当前视图解析的操作和权限，关闭菜单后旧选择失效。移除工作区、停止活动并归档需要逐项确认。每个确认请求只结算一次，取消或权限撤回后不执行操作。独立 Web 视图保留自己的菜单和对话框。
 
 - **一个宿主的多个 WebView 共用一个 sidecar**；不得为每个窗口重复启动相同 dataRoot。

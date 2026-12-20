@@ -1,0 +1,125 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fi="using:FluentIcons.Avalonia" x:Class="Heron.ClientFramework.Shell.WorkspaceIconDialog"
+        >
+    <UserControl.Styles>
+        <Style Selector="Button.tab, Button.emoji, Button.swatch, Button.drop, Button.plain">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                        Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                        BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}"
+                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.tab">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="Button.tab.current, Button.emoji, Button.plain:pointerover">
+            <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.emoji">
+            <Setter Property="Height" Value="34" />
+            <Setter Property="FontFamily" Value="Segoe UI Emoji" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Margin" Value="2" />
+        </Style>
+        <Style Selector="Button.swatch">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.swatch.current, Button.emoji.current">
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="BorderBrush" Value="{DynamicResource FgPrimaryBrush}" />
+        </Style>
+        <Style Selector="Button.emoji.current">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button.drop">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.drop:pointerover, Button.drop.over">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <ScrollViewer MaxHeight="530">
+        <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="WorkspaceName" MaxLength="160" AutomationProperties.Name="工作区名称" />
+                <Button Grid.Column="1" x:Name="RenameButton" Classes="contentButton buttonSecondary buttonSmall" Content="重命名" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="工作区目录" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" x:Name="AddFolder" Classes="contentButton buttonSecondary buttonSmall" Content="添加目录" />
+            </Grid>
+            <StackPanel x:Name="Directories" Spacing="4" />
+            <Grid ColumnDefinitions="44,*" ColumnSpacing="12">
+                <Border CornerRadius="12" Height="44" Background="{DynamicResource BgPressedBrush}">
+                    <Panel>
+                        <fi:FluentIcon x:Name="Folder" Icon="Folder" FontSize="22" />
+                        <Image x:Name="Preview" Width="30" Height="30" />
+                    </Panel>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="工作区图标" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock x:Name="Workspace" FontSize="12" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource FgSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+            <Border CornerRadius="10" Padding="3" Background="#18000000">
+                <Grid x:Name="Tabs" ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                    <Button Classes="tab" Tag="image" Content="图片" Click="ChangeTab" />
+                    <Button Grid.Column="1" Classes="tab" Tag="emoji" Content="Emoji" Click="ChangeTab" />
+                    <Button Grid.Column="2" Classes="tab" Tag="text" Content="文字" Click="ChangeTab" />
+                </Grid>
+            </Border>
+            <Button x:Name="DropArea" Classes="drop" Height="96" CornerRadius="12" Click="PickImage" DragDrop.AllowDrop="True">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="点击上传，或把图片拖到这里" HorizontalAlignment="Center" FontSize="13" />
+                    <TextBlock Text="PNG / SVG / ICO / JPG，自动缩放为 64×64" FontSize="11" />
+                </StackPanel>
+            </Button>
+            <UniformGrid x:Name="Emojis" Columns="8" />
+            <StackPanel x:Name="Letters" Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBox x:Name="LabelInput" PlaceholderText="字" Width="64" MaxLength="4" TextAlignment="Center"
+                             AutomationProperties.Name="图标文字" FontSize="16" />
+                    <StackPanel x:Name="Colors" Orientation="Horizontal" Spacing="6" />
+                </StackPanel>
+                <TextBlock Text="最多 2 个字符" FontSize="11" Foreground="{DynamicResource FgSecondaryBrush}" />
+            </StackPanel>
+            <TextBlock x:Name="Failure" IsVisible="False" Foreground="{DynamicResource TextWarningBrush}" TextWrapping="Wrap" />
+            <StackPanel x:Name="DangerZone" Spacing="8" IsVisible="False">
+                <Border Height="1" Background="{DynamicResource BorderDefaultBrush}" />
+                <TextBlock x:Name="DangerMessage" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource FgSecondaryBrush}" />
+                <Button x:Name="DeleteButton" Classes="contentButton buttonDanger buttonSmall" Content="删除工作区"
+                        HorizontalAlignment="Left" />
+                <StackPanel x:Name="DeleteConfirm" Orientation="Horizontal" Spacing="8" IsVisible="False">
+                    <Button x:Name="CancelDelete" Classes="contentButton buttonSecondary buttonSmall" Content="取消" />
+                    <Button x:Name="ConfirmDelete" Classes="contentButton buttonDanger buttonSmall" Content="确认删除" />
+                </StackPanel>
+            </StackPanel>
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button Classes="plain" Width="76" Content="恢复默认" Click="Reset" />
+                <Button Grid.Column="2" Classes="contentButton buttonPrimary buttonMedium" MinWidth="72" Content="完成" Click="Done" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

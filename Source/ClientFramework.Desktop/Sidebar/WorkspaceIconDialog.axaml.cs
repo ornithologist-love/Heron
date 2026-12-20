@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+
+namespace Heron.ClientFramework.Shell;
+
+public partial class WorkspaceIconDialog : UserControl
+{
+    private readonly SidebarDialog _modal = new() { Title = "工作区设置", DialogMaxWidth = 460 };
+    public Task ShowAsync(Heron.ClientFramework.Shell.ShellWindow owner) => _modal.ShowAsync(owner);
+
+    private readonly Func<object, Task<JsonElement>> _save;
+    private string _color;
+    private Task _pending = Task.CompletedTask;
+
+    public static WorkspaceIconDialog Create(string name, JsonElement form, Func<object, Task<JsonElement>> save,
+        Func<string, Task> rename, Func<Task> delete, Func<string?, Task<JsonElement>> folders)
+    {
+        var view = new WorkspaceIconDialog(name, form, save);
+        view._modal.Content = view;
+        view.WorkspaceName.Text = name;
+        view.RenameButton.IsVisible = form.TryGetProperty("renamable", out var canRename) && canRename.GetBoolean();
+        view.WorkspaceName.IsReadOnly = !view.RenameButton.IsVisible;
+        view.DangerZone.IsVisible = form.TryGetProperty("removable", out var canRemove) && canRemove.GetBoolean();
+        view.DangerMessage.Text = RemovalNotice(form);
+        view.RenameButton.Click += async (_, _) => await Run(async () =>
+        {
+            var title = view.WorkspaceName.Text?.Trim();
+            if (string.IsNullOrEmpty(title)) throw new InvalidOperationException("请输入工作区名称");
+            if (title == view.Workspace.Text) return;
+            await rename(title);
+            view.Workspace.Text = view.WorkspaceName.Text = title;
+        });
+        view.AddFolder.Click += async (_, _) => await Folders(null);
+        view.DeleteButton.Click += (_, _) =>
+        {
+            view.DeleteButton.IsVisible = false;
+            view.DeleteConfirm.IsVisible = true;
+        };
+        view.CancelDelete.Click += (_, _) =>
+        {
+            view.DeleteConfirm.IsVisible = false;
+            view.DeleteButton.IsVisible = true;
+        };
+        view.ConfirmDelete.Click += async (_, _) => await Run(async () =>
+        {
+            await delete();
+            view._modal.Close();
+        });
+        RenderFolders(form);
+        return view;
+
+        async Task Run(Func<Task> action)
+        {
+            view.IsEnabled = false;
+            view.Failure.IsVisible = false;
+            try { await action(); }
+            catch (Exception ex) { view.Fail(ex.Message); }
+            finally { view.IsEnabled = true; }
+        }
+
+        Task Folders(string? remove) => Run(async () =>
+        {
+            var result = await folders(remove);
+            RenderFolders(result);
+        });
+
+        void RenderFolders(JsonElement data)
+        {
+            view.Directories.Children.Clear();
+            if (!data.TryGetProperty("roots", out var roots)) return;
+            foreach (var root in roots.EnumerateArray())
+            {
+                var path = root.GetProperty("path").GetString()!;
+                var line = new DockPanel { LastChildFill = true };
+                if (root.TryGetProperty("userAdded", out var extra) && extra.GetBoolean())
+                {
+                    var remove = new Button { Content = "移除", Classes = { "contentButton", "buttonSmall", "buttonQuiet" } };
+                    DockPanel.SetDock(remove, Dock.Right);
+                    remove.Click += async (_, _) => await Folders(path);
+                    line.Children.Add(remove);
+                }
+                var label = new TextBlock { Text = path, TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+                ToolTip.SetTip(label, path);
+                line.Children.Add(label);
+                view.Directories.Children.Add(line);
+            }
+        }
+    }
+
+    private WorkspaceIconDialog(string title, JsonElement form, Func<object, Task<JsonElement>> save)
+    {
+        InitializeComponent();
+        _save = save;
+        Workspace.Text = title;
+        var icon = form.TryGetProperty("icon", out var stored) ? stored : default;
+        string? Field(string name) => icon.ValueKind == JsonValueKind.Object && icon.TryGetProperty(name, out var value)
+            ? value.GetString() : null;
+        _color = Field("color") ?? form.GetProperty("colors")[0].GetString()!;
+        LabelInput.Text = Field("text") ?? (title.Length > 0 ? title.EnumerateRunes().First().ToString() : "工");
+        foreach (var value in form.GetProperty("colors").EnumerateArray())
+        {
+            var color = value.GetString()!;
+            var button = new Button { Tag = color, Background = Brush.Parse(color), Classes = { "swatch" } };
+            AutomationProperties.SetName(button, color);
+            button.Click += (_, _) => { _color = color; ApplyText(); };
+            Colors.Children.Add(button);
+        }
+        foreach (var value in form.GetProperty("emojis").EnumerateArray())
+        {
+            var emoji = value.GetString()!;
+            var button = new Button { Content = emoji, Tag = emoji, Classes = { "emoji" } };
+            button.Click += (_, _) => Apply(new { kind = "emoji", emoji });
+            Emojis.Children.Add(button);
+        }
+        ShowTab(Field("kind") ?? "image");
+        RenderIcon(form);
+        LabelInput.TextChanged += (_, e) =>
+        {
+            if (LabelInput.IsFocused && Letters.IsVisible) ApplyText();
+        };
+        DropArea.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+        {
+            var files = e.DataTransfer.Contains(DataFormat.File);
+            e.DragEffects = files ? DragDropEffects.Copy : DragDropEffects.None;
+            DropArea.Classes.Set("over", files);
+            e.Handled = true;
+        });
+        DropArea.AddHandler(DragDrop.DragLeaveEvent, (_, _) => DropArea.Classes.Remove("over"));
+        DropArea.AddHandler(DragDrop.DropEvent, async (_, e) =>
+        {
+            DropArea.Classes.Remove("over");
+            e.Handled = true;
+            await LoadImage(e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().FirstOrDefault());
+        });
+        _modal.Closed += (_, _) => (Preview.Source as Bitmap)?.Dispose();
+    }
+
+    private static string RemovalNotice(JsonElement form)
+    {
+        var heads = new List<string>();
+        if (form.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+        {
+            int Count(string name) => usage.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+                ? value.GetInt32() : 0;
+            var sessions = Count("sessions");
+            var archived = Count("archived");
+            if (Count("subWorkspaces") is > 0) heads.Add($"{Count("subWorkspaces")} 个子工作区");
+            if (sessions > 0) heads.Add(archived > 0 ? $"{sessions} 个会话（{archived} 个已归档）" : $"{sessions} 个会话");
+            if (Count("running") is > 0) heads.Add("正在运行的回合");
+            if (Count("schedules") is > 0) heads.Add("关联的定时任务");
+        }
+        var impact = heads.Count == 0 ? "" : "涉及 " + string.Join("、", heads) + "。";
+        return "删除只移除工作区登记，磁盘文件不会删除。" + impact
+            + "会话会保留并归入未分组；正在运行的回合需先停止；关联的定时任务将无法继续运行；子工作区会一并移除。";
+    }
+
+    private void ShowTab(string tab)
+    {
+        foreach (var button in Tabs.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, tab));
+        DropArea.IsVisible = tab == "image";
+        Emojis.IsVisible = tab == "emoji";
+        Letters.IsVisible = tab == "text";
+    }
+
+    private void RenderIcon(JsonElement result)
+    {
+        result.TryGetProperty("icon", out var icon);
+        var hasIcon = icon.ValueKind == JsonValueKind.Object;
+        Folder.IsVisible = !hasIcon;
+        var old = Preview.Source as Bitmap;
+        Preview.Source = hasIcon ? Decode(icon.GetProperty("src").GetString()!) : null;
+        old?.Dispose();
+        var emoji = hasIcon && icon.TryGetProperty("emoji", out var field) ? field.GetString() : null;
+        foreach (var button in Emojis.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, emoji));
+        foreach (var button in Colors.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, _color));
+    }
+
+    public static Bitmap Decode(string src)
+    {
+        using var stream = new MemoryStream(Convert.FromBase64String(src["data:image/png;base64,".Length..]));
+        return new Bitmap(stream);
+    }
+
+    private void Apply(object edit) => _pending = SaveAsync(_pending, edit);
+
+    private async Task SaveAsync(Task previous, object edit)
+    {
+        await previous;
+        try
+        {
+            var result = await _save(edit);
+            if (!_modal.IsOpen) return;
+            Failure.IsVisible = false;
+            RenderIcon(result);
+        }
+        catch (Exception ex) { Fail(ex.Message); }
+    }
+
+    private void Fail(string message)
+    {
+        Failure.Text = message;
+        Failure.IsVisible = true;
+    }
+
+    private void ApplyText()
+    {
+        if (!string.IsNullOrWhiteSpace(LabelInput.Text)) Apply(new { kind = "text", text = LabelInput.Text, color = _color });
+    }
+
+    private void ChangeTab(object? sender, RoutedEventArgs e) => ShowTab((string)((Button)sender!).Tag!);
+    private void Reset(object? sender, RoutedEventArgs e) => Apply(new { kind = "reset" });
+    private void Done(object? sender, RoutedEventArgs e) => _modal.Close();
+
+    private async void PickImage(object? sender, RoutedEventArgs e)
+    {
+        var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            FileTypeFilter = [new FilePickerFileType("图片") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.svg", "*.ico", "*.webp", "*.gif", "*.bmp"] }]
+        });
+        await LoadImage(files.FirstOrDefault());
+    }
+
+    private async Task LoadImage(IStorageFile? file)
+    {
+        if (file == null) return;
+        try
+        {
+            var type = Path.GetExtension(file.Name).ToLowerInvariant() switch
+            {
+                ".jpg" or ".jpeg" => "image/jpeg", ".svg" => "image/svg+xml", ".ico" => "image/x-icon",
+                ".png" or ".webp" or ".gif" or ".bmp" => "image/" + Path.GetExtension(file.Name)[1..].ToLowerInvariant(),
+                _ => throw new InvalidDataException("请选择图片文件")
+            };
+            await using var stream = await file.OpenReadAsync();
+            if (stream.Length > 4 * 1024 * 1024) throw new InvalidDataException("图片不能超过 4 MB");
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            Apply(new { kind = "image", type, data = Convert.ToBase64String(buffer.ToArray()) });
+        }
+        catch (Exception ex) { Fail(ex.Message); }
+    }
+}

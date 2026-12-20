@@ -62,6 +62,8 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `ShellSidecar` 由窗口托管，组合 `SidebarAction` 主操作、`SidebarHeader` 自定义头部、`NavigationItems` 工具列表、`SidebarContent` 工作区和底部用户菜单。设置 `NavigationItemViewModel.IsListed = false` 可隐藏重复入口，同时保留程序选中能力。对于可观察导航集合，订阅 `NavigationReordered` 即可启用框架拖排，宿主用 `SidebarOrder.Merge` 保存页面键，重新加载时用 `SidebarOrder.Apply` 恢复。提供 `NavigationItemMoved` 时由宿主接管移动。
 
+`SidebarContent` 可放入 `SidebarTree`。数据源实现 `ISidebarSource`，通过 `ISidebarItem` 与 `ISidebarChild` 提供分组、卡片和子项。控件统一处理搜索框、悬停、定位、拖放、菜单与快捷操作。派生视图通过 `CanMove`、`ExecuteAsync` 和 `GetMenuAsync` 绑定业务规则。AI 接入见[宿主契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md)。
+
 - **右侧面板**：通过 `RegisterAIChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
 - **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindow` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
@@ -80,7 +82,9 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## Heron.App（Client.Host）
 
-Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，未构建 AI 时仍能运行自动化。发布包内置 `AIHost`。可用 `--ai-root` 指定包含 `AIHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
+ClientFramework.Desktop 直接依赖 Pregel.Automation，随框架提供 HeronAI.Facade、AI 会话自动化模板、工作区与侧窗、通知、诊断和设置。插件通过宿主 SDK 使用同一份程序集。宿主提供状态目录、品牌、字体、页面导航和工作区来源。AI 运行包由应用统一装配。
+
+Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，缺少 AI 运行包时启动失败并提示构建或指定目录。发布包内置 `AIHost`。可用 `--ai-root` 指定包含 `AIHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
 
 工作台的「AI 会话」模板按工作区、原生模型和提示词新建只读会话，每次运行最多 30 分钟。任务取消时向同一会话发送停止请求。桌面本地 AI 可逐次申请列出任务、创建手动 AI 任务或启动已有任务。创建需要可写权限，启动需要完全权限并匹配任务 ID 和名称。启动后立即返回运行 ID，调度和历史仍归工作台管理。
 

@@ -9,6 +9,8 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Pregel.Automation/Heron.Pregel.Automation.csproj" />
+    <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" PrivateAssets="all" />
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
     <ProjectReference Include="../ClientFramework.Abstractions/Heron.ClientFramework.Abstractions.csproj" />
     <ProjectReference Include="../Client.Controls/Heron.ClientControls.csproj" />
@@ -34,4 +36,12 @@
     <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt"
           Pack="true" PackagePath="licenses/Microsoft.Web.WebView2.LICENSE.txt" Visible="false" />
   </ItemGroup>
+  <PropertyGroup>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeAIFacade</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+  <Target Name="IncludeAIFacade" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'HeronAI.Facade.dll'" />
+    </ItemGroup>
+  </Target>
 </Project>

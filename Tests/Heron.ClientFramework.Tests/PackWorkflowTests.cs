@@ -159,6 +159,7 @@ public sealed class PackWorkflowTests
             using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
             if (desktop)
             {
+                CreateEntry("lib/net8.0/HeronAI.Facade.dll");
                 CreateEntry("lib/net8.0/Microsoft.Web.WebView2.Core.dll");
                 CreateEntry("licenses/Microsoft.Web.WebView2.LICENSE.txt");
             }

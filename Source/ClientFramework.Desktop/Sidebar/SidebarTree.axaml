@@ -1,0 +1,309 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Heron.ClientFramework.Shell"
+             xmlns:fi="using:FluentIcons.Avalonia"
+             xmlns:services="using:Heron.ClientFramework.Shell"
+             x:Class="Heron.ClientFramework.Shell.SidebarTree" x:DataType="services:ISidebarSource"
+             IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="SidebarHoverBrush" Color="{DynamicResource Neutral200Color}" />
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <!-- The row paints a single surface. Only the separate toolbar paints button hovers. -->
+        <Style Selector="Button.tool, Button.row, Button.listAction">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Padding="{TemplateBinding Padding}" CornerRadius="{TemplateBinding CornerRadius}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="Center" Background="{TemplateBinding Background}" />
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.tool">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="StackPanel.toolbar Button.tool:pointerover /template/ ContentPresenter, StackPanel.toolbar Button.tool.active /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
+        </Style>
+        <Style Selector="StackPanel.shortcuts Button.tool">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="-4" />
+        </Style>
+        <Style Selector="StackPanel.shortcuts Button.tool:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+        </Style>
+        <Style Selector="StackPanel.shortcuts Button.tool /template/ ContentPresenter, Button.row /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Panel.entry:not(:pointerover):not(.menuOpen) StackPanel.shortcuts,
+                         Panel.entry:not(:pointerover) Panel.arrow, Panel.entry:pointerover Button.workspace ContentControl.folder,
+                         Panel.entry:pointerover StackPanel.resting, Panel.entry.menuOpen StackPanel.resting">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Panel.entry:pointerover Border.surface, Panel.entry.menuOpen Border.surface, Border.surface.selected">
+            <Setter Property="Background" Value="{DynamicResource SidebarHoverBrush}" />
+        </Style>
+        <Style Selector="ItemsControl.searching Panel.entry.toolbarRow">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="TextBox.query /template/ Border">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Panel.entry.before Border.dropTop, Panel.entry.after Border.dropBottom">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Border.drop">
+            <Setter Property="IsVisible" Value="False" />
+            <Setter Property="Height" Value="2" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button.row.archived">
+            <Setter Property="Opacity" Value="0.6" />
+        </Style>
+        <Style Selector="Button.row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="9,0,0,0" />
+        </Style>
+        <Style Selector="Border.surface.card">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+            <Setter Property="Margin" Value="0,2" />
+        </Style>
+        <Style Selector="TextBlock.sessionTitle">
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="TextBlock.sessionDetail">
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style Selector="Border.surface.card TextBlock.sessionTitle">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Border.surface.card TextBlock.sessionDetail">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.row.withStatus">
+            <Setter Property="Padding" Value="25,0,0,0" />
+        </Style>
+        <Style Selector="Button.listAction">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        </Style>
+        <Style Selector="Button.listAction:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,*" Margin="8,8,8,4">
+        <Border Height="1" Background="{DynamicResource BorderDefaultBrush}" Margin="6,0" />
+        <Border Grid.Row="1" x:Name="SearchBar" IsVisible="False" Margin="0,2" Height="32"
+                Padding="0,0,4,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BorderDefaultBrush}">
+            <Grid ColumnDefinitions="28,*,24">
+                <Button Classes="tool" Click="ShowSearch" AutomationProperties.Name="搜索会话">
+                    <fi:FluentIcon Icon="Search" FontSize="12" />
+                </Button>
+                <TextBox Classes="query" Grid.Column="1" x:Name="SearchBox" PlaceholderText="搜索会话名称"
+                         FontSize="13" VerticalContentAlignment="Center" MinWidth="0" MinHeight="0" MaxLength="500"
+                         Padding="0" Background="Transparent" BorderThickness="0" TextChanged="QueryChanged" KeyDown="SearchKey" />
+                <Button Classes="tool" Width="24" Height="24" Grid.Column="2" Click="CloseSearch" AutomationProperties.Name="清除搜索">
+                    <fi:FluentIcon Icon="DismissCircle" IconVariant="Filled" FontSize="14" />
+                </Button>
+            </Grid>
+        </Border>
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+            <ItemsControl x:Name="RowList" ItemsSource="{Binding Items}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.DataTemplates>
+                    <DataTemplate DataType="{x:Type services:ISidebarChild}">
+                        <Grid Margin="{Binding Indent}" ColumnDefinitions="19,*" Height="30">
+                            <Border BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="1,0,0,1"
+                                    CornerRadius="0,0,0,5" Margin="7,0,0,15" />
+                            <Border IsVisible="{Binding HasNext}" BorderBrush="{DynamicResource BorderDefaultBrush}"
+                                    BorderThickness="1,0,0,0" Margin="7,9,0,0" />
+                            <Border Grid.Column="1" Classes="surface" Classes.selected="{Binding Selected}" CornerRadius="8" Margin="1,1,3,1">
+                                <Button Classes="row" MinHeight="26" Click="RowClicked" Padding="6,0,8,0"
+                                        AutomationProperties.Name="{Binding Title}" ToolTip.ShowDelay="450"
+                                        ToolTip.Placement="Right" DataContextChanged="BindHover">
+                                    <Grid ColumnDefinitions="14,*,Auto" ColumnSpacing="6">
+                                        <Panel Width="14" Height="14" AutomationProperties.Name="{Binding StatusTitle}">
+                                            <views:SidebarSpinner Width="13" Height="13" Foreground="{DynamicResource AccentBrush}" IsVisible="{Binding Running}" />
+                                            <fi:FluentIcon Icon="Clock" FontSize="13" Foreground="{DynamicResource WarningIconBrush}" IsVisible="{Binding Waiting}" />
+                                            <fi:FluentIcon Icon="Stop" FontSize="13" Foreground="{DynamicResource FgMetaBrush}" IsVisible="{Binding Scheduled}" />
+                                            <fi:FluentIcon Icon="Checkmark" FontSize="13" Foreground="{DynamicResource SuccessIconBrush}" IsVisible="{Binding Done}" />
+                                            <fi:FluentIcon Icon="DismissCircle" FontSize="13" Foreground="{DynamicResource DangerIconBrush}" IsVisible="{Binding Failed}" />
+                                        </Panel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource FgSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Time}" FontSize="11" Foreground="{DynamicResource FgMetaBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                    <DataTemplate DataType="{x:Type services:ISidebarItem}">
+                        <Panel Classes="entry" Classes.toolbarRow="{Binding Searchable}">
+                            <Grid IsVisible="{Binding IsHeading}" Height="36" ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding Title}" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13"
+                                           Foreground="{DynamicResource FgSecondaryBrush}" />
+                                <StackPanel Classes="toolbar" Grid.Column="1" Spacing="4" VerticalAlignment="Center" Orientation="Horizontal" IsVisible="{Binding Searchable}">
+                                    <Button Classes="tool" Classes.active="{Binding ActionActive}" Width="NaN" MaxWidth="90" Padding="5,0"
+                                            Click="OpenAction" IsVisible="{Binding HasAction}"
+                                            AutomationProperties.Name="{Binding ActionTitle}" ToolTip.Tip="{Binding ActionTitle}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <fi:FluentIcon Icon="PlugConnected" FontSize="15" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding ActionTitle}" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="tool" Click="ShowSearch" AutomationProperties.Name="搜索会话" ToolTip.Tip="搜索">
+                                        <fi:FluentIcon Icon="Search" FontSize="15" />
+                                    </Button>
+                                    <Button Classes="tool" Click="ShowViewOptions" IsVisible="{Binding HasOptions}"
+                                            AutomationProperties.Name="{Binding ViewTitle}" ToolTip.Tip="{Binding ViewTitle}">
+                                        <fi:FluentIcon Icon="Options" FontSize="16" />
+                                    </Button>
+                                    <Button Classes="tool" Click="AddWorkspace" IsVisible="{Binding CanAdd}"
+                                            AutomationProperties.Name="{Binding AddTitle}" ToolTip.Tip="{Binding AddTitle}">
+                                        <fi:FluentIcon Icon="FolderAdd" FontSize="16" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel IsVisible="{Binding IsEmpty}" Margin="12,80,12,0" HorizontalAlignment="Center" Spacing="12">
+                                <Panel HorizontalAlignment="Center">
+                                    <fi:FluentIcon Icon="Archive" FontSize="24" IsVisible="{Binding Archived}" Foreground="{DynamicResource FgSecondaryBrush}" />
+                                    <fi:FluentIcon Icon="TextBulletList" FontSize="24" IsVisible="{Binding !Archived}" Foreground="{DynamicResource FgSecondaryBrush}" />
+                                </Panel>
+                                <TextBlock Text="{Binding Title}" FontSize="13" LineHeight="20" Foreground="{DynamicResource FgSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Classes="listAction" IsVisible="{Binding LeaveArchived}" Click="RowClicked"
+                                    HorizontalAlignment="Center" Height="20" Margin="0,8,0,0" Foreground="{DynamicResource AccentBrush}"
+                                    FontSize="13" Content="{Binding Title}" />
+                            <Button Classes="listAction" IsVisible="{Binding IsOverflow}" Click="RowClicked"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="{Binding Indent}"
+                                    Padding="34,0,12,0" Height="28" FontSize="12" Content="{Binding Title}" />
+                            <Border Classes="surface" Classes.selected="{Binding Selected}" Classes.card="{Binding IsCard}"
+                                    IsVisible="{Binding IsEntry}" Margin="3,1" CornerRadius="9" Padding="0,0,8,0">
+                                <Grid ColumnDefinitions="*,Auto,Auto" Margin="{Binding Indent}">
+                                    <Button Classes="row" Classes.archived="{Binding Archived}" Classes.workspace="{Binding IsWorkspace}" DoubleTapped="RowDoubleTapped" Classes.selected="{Binding Selected}" Classes.withStatus="{Binding ReserveStatus}"
+                                            AutomationProperties.Name="{Binding Title}" ToolTip.ShowDelay="800" ToolTip.Placement="Right" DataContextChanged="BindHover"
+                                            IsVisible="{Binding IsEntry}" ContextRequested="RowContextRequested" Click="RowClicked">
+                                        <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
+                                            <Panel Width="16" Height="16">
+                                                <Panel Width="16" Height="16" Margin="-16,0,16,0" IsVisible="{Binding HasStatus}"
+                                                       ToolTip.Tip="{Binding StatusTitle}" AutomationProperties.Name="{Binding StatusTitle}">
+                                                    <fi:FluentIcon Icon="Clock" FontSize="14" Foreground="{DynamicResource FgMetaBrush}" IsVisible="{Binding Scheduled}" />
+                                                    <views:SidebarSpinner Width="14" Height="14" IsVisible="{Binding Running}"
+                                                                          Foreground="{DynamicResource FgMetaBrush}" />
+                                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningIconBrush}" IsVisible="{Binding Waiting}" />
+                                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessIconBrush}" IsVisible="{Binding Done}" />
+                                                </Panel>
+                                                <ContentControl Classes="folder" Width="16" Height="16" DataContextChanged="IconChanged"
+                                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                                                <Panel Classes="arrow">
+                                                    <Panel IsVisible="{Binding IsWorkspace}">
+                                                        <fi:FluentIcon Icon="CaretDown" IconVariant="Filled" Foreground="{DynamicResource FgSecondaryBrush}" FontSize="12" IsVisible="{Binding Expanded}" />
+                                                        <fi:FluentIcon Icon="CaretRight" IconVariant="Filled" Foreground="{DynamicResource FgSecondaryBrush}" FontSize="12" IsVisible="{Binding !Expanded}" />
+                                                    </Panel>
+                                                </Panel>
+                                            </Panel>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,4">
+                                                <TextBlock Text="{Binding Title}" Classes="sessionTitle" TextTrimming="CharacterEllipsis" />
+                                                <Grid IsVisible="{Binding HasDetail}" ColumnDefinitions="Auto,*">
+                                                    <Viewbox Width="12" Height="12" Margin="0,0,4,0" IsVisible="{Binding IsCard}">
+                                                        <ContentControl Width="16" Height="16" DataContextChanged="WorkspaceIconChanged" />
+                                                    </Viewbox>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="sessionDetail"
+                                                               Foreground="{DynamicResource FgSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                                <TextBlock IsVisible="{Binding HasSnippet}" Text="{Binding Snippet}" FontSize="11"
+                                                           Foreground="{DynamicResource FgSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <StackPanel Classes="resting" Orientation="Horizontal" Spacing="4" Grid.Column="2">
+                                                <TextBlock Text="{Binding Time}" FontSize="11" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource FgSecondaryBrush}" />
+                                                <fi:FluentIcon Icon="Pin" IconSize="Size16" FontSize="12" IconVariant="Filled"
+                                                               Foreground="{DynamicResource FgSecondaryBrush}" IsVisible="{Binding ShowPin}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                    <Button Grid.Column="1" Classes="listAction" IsVisible="{Binding HasChildren}"
+                                            ToolTip.Tip="{Binding ToggleTitle}" AutomationProperties.Name="{Binding ToggleTitle}"
+                                            Click="ToggleChildren" Padding="5,4" Margin="4,0,0,0" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                            <TextBlock Text="{Binding ChildCount}" FontSize="11" VerticalAlignment="Center" />
+                                            <fi:FluentIcon Icon="ChevronDown" FontSize="12" IsVisible="{Binding Expanded}" />
+                                            <fi:FluentIcon Icon="ChevronRight" FontSize="12" IsVisible="{Binding !Expanded}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel Classes="shortcuts" Grid.Column="2" Spacing="13" Margin="6,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Classes="tool" Tag="pin" IsVisible="{Binding WorkspacePin}" ToolTip.Tip="{Binding PinTitle}"
+                                                AutomationProperties.Name="{Binding PinTitle}" Click="Shortcut">
+                                            <Panel>
+                                                <fi:FluentIcon Icon="Pin" FontSize="14" IsVisible="{Binding !Pinned}" />
+                                                <fi:FluentIcon Icon="Pin" FontSize="14" IconVariant="Filled" IsVisible="{Binding Pinned}" />
+                                            </Panel>
+                                        </Button>
+                                        <Button Classes="tool" Tag="icon" IsVisible="{Binding CanEditIcon}" ToolTip.Tip="{Binding IconTitle}"
+                                                AutomationProperties.Name="{Binding IconTitle}" Click="Shortcut">
+                                            <fi:FluentIcon Icon="Options" FontSize="14" />
+                                        </Button>
+                                        <Button Classes="tool" IsVisible="{Binding HasMore}" ToolTip.Tip="{Binding MoreTitle}"
+                                                AutomationProperties.Name="{Binding MoreTitle}" Click="More">
+                                            <fi:FluentIcon Icon="MoreHorizontal" FontSize="14" />
+                                        </Button>
+                                        <Button Classes="tool" IsVisible="{Binding CanCreate}" AutomationProperties.Name="{Binding CreateTitle}"
+                                                ToolTip.Tip="{Binding CreateTitle}" Click="CreateSession">
+                                            <fi:FluentIcon Icon="AddCircle" FontSize="14" />
+                                        </Button>
+                                        <Button Classes="tool" Tag="archive" IsVisible="{Binding CanArchive}" ToolTip.Tip="{Binding ArchiveTitle}"
+                                                AutomationProperties.Name="{Binding ArchiveTitle}" Click="Shortcut">
+                                            <Panel>
+                                                <fi:FluentIcon Icon="Archive" FontSize="14" IsVisible="{Binding !Archived}" />
+                                                <fi:FluentIcon Icon="ArchiveArrowBack" FontSize="14" IsVisible="{Binding Archived}" />
+                                            </Panel>
+                                        </Button>
+                                        <Button Classes="tool" Tag="pin" IsVisible="{Binding ItemPin}" ToolTip.Tip="{Binding PinTitle}"
+                                                AutomationProperties.Name="{Binding PinTitle}" Click="Shortcut">
+                                            <Panel>
+                                                <fi:FluentIcon Icon="Pin" FontSize="14" IsVisible="{Binding !Pinned}" />
+                                                <fi:FluentIcon Icon="Pin" FontSize="14" IconVariant="Filled" IsVisible="{Binding Pinned}" />
+                                            </Panel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Classes="drop dropTop" VerticalAlignment="Top" />
+                            <Border Classes="drop dropBottom" VerticalAlignment="Bottom" />
+                        </Panel>
+                    </DataTemplate>
+                </ItemsControl.DataTemplates>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

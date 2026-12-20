@@ -124,7 +124,7 @@ foreach ($archive in $archives) {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archive.Source)
     try {
         if ($archive.Id -eq 'Heron.ClientFramework.Desktop') {
-            foreach ($required in @('lib/net8.0/Microsoft.Web.WebView2.Core.dll', 'licenses/Microsoft.Web.WebView2.LICENSE.txt')) {
+            foreach ($required in @('lib/net8.0/HeronAI.Facade.dll', 'lib/net8.0/Microsoft.Web.WebView2.Core.dll', 'licenses/Microsoft.Web.WebView2.LICENSE.txt')) {
                 if ($null -eq $zip.GetEntry($required)) { throw "Missing runtime dependency or license in $($archive.Name): $required" }
             }
         }

@@ -12,7 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="../ClientFramework.Desktop/Heron.ClientFramework.Desktop.csproj" />
     <ProjectReference Include="../Pregel.Avalonia/Heron.Pregel.Avalonia.csproj" />
-    <Compile Include="../AI/Facade/Automation/AIChatTemplate.cs" />
     <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />
     <PackageReference Include="Avalonia.Controls.WebView" />
     <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />

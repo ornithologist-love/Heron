@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Heron.ClientFramework.AI.AIStartupSplash">
+    <Border Background="{DynamicResource BgSurfaceBrush}">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" Spacing="20">
+            <Image x:Name="BrandLogo" Width="46" Height="46" HorizontalAlignment="Center" />
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                <TextBlock x:Name="BrandTitle" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource FgPrimaryBrush}"
+                           HorizontalAlignment="Center" />
+                <TextBlock x:Name="AIStartupStatus" Text="正在加载 AI…" FontSize="14" Foreground="{DynamicResource FgSecondaryBrush}"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+            <ProgressBar x:Name="AIStartupProgress" Width="160" Height="3" MinHeight="3" IsIndeterminate="True"
+                         Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BgPressedBrush}"
+                         AutomationProperties.Name="正在加载 AI" />
+        </StackPanel>
+    </Border>
+</UserControl>
