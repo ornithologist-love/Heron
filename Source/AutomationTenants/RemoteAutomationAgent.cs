@@ -37,7 +37,9 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
     private Task? _inspection;
     private Task? _deployment;
     private readonly RemoteAutomationOfficialScripts _officialScripts = new(automation, environment);
-    private readonly Dictionary<string, (IAutomationTemplate? Template, string Revision, string Fingerprint, string DefinitionId)> _graphFingerprints = [];
+    private sealed record CatalogGraph(IAutomationTemplate? Template, string? Path, string Stamp,
+        string Revision, string Fingerprint, string DefinitionId);
+    private readonly Dictionary<string, CatalogGraph> _catalogGraphs = [];
     private string _connectionNotice = "";
     private RemoteAutomationTaskDefinition[]? _taskCatalog;
 
@@ -127,13 +129,16 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         RemoteSubgraphExecutor.Configure(automation, server);
     }
 
-    private RemoteAutomationTask[] Catalog(IReadOnlyList<AutomationTaskView> tasks)
+    private RemoteAutomationTask[] Catalog(IReadOnlyList<AutomationTaskRegistration> tasks)
     {
         var cliAvailable = File.Exists(settings.CliExecutablePath);
+        foreach (var id in _catalogGraphs.Keys.Except(tasks.Select(view => view.Task.Id)).ToArray())
+            _catalogGraphs.Remove(id);
         var saved = tasks.Select(view => (view, path: automation.Scripts.SavedScriptPath(view.Task.TemplateId)))
             .Select(item =>
             {
                 var task = item.view.Task;
+                var graph = DescribeCatalogGraph(item.view, item.path);
                 var reason = item.path == null ? "原生任务可查看流程和执行进度，当前仅 CSX 任务支持远程调用。"
                     : !cliAvailable ? "当前安装缺少 CLI，请更新构建机包。"
                     : !File.Exists(item.path) && !_officialScripts.IsPublished(task.Id) ? "本机任务脚本不存在。"
@@ -142,9 +147,9 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 return new RemoteAutomationTask
                 {
                     Id = task.Id, Name = task.DisplayName, Parameters = task.Parameters,
-                    ScriptRevision = automation.Scripts.SavedScriptRevision(task.TemplateId),
-                    GraphFingerprint = GraphFingerprint(item.view),
-                    DefinitionId = _graphFingerprints.GetValueOrDefault(task.Id).DefinitionId ?? task.TemplateId,
+                    ScriptRevision = graph.Revision,
+                    GraphFingerprint = graph.Fingerprint,
+                    DefinitionId = graph.DefinitionId,
                     CanRun = reason.Length == 0, UnavailableReason = reason, Triggers = TriggersOf(task)
                 };
             });
@@ -175,7 +180,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
     {
         foreach (var id in _startupLeases.Keys.ToArray())
             if (_deliveries.TryGetValue(id, out var delivery)
-                && (!Alive(delivery) || automation.FindRemoteRun(delivery.TaskId, id) != null))
+                && (!Alive(delivery) || automation.HistorySummaries(delivery.TaskId).Any(run => run.RemoteRequestId == id)))
             {
                 _startupLeases[id].Dispose();
                 _startupLeases.Remove(id);
@@ -186,7 +191,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
     {
         _officialScripts.RefreshIfDue(token);
         automation.RefreshExternalRuns();
-        var tasks = automation.Tasks;
+        var tasks = automation.TaskRegistrations;
         var mailbox = await PostAsync<RemoteAutomationPoll>("poll", new
         {
             machine_name = Environment.MachineName, host_version = settings.HostVersion,
@@ -391,16 +396,15 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         }
     }
 
-    private void CaptureObservations(IReadOnlyList<AutomationTaskView> tasks)
+    private void CaptureObservations(IReadOnlyList<AutomationTaskRegistration> tasks)
     {
         if (_taskCatalog == null) return;
         var changed = false;
         var retained = new HashSet<string>(StringComparer.Ordinal);
         foreach (var view in tasks)
         {
-            GraphFingerprint(view);
-            var registered = AutomationCloudTasks.Resolve(_taskCatalog ?? [], view.Task.Id,
-                _graphFingerprints.GetValueOrDefault(view.Task.Id).DefinitionId ?? view.Task.TemplateId);
+            var graph = _catalogGraphs[view.Task.Id];
+            var registered = AutomationCloudTasks.Resolve(_taskCatalog, view.Task.Id, graph.DefinitionId);
             if (registered == null) continue;
             foreach (var record in automation.HistorySummaries(view.Task.Id))
             {
@@ -422,7 +426,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 {
                     CloudTaskId = registered.Id,
                     TaskId = view.Task.Id, RunId = record.RunId, TaskName = view.Task.DisplayName,
-                    ScriptRevision = record.ExecutionVersion?.ReportedRevision ?? automation.Scripts.SavedScriptRevision(view.Task.TemplateId)
+                    ScriptRevision = record.ExecutionVersion?.ReportedRevision ?? graph.Revision
                 });
                 changed = true;
             }
@@ -517,7 +521,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         if (_taskCatalog.Any(item => item.ExcludedConfigurations.Contains(observation.TaskId, StringComparer.Ordinal))) return null;
         if (observation.CloudTaskId.Length > 0)
             return _taskCatalog.FirstOrDefault(item => item.Id == observation.CloudTaskId);
-        var definition = _graphFingerprints.GetValueOrDefault(observation.TaskId).DefinitionId
+        var definition = _catalogGraphs.GetValueOrDefault(observation.TaskId)?.DefinitionId
             ?? record?.TaskSnapshot?.TemplateId ?? "";
         return AutomationCloudTasks.Resolve(_taskCatalog, observation.TaskId, definition);
     }
@@ -890,24 +894,27 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         _connectionNotice = message;
         settings.StatusChanged?.Invoke(message);
     }
-    private string GraphFingerprint(AutomationTaskView view)
+    private CatalogGraph DescribeCatalogGraph(AutomationTaskRegistration view, string? path)
     {
         var taskId = view.Task.Id;
+        // Only the poll catalog can reuse an installed suite + Shared stamp. Preparation
+        // and execution still hash the live tree, including files outside the CSX closure.
+        var stamp = path == null ? "" : AutomationRuntime.ScriptSource?.InstalledStamp(path) ?? "";
+        if (stamp.Length > 0 && _catalogGraphs.TryGetValue(taskId, out var cached)
+            && ReferenceEquals(cached.Template, view.Template) && cached.Path == path && cached.Stamp == stamp)
+            return cached;
         var revision = automation.Scripts.SavedScriptRevision(view.Task.TemplateId);
-        if (_graphFingerprints.TryGetValue(taskId, out var cached)
-            && ReferenceEquals(cached.Template, view.Template) && cached.Revision == revision) return cached.Fingerprint;
         try
         {
             var definition = automation.DescribeTaskGraph(taskId);
-            var fingerprint = definition?.Fingerprint ?? "";
-            _graphFingerprints[taskId] = (view.Template, revision, fingerprint, definition?.GraphId ?? automation.TaskDefinitionId(view.Task));
-            return fingerprint;
+            return _catalogGraphs[taskId] = new(view.Template, path, stamp, revision,
+                definition?.Fingerprint ?? "", definition?.GraphId ?? automation.TaskDefinitionId(view.Task));
         }
         catch (Exception error)
         {
             Serilog.Log.ForContext<RemoteAutomationAgent>().Debug("Graph catalog unavailable for {TaskId}: {ErrorType}",
                 taskId, error.GetType().Name);
-            return "";
+            return _catalogGraphs[taskId] = new(view.Template, path, "", revision, "", view.Task.TemplateId);
         }
     }
     private bool NeedsOfficialPreparation(string taskId, AutomationTaskView? view) =>

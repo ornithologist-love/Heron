@@ -133,6 +133,30 @@ public sealed class PublishedSourceStoreTests
     }
 
     [Fact]
+    public async Task Catalog_refresh_tracks_shared_publications_without_using_metadata_for_admission()
+    {
+        await using var publisher = new MockPublisher();
+        using var scope = new InstalledScope(publisher.Address + "source/");
+        publisher.Publish("// shared v1", ("Mock/Mock.csx", "// published"));
+        var source = new AutomationOfficialScripts();
+        var installed = (await source.PullAsync("Mock")).Single();
+        var initial = (await source.ListCatalogAsync(CancellationToken.None)).Single();
+        initial.NeedsDownload.Should().BeFalse();
+        initial.ExecutionVersion.Should().BeNull("catalog metadata does not attest to local content");
+
+        AutomationPublishedSource.MakeWritable(scope.Scripts);
+        File.WriteAllText(installed.Path, "// edited");
+        var verified = (await source.ListAsync()).Single();
+        verified.NeedsDownload.Should().BeTrue();
+        verified.ExecutionVersion!.LocalModified.Should().BeTrue();
+
+        publisher.Publish("// shared v2", ("Mock/Mock.csx", "// published"));
+        var next = (await source.ListCatalogAsync(CancellationToken.None)).Single();
+        next.SharedRevision.Should().NotBe(initial.SharedRevision);
+        next.NeedsDownload.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Delivery_replaces_an_installation_an_agent_edited_instead_of_being_blocked_by_it()
     {
         await using var publisher = new MockPublisher();

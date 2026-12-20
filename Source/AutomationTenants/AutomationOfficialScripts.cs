@@ -25,7 +25,15 @@ public sealed class AutomationOfficialScripts
 
     public Task<IReadOnlyList<AutomationOfficialScript>> ListAsync(CancellationToken token = default) => ListAsync(token, null);
 
-    public async Task<IReadOnlyList<AutomationOfficialScript>> ListAsync(CancellationToken token, string? sourceId)
+    public Task<IReadOnlyList<AutomationOfficialScript>> ListAsync(CancellationToken token, string? sourceId) =>
+        ListAsync(token, sourceId, inspectContent: true);
+
+    // The worker advertises publication metadata only. Explicit installation checks
+    // and the interactive catalog still validate the complete contents.
+    internal Task<IReadOnlyList<AutomationOfficialScript>> ListCatalogAsync(CancellationToken token) =>
+        ListAsync(token, null, inspectContent: false);
+
+    private async Task<IReadOnlyList<AutomationOfficialScript>> ListAsync(CancellationToken token, string? sourceId, bool inspectContent)
     {
         await RefreshAsync(token, sourceId);
         return _source.Manifest!.Scripts.Select(package =>
@@ -34,8 +42,8 @@ public sealed class AutomationOfficialScripts
             var path = System.IO.Path.Combine(Root, package.Entry);
             return new AutomationOfficialScript(package.Id, package.Title, package.Revision,
                 installed.Length == 0 ? null : installed.Split(':')[0], _source.Manifest.Shared.Revision,
-                package.Entry, path, NeedsDownload(package))
-                { TaskId = package.TaskId, ExecutionVersion = DescribeInstalled(path),
+                package.Entry, path, inspectContent ? _source.NeedsUpdate(package) : installed != _source.Stamp(package))
+                { TaskId = package.TaskId, ExecutionVersion = inspectContent ? DescribeInstalled(path) : null,
                     ArchiveSha256 = package.Sha256, SharedArchiveSha256 = _source.Manifest.Shared.Sha256 };
         }).ToArray();
     }
@@ -60,8 +68,6 @@ public sealed class AutomationOfficialScripts
         }
         return results;
     }
-
-    private bool NeedsDownload(AutomationRemotePackage package) => _source.NeedsUpdate(package);
 
     private static AutomationExecutionVersion? DescribeInstalled(string path)
     {

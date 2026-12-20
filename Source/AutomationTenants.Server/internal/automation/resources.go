@@ -784,17 +784,23 @@ func (s *service) resources(w http.ResponseWriter, r *http.Request, action strin
 	return ledger.reply(action, message), nil
 }
 
-// An explicit tenant wins. Legacy single-tenant workers and review processes can resolve
-// from a unique membership or an already-issued run/context. A new local run
-// uses the same assignment as its eventual observation.
+// Remote runs belong to their dispatch tenant. Unbound local operations use
+// the machine's primary membership, just like local run observation.
 func (s *service) resourceAssignment(message resourceMessage) (assignment, error) {
+	if message.RemoteRunID != "" {
+		assigned, err := s.agentRun(message.MachineName, message.RemoteRunID)
+		if err != nil {
+			return assignment{}, err
+		}
+		if message.TenantID != "" && message.TenantID != assigned.TenantID {
+			return assignment{}, fault(403, "资源请求的租户与远程运行所属租户不一致。")
+		}
+		return assigned, nil
+	}
 	if message.TenantID != "" {
 		return s.assignMachine(message.MachineName, message.TenantID)
 	}
 	assignments := s.machineAssignments(message.MachineName)
-	if message.RemoteRunID != "" {
-		return s.agentRun(message.MachineName, message.RemoteRunID)
-	}
 	if len(assignments) == 1 {
 		return assignments[0], nil
 	}
@@ -830,10 +836,7 @@ func (s *service) resourceAssignment(message resourceMessage) (assignment, error
 		}
 	}
 	if selected.TenantID == "" {
-		if message.LocalRunID != "" || message.TaskID != "" {
-			return s.assignLocalRun(message.MachineName, "", message.LocalRunID, message.TaskID)
-		}
-		return assignment{}, fault(409, "机器属于多个租户，资源请求需要 tenant_id。")
+		return s.assignLocalRun(message.MachineName, "", message.LocalRunID, message.TaskID)
 	}
 	return selected, nil
 }

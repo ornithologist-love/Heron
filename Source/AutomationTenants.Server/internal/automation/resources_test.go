@@ -263,9 +263,11 @@ func TestTenantResourceIsolationForMachineWithMultipleMemberships(t *testing.T) 
 	if one.Context.CoordinatorID == two.Context.CoordinatorID {
 		t.Fatal("tenant lease identities must be independent")
 	}
-	ambiguous := resourceAcquire("ambiguous")
-	ambiguous.TenantID = ""
-	postResource(t, s, "acquire", ambiguous, 409)
+	local := resourceAcquire("local", resourceRule{"shared-key", 1})
+	local.TenantID = ""
+	requireResourceState(t, postResource(t, s, "acquire", local, 200), "pending")
+	postResource(t, s, "list", resourceMessage{MachineName: local.MachineName}, 200)
+	requireResourceState(t, postResource(t, s, "release", resourceAction(local), 200), "cancelled")
 	forged := resourceAcquire("foreign-parent")
 	forged.TenantID = second.TenantID
 	forged.Request.ParentContext = one.Context
@@ -278,6 +280,26 @@ func TestTenantResourceIsolationForMachineWithMultipleMemberships(t *testing.T) 
 }
 
 // Anchor: Docs/automation-tenants-server.md
+func TestRemoteResourceUsesDispatchTenant(t *testing.T) {
+	s := mockService(t)
+	s.store.memberships["meadow-box"] = []assignment{{"orchard", "pool"}, {"meadow", "pool"}}
+	request := resourceAcquire("dispatched", resourceRule{"slot", 1})
+	request.MachineName = "meadow-box"
+	request.RemoteRunID = seedRun(t, s, "meadow")
+	request.TenantID = ""
+	requireResourceState(t, postResource(t, s, "acquire", request, 200), "granted")
+	query := resourceAction(request)
+	query.TenantID = "meadow"
+	requireResourceState(t, postResource(t, s, "state", query, 200), "granted")
+	query.TenantID = "orchard"
+	requireResourceState(t, postResource(t, s, "state", query, 200), "missing")
+	query.RemoteRunID = request.RemoteRunID
+	postResource(t, s, "release", query, 403)
+	query.RemoteRunID = strings.Repeat("f", 32)
+	postResource(t, s, "release", query, 404)
+}
+
+// Anchor: Docs/automation-tenants-server.md
 func TestFirstLocalResourceAdmissionUsesTheTaskTenant(t *testing.T) {
 	s := mockService(t)
 	s.store.memberships["orchard-box"] = []assignment{{"orchard", "pool"}, {"meadow", "pool"}}
@@ -287,7 +309,6 @@ func TestFirstLocalResourceAdmissionUsesTheTaskTenant(t *testing.T) {
 
 	request := resourceAcquire("local-first", resourceRule{"slot", 1})
 	request.TenantID = ""
-	postResource(t, s, "acquire", request, http.StatusConflict)
 	request.LocalRunID, request.TaskID = "mock-local-run", meadow.Tasks[0].ID
 	grant := postResource(t, s, "acquire", request, http.StatusOK)
 	requireResourceState(t, grant, "granted")

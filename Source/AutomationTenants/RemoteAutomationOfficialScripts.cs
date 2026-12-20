@@ -43,7 +43,7 @@ internal sealed class RemoteAutomationOfficialScripts(AutomationHost automation,
             {
                 try
                 {
-                    var entries = await new AutomationOfficialScripts().ListAsync(token);
+                    var entries = await new AutomationOfficialScripts().ListCatalogAsync(token);
                     Volatile.Write(ref _entries, entries.ToArray());
                     lock (_gate) _nextRefresh = DateTimeOffset.UtcNow.AddMinutes(5);
                 }
