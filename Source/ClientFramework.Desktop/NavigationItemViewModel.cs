@@ -16,5 +16,6 @@ public class NavigationItemViewModel : ObservableObject
     public bool HasCustomIcon => IconMask != null;
     public ImageBrush? ActiveIconMask => SelectedIconMask ?? IconMask;
     public string PageKey { get; init; } = "";
+    public bool IsListed { get; init; } = true;
     public int Order { get; init; }
 }

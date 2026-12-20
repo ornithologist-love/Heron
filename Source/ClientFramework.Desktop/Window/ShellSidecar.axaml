@@ -1,0 +1,131 @@
+<Border xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="using:Heron.ClientFramework.Shell"
+             xmlns:plugins="using:Heron.ClientFramework.Abstractions"
+             xmlns:chrome="using:Heron.ClientControls.Chrome"
+             xmlns:buttons="using:Heron.ClientControls.Buttons"
+             xmlns:fi="using:FluentIcons.Avalonia"
+             x:Class="Heron.ClientFramework.Shell.ShellSidecar"
+        x:CompileBindings="True" Width="{Binding $parent[shell:ShellWindow].State.SidebarWidth}"
+        HorizontalAlignment="Left" Background="{DynamicResource NavBgBrush}"
+        BoxShadow="3 0 10 0 #1F3E433E" ClipToBounds="True" ZIndex="10">
+    <Border.Styles>
+        <Style Selector="ListBox#NavigationList ListBoxItem" x:DataType="shell:NavigationItemViewModel">
+            <Setter Property="IsVisible" Value="{Binding IsListed}" />
+        </Style>
+    </Border.Styles>
+    <Border.Transitions>
+        <Transitions>
+            <DoubleTransition Property="Width" Duration="0:0:0.27">
+                <DoubleTransition.Easing><CubicEaseOut /></DoubleTransition.Easing>
+            </DoubleTransition>
+        </Transitions>
+    </Border.Transitions>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="8,0,8,6" Margin="0,2,0,0"
+                IsVisible="{Binding $parent[shell:ShellWindow].User, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Border x:Name="UserChipPanel" Height="34">
+                <Panel>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                          IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}">
+                        <Button x:Name="UserMenuButton" Grid.Column="0" Classes="user-chip"
+                                Height="34" Padding="6,0" CornerRadius="8"
+                                ToolTip.Tip="{Binding $parent[shell:ShellWindow].User.Description}">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                <chrome:Avatar Initials="{Binding $parent[shell:ShellWindow].User.Initials}"
+                                               Source="{Binding $parent[shell:ShellWindow].User.Avatar}" />
+                                <TextBlock Grid.Column="1" Classes="sidebar-label"
+                                           Opacity="{Binding $parent[shell:ShellWindow].State.SidebarTextOpacity}"
+                                           Text="{Binding $parent[shell:ShellWindow].User.DisplayName}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           FontSize="13" FontWeight="Normal" Foreground="{DynamicResource FgPrimaryBrush}" />
+                            </Grid>
+                        </Button>
+                        <ContentPresenter Grid.Column="1" Classes="sidebar-label" VerticalAlignment="Center"
+                                          Opacity="{Binding $parent[shell:ShellWindow].State.SidebarTextOpacity}"
+                                          Content="{Binding $parent[shell:ShellWindow].UserChipAccessory}" />
+                    </Grid>
+                    <Panel IsVisible="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}">
+                        <chrome:Avatar HorizontalAlignment="Center"
+                                       Initials="{Binding $parent[shell:ShellWindow].User.Initials}"
+                                       Source="{Binding $parent[shell:ShellWindow].User.Avatar}" />
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Content="{Binding $parent[shell:ShellWindow].UserChipOverlay}" />
+                    </Panel>
+                    <!-- Native Popup with a self-drawn card: a Flyout presenter would leak colour around
+                         the rounded corners. The card's 20px shadow margin is compensated in the offsets. -->
+                    <Popup x:Name="UserMenuPopup" PlacementTarget="{Binding #UserChipPanel}"
+                           Placement="TopEdgeAlignedLeft" IsLightDismissEnabled="True"
+                           WindowManagerAddShadowHint="False" HorizontalOffset="-20" VerticalOffset="14">
+                        <chrome:PopupCard Width="248">
+                            <StackPanel Spacing="2">
+                                <Grid x:Name="UserMenuHeader" ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="8,8,8,6"
+                                      x:DataType="shell:ShellWindow">
+                                    <chrome:Avatar Width="34" Height="34" FontSize="14"
+                                                   Initials="{Binding User.Initials}" Source="{Binding User.Avatar}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="{Binding User.AccountName}" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource FgPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding User.Organization}" FontSize="11"
+                                                   Foreground="{DynamicResource FgSecondaryBrush}"
+                                                   ToolTip.Tip="{Binding User.Organization}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border Classes="menuCardDivider" />
+                                <StackPanel x:Name="UserMenuEntries" Spacing="2" />
+                            </StackPanel>
+                        </chrome:PopupCard>
+                    </Popup>
+                </Panel>
+            </Border>
+        </Border>
+        <shell:SidebarActionButton DockPanel.Dock="Top" DataContext="{Binding $parent[shell:ShellWindow].SidebarAction}" />
+        <ContentPresenter DockPanel.Dock="Top" Content="{Binding $parent[shell:ShellWindow].SidebarHeader}" />
+        <Button DockPanel.Dock="Top" Margin="6,4,6,0" Padding="10,0" Height="28" CornerRadius="7"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                Background="Transparent" Foreground="{DynamicResource FgMetaBrush}" Cursor="Hand"
+                IsVisible="{Binding $parent[shell:ShellWindow].State.HasNavigationGroup}"
+                Command="{Binding $parent[shell:ShellWindow].State.ToggleNavigationCommand}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding $parent[shell:ShellWindow].State.Text.NavigationGroupTitle}"
+                           FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
+                <fi:FluentIcon Grid.Column="1" Icon="{Binding $parent[shell:ShellWindow].State.NavigationChevron}"
+                               IconSize="Size16" FontSize="12" VerticalAlignment="Center" />
+            </Grid>
+        </Button>
+        <ListBox DockPanel.Dock="Top" x:Name="NavigationList" Classes="sidebar" Margin="0,2,0,4"
+                 Classes.rail="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}"
+                 IsVisible="{Binding $parent[shell:ShellWindow].State.IsNavigationVisible}"
+                 ToolTip.Tip="{Binding $parent[shell:ShellWindow].State.Text.NavigationReorderHint}"
+                 ItemsSource="{Binding $parent[shell:ShellWindow].NavigationItems}"
+                 SelectedItem="{Binding $parent[shell:ShellWindow].SelectedNavigationItem}">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="shell:NavigationItemViewModel">
+                    <Grid ColumnDefinitions="30,*" ColumnSpacing="6" VerticalAlignment="Center">
+                        <Border Classes="nav-indicator" Width="3" Height="14" CornerRadius="1.5"
+                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-3,0,0,0"
+                                IsHitTestVisible="False" Background="{DynamicResource NavIndicatorBrush}" />
+                        <Panel Classes="nav-icon-slot">
+                            <fi:FluentIcon Classes="nav-icon" Icon="{Binding Icon}"
+                                           IconSize="Size20" FontSize="18" Width="18" Height="18"
+                                           IsVisible="{Binding !HasCustomIcon}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Panel Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   IsVisible="{Binding HasCustomIcon}">
+                                <Border Classes="nav-png-regular" OpacityMask="{Binding IconMask}"
+                                          Width="18" Height="18" />
+                                <Border Classes="nav-png-filled" OpacityMask="{Binding ActiveIconMask}"
+                                          Width="18" Height="18" />
+                            </Panel>
+                        </Panel>
+                        <TextBlock Grid.Column="1" Classes="sidebar-label"
+                                   Opacity="{Binding $parent[shell:ShellWindow].State.SidebarTextOpacity}"
+                                   Text="{Binding Title}" LineHeight="18" VerticalAlignment="Center" />
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <ContentPresenter IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}"
+                          Content="{Binding $parent[shell:ShellWindow].SidebarContent}" />
+    </DockPanel>
+</Border>

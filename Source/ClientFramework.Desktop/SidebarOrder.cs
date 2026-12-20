@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 
 namespace Heron.ClientFramework.Shell;
@@ -10,6 +11,16 @@ namespace Heron.ClientFramework.Shell;
 /// </summary>
 public static class SidebarOrder
 {
+    public static void Apply(ObservableCollection<NavigationItemViewModel> items, IEnumerable<string> saved)
+    {
+        var rank = Capture(saved).Select((key, index) => (key, index))
+            .ToDictionary(entry => entry.key, entry => entry.index, StringComparer.Ordinal);
+        var ordered = items.OrderBy(item => rank.GetValueOrDefault(item.PageKey, int.MaxValue))
+            .ThenBy(item => item.Order).ToArray();
+        for (var index = 0; index < ordered.Length; index++)
+            if (items[index] != ordered[index]) items.Move(items.IndexOf(ordered[index]), index);
+    }
+
     /// <summary>归一化页面名单，保留输入顺序并移除空值与重复项。</summary>
     public static List<string> Capture(IEnumerable<string> visible) =>
         visible.Where(pageKey => !string.IsNullOrWhiteSpace(pageKey)).Distinct(StringComparer.Ordinal).ToList();

@@ -89,6 +89,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         _environment.PageNavigationRequested += id =>
             SelectedNavigationItem = NavigationItems.FirstOrDefault(n => n.PageKey == id);
         var settings = HostSettings.Load();
+        _navigationOrder = settings.NavigationOrder;
         State = new ShellState(pinned: settings.SidebarPinned,
             persistPinned: pinned => HostSettings.Update(s => s.SidebarPinned = pinned));
         using var avatarAsset = AssetLoader.Open(new Uri("avares://Heron.App/Assets/heron-avatar.png"));
@@ -134,10 +135,14 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         if (_aiView != null) _ = _aiView.ApplyThemeAsync(theme);
     }
 
-    public void MoveNavigationItem(object item, object target)
+    private List<string> _navigationOrder;
+    public ClientPluginCommand? SidebarAction => _registry.Pages.FirstOrDefault(p => p.SidebarAction != null)?.SidebarAction;
+
+    public void SaveNavigationOrder()
     {
-        if (item is not NavigationItemViewModel from || target is not NavigationItemViewModel to) return;
-        NavigationItems.Move(NavigationItems.IndexOf(from), NavigationItems.IndexOf(to));
+        _navigationOrder = SidebarOrder.Merge(_navigationOrder, NavigationItems.Select(item => item.PageKey));
+        try { HostSettings.Update(settings => settings.NavigationOrder = _navigationOrder); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Error = error.Message; }
     }
 
     partial void OnSelectedNavigationItemChanged(NavigationItemViewModel? value)
@@ -168,6 +173,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     {
         OnPropertyChanged(nameof(Statuses));
         OnPropertyChanged(nameof(LeftStatuses));
+        OnPropertyChanged(nameof(SidebarAction));
         DiagnosticsChanged?.Invoke();
         var visible = _registry.Pages;
         foreach (var id in _pages.Keys.Where(id => _registry.AllPages.All(p => p.Id != id)).ToArray())
@@ -190,6 +196,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
                 PageKey = page.Id, Title = page.Title, Order = page.Order,
                 Icon = Enum.TryParse<Icon>(page.Icon, out var icon) ? icon : Icon.Apps,
             });
+        SidebarOrder.Apply(NavigationItems, _navigationOrder);
         if (SelectedNavigationItem == null || !NavigationItems.Contains(SelectedNavigationItem))
             SelectedNavigationItem = NavigationItems.FirstOrDefault();
     }

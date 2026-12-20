@@ -38,6 +38,36 @@ public sealed class ShellWindowTests
 {
     [Fact]
     [Anchor("Docs/client-framework.md")]
+    public void MinimalShellGivesUnusedSideAndFooterSpaceBackToThePage()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var body = new Border();
+        var items = new System.Collections.ObjectModel.ObservableCollection<NavigationItemViewModel>();
+        var window = new ShellWindow { Title = "Sample", Width = 900, Height = 600, PageContent = body, NavigationItems = items };
+        window.Show();
+        try
+        {
+            var layout = (ShellLayout)window.Content!;
+            layout.FindControl<Border>("PageSurface")!.Transitions = null;
+            window.UpdateLayout();
+            var available = body.Bounds.Size;
+            Assert.Equal(window.ClientSize.Width, available.Width);
+            Assert.Equal(window.ClientSize.Height - 40, available.Height);
+            items.Add(new() { PageKey = "sample", Title = "Sample" });
+            window.FooterContent = new TextBlock();
+            window.UpdateLayout();
+            Assert.True(body.Bounds.Width < available.Width);
+            Assert.True(body.Bounds.Height < available.Height);
+            items.Clear();
+            window.FooterContent = null;
+            window.UpdateLayout();
+            Assert.Equal(available, body.Bounds.Size);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
     public void ReplacingAndDisposingShellBindingsKeepsNavigationAndThemeAttached()
     {
         HeadlessAppSupport.EnsureInitialized();
@@ -65,7 +95,7 @@ public sealed class ShellWindowTests
                 window.State.Should().BeSameAs(fallback);
                 window.UpdateLayout();
                 var index = i % pages.Length;
-                var list = ((ShellLayout)window.Content!).FindControl<ListBox>("NavigationList")!;
+                var list = ((ShellLayout)window.Content!).FindControl<ShellSidecar>("SidebarPanel")!.FindControl<ListBox>("NavigationList")!;
                 var item = list.ContainerFromIndex(index)!;
                 var point = item.TranslatePoint(new Point(12, item.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(point, MouseButton.Left);

@@ -11,7 +11,7 @@ using Avalonia.Threading;
 namespace Heron.ClientFramework.Shell;
 
 /// <summary>Continuous settings with separate viewports for self-scrolling pages.</summary>
-public sealed class ShellSettingsNavigator : Grid
+public sealed partial class ShellSettingsNavigator : Grid
 {
     private readonly StackPanel _menu = new() { Spacing = 4, Margin = new Thickness(0, 0, 12, 0) };
     private readonly StackPanel _sections = new() { Spacing = 24, Margin = new Thickness(0, 0, 16, 0) };
@@ -25,7 +25,8 @@ public sealed class ShellSettingsNavigator : Grid
     {
         ColumnDefinitions = new ColumnDefinitions("164,*");
         ColumnSpacing = 12;
-        Children.Add(new ScrollViewer { Content = _menu });
+        _menuScroll.Content = _menu;
+        Children.Add(_menuScroll);
         _scroll.Content = _sections;
         SetColumn(_scroll, 1);
         SetColumn(_pages, 1);
@@ -40,6 +41,7 @@ public sealed class ShellSettingsNavigator : Grid
         var label = new TextBlock { Text = text, FontSize = 12, Margin = new Thickness(12, 14, 0, 4) };
         label.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextSecondaryBrush"));
         _menu.Children.Add(label);
+        _currentGroup = label;
         return label;
     }
 
@@ -69,6 +71,7 @@ public sealed class ShellSettingsNavigator : Grid
         SetRow(content, 1);
         section.Children.Add(content);
         _items.Add(id, (button, section, separate));
+        _groups.Add(id, _currentGroup);
         if (separate)
         {
             section.IsVisible = false;
@@ -84,9 +87,11 @@ public sealed class ShellSettingsNavigator : Grid
     public void SetAvailable(string id, bool visible)
     {
         var item = _items[id];
-        item.Button.IsVisible = visible;
+        if (visible) _unavailable.Remove(id);
+        else _unavailable.Add(id);
+        FilterMenu();
         item.Body.IsVisible = visible && (!item.Separate || Selected == id);
-        if (!visible && Selected == id) Select(_items.First(x => x.Value.Button.IsVisible).Key);
+        if (!visible && Selected == id) SelectFallback();
         PadLast();
     }
 
@@ -98,7 +103,8 @@ public sealed class ShellSettingsNavigator : Grid
 
     public void Select(string id)
     {
-        if (!_items.TryGetValue(id, out var item) || !item.Button.IsVisible) return;
+        if (!_items.TryGetValue(id, out var item) || _unavailable.Contains(id)) return;
+        if (!item.Button.IsVisible && _search != null) _search.Text = "";
         _scroll.IsVisible = !item.Separate;
         _pages.IsVisible = item.Separate;
         foreach (var page in _items.Values.Where(x => x.Separate))
@@ -129,6 +135,7 @@ public sealed class ShellSettingsNavigator : Grid
         _selection?.Dispose();
         if (Selected != null) _items[Selected].Button.Background = Brushes.Transparent;
         Selected = id;
+        LoadSelectedPage();
         var selected = _items[id].Button;
         _selection = selected.Bind(Button.BackgroundProperty, new DynamicResourceExtension("BgPressedBrush"));
         selected.BringIntoView();

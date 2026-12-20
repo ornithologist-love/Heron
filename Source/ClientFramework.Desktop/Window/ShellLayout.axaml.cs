@@ -1,10 +1,8 @@
-using System.Collections;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Heron.ClientControls.Chrome;
@@ -14,12 +12,8 @@ namespace Heron.ClientFramework.Shell;
 /// <summary>Visual tree of <see cref="ShellWindow"/>; the window owns the slots and the state.</summary>
 public sealed partial class ShellLayout : UserControl
 {
-    private static readonly TimeSpan ReopenGuard = TimeSpan.FromMilliseconds(400);
-    private static readonly TimeSpan ReorderHold = TimeSpan.FromMilliseconds(450);
-
     private readonly ShellWindow _window;
     private readonly ThemeModeFlyout _themeMenu = new();
-    private DateTime _userMenuClosedAt = DateTime.MinValue;
 
     public ShellLayout() : this(new ShellWindow()) { }
 
@@ -27,36 +21,45 @@ public sealed partial class ShellLayout : UserControl
     {
         _window = window;
         InitializeComponent();
-        UserMenuHeader.DataContext = window;
+        SidebarPanel.Attach(window);
+        SidebarPanel.NavigationList.PropertyChanged += ItemsChanged;
+        LeftStatusList.PropertyChanged += ItemsChanged;
+        StatusList.PropertyChanged += ItemsChanged;
         ThemeButton.Flyout = _themeMenu;
         _themeMenu.ModeSelected += (_, mode) => _window.State.SelectTheme(mode);
-        UserMenuButton.Click += (_, _) => ToggleUserMenu();
-        UserMenuPopup.Closed += (_, _) => _userMenuClosedAt = DateTime.UtcNow;
-        UserMenuEntries.AddHandler(Button.ClickEvent, (_, e) =>
-        {
-            if (e.Source is MenuCardItem { ClosesMenu: true }) UserMenuPopup.IsOpen = false;
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
-        window.UserMenuItems.CollectionChanged += (_, _) => ComposeUserMenu();
         window.PropertyChanged += (_, e) =>
         {
             if (e.Property == ShellWindow.StateProperty) AttachState();
+            if (e.Property == ShellWindow.SidebarHeaderProperty ||
+                e.Property == ShellWindow.SidebarContentProperty || e.Property == ShellWindow.SidebarActionProperty ||
+                e.Property == ShellWindow.UserProperty || e.Property == ShellWindow.FooterContentProperty ||
+                e.Property == ShellWindow.FooterTrailingContentProperty) UpdateChrome();
         };
-        NavigationList.AddHandler(PointerPressedEvent, NavigationPressed, RoutingStrategies.Tunnel);
-        NavigationList.AddHandler(PointerMovedEvent, NavigationMoved, RoutingStrategies.Tunnel);
-        NavigationList.AddHandler(PointerReleasedEvent, NavigationReleased, RoutingStrategies.Tunnel);
-        NavigationList.PointerCaptureLost += (_, _) => ResetDrag();
         AttachState();
-        ComposeUserMenu();
         if (OperatingSystem.IsMacOS()) UseMacTitleBar();
     }
 
-    internal Control UserChipAnchor => UserChipPanel;
-    internal Popup UserMenu => UserMenuPopup;
+    internal Control UserChipAnchor => SidebarPanel.UserChipAnchor;
+    internal Popup UserMenu => SidebarPanel.UserMenu;
     internal void RemoveCachedPage(object page) => NativePageHost.RemovePage(page);
     internal void ClearCachedPages() => NativePageHost.Clear();
 
     private ShellState? _attached;
-    private ShellThemeMenuItem? _themeEntry;
+    private void ItemsChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == ItemsControl.ItemCountProperty) UpdateChrome();
+    }
+
+    private void UpdateChrome()
+    {
+        var sidebar = SidebarPanel.NavigationList.ItemCount > 0 || _window.SidebarHeader != null ||
+                      _window.SidebarContent != null || _window.SidebarAction != null || _window.User != null;
+        SidebarPanel.IsVisible = PinButton.IsVisible = sidebar;
+        Brand.IsVisible = !sidebar || _window.State.IsSidebarExpanded;
+        PageSurface.Margin = sidebar ? _window.State.SidebarContentMargin : default;
+        Footer.IsVisible = _window.FooterContent != null || _window.FooterTrailingContent != null ||
+                           StatusList.ItemCount > 0 || LeftStatusList.ItemCount > 0;
+    }
 
     private void AttachState()
     {
@@ -70,40 +73,23 @@ public sealed partial class ShellLayout : UserControl
         _themeMenu.DarkLabel = _attached.Text.ThemeDark;
         _themeMenu.Mode = _attached.ThemeMode;
         Avalonia.Automation.AutomationProperties.SetName(ThemeButton, _attached.Text.ThemeMenuName);
-        _themeEntry?.Attach(_attached);
+        SidebarPanel.AttachState();
+        UpdateChrome();
     }
 
     internal void DetachState()
     {
         if (_attached == null) return;
-        ResetDrag();
+        SidebarPanel.DetachState();
         _attached.PropertyChanged -= StateChanged;
         _attached = null;
-        _themeEntry?.Detach();
     }
 
     private void StateChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ShellState.ThemeMode)) _themeMenu.Mode = _window.State.ThemeMode;
-        if (e.PropertyName == nameof(ShellState.IsSidebarPinnedExpanded) && !_window.State.IsSidebarPinnedExpanded) ResetDrag();
-    }
-
-    private void ComposeUserMenu()
-    {
-        _themeEntry?.Detach();
-        UserMenuEntries.Children.Clear();
-        var entries = ShellMenuSlots.Compose<Control>(_window.UserMenuItems,
-            entry => entry is ShellThemeMenuItem, () => new ShellThemeMenuItem());
-        _themeEntry = entries.OfType<ShellThemeMenuItem>().First();
-        _themeEntry.Attach(_window.State);
-        UserMenuEntries.Children.AddRange(entries);
-    }
-
-    private void ToggleUserMenu()
-    {
-        // A light-dismiss click on the chip closes the menu first; that same click must not reopen it.
-        if (!UserMenuPopup.IsOpen && DateTime.UtcNow - _userMenuClosedAt < ReopenGuard) return;
-        UserMenuPopup.IsOpen = !UserMenuPopup.IsOpen;
+        if (e.PropertyName == nameof(ShellState.IsSidebarPinnedExpanded) && !_window.State.IsSidebarPinnedExpanded) SidebarPanel.ResetDrag();
+        if (e.PropertyName is nameof(ShellState.IsSidebarExpanded) or nameof(ShellState.SidebarContentMargin)) UpdateChrome();
     }
 
     private void UseMacTitleBar()
@@ -119,74 +105,4 @@ public sealed partial class ShellLayout : UserControl
         });
     }
 
-    // Long-press reordering of a pinned sidebar; a short press selects the entry.
-    private IDisposable? _holdTimer;
-    private object? _pressedItem;
-    private ListBoxItem? _dragVisual;
-    private Point _pressPoint;
-    private bool _dragging;
-    private bool _moved;
-
-    private bool CanReorder => _window.CanReorderNavigation && _window.State.IsSidebarPinnedExpanded;
-
-    private static ListBoxItem? ItemAt(ListBox list, Point position) => list.GetVisualDescendants().OfType<ListBoxItem>()
-        .FirstOrDefault(item => item.TranslatePoint(default, list) is { } origin && new Rect(origin, item.Bounds.Size).Contains(position));
-
-    private void NavigationPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (!CanReorder || !e.GetCurrentPoint(NavigationList).Properties.IsLeftButtonPressed) return;
-        var item = ItemAt(NavigationList, e.GetPosition(NavigationList));
-        if (item?.DataContext is not { } model) return;
-        ResetDrag();
-        _pressedItem = model;
-        _pressPoint = e.GetPosition(NavigationList);
-        e.Pointer.Capture(NavigationList);
-        e.Handled = true;
-        _holdTimer = DispatcherTimer.RunOnce(() =>
-        {
-            if (_pressedItem == null || !CanReorder) return;
-            _dragging = true;
-            _dragVisual = item;
-            item.Classes.Add("reordering");
-            NavigationList.Cursor = new Cursor(StandardCursorType.SizeAll);
-        }, ReorderHold);
-    }
-
-    private void NavigationMoved(object? sender, PointerEventArgs e)
-    {
-        if (_pressedItem == null) return;
-        if (!CanReorder) { ResetDrag(); e.Pointer.Capture(null); return; }
-        var position = e.GetPosition(NavigationList);
-        if (!_dragging)
-        {
-            if (Math.Abs(position.X - _pressPoint.X) + Math.Abs(position.Y - _pressPoint.Y) > 6) { ResetDrag(); e.Pointer.Capture(null); }
-            return;
-        }
-        if (ItemAt(NavigationList, position)?.DataContext is { } target && !ReferenceEquals(target, _pressedItem))
-        {
-            var selected = _window.SelectedNavigationItem;
-            _window.MoveNavigationItem(_pressedItem, target);
-            _window.SelectedNavigationItem = selected;
-            _moved = true;
-        }
-        e.Handled = true;
-    }
-
-    private void NavigationReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (_pressedItem == null) return;
-        if (!_dragging) _window.SelectedNavigationItem = _pressedItem;
-        if (_moved) _window.CommitNavigationOrder();
-        ResetDrag();
-        e.Pointer.Capture(null);
-        e.Handled = true;
-    }
-
-    private void ResetDrag()
-    {
-        _holdTimer?.Dispose(); _holdTimer = null;
-        _dragVisual?.Classes.Remove("reordering"); _dragVisual = null;
-        _pressedItem = null; _dragging = false; _moved = false;
-        NavigationList.Cursor = null;
-    }
 }

@@ -25,21 +25,15 @@ internal sealed class HostWindow : ShellWindow
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         State = model.State;
         User = model.User;
-        TitleContent = new TextBlock
-        {
-            Text = "Heron", FontSize = 14, FontWeight = Avalonia.Media.FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
-        };
+        Bind(SidebarActionProperty, new Binding(nameof(HostModel.SidebarAction)));
         Bind(NavigationItemsProperty, new Binding(nameof(HostModel.NavigationItems)));
         Bind(SelectedNavigationItemProperty, new Binding(nameof(HostModel.SelectedNavigationItem)) { Mode = BindingMode.TwoWay });
         Bind(MountedPagesProperty, new Binding(nameof(HostModel.MountedPages)));
         Bind(PageContentProperty, new Binding(nameof(HostModel.PageContent)));
         Bind(StatusesProperty, new Binding(nameof(HostModel.Statuses)));
         Bind(LeftStatusesProperty, new Binding(nameof(HostModel.LeftStatuses)));
-        var error = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
-        error.Bind(TextBlock.TextProperty, new Binding(nameof(HostModel.Error)));
-        FooterContent = error;
-        NavigationItemMoved += model.MoveNavigationItem;
+        Bind(FooterContentProperty, new Binding(nameof(HostModel.Error)));
+        NavigationReordered += model.SaveNavigationOrder;
         _exitItem = new MenuCardItem { Icon = FluentIcons.Common.Icon.ArrowExit, Text = "退出" };
         _exitItem.Click += (_, _) => Close();
         model.DiagnosticsChanged += RefreshUserMenu;

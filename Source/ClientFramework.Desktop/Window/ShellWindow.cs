@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -6,6 +7,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Heron.ClientFramework.Abstractions;
 
 namespace Heron.ClientFramework.Shell;
 
@@ -39,6 +41,9 @@ public partial class ShellWindow : Window
 
     public static readonly StyledProperty<object?> SidebarHeaderProperty =
         AvaloniaProperty.Register<ShellWindow, object?>(nameof(SidebarHeader));
+
+    public static readonly StyledProperty<ClientPluginCommand?> SidebarActionProperty =
+        AvaloniaProperty.Register<ShellWindow, ClientPluginCommand?>(nameof(SidebarAction));
 
     public static readonly StyledProperty<object?> SidebarContentProperty =
         AvaloniaProperty.Register<ShellWindow, object?>(nameof(SidebarContent));
@@ -130,6 +135,8 @@ public partial class ShellWindow : Window
     /// <summary>Fixed slot above the navigation list, also available on the compact rail.</summary>
     public object? SidebarHeader { get => GetValue(SidebarHeaderProperty); set => SetValue(SidebarHeaderProperty, value); }
 
+    public ClientPluginCommand? SidebarAction { get => GetValue(SidebarActionProperty); set => SetValue(SidebarActionProperty, value); }
+
     /// <summary>Expanded sidebar space below navigation. The supplied view owns its scrolling.</summary>
     public object? SidebarContent { get => GetValue(SidebarContentProperty); set => SetValue(SidebarContentProperty, value); }
 
@@ -203,8 +210,18 @@ public partial class ShellWindow : Window
     /// <summary>Raised once after a drag changed the order; the host persists it.</summary>
     public event Action? NavigationReordered;
 
-    internal bool CanReorderNavigation => NavigationItemMoved != null;
-    internal void MoveNavigationItem(object item, object target) => NavigationItemMoved?.Invoke(item, target);
+    internal bool CanReorderNavigation => NavigationItemMoved != null ||
+        (NavigationReordered != null && NavigationItems is ObservableCollection<NavigationItemViewModel>);
+
+    internal void MoveNavigationItem(object item, object target)
+    {
+        if (NavigationItemMoved != null) { NavigationItemMoved(item, target); return; }
+        if (NavigationItems is not ObservableCollection<NavigationItemViewModel> items ||
+            item is not NavigationItemViewModel from || target is not NavigationItemViewModel to) return;
+        var start = items.IndexOf(from);
+        var end = items.IndexOf(to);
+        if (start >= 0 && end >= 0 && start != end) items.Move(start, end);
+    }
     internal void CommitNavigationOrder() => NavigationReordered?.Invoke();
 
     protected override void OnClosed(EventArgs e)

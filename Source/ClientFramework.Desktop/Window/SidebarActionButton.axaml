@@ -1,0 +1,33 @@
+<Button xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fi="using:FluentIcons.Avalonia"
+        xmlns:shell="using:Heron.ClientFramework.Shell"
+        xmlns:plugin="using:Heron.ClientFramework.Abstractions"
+        x:Class="Heron.ClientFramework.Shell.SidebarActionButton" x:DataType="plugin:ClientPluginCommand"
+        IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}"
+        AutomationProperties.Name="{Binding Title}" ToolTip.Tip="{Binding Title}"
+        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+        Height="38" Margin="10,8,10,4" Padding="0" MinWidth="0" Cursor="Hand"
+        Foreground="{DynamicResource FgPrimaryBrush}"
+        Classes.rail="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}">
+    <Button.Styles>
+        <Style Selector="Button">
+            <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="Button.rail">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+        </Style>
+    </Button.Styles>
+    <StackPanel Orientation="Horizontal" Spacing="6">
+        <fi:FluentIcon Icon="AddCircle" IconSize="Size16" FontSize="16" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="Medium" VerticalAlignment="Center"
+                   IsVisible="{Binding $parent[shell:ShellWindow].State.IsSidebarExpanded}" />
+    </StackPanel>
+</Button>
