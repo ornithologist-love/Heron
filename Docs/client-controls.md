@@ -30,6 +30,12 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
   - `IconButton`、`TitleBarButton`、`StatusBadge`、`MenuCardItem`、`Avatar` 与 `ConfirmDialog` 自动从自身可见标签、首字母、标题或 `ToolTip` 推导默认的 `AutomationProperties.Name`，并在来源属性变化时自动同步；当调用方显式设置了 `AutomationProperties.Name`（含数据绑定）时，始终以显式值为准。
   - `ToastCard`（`PART_CloseButton`）与 `ModalDialog`（`PART_Close`）的关闭按钮自带可独立识别的无障碍名称。
 
+## 图画布
+
+`GraphViewport` 统一绘图坐标、缩放、拖动平移和点选。自绘内容与原生子控件使用同一变换，控件内部的按钮保留自己的点击行为。颜色跟随实际主题。
+
+`NodeGraphCanvas` 接收原生节点及以节点下标为端点的连线。`LayeredGraphLayout` 将无环依赖从左向右分层，同一层及不同连通分量的节点互不重叠，布局相同时按声明顺序排布。带回路的历史图也应能完成布局。条件边与普通边分别绘制，选中节点时突出与它直接相连的边。
+
 ## 窗口外壳控件
 
 `Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
