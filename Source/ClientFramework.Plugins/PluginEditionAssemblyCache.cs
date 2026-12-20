@@ -1,14 +1,11 @@
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
+using static Heron.ClientFramework.Plugins.BuildReceipt;
 
 namespace Heron.ClientFramework.Plugins;
 
 /// <summary>Content validation shared by the product build and CLI external-package assembly.</summary>
 public static class PluginEditionAssemblyCache
 {
-    private sealed record Stamp(string Input, string Output);
-
     public static PluginEditionLock Assemble(
         PluginEdition edition,
         IEnumerable<PluginPackage> packages,
@@ -17,43 +14,24 @@ public static class PluginEditionAssemblyCache
         string hostApi = "1")
     {
         var root = Path.GetFullPath(destination);
-        var available = packages.ToArray();
-        var locked = PluginEditionLock.Resolve(edition, available, hostApi);
-        var selected = PluginVersionStore.Select(locked.Plugins, available).ToArray();
+        var plan = new PluginAssemblyPlan(edition, packages, hostApi);
+        var locked = plan.Lock;
         var stampPath = Path.Combine(root, ".plugin-assembly.fingerprint");
-        var input = InputDigest(edition, selected, root, fileFilter, hostApi);
-        try
+        var input = InputDigest(edition, plan.Selected, root, fileFilter, hostApi);
+        if (Matches(stampPath, input, () => OutputDigest(root)))
         {
-            if (File.Exists(stampPath)
-                && JsonSerializer.Deserialize<Stamp>(File.ReadAllText(stampPath)) is { } stamp
-                && stamp.Input == input && stamp.Output == OutputDigest(root))
-            {
-                foreach (var file in new[] { stampPath, Path.Combine(root, "edition.json"), Path.Combine(root, "plugins.lock.json") })
-                    File.SetLastWriteTimeUtc(file, DateTime.UtcNow);
-                Console.WriteLine($"Client plugin assembly is up-to-date: {root}");
-                return locked;
-            }
+            foreach (var file in new[] { stampPath, Path.Combine(root, "edition.json"), Path.Combine(root, "plugins.lock.json") })
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow);
+            Console.WriteLine($"Client plugin assembly is up-to-date: {root}");
+            return locked;
         }
-        catch (JsonException) { /* Older or incomplete cache: assemble normally. */ }
-        catch (FileNotFoundException) { /* An output was removed: assemble normally. */ }
-        catch (DirectoryNotFoundException) { /* An output was removed: assemble normally. */ }
 
-        // The assembler owns staging and rollback. Publish a cache record only after successful commit.
-        locked = PluginEditionAssembler.Assemble(edition, selected, root, fileFilter, hostApi);
-        var temporary = stampPath + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Stamp(input, OutputDigest(root))));
-            File.Move(temporary, stampPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+        PluginEditionAssembler.Assemble(plan, root, fileFilter);
+        new BuildReceipt(input, OutputDigest(root)).Write(stampPath);
         return locked;
     }
 
-    private static string InputDigest(PluginEdition edition, PluginPackage[] packages, string hostRoot, IPluginFileFilter? fileFilter, string hostApi)
+    private static string InputDigest(PluginEdition edition, IReadOnlyList<PluginPackage> packages, string hostRoot, IPluginFileFilter? fileFilter, string hostApi)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendText(hash, "plugin-assembly-v4:" + PluginHostApiVersion.Parse(hostApi) + ":" + fileFilter?.Fingerprint);
@@ -95,28 +73,4 @@ public static class PluginEditionAssemblyCache
 
     private static IEnumerable<string> Files(string directory) =>
         Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
-
-    private static void AppendOptionalFile(IncrementalHash hash, string label, string file)
-    {
-        AppendText(hash, File.Exists(file) ? "present" : "absent");
-        if (File.Exists(file)) AppendFile(hash, label, file);
-        else AppendText(hash, label);
-    }
-
-    private static void AppendFile(IncrementalHash hash, string label, string file)
-    {
-        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Plugin source links are not supported.");
-        AppendText(hash, label);
-        using var stream = File.OpenRead(file);
-        hash.AppendData(BitConverter.GetBytes(stream.Length));
-        hash.AppendData(SHA256.HashData(stream));
-    }
-
-    private static void AppendText(IncrementalHash hash, string value)
-    {
-        var bytes = Encoding.UTF8.GetBytes(value);
-        hash.AppendData(BitConverter.GetBytes(bytes.Length));
-        hash.AppendData(bytes);
-    }
 }

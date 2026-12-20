@@ -10,6 +10,8 @@ public sealed record ClientProductAssemblyCliProfile
     public Func<string, IEnumerable<string>>? AdditionalSources { get; init; }
     public string HostApiRelativePath { get; init; } = Path.Combine("Source", "Client", "Client", "host-api.json");
     public required string WindowsHostExecutable { get; init; }
+    public string? WindowsProductExecutable { get; init; }
+    public IReadOnlyList<string> AdditionalHostFiles { get; init; } = [];
     public required string UnixHostExecutable { get; init; }
     public Func<string, string?, IPluginFileFilter?>? FileFilterFactory { get; init; }
     public Func<string, MacDevelopmentBundleOptions>? MacBundleOptionsFactory { get; init; }
@@ -45,15 +47,16 @@ public static class ClientProductAssemblyCli
             var fileFilter = profile.FileFilterFactory?.Invoke(configuration, edition.TargetPlatform)
                 ?? (configuration == "Debug" ? PlatformRuntimeFileFilter.ForPlatform(edition.TargetPlatform) : null);
 
-            var locked = options.ContainsKey("--host")
+            var host = options.ContainsKey("--host") ? Required(options, "--host") : null;
+            var locked = host != null
                 ? ClientProductAssembler.Assemble(
-                    edition,
-                    Required(options, "--host"),
-                    packages,
+                    ClientProductAssembler.Prepare(edition, host, packages),
+                    host,
                     output,
                     configuration == "Debug",
                     fileFilter,
-                    OperatingSystem.IsWindows() ? profile.WindowsHostExecutable : profile.UnixHostExecutable)
+                    OperatingSystem.IsWindows() ? profile.WindowsHostExecutable : profile.UnixHostExecutable,
+                    OperatingSystem.IsWindows() ? profile.WindowsProductExecutable : null, profile.AdditionalHostFiles)
                 : PluginEditionAssemblyCache.Assemble(
                     edition,
                     packages,

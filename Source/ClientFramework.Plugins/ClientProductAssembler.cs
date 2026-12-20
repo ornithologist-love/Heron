@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Heron.ClientFramework.Plugins;
@@ -7,12 +5,23 @@ namespace Heron.ClientFramework.Plugins;
 /// <summary>Composes already-built host and plugin packages without evaluating source projects.</summary>
 public static class ClientProductAssembler
 {
-    private sealed record Receipt(string Input, string Output);
     private const string ReceiptName = ".client-product.json";
 
     public static PluginEditionLock Assemble(PluginEdition edition, string hostDirectory,
         IEnumerable<PluginPackage> candidates, string destination, bool debug = false,
-        IPluginFileFilter? fileFilter = null, string? debugExecutableName = null)
+        IPluginFileFilter? fileFilter = null, string? debugExecutableName = null) =>
+        Assemble(Prepare(edition, hostDirectory, candidates), hostDirectory, destination, debug, fileFilter, debugExecutableName);
+
+    public static PluginAssemblyPlan Prepare(PluginEdition edition, string hostDirectory, IEnumerable<PluginPackage> candidates)
+    {
+        var policy = Path.Combine(hostDirectory, "host-api.json");
+        if (!File.Exists(policy)) throw new FileNotFoundException("Built host is missing host-api.json.", policy);
+        return new PluginAssemblyPlan(edition, candidates, PluginHostPolicy.Read(policy).HostApi);
+    }
+
+    public static PluginEditionLock Assemble(PluginAssemblyPlan plan, string hostDirectory, string destination,
+        bool debug = false, IPluginFileFilter? fileFilter = null, string? debugExecutableName = null,
+        string? productExecutable = null, IReadOnlyList<string>? additionalHostFiles = null)
     {
         var host = Path.GetFullPath(hostDirectory);
         var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
@@ -21,26 +30,35 @@ public static class ClientProductAssembler
         if (output.Equals(host, StringComparison.OrdinalIgnoreCase)
             || output.StartsWith(host + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Product output must be separate from its host build input.");
-        if (!File.Exists(Path.Combine(host, "host-api.json")))
-            throw new FileNotFoundException("Built host is missing host-api.json.", host);
-        var available = candidates.ToArray();
+        var locked = plan.Lock;
         var hostApi = PluginHostPolicy.Read(Path.Combine(host, "host-api.json")).HostApi;
-        var locked = PluginEditionLock.Resolve(edition, available, hostApi);
-        var packages = PluginVersionStore.Select(locked.Plugins, available).ToArray();
-        var inputs = HostFiles(host).Select(file => ("host/" + Path.GetRelativePath(host, file), file))
+        if (PluginHostApiVersion.Parse(hostApi).ToString() != locked.HostApi)
+            throw new InvalidDataException("The assembly plan targets a different host API.");
+        var packages = plan.Selected;
+        var hostFiles = HostFiles(host).ToDictionary(file => Path.GetRelativePath(host, file),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (productExecutable != null)
+        {
+            if (Path.GetFileName(productExecutable) != productExecutable || productExecutable is "" or "." or ".."
+                || string.IsNullOrWhiteSpace(debugExecutableName))
+                throw new ArgumentException("Expected executable file names.");
+            var original = Path.GetFileName(debugExecutableName);
+            if (!hostFiles.Remove(original, out var executable))
+                throw new FileNotFoundException("Missing host executable.", original);
+            hostFiles.Add(productExecutable, executable);
+        }
+        foreach (var file in additionalHostFiles ?? [])
+            hostFiles.Add(Path.GetFileName(file), file);
+        var inputs = hostFiles.Select(pair => ("host/" + pair.Key, pair.Value))
             .Concat(packages.SelectMany(package => Files(package.Directory).Select(file =>
                 (package.Manifest.Id + "/" + Path.GetRelativePath(package.Directory, file), file))))
             .Append(("assembler", typeof(ClientProductAssembler).Assembly.Location));
-        var input = Digest(inputs, edition.ToJson() + ":debug=" + debug + ":filter=" + fileFilter?.Fingerprint);
-        var receiptFile = Path.Combine(output, ReceiptName);
-        if (File.Exists(receiptFile))
+        var origin = debug ? Path.Combine(host, debugExecutableName!) : null;
+        var input = BuildReceipt.Digest(inputs, plan.Edition.ToJson() + ":debug=" + origin + ":filter=" + fileFilter?.Fingerprint);
+        if (BuildReceipt.Matches(Path.Combine(output, ReceiptName), input, () => OutputDigest(output)))
         {
-            var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllText(receiptFile));
-            if (receipt?.Input == input && receipt.Output == OutputDigest(output))
-            {
-                Console.WriteLine($"[reuse] product assembly: {output}");
-                return locked;
-            }
+            Console.WriteLine($"[reuse] product assembly: {output}");
+            return locked;
         }
 
         var parent = Path.GetDirectoryName(output)!;
@@ -52,19 +70,16 @@ public static class ClientProductAssembler
         try
         {
             Directory.CreateDirectory(staging);
-            foreach (var file in HostFiles(host))
+            foreach (var (relative, file) in hostFiles)
             {
-                var target = Path.Combine(staging, Path.GetRelativePath(host, file));
+                var target = Path.Combine(staging, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.Copy(file, target);
             }
-            PluginEditionPackaging.Copy(edition, packages, staging, hostApi: hostApi,
-                hostDirectory: staging, fileFilter: fileFilter);
+            PluginEditionPackaging.Copy(plan, staging, staging, fileFilter);
             if (debug)
-                File.WriteAllText(Path.Combine(staging, "debug-origin.json"), JsonSerializer.Serialize(
-                    Path.Combine(host, debugExecutableName!)));
-            File.WriteAllText(Path.Combine(staging, ReceiptName),
-                JsonSerializer.Serialize(new Receipt(input, OutputDigest(staging))));
+                File.WriteAllText(Path.Combine(staging, "debug-origin.json"), JsonSerializer.Serialize(origin));
+            new BuildReceipt(input, OutputDigest(staging)).Write(Path.Combine(staging, ReceiptName));
             if (Directory.Exists(output)) MoveDirectory(output, backup);
             try { MoveDirectory(staging, output); }
             catch
@@ -131,20 +146,7 @@ public static class ClientProductAssembler
         }
     }
 
-    private static string OutputDigest(string root) => Digest(Files(root)
+    private static string OutputDigest(string root) => BuildReceipt.Digest(Files(root)
         .Where(file => Path.GetRelativePath(root, file) != ReceiptName)
         .Select(file => (Path.GetRelativePath(root, file), file)), "output");
-
-    private static string Digest(IEnumerable<(string Label, string File)> files, string context)
-    {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Encoding.UTF8.GetBytes(context));
-        foreach (var (label, file) in files.OrderBy(pair => pair.Label, StringComparer.Ordinal))
-        {
-            hash.AppendData(Encoding.UTF8.GetBytes(label.Replace('\\', '/') + "\0"));
-            using var stream = File.OpenRead(file);
-            hash.AppendData(SHA256.HashData(stream));
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
 }

@@ -56,6 +56,8 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## ShellWindow 主窗口外壳
 
+`ShellWindow` 在 Windows 上隐藏时保留正常或最大化状态。宿主可通过 `EnableTraySleep` 设置隐藏后的休眠延迟和页面挂起、恢复回调。重新显示会取消等待，关闭会解除计时器。只有所有窗口都隐藏时才回收工作集。
+
 最小窗口只需 `new ShellWindow { Title = "Example", PageContent = view }`。未设置 `TitleContent` 时显示窗口标题。没有导航项、侧栏内容、主操作或用户信息时，侧栏和折叠按钮隐藏，正文不预留左边距。没有状态项和底栏内容时，底栏不占高度。集合由空变为非空时布局同步更新。
 
 `ShellSidecar` 由窗口托管，组合 `SidebarAction` 主操作、`SidebarHeader` 自定义头部、`NavigationItems` 工具列表、`SidebarContent` 工作区和底部用户菜单。设置 `NavigationItemViewModel.IsListed = false` 可隐藏重复入口，同时保留程序选中能力。对于可观察导航集合，订阅 `NavigationReordered` 即可启用框架拖排，宿主用 `SidebarOrder.Merge` 保存页面键，重新加载时用 `SidebarOrder.Apply` 恢复。提供 `NavigationItemMoved` 时由宿主接管移动。
@@ -129,6 +131,8 @@ Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原�
 <a id="packaging-policy-and-atomic-delivery"></a>
 
 ## 打包策略与原子交付
+
+`ProjectBuildInputs` 使用已安装的 .NET SDK 评估条件、导入的项目引用与链接文件，遍历依赖时不执行编译。`ComponentBuildCache`、插件组装与整包组装统一校验输入和输出内容指纹。记录损坏或输出被修改时重新生成，组件构建过程中输入内容变化时拒绝写入记录。`PluginAssemblyPlan` 在一次组装中固定目标平台、宿主 API、依赖顺序与选定包，供交付检查、缓存及复制共用。
 
 `PluginBuildPlan` 依照版型、目标平台与必需依赖选择源码项目，外部包优先于同 ID 源码。并行编译时可通过 `SourceProjects` 暂缓解析版型声明的外部插件，最终交付仍须用实际包解析完整依赖图。显式指定宿主与包清单时，组装器不扫描本地编译输出。
 

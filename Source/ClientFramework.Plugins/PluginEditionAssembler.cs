@@ -10,7 +10,10 @@ public static class PluginEditionAssembler
         IEnumerable<PluginPackage> packages,
         string destination,
         IPluginFileFilter? fileFilter = null,
-        string hostApi = "1")
+        string hostApi = "1") =>
+        Assemble(new PluginAssemblyPlan(edition, packages, hostApi), destination, fileFilter);
+
+    internal static PluginEditionLock Assemble(PluginAssemblyPlan plan, string destination, IPluginFileFilter? fileFilter)
     {
         var destinationRoot = Path.GetFullPath(destination);
         Directory.CreateDirectory(destinationRoot);
@@ -24,12 +27,7 @@ public static class PluginEditionAssembler
         try
         {
             Directory.CreateDirectory(stagingRoot);
-            var locked = PluginEditionPackaging.Copy(
-                edition,
-                packages,
-                stagingRoot,
-                hostDirectory: destinationRoot,
-                hostApi: hostApi, fileFilter: fileFilter);
+            var locked = PluginEditionPackaging.Copy(plan, stagingRoot, destinationRoot, fileFilter);
             Commit(stagingRoot, destinationRoot, backupRoot);
             return locked;
         }

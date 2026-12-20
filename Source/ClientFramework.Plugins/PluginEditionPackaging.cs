@@ -12,13 +12,15 @@ public static partial class PluginEditionPackaging
         string destination,
         string hostApi = "1",
         string? hostDirectory = null,
-        IPluginFileFilter? fileFilter = null)
+        IPluginFileFilter? fileFilter = null) =>
+        Copy(new PluginAssemblyPlan(edition, packages, hostApi), destination, hostDirectory, fileFilter);
+
+    internal static PluginEditionLock Copy(PluginAssemblyPlan plan, string destination, string? hostDirectory, IPluginFileFilter? fileFilter)
     {
-        edition = edition.ForPlatform(edition.TargetPlatform ?? PluginEdition.CurrentPlatform);
-        var available = packages.ToArray();
-        var locked = PluginEditionLock.Resolve(edition, available, hostApi);
+        var edition = plan.Edition;
+        var locked = plan.Lock;
         var root = Path.GetFullPath(destination);
-        if (available.Any(p => root.Equals(p.Directory, StringComparison.OrdinalIgnoreCase)
+        if (plan.Candidates.Any(p => root.Equals(p.Directory, StringComparison.OrdinalIgnoreCase)
             || root.StartsWith(p.Directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Edition output cannot be inside a source plugin.");
         var pluginRoot = Path.Combine(root, "plugins", "builtin");
@@ -27,7 +29,7 @@ public static partial class PluginEditionPackaging
         var policy = File.Exists(policyPath) ? PluginHostPolicy.Read(policyPath) : null;
         if (Directory.Exists(pluginRoot) && Directory.EnumerateFileSystemEntries(pluginRoot).Any())
             throw new InvalidOperationException("Plugin destination must be empty to prevent mixed editions.");
-        foreach (var package in PluginVersionStore.Select(locked.Plugins, available))
+        foreach (var package in plan.Selected)
         {
             var target = Path.Combine(pluginRoot, package.Manifest.Id, package.Manifest.Version);
             foreach (var file in Directory.EnumerateFiles(package.Directory, "*", SearchOption.AllDirectories))
