@@ -102,6 +102,7 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
     [NotifyPropertyChangedFor(nameof(HasRun), nameof(RunAreaBadge), nameof(RunAreaTitle), nameof(ShowArtifactView), nameof(ShowWorkflowView), nameof(ShowLaunchParameters))]
     private bool _showPlan;
     [ObservableProperty] private bool _isTemplateMenuOpen;
+    [ObservableProperty] private bool _showNodeGraph;
 
     [ObservableProperty] private string _subgraphTitle = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSubgraph))]

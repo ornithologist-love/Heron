@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 
 namespace Heron.Pregel.Automation;
 
@@ -105,15 +104,11 @@ public sealed partial class AutomationStore
         {
             foreach (var file in Directory.EnumerateFiles(HistoryDirectory, "*.jsonl"))
             {
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
+                using var stream = OpenHistory(file);
                 var latest = new Dictionary<string, AutomationRunRecord>(StringComparer.Ordinal);
-                while (reader.ReadLine() is { } line)
+                foreach (var line in ReadLines(stream))
                 {
-                    AutomationRunRecord? run;
-                    try { run = JsonSerializer.Deserialize<AutomationRunRecord>(line, AutomationJson.Summary); }
-                    catch (JsonException) { continue; } // Match the store's handling of torn crash records.
-                    if (run == null || string.IsNullOrEmpty(run.RunId)) continue;
+                    var run = line.Record;
                     // A live host can retain older queued/running revisions of an already finished run.
                     // Equal revisions follow file order so the final valid snapshot wins.
                     if (!latest.TryGetValue(run.RunId, out var previous) || run.Revision >= previous.Revision)

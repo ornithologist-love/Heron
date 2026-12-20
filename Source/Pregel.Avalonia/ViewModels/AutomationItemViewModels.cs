@@ -489,6 +489,7 @@ public sealed partial class AutomationStepItemViewModel : ObservableObject, Hero
     [ObservableProperty] private bool _canSelectForRun;
     [ObservableProperty] private bool _isRunSelected;
     internal AutomationStepItemViewModel? ParentStage { get; set; }
+    internal event Action? TopologyChanged;
 
     /// <param name="isPlan">任务编排预览：只表达结构，不显示「等待」等运行状态。</param>
     public AutomationStepItemViewModel(AutomationStepRecord record, bool isPlan = false)
@@ -675,7 +676,14 @@ public sealed partial class AutomationStepItemViewModel : ObservableObject, Hero
     {
         NodeIds = record.NodeIds;
         var orderedChildren = AutomationStepTopology.InDependencyOrder(record.Children);
-        if (!Children.Select(c => c.Key).SequenceEqual(orderedChildren.Select(c => c.Key))) Children.Clear();
+        bool childrenChanged = !Children.Select(c => c.Key).SequenceEqual(orderedChildren.Select(c => c.Key));
+        bool topologyChanged = TopologyChanged != null && (IsStage != record.IsStage
+            || IsRecovery != record.IsRecovery || IsFinally != record.IsFinally
+            || (IsStage && (childrenChanged || Title != record.Title))
+            || (DependsOn == null) != (record.DependsOn == null)
+            || !(DependsOn ?? []).SequenceEqual(record.DependsOn ?? [])
+            || !ConditionalSources.SequenceEqual(record.RecoveryFrom));
+        if (childrenChanged) Children.Clear();
         for (var i = 0; i < orderedChildren.Count; i++)
         {
             if (i < Children.Count) Children[i].Apply(orderedChildren[i]);
@@ -714,6 +722,7 @@ public sealed partial class AutomationStepItemViewModel : ObservableObject, Hero
         OnPropertyChanged(nameof(ParallelCaption));
         OnPropertyChanged(nameof(HasStageNote));
         NotifyDisplay();
+        if (topologyChanged) TopologyChanged?.Invoke();
     }
 }
 

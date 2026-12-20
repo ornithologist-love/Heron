@@ -6,149 +6,11 @@
              xmlns:buttons="using:Heron.ClientControls.Buttons"
              xmlns:dialogs="using:Heron.ClientControls.Dialogs"
              xmlns:views="using:Heron.Pregel.Avalonia.Views"
-             xmlns:graphs="using:Heron.ClientControls.Graphs"
              xmlns:layout="using:Heron.ClientControls.Layout"
              x:Class="Heron.Pregel.Avalonia.Views.AutomationPageView"
              x:Name="AutomationPage"
              x:DataType="vm:AutomationPageViewModel"
              Background="{DynamicResource BgContentBrush}">
-  <UserControl.Resources>
-    <!-- 步骤节点：固定 52px 高，样式见 Heron.ClientControls/Themes/AutomationGraph.axaml -->
-    <DataTemplate x:Key="GraphStepTemplate" x:DataType="vm:AutomationStepItemViewModel">
-      <Border Classes="graphStep"
-              Classes.plan="{Binding IsPlan}" Classes.pending="{Binding IsPending}" Classes.running="{Binding IsRunning}"
-              Classes.review="{Binding IsReview}" Classes.succeeded="{Binding IsSucceeded}" Classes.failed="{Binding IsFailed}"
-              Classes.skipped="{Binding IsSkipped}" Classes.cancelled="{Binding IsCancelled}"
-              Classes.reused="{Binding IsReused}" Classes.retrying="{Binding IsRetrying}"
-              ToolTip.Tip="{Binding ToolTipText}">
-        <Panel>
-          <Grid Margin="12,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Panel VerticalAlignment="Center">
-              <CheckBox Classes="runSelect" MinWidth="0" Padding="0" VerticalAlignment="Center" AutomationProperties.Name="选择运行此步骤"
-                        ToolTip.Tip="勾选后只运行所选步骤，其余本次跳过" IsChecked="{Binding IsRunSelected, Mode=OneWay}"
-                        Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).ToggleRunStepCommand}" CommandParameter="{Binding}">
-                <CheckBox.IsVisible>
-                  <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="$parent[UserControl].((vm:AutomationPageViewModel)DataContext).IsSelectingSteps" />
-                    <Binding Path="CanSelectForRun" />
-                  </MultiBinding>
-                </CheckBox.IsVisible>
-              </CheckBox>
-              <fi:FluentIcon Classes="stateIcon" Icon="{Binding StateIcon}" IconSize="Size16"
-                             Classes.pending="{Binding IsPending}" Classes.running="{Binding IsRunning}" Classes.review="{Binding IsReview}"
-                             Classes.succeeded="{Binding IsSucceeded}" Classes.failed="{Binding IsFailed}" Classes.cancelled="{Binding IsCancelled}"
-                             Classes.reused="{Binding IsReused}">
-                <fi:FluentIcon.IsVisible>
-                  <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                    <Binding Path="!$parent[UserControl].((vm:AutomationPageViewModel)DataContext).IsSelectingSteps" />
-                    <Binding Path="!CanSelectForRun" />
-                  </MultiBinding>
-                </fi:FluentIcon.IsVisible>
-              </fi:FluentIcon>
-            </Panel>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-              <TextBlock Classes="stepTitle" Text="{Binding Title}" />
-              <TextBlock Classes="stepMeta" Text="{Binding MetaLine}" IsVisible="{Binding HasMeta}" />
-            </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <Button Classes="graphAction retry" IsVisible="{Binding CanRetry}" AutomationProperties.Name="重试"
-                      IsEnabled="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution.CanContinue}" ToolTip.ShowOnDisabled="True"
-                      ToolTip.Tip="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution.ContinueToolTip}"
-                      Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution.RequestContinueCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="4">
-                  <fi:FluentIcon Icon="ArrowClockwise" IconSize="Size16" />
-                  <TextBlock Text="重试" VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
-              <Button Classes="graphAction iconOnly rerun" ToolTip.Tip="从此节点重新运行（先检查，确认后用原参数新建记录）"
-                      AutomationProperties.Name="从此节点重新运行" CommandParameter="{Binding}" IsVisible="{Binding CanRerun}"
-                      Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution.RequestRerunCommand}">
-                <fi:FluentIcon Icon="ArrowClockwise" IconSize="Size16" />
-              </Button>
-              <Button Classes="graphAction review" IsVisible="{Binding IsReviewNode}"
-                      ToolTip.Tip="打开人工审核" AutomationProperties.Name="打开人工审核"
-                      Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).FocusReviewCommand}">
-                <TextBlock Text="审核" VerticalAlignment="Center" />
-              </Button>
-              <Button Classes="graphAction iconOnly" IsVisible="{Binding CanOpenSubgraph}"
-                      ToolTip.Tip="查看子图" AutomationProperties.Name="查看子图" CommandParameter="{Binding}"
-                      Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).OpenSubgraphCommand}">
-                <fi:FluentIcon Icon="Flowchart" IconSize="Size16" />
-              </Button>
-              <Button Classes="graphAction iconOnly"
-                      ToolTip.Tip="查看节点日志" AutomationProperties.Name="查看节点日志" CommandParameter="{Binding}"
-                      IsVisible="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).HasRun}"
-                      Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).OpenStepLogsCommand}">
-                <fi:FluentIcon Icon="DocumentText" IconSize="Size16" />
-              </Button>
-            </StackPanel>
-          </Grid>
-          <ProgressBar Classes="stepProgress" Minimum="0" Maximum="100" Value="{Binding Progress}"
-                       IsVisible="{Binding ShowProgress}" IsIndeterminate="{Binding IsProgressIndeterminate}" />
-        </Panel>
-      </Border>
-    </DataTemplate>
-    <!-- Stage：标题行固定 40px（横向主图连线锚点 = 20），说明行放并行路数与进入条件 -->
-    <DataTemplate x:Key="GraphStageTemplate" x:DataType="vm:AutomationStepItemViewModel">
-      <Panel>
-        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource GraphStepTemplate}" IsVisible="{Binding !HasStageHeader}" />
-        <Border Classes="graphStage" IsVisible="{Binding HasStageHeader}"
-                Classes.running="{Binding IsRunning}" Classes.failed="{Binding IsFailed}" Classes.review="{Binding IsReview}">
-          <StackPanel>
-            <graphs:WidthNeutralDecorator Height="40">
-              <Grid Margin="12,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <Panel VerticalAlignment="Center">
-                  <CheckBox Classes="runSelect" MinWidth="0" Padding="0" VerticalAlignment="Center" AutomationProperties.Name="选择运行此步骤"
-                            ToolTip.Tip="勾选后只运行所选步骤，其余本次跳过" IsChecked="{Binding IsRunSelected, Mode=OneWay}"
-                            Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).ToggleRunStepCommand}" CommandParameter="{Binding}">
-                    <CheckBox.IsVisible>
-                      <MultiBinding Converter="{x:Static BoolConverters.And}">
-                        <Binding Path="$parent[UserControl].((vm:AutomationPageViewModel)DataContext).IsSelectingSteps" />
-                        <Binding Path="CanSelectForRun" />
-                      </MultiBinding>
-                    </CheckBox.IsVisible>
-                  </CheckBox>
-                  <fi:FluentIcon Classes="stateIcon" Icon="{Binding StateIcon}" IconSize="Size16"
-                                 Classes.pending="{Binding IsPending}" Classes.running="{Binding IsRunning}" Classes.review="{Binding IsReview}"
-                                 Classes.succeeded="{Binding IsSucceeded}" Classes.failed="{Binding IsFailed}" Classes.cancelled="{Binding IsCancelled}">
-                    <fi:FluentIcon.IsVisible>
-                      <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                        <Binding Path="!$parent[UserControl].((vm:AutomationPageViewModel)DataContext).IsSelectingSteps" />
-                        <Binding Path="!CanSelectForRun" />
-                      </MultiBinding>
-                    </fi:FluentIcon.IsVisible>
-                  </fi:FluentIcon>
-                </Panel>
-                <TextBlock Grid.Column="1" Classes="stageTitle" Text="{Binding StageTitle}" ToolTip.Tip="{Binding StageTitle}"
-                           Classes.skipped="{Binding IsSkipped}" Classes.cancelled="{Binding IsCancelled}" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="stageState" Text="{Binding StatusLabel}"
-                             Classes.running="{Binding IsRunning}" Classes.failed="{Binding IsFailed}" Classes.review="{Binding IsReview}" />
-                  <Button Classes="graphAction iconOnly" ToolTip.Tip="查看阶段日志" AutomationProperties.Name="查看阶段日志"
-                          IsVisible="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).HasRun}"
-                          Command="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).OpenStepLogsCommand}" CommandParameter="{Binding}">
-                    <fi:FluentIcon Icon="DocumentText" IconSize="Size16" />
-                  </Button>
-                </StackPanel>
-              </Grid>
-            </graphs:WidthNeutralDecorator>
-            <graphs:WidthNeutralDecorator IsVisible="{Binding HasStageNote}">
-              <StackPanel Margin="12,0,12,8" Orientation="Horizontal" Spacing="6">
-                <Border Classes="graphChip" IsVisible="{Binding IsParallel}">
-                  <TextBlock Text="{Binding ParallelCaption}" />
-                </Border>
-                <TextBlock Classes="stepMeta" VerticalAlignment="Center" Text="{Binding StageCondition}" IsVisible="{Binding HasFinalizationCondition}" />
-              </StackPanel>
-            </graphs:WidthNeutralDecorator>
-            <ItemsControl Margin="8,0,8,8" IsVisible="{Binding IsStage}" ItemsSource="{Binding Children}" ItemTemplate="{StaticResource GraphStepTemplate}">
-              <ItemsControl.ItemsPanel><ItemsPanelTemplate><graphs:DependencyGraphPanel Classes="automationStage" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            </ItemsControl>
-            <ContentControl Margin="8,0,8,8" Width="236" Content="{Binding}" ContentTemplate="{StaticResource GraphStepTemplate}" IsVisible="{Binding IsRecovery}" />
-          </StackPanel>
-        </Border>
-      </Panel>
-    </DataTemplate>
-  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="Border.launchRow">
       <Setter Property="Background" Value="{DynamicResource BgContentBrush}" />
@@ -1043,7 +905,7 @@
                 <ContentControl x:Name="PlanHost" Grid.Row="2" Content="{Binding PlanContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
-<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Visible">
+<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <ScrollViewer.IsVisible>
                     <MultiBinding Converter="{x:Static BoolConverters.And}">
                       <Binding Path="!HasRun" />
@@ -1053,9 +915,8 @@
                   <StackPanel Margin="20,16" Spacing="12">
                   <TextBlock Text="{Binding Editor.PlanPreviewError}" IsVisible="{Binding Editor.HasPlanPreviewError}"
                              Foreground="{DynamicResource TextDangerBrush}" TextWrapping="Wrap" />
-                  <ItemsControl ItemsSource="{Binding Editor.PlanPreview, FallbackValue={x:Null}}" ItemTemplate="{StaticResource GraphStageTemplate}">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><graphs:DependencyGraphPanel Classes="automationLane" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                  </ItemsControl>
+                  <views:AutomationFlowView Steps="{Binding Editor.PlanPreview, FallbackValue={x:Null}}"
+                                            NodeMode="{Binding ShowNodeGraph}" />
                   </StackPanel>
                 </ScrollViewer>
     </DataTemplate>
@@ -1066,7 +927,7 @@
                     <ContentControl x:Name="WorkflowHost" Grid.Row="2" Content="{Binding WorkflowContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
-<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Visible">
+<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                       <ScrollViewer.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">
                           <Binding Path="HasRun" />
@@ -1089,9 +950,9 @@
                           </StackPanel>
                         </Border>
                         <TextBlock Classes="textMeta" Text="这次运行在开始前就结束了，没有执行任何步骤。" IsVisible="{Binding !HasSteps}" />
-                        <ItemsControl ItemsSource="{Binding Steps}" ItemTemplate="{StaticResource GraphStageTemplate}">
-                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><graphs:DependencyGraphPanel Classes="automationLane" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        </ItemsControl>
+                        <views:AutomationFlowView DataContext="{Binding $parent[views:AutomationPageView].((vm:AutomationPageViewModel)DataContext)}"
+                                                  x:DataType="vm:AutomationPageViewModel"
+                                                  Steps="{Binding SelectedRun.Steps}" NodeMode="{Binding ShowNodeGraph}" />
                         <Border x:Name="DeferredReviewPanel" IsVisible="{Binding HasReview}" Padding="16" CornerRadius="8" BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="1" Background="{DynamicResource BgSurfaceBrush}"
                                 MaxWidth="900" HorizontalAlignment="Stretch">
                           <StackPanel Spacing="12">
@@ -1172,10 +1033,8 @@
                           <TextBlock Classes="textBody" FontWeight="SemiBold" Text="{Binding SubgraphTitle}" VerticalAlignment="Center" />
                         </StackPanel>
                       </Border>
-                      <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Visible" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl Margin="20,16" ItemsSource="{Binding SubgraphSteps}" ItemTemplate="{StaticResource GraphStageTemplate}">
-                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><graphs:DependencyGraphPanel Classes="automationLane" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        </ItemsControl>
+                      <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <views:AutomationFlowView Margin="20,16" Steps="{Binding SubgraphSteps}" NodeMode="{Binding ShowNodeGraph}" />
                       </ScrollViewer>
                     </Grid>
     </DataTemplate>

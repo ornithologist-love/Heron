@@ -4,6 +4,9 @@ namespace Heron.Pregel.Automation;
 
 public enum AutomationTaskAvailability { Available, TemplateNotLoaded, TemplateLoadFailed, ValidationFailed, InvalidTask, TemplateNeedsReload }
 
+/// <summary>Registered definition and effective triggers. No run details or admission checks.</summary>
+public sealed record AutomationTaskRegistration(AutomationTask Task, IAutomationTemplate? Template);
+
 /// <summary>Live view of one task for the automation page.</summary>
 public sealed record AutomationTaskView(
     AutomationTask Task,
@@ -186,6 +189,17 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         });
     }
 
+    /// <summary>Lightweight registry for catalog polling. Execution still validates the selected task.</summary>
+    public IReadOnlyList<AutomationTaskRegistration> TaskRegistrations
+    {
+        get
+        {
+            lock (_gate)
+                return EffectiveTasksLocked().Select(task =>
+                    new AutomationTaskRegistration(task, _templates.GetValueOrDefault(task.TemplateId))).ToArray();
+        }
+    }
+
     public IReadOnlyList<AutomationTaskView> Tasks
     {
         get
@@ -242,8 +256,12 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 ? active.Record : _store.FindRun(taskId, runId);
     }
 
-    public AutomationRunRecord? FindRemoteRun(string taskId, string remoteRequestId) =>
-        History(taskId).FirstOrDefault(record => record.RemoteRequestId == remoteRequestId);
+    public AutomationRunRecord? FindRemoteRun(string taskId, string remoteRequestId)
+    {
+        lock (_gate)
+            return HistorySummaries(taskId).FirstOrDefault(record => record.RemoteRequestId == remoteRequestId) is { } match
+                ? FindRun(taskId, match.RunId) : null;
+    }
 
     public bool MarkRemoteReported(string taskId, string runId)
     {
@@ -1083,9 +1101,23 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         if (!IsActive) throw new InvalidOperationException("自动化未启用");
     }
 
-    /// <summary>Called outside the host lock when the last tracked execution has unwound.</summary>
+    /// <summary>Called outside the host lock once local and external executions have released their leases.</summary>
     public Action? OnExecutionsDrained { get; init; }
     private int _executions;
+    private bool _drainPending;
+
+    private void NotifyIfDrained()
+    {
+        if (OnExecutionsDrained == null) return;
+        lock (_gate)
+        {
+            // Terminal records can be published before their owner releases admission.
+            // The existing external monitor retries a contended probe on its next pass.
+            if (!_drainPending || _executions != 0 || _store.ProbeMaintenanceGate().Length != 0) return;
+            _drainPending = false;
+        }
+        OnExecutionsDrained();
+    }
 
     private void Track(Task task, bool execution = false)
     {
@@ -1096,13 +1128,12 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         }
         _ = task.ContinueWith(t =>
         {
-            bool drained;
             lock (_gate)
             {
                 _running.Remove(t);
-                drained = execution && --_executions == 0;
+                if (execution && --_executions == 0) _drainPending = true;
             }
-            if (drained) OnExecutionsDrained?.Invoke();
+            if (execution) NotifyIfDrained();
             if (t.Exception != null) Serilog.Log.Warning(t.Exception, "[Automation] background task failed");
         }, TaskScheduler.Default);
     }

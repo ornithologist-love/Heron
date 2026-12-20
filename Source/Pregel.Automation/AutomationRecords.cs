@@ -142,7 +142,7 @@ public static class AutomationJson
 /// <summary>
 /// File layout under <c><see cref="AutomationRuntime.DataRoot" />/automation</c>:
 /// <c>tasks.json</c> (definitions, one file) and <c>history/{taskId}.jsonl</c> (latest runs, one line each).
-/// All writes are atomic replace; all calls are serialized by the owner.
+/// Each running record can also have a newer, atomically replaced per-run progress snapshot.
 /// </summary>
 public sealed partial class AutomationStore(string root)
 {
@@ -151,9 +151,6 @@ public sealed partial class AutomationStore(string root)
     private readonly object _gate = new();
     private AutomationDocument? _baseline;
     private (bool Exists, DateTime Written, long Length)? _documentStamp;
-    private readonly Dictionary<string, (DateTime LastWriteTimeUtc, long Length, IReadOnlyList<AutomationRunRecord> Records)>
-        _historyCache = new(StringComparer.Ordinal);
-
     // All document/history read-modify-write operations share a process-independent gate.
     public IDisposable BeginUpdate(TimeSpan? timeout = null)
     {
@@ -306,10 +303,9 @@ public sealed partial class AutomationStore(string root)
     private static AutomationDocument Copy(AutomationDocument document) => document with
     { Tasks = document.Tasks.ToList(), TaskOrder = document.TaskOrder.ToList(), ImportedTemplates = document.ImportedTemplates.ToList() };
 
-    public IReadOnlyList<AutomationRunRecord> History(string taskId) => ReadHistory(taskId, summariesOnly: false);
-
     public AutomationRunRecord? FindRemoteRun(string taskId, string remoteRequestId) =>
-        History(taskId).FirstOrDefault(record => record.RemoteRequestId == remoteRequestId);
+        HistorySummaries(taskId).FirstOrDefault(record => record.RemoteRequestId == remoteRequestId) is { } match
+            ? FindRun(taskId, match.RunId) : null;
 
     /// <summary>A terminal remote run is retained until its final snapshot and logs have been acknowledged.</summary>
     public bool MarkRemoteReported(string taskId, string runId)
@@ -322,111 +318,6 @@ public sealed partial class AutomationStore(string root)
             if (!record.RemoteReportComplete)
                 Upsert(record with { RemoteReportComplete = true, Revision = record.Revision + 1 });
             return true;
-        }
-    }
-
-    /// <summary>Cached list metadata; steps, task snapshots and review bodies are loaded only on demand.</summary>
-    public IReadOnlyList<AutomationRunRecord> HistorySummaries(string taskId) => ReadHistory(taskId, summariesOnly: true);
-
-    private IReadOnlyList<AutomationRunRecord> ReadHistory(string taskId, bool summariesOnly)
-    {
-        lock (_gate)
-        {
-            var file = HistoryFile(taskId);
-            var info = new FileInfo(file);
-            if (!info.Exists)
-            {
-                _historyCache.Remove(taskId);
-                return [];
-            }
-            var stamp = (info.LastWriteTimeUtc, info.Length);
-            if (summariesOnly && _historyCache.TryGetValue(taskId, out var cached) &&
-                cached.LastWriteTimeUtc == stamp.LastWriteTimeUtc && cached.Length == stamp.Length)
-                return cached.Records;
-            if (summariesOnly) _historyCache.Remove(taskId);
-
-            var records = new List<AutomationRunRecord>();
-            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            using (var reader = new StreamReader(stream))
-            {
-                while (reader.ReadLine() is { } line)
-                {
-                    if (line.Length == 0) continue;
-                    try
-                    {
-                        if (JsonSerializer.Deserialize<AutomationRunRecord>(line,
-                                summariesOnly ? AutomationJson.Summary : AutomationJson.Line) is { } record)
-                            records.Add(record);
-                    }
-                    catch (JsonException) { /* A torn line from a crash only loses that run. */ }
-                }
-            }
-            var snapshot = records.AsReadOnly();
-            // Atomic replacements from another Client/CLI invalidate the parsed snapshot.
-            // Do not cache a read if the file changed while it was being parsed.
-            info.Refresh();
-            if (summariesOnly && info.Exists && info.LastWriteTimeUtc == stamp.LastWriteTimeUtc && info.Length == stamp.Length)
-                _historyCache[taskId] = (stamp.LastWriteTimeUtc, stamp.Length, snapshot);
-            return snapshot;
-        }
-    }
-
-    public AutomationRunRecord? FindRun(string taskId, string runId)
-    {
-        lock (_gate)
-        {
-            var path = HistoryFile(taskId);
-            if (!File.Exists(path)) return null;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            while (reader.ReadLine() is { } line)
-            {
-                if (line.Length == 0) continue;
-                try
-                {
-                    if (JsonSerializer.Deserialize<AutomationRunRecord>(line, AutomationJson.Summary)?.RunId == runId)
-                        return JsonSerializer.Deserialize<AutomationRunRecord>(line, AutomationJson.Line);
-                }
-                catch (JsonException) { /* Match History's handling of torn lines. */ }
-            }
-            return null;
-        }
-    }
-
-    /// <summary>Inserts or replaces a run (matched by id) and keeps the newest <see cref="HistoryLimit"/>.</summary>
-    public void Upsert(AutomationRunRecord record)
-    {
-        lock (_gate)
-        {
-            using var update = BeginUpdate();
-            var path = HistoryFile(record.TaskId);
-            var existing = new List<(AutomationRunRecord Summary, string RawLine)>();
-            if (File.Exists(path))
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                while (reader.ReadLine() is { } line)
-                {
-                    if (line.Length == 0) continue;
-                    try
-                    {
-                        if (JsonSerializer.Deserialize<AutomationRunRecord>(line, AutomationJson.Summary) is { } summary
-                            && summary.RunId != record.RunId)
-                            existing.Add((summary, line));
-                    }
-                    catch (JsonException) { /* Match History's handling of torn lines. */ }
-                }
-            }
-            existing.Add((record, JsonSerializer.Serialize(record, AutomationJson.Line)));
-            // Retain remote evidence until the server has received the terminal snapshot and all logs.
-            var retained = existing.Where(item => !item.Summary.IsFinished
-                || item.Summary.RemoteRequestId != null && !item.Summary.RemoteReportComplete);
-            var kept = retained.Concat(existing.Where(item => item.Summary.IsFinished
-                    && (item.Summary.RemoteRequestId == null || item.Summary.RemoteReportComplete))
-                .OrderBy(item => item.Summary.QueuedAt).TakeLast(HistoryLimit))
-                .OrderBy(item => item.Summary.QueuedAt);
-            WriteAtomic(path, string.Join('\n', kept.Select(item => item.RawLine)) + "\n");
-            _historyCache.Remove(record.TaskId);
         }
     }
 
@@ -451,7 +342,12 @@ public sealed partial class AutomationStore(string root)
         {
             using var update = BeginUpdate();
             var file = HistoryFile(taskId);
-            if (File.Exists(file)) File.Delete(file);
+            if (CurrentIndex(taskId) is { } index)
+            {
+                File.Delete(file);
+                foreach (var line in index.Lines.Where(row => Executing(row.Record)))
+                    File.Delete(ProgressFile(taskId, line.Record.RunId));
+            }
             _historyCache.Remove(taskId);
         }
     }
@@ -464,19 +360,44 @@ public sealed partial class AutomationStore(string root)
         return Path.Combine(HistoryDirectory, taskId + ".jsonl");
     }
 
-    private string CancellationFile(string taskId, string runId)
+    private string CancellationFile(string taskId, string runId) => RunFile(taskId, runId) + ".cancel";
+
+    private string RunFile(string taskId, string runId)
     {
         if (string.IsNullOrEmpty(runId) || runId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_'))
             throw new ArgumentException("运行 ID 无效", nameof(runId));
-        return HistoryFile(taskId) + "." + runId + ".cancel";
+        return HistoryFile(taskId) + "." + runId;
     }
 
-    public static void WriteAtomic(string path, string content)
+    public static void WriteAtomic(string path, string content) =>
+        WriteAtomic(path, file =>
+        {
+            using var writer = new StreamWriter(file);
+            writer.Write(content);
+        });
+
+    private static void WriteAtomic(string path, Action<FileStream> write)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temporary, content);
-        File.Move(temporary, path, overwrite: true);
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                write(file);
+            // MoveFileEx cannot overwrite an open destination on Windows even with
+            // FileShare.Delete. ReplaceFile lets readers finish on the old generation.
+            if (OperatingSystem.IsWindows() && File.Exists(path))
+                File.Replace(temporary, path, destinationBackupFileName: null);
+            else
+                File.Move(temporary, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { Serilog.Log.Warning(error, "[Automation] failed to remove temporary write {Path}", temporary); }
+            throw;
+        }
     }
 
     public static string ReadShared(string path)

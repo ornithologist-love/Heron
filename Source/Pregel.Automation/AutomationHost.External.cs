@@ -29,6 +29,7 @@ public sealed partial class AutomationHost
         }
         if (triggersChanged) Reschedule();
         else if (changed) Changed?.Invoke();
+        NotifyIfDrained();
     }
 
     private bool RefreshExternalRunsLocked()
@@ -44,22 +45,33 @@ public sealed partial class AutomationHost
         {
             var history = _store.HistorySummaries(task.Id);
             _observedHistory.TryGetValue(task.Id, out var previousHistory);
-            // Terminal snapshots are immutable and cached by the store. Live owners still need
-            // checking even without a file write: a crashed CLI cannot publish its final status.
-            if (ReferenceEquals(history, previousHistory) && !history.Any(record =>
-                    !record.IsFinished && record.Status != AutomationRunStatus.AwaitingReview && !_active.ContainsKey(record.RunId)))
-                continue;
-            using var update = _store.BeginUpdate();
-            history = _store.HistorySummaries(task.Id);
+            // Snapshot reads use atomic generations. Only recovery can write, so a live
+            // CLI never has to compete with the monitor for the cross-process mutex.
             var recovered = false;
-            foreach (var run in history)
-                if (!_active.ContainsKey(run.RunId) && !ReferenceEquals(RecoverInterrupted(run, task), run)) recovered = true;
-            if (recovered) history = _store.HistorySummaries(task.Id);
+            if (history.Any(run => !run.IsFinished && run.Status != AutomationRunStatus.AwaitingReview
+                && !_active.ContainsKey(run.RunId) && !run.OwnerIsAlive))
+            {
+                using var update = _store.BeginUpdate();
+                history = _store.HistorySummaries(task.Id);
+                foreach (var run in history)
+                    if (!_active.ContainsKey(run.RunId) && !ReferenceEquals(RecoverInterrupted(run, task), run)) recovered = true;
+                if (recovered) history = _store.HistorySummaries(task.Id);
+            }
+            if (ReferenceEquals(history, previousHistory)) continue;
             if (recovered || previousHistory == null || previousHistory.Count != history.Count ||
                 !previousHistory.Zip(history).All(pair => pair.First.RunId == pair.Second.RunId &&
                     pair.First.Revision == pair.Second.Revision && pair.First.Status == pair.Second.Status))
             {
                 changed = true;
+                // Ignore startup history, reports acknowledged after completion and our own Track callback.
+                // A short-lived CLI may start and finish between two observations.
+                if (OnExecutionsDrained != null && history.Any(run =>
+                        (run.IsFinished || run.Status == AutomationRunStatus.AwaitingReview)
+                        && run.OwnerProcessId > 0
+                        && (run.OwnerProcessId != Environment.ProcessId || run.OwnerStartedUtcTicks != ProcessStartedUtcTicks)
+                        && previousHistory?.Any(old => old.RunId == run.RunId
+                            && (old.IsFinished || old.Status == AutomationRunStatus.AwaitingReview && !run.IsFinished)) != true))
+                    _drainPending = true;
             }
             _observedHistory[task.Id] = history;
         }
