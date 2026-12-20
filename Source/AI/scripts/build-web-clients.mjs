@@ -66,7 +66,8 @@ function assets(inputs) {
         const filename = path.relative(source, args.path).replaceAll('\\', '/')
         const result = transform({ filename, code: await fs.readFile(args.path),
           minify: true, cssModules: { pattern: '[hash]_[local]' } })
-        const names = Object.fromEntries(Object.entries(result.exports).map(([key, value]) => [key, value.name]))
+        // Native CSS module exports have no stable iteration order. Keep chunk revisions reproducible.
+        const names = Object.fromEntries(Object.keys(result.exports).sort().map(key => [key, result.exports[key].name]))
         const css = result.code.toString().replace(/url\(\s*["']?(\.\.?\/[^)"']+\.png)["']?\s*\)/g,
           (_, relative) => 'url(data:image/png;base64,' + readFileSync(path.resolve(path.dirname(args.path), relative)).toString('base64') + ')')
         return { loader: 'js', contents: [
