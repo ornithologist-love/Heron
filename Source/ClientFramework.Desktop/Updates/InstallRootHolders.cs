@@ -17,10 +17,18 @@ public static class InstallRootHolders
 {
     /// <summary>Throws with holding processes when any process outside the host's tree holds the install root.</summary>
     /// <remarks>A query that cannot run is logged and does not block the update.</remarks>
-    public static async Task EnsureFreeAsync(
+    public static Task EnsureFreeAsync(
         string? rootDirectory = null,
         string? fileLocksmithCliPath = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CheckAsync(rootDirectory, fileLocksmithCliPath, null, cancellationToken);
+
+    /// <summary>Check for unrelated blockers before interrupting known processes. Call EnsureFreeAsync after they exit.</summary>
+    public static Task EnsureNoOtherHoldersAsync(IReadOnlySet<int> pendingExit, CancellationToken cancellationToken) =>
+        CheckAsync(null, null, pendingExit, cancellationToken);
+
+    private static async Task CheckAsync(string? rootDirectory, string? fileLocksmithCliPath,
+        IReadOnlySet<int>? pendingExit, CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsWindows()) return;
         var root = rootDirectory;
@@ -48,9 +56,7 @@ public static class InstallRootHolders
         }
 
         var own = WebView2ProcessLifetime.FindDescendantProcessIds([Environment.ProcessId]);
-        var foreign = holders
-            .Where(holder => holder.Pid != Environment.ProcessId && !own.Contains(holder.Pid))
-            .ToList();
+        var foreign = BlockingHolders(holders, Environment.ProcessId, own, pendingExit, IsStillRunning);
         if (foreign.Count == 0) return;
 
         foreach (var holder in foreign)
@@ -58,6 +64,23 @@ public static class InstallRootHolders
         throw new InvalidOperationException("以下程序占用了安装目录，现在更新会失败："
             + string.Join("；", foreign.Select(holder => $"{holder.Name}（PID {holder.Pid}，{holder.File}）"))
             + "。请关闭它们后重试；VS Code 可执行「Developer: Reload Window」。");
+    }
+
+    internal static List<InstallRootHolder> BlockingHolders(IEnumerable<InstallRootHolder> holders, int hostPid,
+        IReadOnlySet<int> descendants, IReadOnlySet<int>? pendingExit, Func<int, bool> isRunning) =>
+        holders.Where(holder => holder.Pid != hostPid && !descendants.Contains(holder.Pid)
+            && pendingExit?.Contains(holder.Pid) != true && isRunning(holder.Pid)).ToList();
+
+    // The scan is a snapshot. Short-lived processes may be gone by the time the query returns.
+    private static bool IsStillRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+        catch (Win32Exception) { return true; } // Inaccessible is not evidence of exit.
     }
 
     public static List<InstallRootHolder> ParseFileLocksmithJson(string json, int excludePid)

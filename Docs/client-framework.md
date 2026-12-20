@@ -27,6 +27,12 @@ covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/
   - **桌面基础设施**：涵盖运行日志、诊断窗口、实时日志查看器、原生 WebView 环境与生命周期、字体回退、Velopack 更新与安装目录占用检查、桌面通知、主题切换、开机自启与单实例激活。宿主在使用日志或 WebView 存储前通过 `ClientHostProfile.Configure` 注入显示名称、日志前缀、目录路径及主题持久化回调。包内随附 WebView2 Core 互操作程序集及许可证，确保源码构建与 NuGet 消费获得一致的运行时文件。日志默认级别为 `Information`（`Microsoft` 类别为 `Warning`），可通过环境变量 `HERON_LOG_LEVEL`、`HERON_LOG_OVERRIDES` 或 `ClientLogging.Levels` 覆盖。
   - **页面承载与隐藏保活**：`PluginPageHost` 将声明常驻的页面（如原生 WebView）叠放在同一布局格内，切换导航或隐藏插件时保持挂载状态与后台任务生命周期，仅当前激活页面可见且可接收命中测试（Hit Test）。常规原生页由 `NativePageDeck` 承载：首次访问时懒创建并常驻于视觉树，切页仅切换 `IsVisible` 而不卸载视觉树或重建控件，同时通过 `NativePageActivity` 响应可见性变化暂停/恢复页内刷新；插件通过 `TryReleaseView` 成功释放视图时，宿主同步移除对应缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时可显式清理对应缓存视图。
 
+<a id="install-root-check"></a>
+
+## 安装目录占用检查
+
+Windows 宿主在中断已识别的进程前，可以先检查安装目录中是否还有其他占用。预检仅按宿主指定的 PID 暂缓检查待退出进程。等这些进程退出后，宿主须重新扫描，终检不沿用暂缓名单。两次检查都忽略已退出的进程，保留同名外部进程的占用。
+
 <a id="native-webview-page-visibility"></a>
 
 ## 原生 WebView 页面可见性
