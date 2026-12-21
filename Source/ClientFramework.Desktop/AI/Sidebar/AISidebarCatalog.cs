@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace HeronAI.Sidebar;
 
@@ -219,7 +219,7 @@ public sealed partial class AISidebar
             var titleMatch = Match(session.Title);
             if (!titleMatch && !Match(name) && !Match(row.Id!)) continue;
             if (result.Count == catalog.Limit) { result.Add(new("heading", catalog.Labels["more"])); break; }
-            result.Add(new("session", session.Title.Length > 0 ? session.Title : catalog.Labels["untitled"], row.Id,
+            result.Add(new("session", session.Title.Length > 0 ? session.Title : catalog.Labels["untitled"], row.Id, row.Icon,
                 Selected: row.Selected, Archived: row.Archived, SearchResult: true, Status: row.Status,
                 StatusTitle: row.StatusTitle, ArchiveTitle: row.Archived ? row.ArchiveTitle : null,
                 Detail: name.Length == 0 ? catalog.Labels["ungrouped"] : name,

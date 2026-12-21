@@ -137,7 +137,7 @@ public partial class AISettingsView
                         if (entries.Length == 1 && group != main)
                             identity = Bar(ConnectorMark(Text(group, "icon")), identity);
                         ToolTip.SetTip(identity, Text(server, "name"));
-                        body.Children.Add(Line(identity, Connector(server, source, label)));
+                        body.Children.Add(Connector(identity, server, source, label));
                     }
                 }
             }
@@ -190,7 +190,7 @@ public partial class AISettingsView
         }
         _rows.Children.Add(Line(NameLabel("自定义 MCP 服务"), ActionButton("＋ 添加服务", AddServer)));
         foreach (var server in Items(data, "personal"))
-            _rows.Children.Add(Line(Hint(Text(server, "name") + "  " + Text(server, "origin")), Connector(server, null)));
+            _rows.Children.Add(Connector(Hint(Text(server, "name") + "  " + Text(server, "origin")), server, null));
     }
 
     private static Control Footer(TextBlock status, bool active, Control actions)
@@ -293,7 +293,7 @@ public partial class AISettingsView
         }
     }
 
-    private Control Connector(JsonNode server, JsonNode? plugin, string? title = null)
+    private Control Connector(Control identity, JsonNode server, JsonNode? plugin, string? title = null)
     {
         var name = Text(server, "name");
         var active = Flag(server, "active");
@@ -309,18 +309,31 @@ public partial class AISettingsView
             if (_connection != null) UpdateLoginButtons();
             actions.Children.Add(login);
         }
+        var tools = new Border { IsVisible = false };
         if (active)
-            actions.Children.Add(ActionButton("检查", async () =>
+        {
+            var toggle = SmallButton("管理工具 ▾");
+            toggle.Click += async (_, _) => await Run(async () =>
             {
-                status.Text = "检查中…";
-                try
+                if (tools.Child == null)
                 {
-                    var result = await Request("capabilities/mcp", new { name });
-                    status.Text = "已验证 · " + Items(result, "tools").Count() + " 个工具";
-                    ToolTip.SetTip(status, string.Join("\n", Items(result, "tools")));
+                    status.Text = "检查中…";
+                    try
+                    {
+                        var result = await Request("capabilities/mcp", new { name });
+                        tools.Child = ToolList(name, result, status);
+                    }
+                    catch
+                    {
+                        status.Text = "检查失败";
+                        throw;
+                    }
                 }
-                catch (Exception e) when (e is HttpRequestException or InvalidOperationException) { status.Text = "连接异常"; }
-            }));
+                tools.IsVisible = !tools.IsVisible;
+                toggle.Content = tools.IsVisible ? "收起工具 ▴" : "管理工具 ▾";
+            });
+            actions.Children.Add(toggle);
+        }
         if (Flag(server, "custom"))
         {
             Task Change(string action) => Save("capabilities/custom/" + action, HttpMethod.Post,
@@ -335,7 +348,7 @@ public partial class AISettingsView
             actions.Children.Add(remove);
             actions.Children.Add(confirm);
         }
-        return Footer(status, active, actions);
+        return new StackPanel { Spacing = 6, Children = { Line(identity, Footer(status, active, actions)), tools } };
     }
 
     private Task AddServer()

@@ -48,6 +48,21 @@
   border-radius: var(--dsw-radius-lg);
 }
 
+.toolList > li:nth-child(odd) {
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.list.toolList > li {
+  padding: 6px 8px;
+  border: 0;
+}
+
+.toolList {
+  max-height: max(180px, 100dvh - 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .list > li {
   padding: 15px 0;
 }

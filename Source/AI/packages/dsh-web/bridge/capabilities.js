@@ -22,7 +22,10 @@ export function installCapabilities(ctx, host) {
       await changed()
     },
     async probe(name, signal) {
-      return (await host.api('capabilities/mcp', { name }, 'POST', signal)).tools
+      return host.api('capabilities/mcp', { name }, 'POST', signal)
+    },
+    async saveTools(name, rule) {
+      await host.api('capabilities/mcp/tools', { name, rule })
     },
   })
 }

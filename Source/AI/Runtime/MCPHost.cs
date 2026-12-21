@@ -61,7 +61,7 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
             var revision = Volatile.Read(ref Generation);
             if (Client == null || Published == revision) return;
             var listed = await Client.ListToolsAsync(cancellationToken: token);
-            var prefix = Server.ServerName == "" ? "mcp_" : $"mcp__{Server.ServerName}__";
+            var prefix = Server.Prefix;
             if (listed.Select(tool => tool.Name).Distinct(StringComparer.Ordinal).Count() != listed.Count)
                 throw new InvalidOperationException("Duplicate tool name.");
             Tools = listed.Select(tool => (AITool)new ApprovalRequiredAIFunction(
@@ -92,6 +92,8 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     {
         protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
         {
+            if (!connection.Server.Allows(Name))
+                throw new InvalidOperationException("MCP tool disabled.");
             if (revision != Volatile.Read(ref connection.Generation) || connection.Client == null)
                 throw new InvalidOperationException("MCP connection or tool list changed. Request approval again.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -111,7 +113,8 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     public string? Issue(string name) => _connections.FirstOrDefault(c => c.Server.ServerName == name)?.Issue;
     public string[] Available => _connections.Where(c => c.Client != null && c.Tools.Length != 0)
         .Select(c => c.Server.ServerName).ToArray();
-    public IEnumerable<AITool> Catalog => _connections.SelectMany(c => c.Tools);
+    public IEnumerable<AITool> Catalog => _connections.SelectMany(c => c.Tools.Where(t => c.Server.Allows(t.Name)));
+    public string[] ToolNames() => _connections.SelectMany(c => c.Tools).Select(t => t.Name).Order().ToArray();
     private FunctionInvokingChatClient? _dispatcher;
     private AITool[] _otherTools = [];
 

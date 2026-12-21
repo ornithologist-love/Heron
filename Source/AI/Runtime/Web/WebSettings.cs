@@ -19,7 +19,9 @@ internal sealed record WebSettings
     public string? ModelGatewayMode { get; init; }
     public bool AllowAgentOrchestration { get; init; } = true;
     public string? ShellToken { get; init; }
+    internal Bridge? DesktopTools { get; set; }
     internal Bridge? Desktop { get; set; }
+    internal MCPToolPolicies? ToolPolicies { get; init; }
     internal MCPHost.Persistent? PersistentMcp { get; set; }
     public string? ReadyFile { get; init; }
     public string HostTheme { get; init; } = "light";
@@ -87,6 +89,7 @@ internal sealed record WebSettings
         return config with
         {
             StateDir = state, Workspace = workspace, Port = port, ShellToken = token,
+            ToolPolicies = new MCPToolPolicies(Path.Combine(state, "maf", "web", "mcp-tools.json")),
             ConfigurationFile = file == null ? null : Path.GetFullPath(file),
             IdentityFile = Location("--identity-file", config.IdentityFile), LocalRoot = Location("--local-root", config.LocalRoot),
             HostEdition = values.GetValueOrDefault("--host-edition") ?? config.HostEdition,
@@ -154,6 +157,7 @@ internal sealed record WebSettings
         var reserved = ReservedMcpEndpoints.Select(value => Listener(new Uri(value))).ToHashSet();
         return configured.Concat(custom).Concat(Plugins.Servers())
             .DistinctBy(s => s.ServerName, StringComparer.OrdinalIgnoreCase)
-            .Where(s => s.Url == null || !reserved.Contains(Listener(new Uri(s.Url)))).ToArray();
+            .Where(s => s.Url == null || !reserved.Contains(Listener(new Uri(s.Url))))
+            .Select(s => s with { ToolPolicies = ToolPolicies }).ToArray();
     }
 }

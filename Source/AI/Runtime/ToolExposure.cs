@@ -11,7 +11,7 @@ internal sealed class ToolExposure
     public readonly AIFunction SearchTool;
 
     public ToolExposure() => SearchTool = AIFunctionFactory.Create(Search, name: "tool_search",
-        description: "Find deferred tools by name or keywords (memory, skill resources/scripts, sidebar, automation, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
+        description: "Find deferred tools by name or keywords (skill resources/scripts, sidebar, automation, desktop plugins, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
 
     public bool Visible(AITool tool)
     {
@@ -51,7 +51,6 @@ internal sealed class ToolExposure
     private static string Keywords(string name) => name switch
     {
         _ when name.StartsWith("todos_") => "todo plan 待办 计划",
-        _ when name.StartsWith("file_memory_") => "记忆",
         _ when name.Contains("_skill_") => "技能",
         _ when name.Contains("automation") => "automation schedule 自动化 定时",
         "sidebar_open" => "侧栏",

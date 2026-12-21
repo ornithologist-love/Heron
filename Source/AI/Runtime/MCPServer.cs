@@ -5,6 +5,11 @@ using ModelContextProtocol.Client;
 
 internal sealed record MCPServer
 {
+    internal MCPToolPolicies? ToolPolicies { get; init; }
+    internal string Prefix => ServerName == "" ? "mcp_" : $"mcp__{ServerName}__";
+    internal bool Allows(string publishedName) =>
+        ToolPolicies == null || ToolPolicies.Get(ServerName).Allows(publishedName[Prefix.Length..]);
+
     public string ServerName { get; init; } = "";
     public string? Transport { get; init; }
     public string? Url { get; init; }

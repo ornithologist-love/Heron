@@ -261,7 +261,8 @@ public sealed partial class AIProductView
     private void PlaceNativeBrowser(NativeBrowserSeat seat)
     {
         if (seat.Tab == null) return;
-        if (seat.Bounds is not { } bounds || _ownerWindow is not { IsActive: true, IsVisible: true } owner ||
+        // Window deactivation doesn't hide the window or its native child surfaces.
+        if (seat.Bounds is not { } bounds || _ownerWindow is not { IsVisible: true } owner ||
             owner.WindowState == WindowState.Minimized || !_browser.IsEffectivelyVisible)
         {
             seat.Tab.Place(null);

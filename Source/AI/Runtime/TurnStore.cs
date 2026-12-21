@@ -31,7 +31,6 @@ internal sealed class TurnStore : IDisposable
     private string? _failure;
     public string? Failure => Volatile.Read(ref _failure);
     public void Fail(string reason) => Interlocked.CompareExchange(ref _failure, reason, null);
-    public string MemoryPath => Path.Combine(Path.GetDirectoryName(_head)!, "memory");
 
     public void MarkInteractive()
     {

@@ -90,6 +90,9 @@ internal static class WebHost
         if (!settings.GatewayOnly && settings.ShellToken != null &&
             Environment.GetEnvironmentVariable("HERON_DESKTOP_AUTOMATION") == "1")
             settings.Desktop = new Bridge();
+        if (!settings.GatewayOnly && settings.ShellToken != null &&
+            Environment.GetEnvironmentVariable("HERON_DESKTOP_TOOLS") == "1")
+            settings.DesktopTools = settings.Desktop ?? new Bridge();
         if (!settings.IsWorkspace(settings.Workspace)) throw new ArgumentException("Keep the workspace separate from runtime state.");
         var chatsPath = Directory.CreateDirectory(Path.Combine(settings.WebState, "chats")).FullName;
         using var lease = new FileStream(Path.Combine(settings.WebState, "owner"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
@@ -487,7 +490,7 @@ internal static class WebHost
                     }
                 }
             });
-        app.MapPost("/api/chats/{id}/fork", (string id, ForkChat input) =>
+        app.MapPost("/api/chats/{id}/fork", (string id, ForkChat input, HttpContext context) =>
         {
             var source = OpenChat(id);
             ChatDocument child;
@@ -501,7 +504,10 @@ internal static class WebHost
                     || doc.Rounds.Take(count).Any(r => r.Status == "running"))
                     return Results.Ok(new { unavailable = true });
                 var model = models.Get(doc.Model);
-                var readOnly = doc.ReadOnly || source.Permission == WebChat.FullAccess;
+                // Carry only the source session's confirmed local grant, never a remote tab grant or a global default.
+                var fullAccess = source.Permission == WebChat.FullAccess && !settings.GatewayOnly && !Remote(context) &&
+                    WorkspaceFiles.IsLocal(context) && ModelSettings.AllowsFullAccess(model);
+                var readOnly = source.Permission != "workspace-write";
                 var scope = settings.ChatScope(model, doc.Workspace);
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope,
                     [.. doc.Seed], [.. doc.Rounds.Take(count)])
@@ -511,7 +517,7 @@ internal static class WebHost
                         .Where(i => i.Role == "user" && i.ID != null && doc.Attachments.ContainsKey(i.ID))
                         .Select(i => i.ID!).Distinct().ToDictionary(key => key, key => doc.Attachments[key]),
                     Title = doc.Title, ForkRounds = count, Effort = doc.Effort, Fast = doc.Fast,
-                    Orchestrate = doc.Orchestrate
+                    Orchestrate = doc.Orchestrate, ConfirmedFullAccess = fullAccess
                 };
             }
             var chat = new WebChat(child, settings);
@@ -650,7 +656,7 @@ internal static class WebHost
         {
             try
             {
-                if (settings.Desktop is { } desktop)
+                if ((settings.Desktop ?? settings.DesktopTools) is { } desktop)
                 {
                     using var lifetime = new CancellationTokenSource();
                     await desktop.PumpAsync(lifetime);

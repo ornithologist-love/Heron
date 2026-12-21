@@ -73,6 +73,13 @@ test('skill and delegated workspace reads stay scoped on interactive EOF and una
     await symlink(skills, path.join(workspace, 'link'), 'junction')
     await writeFile(path.join(skills, 'outside.txt'), 'outside-marker')
     calls.length = seen.length
+    const first = calls.length
+    const images = ['win32', 'linux'].includes(process.platform)
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    if (images) {
+      await writeFile(path.join(workspace, 'fruit.png'), Buffer.from(png, 'base64'))
+      calls.push(['view_image', { path: 'fruit.png' }])
+    }
     calls.push(['Handoff', { agent: 'implementer', task: 'inspect fruit.txt' }],
       ['file_access_read', { fileName: 'fruit.txt' }], ['load_skill', { skillName: 'sample' }],
       ['file_access_read', { fileName: '../outside.txt' }], ['file_access_read', { fileName: 'link/outside.txt' }])
@@ -83,6 +90,11 @@ test('skill and delegated workspace reads stay scoped on interactive EOF and una
     batch.stdin.end('delegate')
     assert.equal((await once(batch, 'close'))[0], 0, errors)
     const worker = seen.at(-1)
+    if (images) {
+      assert.ok(seen[first].tools.some(t => t.function.name === 'view_image'))
+      assert.equal(seen[first + 1].messages.at(-1).content.find(p => p.type === 'image_url').image_url.url, 'data:image/png;base64,' + png)
+      assert.ok(!worker.tools.some(t => t.function.name === 'view_image'))
+    }
     assert.equal(seen.length, calls.length + 1)
     assert.match(JSON.stringify(worker.messages[0]), /You are implementer/)
     assert.ok(!worker.tools.some(t => /^(run_shell|file_access_write|Spawn|search_mcp_tools)$/.test(t.function.name)))

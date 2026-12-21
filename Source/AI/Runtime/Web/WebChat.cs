@@ -157,8 +157,6 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         WebHost.Activity(true);
         try
         {
-            if (workspaces.ByPath(original.Workspace) == null || !settings.IsWorkspace(original.Workspace))
-                throw new InvalidOperationException("工作区不可用，请先恢复工作区。");
             var rows = history.ForContinuation(original, token);
             var (window, output) = model.Provider.Limits();
             // Only the selected model produces the new checkpoint. A DSH checkpoint
@@ -180,10 +178,16 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             lock (Sync)
             {
                 token.ThrowIfCancellationRequested();
-                if (Deleted || document.Archived || workspaces.ByPath(original.Workspace) == null)
-                    throw new InvalidOperationException("会话或工作区已变更。");
-                var child = new ChatDocument(Guid.NewGuid().ToString(), model.ID, original.Workspace,
-                    original.ReadOnly || original.ConfirmedFullAccess, settings.ChatScope(model, original.Workspace),
+                if (Deleted || document.Archived) throw new InvalidOperationException("会话已变更。");
+                // Summarizing stored text needs no workspace. Only the new chat needs
+                // a live registration; never restore the old path or widen permissions.
+                var owner = workspaces.ByPath(original.Workspace);
+                var reuseWorkspace = owner != null && settings.IsWorkspace(owner.Path);
+                var workspace = reuseWorkspace ? owner!.Path : settings.Workspace;
+                if (!settings.IsWorkspace(workspace))
+                    throw new InvalidOperationException("默认工作区不可用，原会话已保留。");
+                var child = new ChatDocument(Guid.NewGuid().ToString(), model.ID, workspace,
+                    !reuseWorkspace || original.ReadOnly || original.ConfirmedFullAccess, settings.ChatScope(model, workspace),
                     [new("compaction", summary, prompt.ID, Status: "manual")], [])
                 {
                     Title = string.Concat(SingleLine(document.Title).EnumerateRunes().Take(72)) + " · 续聊",
@@ -689,6 +693,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     ? models.Options : [],
                 SharedFullAccess = fullAccess && !_fullAccess,
                 AdditionalRoots = members,
+                DesktopTools = localAgents && item.Agent == null ? settings.DesktopTools : null,
                 Desktop = local && request != null && item.Agent == null && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };

@@ -373,9 +373,18 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         var config = direct;
         if (config != null && role.Skills != null)
             config = config with { SelectedSkills = config.SelectedSkills?.Intersect(role.Skills).ToArray() ?? role.Skills };
-        RuntimeTools.Configure(config, web, options, store, mcp, browser != null, profile);
-        if (browser is BrowserRun && direct is { Workspace: not null, NoTools: false, Scheduled: false } &&
-            !profile.Unattended && (!profile.Root || direct.Interactive) && role.Allows("view_image") &&
+        if (root && _catalog.IsHost(name) && browser is BrowserRun { DesktopTools: { } pluginBridge } &&
+            direct is { Interactive: true, Scheduled: false, Restricted: false, NoTools: false, Workspace: { } workspace })
+        {
+            var reserved = mcp.Searchable.Concat(chatOptions.Tools ?? []).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            reserved.UnionWith(["tool_search", "view_image", "update_plan", "request_user_input"]);
+            var plugins = await DesktopPluginTool.ListAsync(pluginBridge, workspace, direct.ReadOnly || !profile.WritableRole, token);
+            mcp.DesktopTools = [.. mcp.DesktopTools, .. plugins.Where(t => role.Allows(t.Name) && reserved.Add(t.Name))];
+        }
+        RuntimeTools.Configure(config, web, options, mcp, browser != null, profile);
+        if (direct is { Workspace: not null, NoTools: false, Scheduled: false } &&
+            (browser is BrowserRun ? !profile.Root || direct.Interactive : browser is null && web is null && profile.Root) &&
+            !profile.Unattended && role.Allows("view_image") &&
             (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) &&
             !(selected?.Provider ?? direct.Provider).TextOnlyModels.Contains(selected?.Provider.Model ?? role.Model ?? direct.Provider.Model))
         {

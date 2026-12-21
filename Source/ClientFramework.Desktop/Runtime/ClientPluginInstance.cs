@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Heron.ClientFramework.Runtime;
 
 /// <summary>One private provider per package. Imported instances are registered as instances, never owned factories.</summary>
-public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
+public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext, IClientToolRegistration
 {
     private readonly PluginPackage _package;
     private readonly Assembly[] _shared;
@@ -70,6 +70,14 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
             _started++; // Stop is also required for a partially failed Start.
             await module.StartAsync(this, cancellationToken);
         }
+    }
+
+    public IDisposable RegisterTool(ClientAgentTool tool)
+    {
+        if (!_accepting) throw new InvalidOperationException("Plugin is stopping.");
+        var registration = _registry.RegisterTool(_package.Manifest.Id, tool);
+        _registrations.Add(registration);
+        return registration;
     }
 
     public IDisposable RegisterPage(ClientPluginPage page)

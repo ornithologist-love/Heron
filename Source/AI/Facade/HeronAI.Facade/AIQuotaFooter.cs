@@ -1,4 +1,4 @@
-using Avalonia.Markup.Xaml.MarkupExtensions;
+﻿using Avalonia.Markup.Xaml.MarkupExtensions;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -158,9 +158,10 @@ public sealed partial class AIQuotaFooter : StackPanel
     private static readonly Bitmap DeepSeek = Logo("deepseek");
     internal static Control DeepSeekMark() => Mark(DeepSeek);
 
-    private static Control Mark(Bitmap bitmap, IBrush? ink = null)
+    private static Control Mark(Bitmap bitmap, IBrush? ink = null, double size = double.NaN)
     {
-        var mask = new Border { OpacityMask = new ImageBrush(bitmap) { Stretch = Stretch.Uniform } };
+        var mask = new Border { Width = size, Height = size,
+            OpacityMask = new ImageBrush(bitmap) { Stretch = Stretch.Uniform } };
         if (ink != null) mask.Background = ink;
         else mask.Bind(Border.BackgroundProperty, new DynamicResourceExtension("TextSecondaryBrush"));
         return mask;
@@ -170,9 +171,10 @@ public sealed partial class AIQuotaFooter : StackPanel
     {
         "ksf" or "ksf-enterprise" => new Image { Source = _brand },
         "codebuddy" => new Image { Source = _billingIcon },
-        "codex" or "codex-native" => Mark(Logos["codex"]),
-        "cursor" or "acp-cursor" => Mark(Logos["cursor"]),
-        "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue),
+        // The sidebar's centered content slot does not stretch a childless mask.
+        "codex" or "codex-native" => Mark(Logos["codex"], size: 16),
+        "cursor" or "acp-cursor" => Mark(Logos["cursor"], size: 16),
+        "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue, size: 16),
         _ => null
     };
 

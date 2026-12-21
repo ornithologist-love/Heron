@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
@@ -25,11 +25,15 @@ internal static class WorkspaceFiles
 
     internal static void Local(HttpContext context)
     {
+        if (!IsLocal(context)) throw new UnauthorizedAccessException();
+    }
+
+    internal static bool IsLocal(HttpContext context)
+    {
         var headers = context.Request.Headers;
-        if (context.Connection.RemoteIpAddress is not { } peer || !IPAddress.IsLoopback(peer) ||
-            headers.ContainsKey("x-heron-workspace") || headers.ContainsKey("x-dsh-model-remote") || headers.ContainsKey("x-dsh-model-grant") ||
-            headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Forwarded-For"))
-            throw new UnauthorizedAccessException();
+        return context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
+            !headers.ContainsKey("x-heron-workspace") && !headers.ContainsKey("x-dsh-model-remote") && !headers.ContainsKey("x-dsh-model-grant") &&
+            !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
     }
 
     internal static bool CanReveal(WebSettings settings) =>

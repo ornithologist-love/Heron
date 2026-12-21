@@ -130,6 +130,7 @@ interface ManagedCatalog {
   status(name: string): string
   groupStatus(members: McpServerView[]): string
   actions(name: string, overview: boolean): ReactNode
+  toolPanel(name: string): ReactNode
   add(input: { name: string; transport: 'streamable-http' | 'sse'; url: string; oauth: boolean }): Promise<void>
 }
 
@@ -572,13 +573,16 @@ export function McpManagerSection({
             </div>
             <div className={styles.flatList}>
               {detail.services.map(service => (
-                <div key={service.id} className={styles.flatRow}>
+                <Fragment key={service.id}>
+                <div className={styles.flatRow}>
                   <div className={styles.flatRowInfo}>
                     <span className={styles.flatRowTitle}>{service.name}</span>
                     {service.meta && <span className={styles.flatRowMeta}>{service.meta}</span>}
                   </div>
                   {service.actions && <div className={styles.flatRowActions}>{service.actions}</div>}
                 </div>
+                {managed?.toolPanel(service.id)}
+                </Fragment>
               ))}
             </div>
           </section>
@@ -753,7 +757,8 @@ export function McpManagerSection({
           tone: derived.tone,
           actions: renderPrimaryAction(selectedSingle, pres.title),
           notice: renderLinkNotice(selectedSingle.serverName, derived.tone === 'error' ? selectedSingle.error : undefined),
-          tools: selectedSingle.toolNames?.map(name => ({ name })),
+          extra: managed?.toolPanel(selectedSingle.serverName),
+          tools: managed ? undefined : selectedSingle.toolNames?.map(name => ({ name })),
           maintenance: canMaintain ? (
             <>
               {derived.tone === 'connected' && (
@@ -818,7 +823,7 @@ export function McpManagerSection({
               </>
             ),
           })),
-          tools: managed && !selectedGroup.some(m => m.toolNames) ? undefined : allTools,
+          tools: managed ? undefined : allTools,
           maintenance: !managed && anyAuthorized ? (
             <>
               {selectedGroup.filter(m => m.authorized).map(m => (
@@ -948,6 +953,7 @@ export function McpManagerSection({
         status={managed?.status(server.serverName) ?? t(derived.statusKey)}
         tone={derived.tone}
         actions={renderPrimaryAction(server, pres.title)}
+        children={managed?.toolPanel(server.serverName)}
         onOpen={() => setSelectedId(id)}
       />
     )
@@ -1168,6 +1174,7 @@ export function McpManagerSection({
                       </Button>}
                     </div>
                   </div>
+                  {managed?.toolPanel(server.serverName)}
                   {renderLinkNotice(server.serverName)}
                 </Fragment>
               )

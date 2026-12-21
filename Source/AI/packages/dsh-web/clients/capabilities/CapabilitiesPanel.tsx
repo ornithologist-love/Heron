@@ -21,7 +21,10 @@ const zh = {
   title: '连接器', plugins: '已安装', refresh: '刷新', search: '搜索名称、描述或来源',
   loading: '正在读取…', failed: '无法读取清单，请检查本地配置后刷新。', empty: '暂无可显示的项目。', noMatch: '没有匹配的项目。',
   host: '宿主配置', bundled: '内置', personal: '个人安装', content: '内容包', required: '宿主必需',
-  enabled: '已启用', disabled: '已停用', inactive: '未加载', login: '待授权', check: '检查工具',
+  enabled: '已启用', disabled: '已停用', inactive: '未加载', login: '待授权', check: '管理工具',
+  allowNew: '默认启用新增工具', allowAll: '全部启用', blockAll: '全部禁用', findTool: '搜索工具名称',
+  allowShown: '启用匹配项', blockShown: '禁用匹配项', save: '保存', saved: '已保存', collapse: '收起工具',
+  toolHint: '保存后对所有工作区生效。停用的工具将从模型的搜索结果和可调用列表中移除。',
   checking: '正在检查…', unavailable: '检查失败，请检查服务状态或授权。', noTools: '服务未提供工具。', toggle: '切换插件包',
   toggleFailed: '更改未完成，请刷新后重试。', source: '管理来源',
   serversHint: '检查时会连接服务或启动本地进程，仅读取工具清单。',
@@ -36,7 +39,10 @@ const en: typeof zh = {
   title: 'Connectors', plugins: 'Installed', refresh: 'Refresh', search: 'Search by name, description or source',
   loading: 'Loading…', failed: 'Unable to load this list. Check the local configuration and refresh.', empty: 'Nothing to display.', noMatch: 'No matches.',
   host: 'Host configuration', bundled: 'Bundled', personal: 'Personal', content: 'Content', required: 'Required by host',
-  enabled: 'Enabled', disabled: 'Disabled', inactive: 'Not loaded', login: 'Sign-in required', check: 'Check tools',
+  enabled: 'Enabled', disabled: 'Disabled', inactive: 'Not loaded', login: 'Sign-in required', check: 'Manage tools',
+  allowNew: 'Enable new tools by default', allowAll: 'Enable all', blockAll: 'Disable all', findTool: 'Search tool names',
+  allowShown: 'Enable matches', blockShown: 'Disable matches', save: 'Save', saved: 'Saved', collapse: 'Hide tools',
+  toolHint: 'Applies across workspaces. Disabled tools are excluded from model searches and calls.',
   checking: 'Checking…', unavailable: 'Check the service or its authorization.', noTools: 'No tools advertised.', toggle: 'Toggle package',
   toggleFailed: 'Change failed. Refresh and try again.', source: 'Manage source',
   serversHint: 'Checking connects to the service or starts its local process to list tools only.',
@@ -50,6 +56,8 @@ type Plugin = {
   required: boolean, skills: boolean, servers: { name: string }[]
 }
 type Inventory = { skills: Skill[] | null, servers: Group[] | null, personal: Server[], plugins: Plugin[] }
+type ToolRule = { allowNew: boolean, exceptions: string[] }
+type ToolInventory = { tools: string[], rule: ToolRule }
 interface Controller {
   local: boolean
   subscribe(callback: () => void): () => void
@@ -57,7 +65,8 @@ interface Controller {
   setEnabled(name: string, enabled: boolean): Promise<void>
   custom(action: Change, input: CustomInput): Promise<void>
   login(name: string, signal: AbortSignal): Promise<void>
-  probe(name: string, signal: AbortSignal): Promise<string[]>
+  probe(name: string, signal: AbortSignal): Promise<ToolInventory>
+  saveTools(name: string, rule: ToolRule): Promise<void>
 }
 interface Props {
   controller: Controller
@@ -74,6 +83,62 @@ type Group = { title: string, zh?: string, en?: string, icon?: string, servers: 
 
 const initialSkills = createSkillManagerStore().getSnapshot()
 
+function ToolEditor({ name, inventory, controller, t }: Pick<Props, 'controller' | 't'> & {
+  name: string, inventory: ToolInventory
+}) {
+  const prefix = 'mcp__' + name + '__'
+  const names = inventory.tools.map(n => n.slice(prefix.length))
+  const [query, setQuery] = useState('')
+  const [rule, setRule] = useState(inventory.rule)
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const busy = state === 'saving'
+  const term = query.trim().toLowerCase()
+  const shown = names.filter(n => n.toLowerCase().includes(term))
+  const exceptions = new Set(rule.exceptions)
+  const allowed = (n: string) => rule.allowNew !== exceptions.has(n)
+  function update(items: string[], enabled: boolean) {
+    for (const n of items) {
+      if (enabled === rule.allowNew) exceptions.delete(n)
+      else exceptions.add(n)
+    }
+    setRule({ ...rule, exceptions: [...exceptions] })
+    setState('idle')
+  }
+  async function save() {
+    setState('saving')
+    try { await controller.saveTools(name, rule); setState('saved') }
+    catch { setState('failed') }
+  }
+  return <section data-tool-panel onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    <div className={css.body}>
+      <div className={css.header}>
+        <strong>{name} · {t('enabled')} {names.filter(allowed).length}/{names.length}</strong>
+        <Button size="sm" disabled={busy} onClick={() => void save()}>{state === 'saved' ? t('saved') : t('save')}</Button>
+      </div>
+      <small>{t('toolHint')}</small>
+      {state === 'failed' && <p role="alert">{t('toggleFailed')}</p>}
+      <div className={css.actions}>
+        <span>{t('allowNew')}</span>
+        <Switch checked={rule.allowNew} label={t('allowNew')} disabled={busy} onChange={allowNew => {
+          setRule({ allowNew, exceptions: names.filter(n => allowed(n) !== allowNew) })
+          setState('idle')
+        }} />
+      </div>
+      <Input value={query} aria-label={t('findTool')} placeholder={t('findTool')} onChange={e => setQuery(e.currentTarget.value)} />
+      <div className={css.actions}>
+        <Button size="sm" variant="outline" disabled={busy || !shown.length} onClick={() => update(shown, true)}>
+          {t(term ? 'allowShown' : 'allowAll')}</Button>
+        <Button size="sm" variant="outline" disabled={busy || !shown.length} onClick={() => update(shown, false)}>
+          {t(term ? 'blockShown' : 'blockAll')}</Button>
+      </div>
+      {shown.length ? <ul className={`${css.list} ${css.toolList}`}>{shown.map(n => <li key={n}>
+        <span className={css.info}>{n}</span>
+        <Switch checked={allowed(n)} disabled={busy} label={n} onChange={v => update([n], v)} />
+      </li>)}</ul> : <p role="status">{t(names.length ? 'noMatch' : 'noTools')}</p>}
+    </div>
+  </section>
+}
+
 function Panel({ controller, compact, language, t, mcp, skill }: Props) {
   const [installed, setInstalled] = useState(false)
   const [query, setQuery] = useState('')
@@ -86,13 +151,15 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
   const [check, setCheck] = useState<{ name: string, abort: AbortController }>()
-  const [tools, setTools] = useState(new Map<string, string[] | null>())
+  const [expanded, setExpanded] = useState<string>()
+  const [tools, setTools] = useState(new Map<string, ToolInventory | null>())
   const refresh = () => setRevision(n => n + 1)
   useEffect(() => controller.subscribe(refresh), [controller])
   useEffect(() => {
     const abort = new AbortController()
     setData(undefined)
     setTools(new Map())
+    setExpanded(undefined)
     setError(false)
     void controller.list(abort.signal).then(
       next => { if (!abort.signal.aborted) setData(next) },
@@ -128,10 +195,15 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
     finally { setSaving(false) }
   }
   async function probe(name: string) {
+    if (expanded === name) { setExpanded(undefined); return }
+    if (tools.get(name)) { setExpanded(name); return }
     const abort = new AbortController()
     setCheck({ name, abort })
     const result = await controller.probe(name, abort.signal).catch(() => null)
-    if (!abort.signal.aborted) setTools(previous => new Map(previous).set(name, result))
+    if (!abort.signal.aborted) {
+      setTools(previous => new Map(previous).set(name, result))
+      if (result) setExpanded(name)
+    }
     setCheck(undefined)
   }
 
@@ -177,8 +249,8 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
   function status(server: Server) {
     if (signing?.name === server.name) return t('waiting')
     if (check?.name === server.name) return t('checking')
-    if (server.connectionStatus) return t(server.connectionStatus === 'connected' ? 'tested' : 'checking')
     if (tools.get(server.name) === null) return t('unavailable')
+    if (server.connectionStatus) return t(server.connectionStatus === 'connected' ? 'tested' : 'checking')
     if (server.active) return tools.get(server.name) ? t('tested') : t('enabled')
     if (server.needsLogin) return t('login')
     return t(server.enabled === false || provider(server.package)?.enabled === false ? 'disabled' : 'inactive')
@@ -191,8 +263,8 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
       {pending ? <Button size="sm" onClick={() => signing.abort.abort()}>{t('cancel')}</Button> :
         authorize && (!compact || !server.active || tools.get(name) === null) &&
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void login(name)}>{t('connect')}</Button>}
-      {server.active && !pending && <Button variant="outline" size="sm" disabled={busy} onClick={() => void probe(name)}>
-        {check?.name === name ? t('checking') : t('check')}
+      {server.active && !pending && <Button variant="outline" size="sm" disabled={busy} aria-expanded={expanded === name} onClick={() => void probe(name)}>
+        {check?.name === name ? t('checking') : t(expanded === name ? 'collapse' : 'check')}
       </Button>}
       {(!compact || (!server.active && !authorize)) && server.package && manage(server.package)}
       {server.custom && <>
@@ -207,9 +279,9 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
     </>
   }
   function result(server: Server) {
-    const names = server.connectionStatus ? server.toolNames : tools.get(server.name)
+    const names = tools.get(server.name)
     return signing?.name === server.name ? <p role="status">{t('waiting')}</p> :
-      names === null ? <p role="alert">{t('unavailable')}</p> : names && <p>{names.join(' · ') || t('noTools')}</p>
+      names === null ? <p role="alert">{t('unavailable')}</p> : null
   }
   const searchBox = <Input value={query} aria-label={t('search')} placeholder={t('search')}
     onChange={event => setQuery(event.currentTarget.value)} />
@@ -223,7 +295,7 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
         serverName: server.name,
         status: check?.name === server.name || signing?.name === server.name ? 'connecting' :
           server.connectionStatus ?? (tools.get(server.name) === null ? 'error' : server.active ? 'connected' : 'disconnected'),
-        toolNames: server.connectionStatus ? server.toolNames : tools.get(server.name) ?? undefined,
+        toolNames: server.connectionStatus ? server.toolNames : tools.get(server.name)?.tools,
       }
     }
     const servers: McpServerView[] = groups.flatMap(group => {
@@ -274,6 +346,12 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
           const server = byName.get(name)!
           return <>{actions(server, overview && !personal.includes(server))}
             {personal.includes(server) && <div className={css.result}>{result(server)}</div>}</>
+        },
+        toolPanel: name => {
+          const inventory = tools.get(name)
+          return inventory && <div hidden={expanded !== name}>
+            <ToolEditor name={name} inventory={inventory} controller={controller} t={t} />
+          </div>
         },
         add: input => custom('add', input),
       }} />

@@ -20,6 +20,14 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
+.card:has(> div:not([hidden]) > [data-tool-panel]) {
+  grid-column: 1 / -1;
+}
+
+.card [data-tool-panel] {
+  cursor: default;
+}
+
 .card[data-clickable] {
   cursor: pointer;
 }

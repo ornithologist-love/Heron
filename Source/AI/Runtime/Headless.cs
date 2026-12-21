@@ -64,6 +64,11 @@ internal sealed record Headless(ModelProvider Provider, string State, string Ses
         var (window, output) = provider.Limits(Limit("HERON_MAF_CONTEXT_TOKENS"), Limit("HERON_MAF_OUTPUT_TOKENS"));
         var state = profile?.State ?? args.ElementAtOrDefault(2) ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Heron.AI", "maf");
+        if (mcp.Length > 0)
+        {
+            var policies = new MCPToolPolicies(Path.Combine(state, "web", "mcp-tools.json"));
+            mcp = mcp.Select(s => s with { ToolPolicies = policies }).ToArray();
+        }
         return new(provider, Path.GetFullPath(state),
             args.ElementAtOrDefault(3) ?? Guid.NewGuid().ToString("N"), args.ElementAtOrDefault(4) ?? Guid.NewGuid().ToString("N"),
             live, shell, workspace != null && MXCSandbox.ReadOnly(Environment.GetEnvironmentVariable("HERON_MAF_ACCESS") ?? "workspace-write"),
@@ -89,18 +94,13 @@ internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, 
 
 internal static class RuntimeTools
 {
-    public static void Configure(Headless? config, WebTurn? web, HarnessAgentOptions options, TurnStore store,
+    public static void Configure(Headless? config, WebTurn? web, HarnessAgentOptions options,
         MCPHost mcp, bool browser, CapabilityProfile profile)
     {
         if (config?.NoTools == true) return;
         var root = profile.HostAuthority;
         var unrestricted = root && config is { Restricted: false };
         options.DisableTodoProvider = !unrestricted;
-        if (unrestricted || root && web?.Memory == true)
-        {
-            options.DisableFileMemory = false;
-            options.FileMemoryStore = new FileSystemAgentFileStore(store.MemoryPath);
-        }
         var roots = new[] { config?.Skills ?? web?.SkillsRoot }.OfType<string>().Concat(config?.ExtraSkills ?? []).Distinct().ToArray();
         if (roots.Length > 0 && config?.SelectedSkills is not { Length: 0 })
         {

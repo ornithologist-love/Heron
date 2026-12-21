@@ -85,6 +85,10 @@ Web 入口还接受以下宿主参数。它们与 H2.1 的参数一样都需要�
 - **不要自行拼接认证 URL。** `url` 由产品生成，含认证 query。
 - `ready` 还带 `pid`、`startupMs`；若传了 `--ready-file`，同一份 JSON 也会写进该文件。
 
+### 桌面插件工具
+
+宿主通过 `AIProductOptions.DesktopTools` 提供工具目录和调用回调。桌面本地交互主 Agent 每轮通过 `desktopTools` 请求可用工具，按角色过滤后由 `tool_search` 延迟公开。调用使用宿主会话工作区和本轮获取的注册 ID，写工具进入审批流程。远程请求、定时任务和子 Agent 无此入口。该通道复用进程管道，独立于 MCP 和桌面自动化调度。
+
 <a id="host-runtime-events"></a>
 
 ### H3.1 事件类型
@@ -201,15 +205,19 @@ window.heronAIPresentation.request({ id, action, value })
 
 ### H5.4 ADE 原生 Browser Tab
 
-Windows Facade 只在自己的顶层应用文档注入 `dshDesktop.nativeBrowser`（版本 1）。`packages/dsh-web/clients/browser/` 仅在提供桌面浏览器桥接时向工作台注册 Browser Tab，纯 Web 会话按链接原本的浏览器打开行为处理。Browser Tab 报告占位区的 CSS 视口矩形、DPR 和可见性，再把导航命令发给宿主。工作台浮窗在遮挡占位区时隐藏原生浏览器。Facade 用 `DPR / RenderScaling` 将 CSS 坐标转为 Avalonia DIP，并在窗口失焦或最小化时立即隐藏原生层。Tab 暂时卸载只隐藏页面，关闭 Tab、主文档导航或宿主脱离时释放控制器。
+Windows Facade 只在自己的顶层应用文档注入 `dshDesktop.nativeBrowser`（版本 1）。`packages/dsh-web/clients/browser/` 仅在提供桌面浏览器桥接时向工作台注册 Browser Tab，纯 Web 会话按链接原本的浏览器打开行为处理。Browser Tab 报告占位区的 CSS 视口矩形、DPR 和可见性，再把导航命令发给宿主。工作台浮窗在遮挡占位区时隐藏原生浏览器。Facade 用 `DPR / RenderScaling` 将 CSS 坐标转为 Avalonia DIP，并在窗口隐藏或最小化时立即隐藏原生层；窗口仍可见时，失焦不影响原生层。Tab 暂时卸载只隐藏页面，关闭 Tab、主文档导航或宿主脱离时释放控制器。
 
 站点在独立 WebView2 顶层加载，因此其 `X-Frame-Options` 和 `frame-ancestors` 不阻止该导航。访客使用 ADE Browser 专用 WebView2 数据目录，各 Tab 共享登录状态。宿主在首次导航前禁用访客 WebMessage 和宿主对象，仅允许无 URL 凭据的 HTTP(S) 顶层导航，排除应用自身的源。用户发起的有效弹窗链接在当前 Tab 导航。桥接状态只返回 URL、标题、加载、历史能力及错误。
 
 ## H6 多窗口与生命周期
 
+会话分叉保留源会话的仅可查看或工作区内修改权限。本机直接发起分叉时，兼容模型可沿用源会话当前已确认的完全权限；远程、转发或网关请求不能复制这项授权，完全权限的源会话在这些请求下分叉为仅可查看。临时远程授权和全局默认值均不参与分叉。
+
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
 ClientFramework.Desktop 内置 `WorkspaceSidebarView`、`AISidebar` 和 `SidebarCommands`。宿主提供页面导航与可选的来源图标映射。插件启动时调用 `Attach` 订阅目录和会话状态，卸载时调用 `Detach` 释放订阅和时钟。AI 会话模板由同一框架注册到宿主提供的 Pregel 自动化实例。
+
+原生侧栏的会话行和搜索结果保留同一个来源图标键。Codex、Cursor 和 Antigravity 的遮罩图标提供 16 DIP 的固有尺寸，可在居中的图标槽内绘制。
 
 原生菜单使用当前视图解析的操作和权限，关闭菜单后旧选择失效。移除工作区、停止活动并归档需要逐项确认。每个确认请求只结算一次，取消或权限撤回后不执行操作。独立 Web 视图保留自己的菜单和对话框。
 

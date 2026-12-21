@@ -106,10 +106,9 @@ public sealed partial class AIProductView : UserControl
 
     private void OnOwnerWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
     {
-        if (args.Property == Window.IsActiveProperty || args.Property == Window.WindowStateProperty || args.Property == IsVisibleProperty)
-            UpdateNativeBrowserLayout();
         if (args.Property == Window.WindowStateProperty || args.Property == IsVisibleProperty)
         {
+            UpdateNativeBrowserLayout();
             UpdateMemoryUsageTarget();
         }
     }

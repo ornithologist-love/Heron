@@ -2,7 +2,7 @@ using Heron.ClientFramework.Abstractions;
 namespace Heron.ClientFramework.Runtime;
 
 /// <summary>All access occurs on the desktop dispatcher. Removal is synchronous so the shell detaches views before stop.</summary>
-public sealed class ClientPluginRegistry
+public sealed partial class ClientPluginRegistry : IClientToolCatalog
 {
     private HashSet<string> _hiddenOwners = new(StringComparer.OrdinalIgnoreCase);
     public bool IsOwnerVisible(string owner) => Volatile.Read(ref _hiddenOwners).Contains(owner) == false;

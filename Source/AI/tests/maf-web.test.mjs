@@ -98,6 +98,15 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
     if (desktop) output.on('line', line => {
       const frame = JSON.parse(line)
       if (frame.event === 'turn-completed') completed.push(frame)
+      if (frame.kind === 'desktopTools') {
+        requests.push(frame.data)
+        const result = frame.data.action === 'list'
+          ? [{ id: 'fixture', name: 'sample_lookup', description: 'Find a fruit', readOnly: true,
+              parameters: { type: 'object', properties: { query: { type: 'string' } } } }]
+          : { fruit: 'nectarine' }
+        child.stdin.write(JSON.stringify({ id: frame.id, result, done: true }) + '\n')
+        return
+      }
       if (frame.kind !== 'desktopAutomation') return
       requests.push(frame.data)
       child.stdin.write(JSON.stringify({ id: frame.id, result: { enabled: false }, done: true }) + '\n')
@@ -117,8 +126,8 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
       method, headers: trusted ? { ...headers, authorization: 'Bearer ' + shellToken } : headers,
       body: JSON.stringify(body), signal: t.signal
     })
-    return (route, body, method = body ? 'POST' : 'GET') => fetch(url.origin + '/api/' + route, {
-      method, headers, body: JSON.stringify(body), signal: t.signal
+    return (route, body, method = body ? 'POST' : 'GET', extraHeaders = {}) => fetch(url.origin + '/api/' + route, {
+      method, headers: { ...headers, ...extraHeaders }, body: JSON.stringify(body), signal: t.signal
     })
   }
   let call = await launch()
@@ -232,6 +241,46 @@ test('DSH history survives late host registration and repairs only unchanged aut
   const input = seen.at(-1).messages.filter(m => m.role === 'user').map(m => m.content).join(' ')
   assert.match(input, /plum[\s\S]*more/)
   assert.doesNotMatch(input, /pick|pear/)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('DSH continuation preserves context without restoring an unavailable workspace', webOptions, async t => {
+  const { workspace, call, restart, scheduled, until, seen } = await webFixture(t, () => 'orchard summary', { desktop: true })
+  const project = path.join(workspace, 'removed-orchard')
+  await restart(async dir => {
+    await mkdir(project)
+    await mkdir(path.join(dir, 'dsh', 'storages'), { recursive: true })
+    await writeFile(path.join(dir, 'dsh', 'storages', 'workspace.json'), JSON.stringify({
+      global: { workspaceIds: ['fruit'] }, tables: { workspaces: { fruit: { path: project, sessionIds: ['pear'] } } }
+    }))
+    await legacyChat(dir, 'pear')
+  })
+  assert.ok((await scheduled({ candidates: [{ id: 'fruit', name: 'Fruit', ready: true,
+    roots: [{ label: 'trees', path: project }] }] }, true, 'workspaces/host', 'PUT')).ok)
+  const { chats } = await (await call('bootstrap')).json()
+  const source = 'chats/' + chats.find(c => c.dshHistory && c.workspace === project).id
+  const before = await until(() => true, source)
+  await rm(project, { recursive: true })
+
+  const resume = () => call(source + '/turns', { id: crypto.randomUUID(), mode: 'compact-history', text: '' })
+  const result = await resume()
+  assert.equal(result.status, 200)
+  const { id } = await result.json()
+  const route = 'chats/' + id
+  const migrated = await until(() => true, route)
+  assert.equal(migrated.chat.workspace, workspace)
+  assert.equal(migrated.chat.permission, 'read-only')
+  assert.deepEqual(migrated.seed.map(i => [i.role, i.text]), [['compaction', 'orchard summary']])
+  assert.equal((await until(() => true, source)).chat.workspace, project)
+  assert.deepEqual((await until(() => true, source)).seed, before.seed)
+  assert.equal((await (await resume()).json()).id, id)
+  assert.equal(seen.length, 1)
+  assert.ok(!seen[0].tools?.length)
+
+  assert.equal((await call(route + '/turns', { id: crypto.randomUUID(), text: 'continue' })).status, 202)
+  await until(s => s.rounds.at(-1)?.status === 'completed', route)
+  assert.match(seen.at(-1).messages.filter(m => m.role === 'user').map(m => m.content).join(' '), /orchard summary[\s\S]*continue/)
+  assert.equal(existsSync(project), false)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -362,6 +411,22 @@ test('optional loopback MCP recovers in the background and reuses the connection
   online = true
   await wait(async () => (await read()).toolNames?.includes('mcp__fruit__pear'))
   assert.equal(connects, 2)
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#host-runtime-events
+test('desktop plugin tools use the local workspace and deferred discovery', webOptions, async t => {
+  const { call, chat, until, requests, seen, workspace } = await webFixture(t, (_, step) =>
+    step === 1 ? ['tool_search', { query: 'sample_lookup' }] :
+    step === 2 ? ['sample_lookup', { query: 'fruit' }] : 'finished',
+    { desktop: true, env: { HERON_DESKTOP_TOOLS: '1', HERON_DESKTOP_AUTOMATION: '0' }, orchestrate: false })
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).status, 202)
+  await until(s => !s.chat.active || s.pending)
+  assert.deepEqual(requests.filter(r => r.action === 'invoke'), [
+    { action: 'invoke', workspace, id: 'fixture', name: 'sample_lookup', arguments: { query: 'fruit' } }
+  ])
+  assert.ok(!seen[0].tools.some(t => t.function.name === 'sample_lookup'))
+  assert.ok(seen[1].tools.some(t => t.function.name === 'sample_lookup'))
+  assert.match(JSON.stringify(seen[2].messages), /nectarine/)
 })
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#host-runtime-events
@@ -1151,11 +1216,11 @@ test('automatic compaction includes remote history and replaces the cursor with 
   const fixture = await webFixture(t, (body, step) => {
     if (step === 3) return responsesStream(body, step, [], {
       type: 'function_call', id: 'fc-fruit', call_id: 'fruit', status: 'completed',
-      name: 'tool_search', arguments: JSON.stringify({ query: 'file_memory_ls' }),
+      name: 'tool_search', arguments: JSON.stringify({ query: 'list_automations' }),
     })
     if (step === 4) return { error: { code: 'previous_response_not_found', message: 'Expired' } }
     return responsesStream(body, step, [['m', 'final_answer', step === 2 ? 'orchard notes' : 'fruit']])
-  }, { ...responses, limits: { ...responses.limits, window: 60000, output: 36000 } })
+  }, { desktop: true, ...responses, limits: { ...responses.limits, window: 60000, output: 36000 } })
   const { seen } = fixture
   assert.equal((await sendTurn(fixture, 'old crop ' + 'a'.repeat(46000))).status, 'completed')
   const round = await sendTurn(fixture, 'new crop ' + 'b'.repeat(36000))
@@ -1179,12 +1244,12 @@ test('automatic compaction includes remote history and replaces the cursor with 
 test('GPT full access keeps public summaries, progress, tool activity and final text separate', webOptions, async t => {
   const { call, chat, until, seen, restart } = await webFixture(t, (_, step) => {
     if (step !== 1) return 'finished'
-    const tool = ['tool_search', { query: 'file_memory_ls' }, 'orchard-id']
+    const tool = ['tool_search', { query: 'list_automations' }, 'orchard-id']
     tool.preview = [{ reasoning_summary: 'checking' }, { reasoning_details: [
       { type: 'reasoning.summary', summary: ' fruit' }, { type: 'other', text: 'discard-me' },
     ] }, { content: 'progress' }]
     return tool
-  }, { limits: { model: 'gpt-mock' }, orchestrate: false })
+  }, { desktop: true, limits: { model: 'gpt-mock' }, orchestrate: false })
   const permission = 'danger-full-access'
   await call(chat + '/configuration', { permission, confirmFullAccess: true })
   assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect', permission })).status, 202)
@@ -1206,7 +1271,7 @@ test('GPT full access keeps public summaries, progress, tool activity and final 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('approval cycles reset when the model advances', webOptions, async t => {
   const { call, chat, until, seen } = await webFixture(t, (_, step) =>
-    step <= 34 ? patch('*** Add File: step-' + step + '.txt\n+fruit') : 'done', { limits: { model: 'gpt-mock' } })
+    step <= 34 ? patch('*** Add File: step-' + step + '.txt\n+fruit') : 'done', { desktop: true, limits: { model: 'gpt-mock' } })
   const id = crypto.randomUUID()
   await call(chat + '/turns', { id, text: 'inspect orchard' })
   let state = await until(s => s.pending || !s.chat.active)
@@ -1290,22 +1355,27 @@ test('update_plan replaces the plan, rejects two active steps and survives a res
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('discovery exposes only requested functions, dispatches them and resets next turn', webOptions, async t => {
   const { call, chat, seen, until } = await webFixture(t, (_, step) => {
-    if (step === 1) return ['tool_search', { query: 'file_memory_ls' }]
-    if (step === 2) return ['file_memory_ls', {}]
+    if (step === 1) return ['tool_search', { query: 'file_memory_ls file_memory_grep' }]
+    if (step === 2) return ['tool_search', { query: 'list_automations' }]
+    if (step === 3) return ['list_automations', {}]
     return 'done'
-  }, { orchestrate: false })
+  }, { desktop: true, orchestrate: false })
   for (const text of ['inspect', 'again']) {
-    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+    const { pending } = await until(s => s.pending || !s.chat.active)
+    if (pending) await call(chat + '/turns/' + id + '/approve', { challenge: pending.id, allow: true })
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
   }
   const names = seen.map(r => r.tools.map(t => t.function.name))
   assert.deepEqual([...names[0]].sort(), ['apply_patch', 'exec_command', 'tool_search', 'update_plan',
     ...(['win32', 'linux'].includes(process.platform) ? ['view_image'] : [])])
-  assert.ok(!names[0].some(n => /^(todos_|file_memory_)/.test(n)))
-  assert.deepEqual(names[1].filter(n => !names[0].includes(n)), ['file_memory_ls'])
-  assert.equal(seen[2].messages.at(-1).role, 'tool')
-  assert.doesNotMatch(JSON.stringify(seen[2].messages.at(-1).content), /not found|failed|error/i)
-  assert.deepEqual(names[3], names[0])
+  assert.ok(names.every(list => !list.some(n => n.startsWith('file_memory_'))))
+  assert.deepEqual(names[1], names[0])
+  assert.deepEqual(names[2].filter(n => !names[0].includes(n)), ['list_automations'])
+  assert.equal(seen[3].messages.at(-1).role, 'tool')
+  assert.doesNotMatch(JSON.stringify(seen[3].messages.at(-1).content), /not found|failed|error/i)
+  assert.deepEqual(names[4], names[0])
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -1454,6 +1524,29 @@ test('fork preserves an exact turn prefix across restart and continues independe
   assert.match(messages, /apple.*pear.*melon/)
   assert.doesNotMatch(messages, /orange|berry/)
   assert.equal((await until(() => true)).rounds.length, 2)
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期
+test('fork carries the current local permission without exporting a full-access grant', webOptions, async t => {
+  const fixture = await webFixture(t, () => 'ok')
+  const { call, chat, restart, until } = fixture
+  await sendTurn(fixture, 'original')
+  const fork = async (body, headers) => {
+    const response = await call(chat + '/fork', body, 'POST', headers)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  assert.equal((await fork({})).permission, 'workspace-write')
+  const full = 'danger-full-access'
+  assert.equal((await call(chat + '/configuration', { permission: full, confirmFullAccess: true })).status, 200)
+  const branch = await fork({ turns: 1 })
+  assert.equal(branch.permission, full)
+  assert.equal((await fork({}, { Forwarded: 'for=192.0.2.1' })).permission, 'read-only')
+  assert.equal((await call(chat + '/configuration', { permission: 'read-only' })).status, 200)
+  assert.equal((await fork({})).permission, 'read-only')
+  await restart()
+  assert.equal((await until(() => true, 'chats/' + branch.id)).chat.permission, full)
+  assert.equal((await until(() => true)).chat.permission, 'read-only')
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -1617,8 +1710,8 @@ test('switching model during compression keeps the old request and resumes the c
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('model switch after restart preserves text and removes old tool protocol only once', webOptions, async t => {
   const { call, chat, until, endpoint, seen, restart } = await webFixture(t, (_, step) =>
-    step === 1 || step === 3 ? ['tool_search', { query: 'file_memory_ls' }, 'fruit-' + step] : 'orchard answer',
-    { limits: { model: 'gpt-mock' }, orchestrate: false })
+    step === 1 || step === 3 ? ['tool_search', { query: 'list_automations' }, 'fruit-' + step] : 'orchard answer',
+    { desktop: true, limits: { model: 'gpt-mock' }, orchestrate: false })
   const { id: model } = await (await call('models', {
     provider: 'fixture', model: 'claude-mock', api: 'openai-completions', endpoint,
   })).json()
@@ -1706,9 +1799,14 @@ test('a broken model stream preserves a queued batch and its unacknowledged stee
   assert.equal(failed.status, 'failed')
   assert.equal(failed.items.find(i => i.text === 'unfinished').status, 'interrupted')
   assert.equal(failed.items.at(-1).errorCode, 'STREAM_CLOSED')
+  const trace = failed.items.at(-1).errorTrace
+  assert.match(trace, /System\.InvalidOperationException.*\r?\n  .+ IL_/)
+  assert.doesNotMatch(trace, /The model stream ended|pick pears|\.cs:line/)
   assert.deepEqual(failed.items.filter(i => i.role === 'user').map(i => i.status), ['delivered', 'delivered', null])
   await restart()
-  assert.equal((await until(() => true)).chat.active, null)
+  const restored = await until(() => true)
+  assert.equal(restored.chat.active, null)
+  assert.equal(restored.rounds.find(r => r.id === id).items.at(-1).errorTrace, trace)
   assert.equal(seen.length, 3)
   await done(await send('continue'))
   await done(await send('done'))
@@ -1883,6 +1981,30 @@ async function fruitMCP(t, invoked = []) {
   t.after(() => { service.closeAllConnections(); service.close() })
   return 'http://127.0.0.1:' + service.address().port + '/mcp'
 }
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('MCP preferences persist, retain the management inventory and filter discovery', webOptions, async t => {
+  const { call, chat, seen, until, restart } = await webFixture(t, (_, step) =>
+    step % 2 === 1 ? ['tool_search', { query: 'fruit' }] : 'done',
+    { mcp: await fruitMCP(t), orchestrate: false })
+  const name = 'fruit'
+  const save = rule => call('capabilities/mcp/tools', { name, rule })
+  const probe = async () => (await call('capabilities/mcp', { name })).json()
+  assert.equal((await save({ allowNew: false, exceptions: ['apple', 'apple'] })).status, 400)
+  const rule = { allowNew: false, exceptions: ['apple'] }
+  assert.equal((await save(rule)).status, 204)
+  await restart()
+  assert.deepEqual(await probe(), { rule, tools: ['mcp__fruit__apple', 'mcp__fruit__pear'] })
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'collect' })).status, 202)
+  await until(s => !s.chat.active)
+  assert.deepEqual(seen[1].tools.map(t => t.function.name).filter(n => n.startsWith('mcp__')), ['mcp__fruit__apple'])
+  assert.equal((await save({ allowNew: true, exceptions: ['apple'] })).status, 204)
+  assert.deepEqual((await probe()).rule.exceptions, ['apple'])
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text: 'collect again' })).status, 202)
+  await until(s => !s.chat.active && s.rounds.at(-1)?.id === id)
+  assert.deepEqual(seen[3].tools.map(t => t.function.name).filter(n => n.startsWith('mcp__')), ['mcp__fruit__pear'])
+})
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('a fixed agent tool list can name one MCP function without granting discovery or sibling tools', webOptions, async t => {

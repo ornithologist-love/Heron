@@ -14,6 +14,7 @@ using Microsoft.Extensions.AI;
 internal static class WebCapabilities
 {
     internal sealed record Probe(string Name);
+    internal sealed record ToolChange(string Name, MCPToolRule Rule);
     internal sealed record Custom(string Name, string Url, string Transport, bool OAuth, bool Enabled = false);
     private static readonly object CustomGate = new();
     private static string CustomPath(WebSettings settings) => Path.Combine(settings.WebState, "mcp.json");
@@ -202,6 +203,16 @@ internal static class WebCapabilities
 
         // Listing the page must never start processes, authenticate or contact an external server.
         // An explicit check only accepts the name of an already enabled service in the runtime catalog.
+        app.MapPost("/api/capabilities/mcp/tools", (HttpContext context, ToolChange change) =>
+        {
+            if (!Local(context)) return Results.StatusCode(403);
+            if (change.Rule?.Exceptions is not { Length: <= 8192 } names ||
+                names.Any(n => string.IsNullOrWhiteSpace(n) || n.Length > 512 || n.Any(char.IsControl)) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length) return Results.BadRequest();
+            if (!settings.Servers(settings.Workspace).Any(s => s.ServerName == change.Name)) return Results.NotFound();
+            settings.ToolPolicies!.Set(change.Name, change.Rule);
+            return Results.NoContent();
+        });
         app.MapPost("/api/capabilities/mcp", async (HttpContext context, Probe probe, CancellationToken token) =>
         {
             if (!Local(context)) return Results.StatusCode(403);
@@ -210,14 +221,15 @@ internal static class WebCapabilities
             {
                 var server = settings.Servers(settings.Workspace).FirstOrDefault(s => s.ServerName == probe.Name);
                 if (server == null) return Results.NotFound();
+                var rule = settings.ToolPolicies!.Get(server.ServerName);
                 if (server.KeepAlive && settings.PersistentMcp is { } persistent)
-                    return persistent.ToolNames(server) is { } names ? Results.Ok(new { tools = names }) : Results.StatusCode(503);
+                    return persistent.ToolNames(server) is { } names ? Results.Ok(new { tools = names, rule }) : Results.StatusCode(503);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 await using var host = new MCPHost();
                 await host.ConnectAsync([server with { FailOnStartupError = true }], timeout.Token,
                     localWorkspace: settings.Workspace);
-                return Results.Ok(new { tools = host.Catalog.OfType<AIFunction>().Select(t => t.Name).Order().ToArray() });
+                return Results.Ok(new { tools = host.ToolNames(), rule });
             }
             catch (Exception ex) when (!token.IsCancellationRequested && MCPServer.ConnectionIssue(ex) is { } reason)
             { return Results.Json(new { error = reason }, statusCode: 502); }

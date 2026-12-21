@@ -19,6 +19,7 @@ public sealed record AIProductOptions(string ProductRoot, string StateDirectory,
     public string WindowsRuntimeExecutable { get; init; } = "HeronAI.exe";
     public string? HostVersion { get; init; }
     public string? ConfigurationFile { get; init; }
+    public Func<JsonElement, CancellationToken, Task<JsonElement>>? DesktopTools { get; init; }
     public bool DesktopAutomation { get; init; }
     public string? SharedDesktopFontDirectory { get; init; }
     public Func<Avalonia.Controls.Window, Task<(string FileName, string Markdown)?>>? PickArchivedSession { get; init; }
@@ -116,6 +117,8 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
             if (_options.SharedDesktopFontDirectory is { } fontDirectory)
                 start.Environment["HERON_DESKTOP_FONT_DIRECTORY"] = Path.GetFullPath(fontDirectory);
             else start.Environment.Remove("HERON_DESKTOP_FONT_DIRECTORY");
+            if (_options.DesktopTools != null) start.Environment["HERON_DESKTOP_TOOLS"] = "1";
+            else start.Environment.Remove("HERON_DESKTOP_TOOLS");
             if (_options.DesktopAutomation) start.Environment["HERON_DESKTOP_AUTOMATION"] = "1";
             else start.Environment.Remove("HERON_DESKTOP_AUTOMATION");
             if (_options.ConfigurationFile is { } configurationFile)
@@ -221,6 +224,12 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
                 {
                     using var document = JsonDocument.Parse(line);
                     var value = document.RootElement.Clone();
+                    if (value.TryGetProperty("kind", out var channel) && channel.GetString() == "desktopTools" &&
+                        _options.DesktopTools != null && value.TryGetProperty("id", out var key) && key.TryGetInt32(out var id))
+                    {
+                        _ = HandleToolsAsync(process, id, value, token);
+                        continue;
+                    }
                     if (value.TryGetProperty("event", out var browserKind) && browserKind.GetString() == "external-browser-request")
                     {
                         _ = HandleExternalBrowserRequestAsync(process, value, token);
@@ -251,6 +260,32 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
         try { while (!token.IsCancellationRequested && await process.StandardError.ReadLineAsync(token) is { } line) DiagnosticReceived?.Invoke("[stderr] " + line); }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
+    }
+
+    private async Task HandleToolsAsync(Process process, int id, JsonElement frame, CancellationToken token)
+    {
+        string line;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            var result = await _options.DesktopTools!(frame.GetProperty("data"), deadline.Token);
+            line = JsonSerializer.Serialize(new { id, result, done = true });
+        }
+        catch (Exception)
+        {
+            line = JsonSerializer.Serialize(new { id, error = "Desktop tool unavailable.", done = true });
+        }
+        try
+        {
+            lock (_stdinLock)
+            {
+                if (token.IsCancellationRequested || !ReferenceEquals(_process, process) || process.HasExited) return;
+                process.StandardInput.WriteLine(line);
+                process.StandardInput.Flush();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
     }
 
     private async Task HandleExternalBrowserRequestAsync(Process process, JsonElement request, CancellationToken token)
