@@ -44,6 +44,12 @@ public sealed partial class AIProductView
             if (body.Length > 32768) return;
             using var message = JsonDocument.Parse(body);
             var root = message.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-pick-archive" &&
+                ReadString(root, "requestId") is { Length: > 0 and <= 128 } archiveRequest)
+            {
+                _ = PickArchivedSessionAsync(browser, _ownerWindow, _nativeBrowserOrigin, archiveRequest);
+                return;
+            }
             if (root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-pick-workspace" &&
                 ReadString(root, "requestId") is { Length: > 0 and <= 128 } requestId)
             {
@@ -63,6 +69,41 @@ public sealed partial class AIProductView
     }
 
     private bool _pickingWorkspace;
+    private bool _pickingArchive;
+
+    [SupportedOSPlatform("windows")]
+    private async Task PickArchivedSessionAsync(CoreWebView2 browser, Window owner, Uri origin, string requestId)
+    {
+        string? fileName = null, markdown = null, error = null;
+        if (_pickingArchive) error = "会话选择器已打开。";
+        else if (_runtime.PickArchivedSession is not { } pick) error = "此宿主不支持 Personal 会话归档。";
+        else
+        {
+            _pickingArchive = true;
+            try
+            {
+                if (await pick(owner) is { } file)
+                {
+                    if (System.Text.Encoding.UTF8.GetByteCount(file.Markdown) > 1024 * 1024)
+                        error = "此会话超过 demo 的 1 MiB 附件上限。";
+                    else (fileName, markdown) = file;
+                }
+            }
+            catch (Exception exception)
+            {
+                error = "无法打开会话归档，请确认已安装并启用 demo Personal 插件。";
+                _runtime.Logger.LogDebug("Archive picker failed ErrorType={Type}", exception.GetType().Name);
+            }
+            finally { _pickingArchive = false; }
+        }
+        try
+        {
+            if (_disposed || browser != _windowsBrowser || !SameOrigin(browser.Source, origin)) return;
+            browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                { @event = "heron-ai-archive-picked", requestId, fileName, markdown, error }, WebJson));
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { }
+    }
 
     [SupportedOSPlatform("windows")]
     private async Task PickWorkspaceAsync(CoreWebView2 browser, Window owner, Uri origin, string id)

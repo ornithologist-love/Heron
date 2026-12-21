@@ -10,6 +10,7 @@ import { installFiles } from './files.js'
 import { installCapabilities } from './capabilities.js'
 import { installFacade } from './facade.js'
 import { installTerminal } from './terminal.js'
+import { installArchivedPicker } from './archived-picker.js'
 
 export { RemoteSnapshotStream } from '@gateway/snapshot-stream.ts'
 export { RemoteJournalStream } from '@gateway/journal-stream.ts'
@@ -204,6 +205,7 @@ export async function apply(ctx) {
   if (!host.info.models.length && !host.info.gatewayOnly && !host.info.pendingLocalModels)
     ctx.inject(['settingsShell'], shell => { shell.settingsShell.open('models') })
   if (!remoteHost) {
+    installArchivedPicker(ctx, host)
     const services = ['uiWorkspace', 'conversation', 'sessions']
     if (location.hash === '#heron-ai-view=hosted') services.push('settingsShell', 'contextMenus', 'workspaces')
     ctx.inject(services, view => installFacade(view, host))

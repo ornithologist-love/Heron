@@ -8,6 +8,10 @@ external: [AIHost/, Resources/, Web/]
 
 本文定义公共 Facade、独立 App 与其他 WebView 或浏览器宿主之间的进程和页面协议。具体产品的宿主适配器消费这些接口，并在自己的交付边界维护兼容性。
 
+### 原生会话归档选择器
+
+Windows Ksf WebView 的 `/archived` 是本地命令。页面发出 `heron-ai-pick-archive`，原生宿主只受理自身受信来源的请求；用户确认后返回同一个请求 ID 与 Markdown 附件，取消不返回附件。页面只为发起请求时的同一会话绑定添加草稿附件，不能发送消息。普通浏览器、远端入口不注册此命令。
+
 [Heron.App](../../../../Docs/client-framework.md) 通过 `AIProductOptions.DesktopAutomation` 显式启用本地自动化。MAF 通过标准输入输出桥发送 `desktopAutomation` 请求，桌面按请求 ID 返回结果或错误。其他宿主默认关闭该能力。
 
 ## H1 基本模型

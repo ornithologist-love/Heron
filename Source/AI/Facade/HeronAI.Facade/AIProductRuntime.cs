@@ -21,6 +21,7 @@ public sealed record AIProductOptions(string ProductRoot, string StateDirectory,
     public string? ConfigurationFile { get; init; }
     public bool DesktopAutomation { get; init; }
     public string? SharedDesktopFontDirectory { get; init; }
+    public Func<Avalonia.Controls.Window, Task<(string FileName, string Markdown)?>>? PickArchivedSession { get; init; }
 }
 
 /// <summary>Owns the independent HeronAI Web runtime and its ready/stdin/stdout protocol.</summary>
@@ -54,6 +55,7 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
         _workbenchLayoutStore = new AIWorkbenchLayoutStore(LocalRootDirectory);
     }
     internal ILogger Logger { get; }
+    internal Func<Avalonia.Controls.Window, Task<(string FileName, string Markdown)?>>? PickArchivedSession => _options.PickArchivedSession;
     internal AIWorkbenchLayoutStore WorkbenchLayoutStore => _workbenchLayoutStore;
     public string LocalRootDirectory => Path.GetFullPath(_options.LocalRoot ?? StateDirectory);
     public event Action<JsonElement>? EventReceived;
