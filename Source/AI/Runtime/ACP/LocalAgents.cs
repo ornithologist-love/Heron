@@ -5,12 +5,14 @@ internal static class LocalAgents
 {
     internal sealed record Source(string Name, ExternalAgent Template)
     {
-        public CodexAgent.CodexModelInfo[] Probe() => Name == "codex"
+        // Starting AGY for session/new may open a browser even without an auth request.
+        public CodexAgent.CodexModelInfo[] Probe() => Name == "agy" ? [] : Name == "codex"
             ? CodexAgent.ListModels(Template.Command!) : ExternalAgent.ListAcpModels(Template);
 
         public IEnumerable<ExternalAgent> Bind(CodexAgent.CodexModelInfo[] catalog)
         {
-            if (catalog.Length == 0)
+            // Keep the default route usable for chats created before the first live catalog arrived.
+            if (catalog.Length == 0 || Name == "agy" && !catalog.Any(model => model.Id == Template.ID))
                 yield return Name switch
                 {
                     "cursor" => Template with { Model = "grok-4.7", DisplayLabel = "grok-4.7" },
@@ -38,7 +40,8 @@ internal static class LocalAgents
             yield return new("cursor", cursor with { Installed = true, ProviderGroup = "cursor" });
         if (Missing("agy") && FindAgy() is { } agy)
             yield return new("agy", new ExternalAgent("agy", agy, ["acp"],
-                Env: new() { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }, ProviderGroup: "agy") { Installed = true });
+                Env: new() { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true" }, ProviderGroup: "agy")
+                { Installed = true, AgyCatalog = new(Path.Combine(settings.WebState, "local-models-agy.json")) });
     }
 
     private static IEnumerable<string> Folders()

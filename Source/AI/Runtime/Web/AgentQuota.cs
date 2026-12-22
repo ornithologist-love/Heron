@@ -81,7 +81,7 @@ internal static class AgentQuota
         return $"{(int)m}m";
     }
 
-    public static async Task<object> ReadAgyAsync(CancellationToken token)
+    public static async Task<object> ReadAgyAsync(bool manual, CancellationToken token)
     {
         var config = new
         {
@@ -98,6 +98,7 @@ internal static class AgentQuota
 
         var exe = LocalAgents.FindAgy();
         if (exe == null) return Unavailable("未检测到本机安装 Antigravity CLI（agy）");
+        if (!manual) return Unavailable("点击 Antigravity 的刷新按钮查询额度，未登录时可能打开 Google 登录页。");
 
         try
         {

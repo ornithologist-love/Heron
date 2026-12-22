@@ -35,6 +35,23 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 {
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool Installed { get; init; }
+    internal sealed class SessionCatalog(string file)
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object[]> _commands = new();
+        public object[] Commands(string cwd) => _commands.GetValueOrDefault(cwd) ?? [];
+        public void UpdateCommands(string cwd, JsonElement list) => _commands[cwd] = ParseCommands(list);
+        public void UpdateModels(JsonElement session)
+        {
+            try
+            {
+                var models = ParseAcpModels(session);
+                if (models.Length > 0) TurnStore.Write(file, models);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            { Console.Error.WriteLine($"AGY model cache: {ex.GetType().Name}"); }
+        }
+    }
+    internal SessionCatalog? AgyCatalog { get; init; }
     // Launcher paths contain the installed version. Keep the same logical CLI thread across updates.
     public string SessionKey => Installed ? TurnStore.Hash(new { ID, Protocol, ProviderGroup, Model, Effort, Installed })
         : Protocol == "ag-ui" ? TurnStore.Hash(new { ID, Protocol, Model, Endpoint, Credential })
@@ -87,6 +104,11 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
     public static CodexAgent.CodexModelInfo[] ListAcpModels(ExternalAgent template)
     {
         var sess = ProbeAcpAsync(template, Path.GetTempPath(), false, default).GetAwaiter().GetResult();
+        return ParseAcpModels(sess);
+    }
+
+    private static CodexAgent.CodexModelInfo[] ParseAcpModels(JsonElement sess)
+    {
         if (sess.ValueKind != JsonValueKind.Object) return [];
         try
         {
@@ -135,7 +157,12 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         if (!SupportsCommands) return [];
         if (Protocol == "codex")
             return await CodexAgent.ListCommandsAsync(StartInfo(cwd, "read-only"), token);
-        var list = await ProbeAcpAsync(this, cwd, true, token);
+        if (AgyCatalog != null) return AgyCatalog.Commands(cwd);
+        return ParseCommands(await ProbeAcpAsync(this, cwd, true, token));
+    }
+
+    private static object[] ParseCommands(JsonElement list)
+    {
         if (list.ValueKind != JsonValueKind.Array) return [];
         return list.EnumerateArray().Select(item => new { name = StringField(item, "name"), description = StringField(item, "description") })
             .Where(c => c.name is { Length: > 0 and <= 128 } name && !name.Any(char.IsWhiteSpace) && !name.StartsWith('/'))
@@ -426,6 +453,10 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 var current = method == "session/prompt" && sessionId != null && StringField(data, "sessionId") == sessionId;
                 if (!hasID)
                 {
+                    if (AgyCatalog != null && incoming == "session/update" && data.TryGetProperty("update", out var catalogUpdate)
+                        && StringField(catalogUpdate, "sessionUpdate") == "available_commands_update"
+                        && catalogUpdate.TryGetProperty("availableCommands", out var commands))
+                        AgyCatalog.UpdateCommands(cwd, commands);
                     if (current && incoming == "session/update" && data.TryGetProperty("update", out var update)
                         && StringField(update, "sessionUpdate") == "agent_message_chunk"
                         && update.TryGetProperty("content", out var content) && StringField(content, "type") == "text"
@@ -525,6 +556,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                     throw new InvalidDataException("Unexpected ACP session ID.");
                 sessionId = resumeID;
             }
+            AgyCatalog?.UpdateModels(session);
             if (!string.IsNullOrWhiteSpace(Model))
             {
                 // Negotiate the server's actual option ID, including Cursor's per-model parameters.

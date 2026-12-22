@@ -96,7 +96,9 @@ internal static class Quota
             if (!settings.GatewayOnly && settings.DiscoverLocalAgents)
             {
                 sources.Add(("codex", AgentQuota.ReadCodexAsync));
-                sources.Add(("agy", AgentQuota.ReadAgyAsync));
+                // Even /usage can open interactive Google OAuth. Only a targeted click may run AGY.
+                var manualAgy = forceRefresh && provider == "agy";
+                sources.Add(("agy", ct => AgentQuota.ReadAgyAsync(manualAgy, ct)));
                 sources.Add(("cursor", AgentQuota.ReadCursorAsync));
             }
 
