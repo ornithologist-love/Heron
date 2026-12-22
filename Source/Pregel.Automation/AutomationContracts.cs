@@ -281,6 +281,7 @@ public sealed class AutomationRunContext(AutomationTask task, string runId, stri
     public PregelMutationExecutionRequest? Subgraph { get; init; }
     public Func<AutomationRunRecord?>? ReadSnapshot { get; init; }
     public IPregelMutationRunner? MutationRunner { get; internal set; }
+    public Func<PregelMutationExecutionRequest, AutomationSubgraphTask?>? ResolveRemoteTask { get; internal set; }
     public IPregelResourceCoordinator? ResourceCoordinator { get; internal set; }
     public TimeSpan? ResourceQueueTimeout { get; internal set; }
 

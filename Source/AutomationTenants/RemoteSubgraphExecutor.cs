@@ -43,6 +43,10 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
     public async ValueTask<PregelMutationExecutionResult> ExecuteAsync(PregelMutationExecutionRequest request,
         IPregelRunObserver observer, CancellationToken cancellationToken, CancellationToken finalizationCancellationToken)
     {
+        var binding = context.ResolveRemoteTask?.Invoke(request);
+        var taskId = binding == null ? DispatchTaskId() : RemoteAutomationOfficialScripts.TaskId(binding.SourceId);
+        var parameters = binding?.Parameters ?? context.Task.Parameters;
+        if (binding != null) request = BindTask(request, binding);
         var server = _server.Value;
         var resources = context.ResourceCoordinator as RemotePregelResourceCoordinator
             ?? throw new PregelException("subgraph_resources_missing", "跨机器子图需要先接入统一 Pregel 资源协调。");
@@ -55,7 +59,8 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
         var directory = Path.Combine(context.StateRoot, "remote-subgraphs", context.RunId);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, Hash(request.ChildRunId) + ".json");
-        var fingerprint = Hash(JsonSerializer.Serialize(definition, Json));
+        var fingerprint = binding == null ? Hash(JsonSerializer.Serialize(definition, Json))
+            : Hash(JsonSerializer.Serialize(new { taskId, parameters, definition }, Json));
         var journal = File.Exists(path)
             ? JsonSerializer.Deserialize<Journal>(await File.ReadAllTextAsync(path, CancellationToken.None), Json)
                 ?? throw new InvalidDataException("远程子图调用记录损坏。")
@@ -119,8 +124,9 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
                         parent_snapshot = RunProgress.View(snapshot),
                         target_machine_name = request.Target,
                         cancel_requested = stopping,
-                        task_id = DispatchTaskId(),
-                        parameters = context.Task.Parameters,
+                        task_id = taskId,
+                        child_source_id = binding?.SourceId,
+                        parameters,
                         subgraph = invocation
                     }, stopLifetime.Token);
                     journal.RemoteId = run.Id;
@@ -195,6 +201,20 @@ public sealed class RemoteSubgraphExecutor(AutomationHost host, AutomationRunCon
 
     private object Owner() => new
         { machine_name = Environment.MachineName, tenant_id = TenantId, parent_local_run_id = context.RunId };
+
+    internal static PregelMutationExecutionRequest BindTask(PregelMutationExecutionRequest request, AutomationSubgraphTask task)
+    {
+        if (!AutomationScriptRevision.IsValidId(task.SourceId) || task.SourceId == "Shared")
+            throw new PregelException("subgraph_task_invalid", "子图需要独立的已发布脚本源。");
+        var invocation = request with
+        {
+            RootGraphFingerprint = task.Root.Definition.Fingerprint,
+            MutationPath = task.Path.ToArray()
+        };
+        // Only the enclosing root and path change. The original leaf, input codec and call identity must still match.
+        PregelMutations.Resolve(task.Root, invocation);
+        return invocation;
+    }
 
     private string DispatchTaskId()
     {

@@ -15,6 +15,10 @@ internal interface IAutomationGraphTemplate
     IAutomationTemplate BindSubgraph(PregelMutationExecutionRequest request);
 }
 
+/// <summary>Published task that exposes the same compiled leaf under its own root.</summary>
+public sealed record AutomationSubgraphTask(string SourceId, CompiledPregelGraph Root, string[] Path,
+    IReadOnlyDictionary<string, string> Parameters);
+
 public interface IAutomationReexecutionTemplate
 {
     bool SupportsReexecution { get; }
@@ -39,6 +43,9 @@ public abstract class AutomationGraphTemplateBase<TInput> : AutomationTemplate<T
     protected virtual TInput PrepareGraphInput(AutomationTask task, TInput input) => input;
     protected virtual string FailureSummary => "流程未完成";
 
+    /// <summary>Opt in to a separate task for a remote call. All other calls stay under this graph.</summary>
+    protected virtual AutomationSubgraphTask? RemoteTask(PregelMutationExecutionRequest request) => null;
+
     private protected abstract DynamicPregelGraph AdaptGraph();
     private protected abstract CompiledPregelGraph CompileGraph();
     private protected abstract AutomationRunResult CompleteRun(TInput input, object? output);
@@ -58,12 +65,18 @@ public abstract class AutomationGraphTemplateBase<TInput> : AutomationTemplate<T
     protected sealed override IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task, TInput input) =>
         AutomationStepTopology.FromGraph(CompileGraph().Definition);
 
+    private AutomationGraphScript ForRun(AutomationRunContext context)
+    {
+        context.ResolveRemoteTask = RemoteTask;
+        return Runtime;
+    }
+
     protected sealed override Task<AutomationRunResult> RunAsync(AutomationRunContext context, TInput input,
         CancellationToken token) => Validate(context.Task, input) is { } problem
-        ? Task.FromResult(AutomationRunResult.Failed(problem)) : Runtime.RunAsync(context, token);
+        ? Task.FromResult(AutomationRunResult.Failed(problem)) : ForRun(context).RunAsync(context, token);
 
     public Task<AutomationRunResult> ReviewAsync(AutomationRunContext context, AutomationReview review,
-        AutomationReviewDecision decision, CancellationToken token) => Runtime.ReviewAsync(context, review, decision, token);
+        AutomationReviewDecision decision, CancellationToken token) => ForRun(context).ReviewAsync(context, review, decision, token);
 
     Task<Heron.Pregel.PregelReexecutionPreview> IAutomationReexecutionTemplate.PreviewReexecutionAsync(string sourceRunId,
         Heron.Pregel.PregelReexecutionRequest request, CancellationToken token) =>

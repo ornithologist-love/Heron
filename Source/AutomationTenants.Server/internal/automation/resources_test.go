@@ -849,6 +849,68 @@ func TestNativeResourcesIgnoreLegacyURLAndEnableNamedAndPoolDelivery(t *testing.
 	}
 }
 
+// Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
+func TestPublishedChildHasOwnTaskAndReusesItsPinnedVersion(t *testing.T) {
+	s := mockService(t)
+	const taskID = "official.mock-worker"
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"shared":{"id":"Shared","revision":"s","sha256":"%s"},"scripts":[{"id":"MockWorker","taskId":"%s","tenantId":"orchard","title":"Worker","entry":"MockWorker/worker.csx","revision":"v1","sha256":"%s"}]}`, strings.Repeat("b", 64), taskID, strings.Repeat("a", 64))
+	}))
+	defer feed.Close()
+	tenant := s.config.tenantByID["orchard"]
+	tenant.ServerMachine = "orchard-box"
+	tenant.ScriptSourceURL = feed.URL + "/catalog.json"
+	tenant.Tasks = append(tenant.Tasks, TaskDefinition{ID: taskID, Name: "Worker"})
+	s.config.tenantByID[tenant.ID] = tenant
+	s.config.assignments["child-box"] = assignment{"orchard", "pool"}
+	id := seedRun(t, s, "orchard")
+	parent := postAgentRunReport(t, s, id, ReportRequest{MachineName: "orchard-box", State: "running", LocalRunID: "parent-local"})
+	caps := []string{mutexCapability, subgraphCapability, tenantSourceCapability, serverCapability}
+	worker := PollRequest{MachineName: "child-box", Capabilities: caps[:3]}
+	for _, p := range []PollRequest{{MachineName: parent.MachineName, Capabilities: caps}, worker} {
+		if _, err := s.poll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := s.store.states[tenant.ID].Runs
+	root := runs[id]
+	root.PinnedSource = &DeploymentSource{TaskID: root.TaskID, SourceID: "Parent", Revision: "p1", SharedRevision: "other", SharedSha256: strings.Repeat("b", 64)}
+	runs[id] = root
+	request := func(call string) ChildRequest {
+		raw, err := json.Marshal(subgraphHeader{ParentRunID: "root", NodeID: "node", InvocationID: call, ChildRunID: call, RootGraphFingerprint: "worker-root", GraphFingerprint: "leaf", MutationPath: []string{"local"}, Input: json.RawMessage(`{"key":"value"}`), Target: worker.MachineName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ChildRequest{TenantID: tenant.ID, MachineName: parent.MachineName, ParentLocalRunID: parent.LocalRunID, TargetMachineName: worker.MachineName, TaskID: taskID, ChildSourceID: "MockWorker", Subgraph: raw}
+	}
+	if _, err := s.createChild(request("one")); err == nil {
+		t.Fatal("different Shared was accepted")
+	}
+	root.PinnedSource.SharedRevision = "s"
+	runs[id] = root
+	child, err := s.createChild(request("one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.TaskID != taskID || child.ConfigurationID != taskID || child.ParentRunID != id || child.RootRunID != id || child.PinnedSource == nil || child.PinnedSource.Revision != "v1" {
+		t.Fatalf("wrong worker binding: %+v", child)
+	}
+	feed.Close()
+	retry, err := s.createChild(request("one"))
+	if err != nil || retry.ID != child.ID {
+		t.Fatalf("retry lost the child: %+v %v", retry, err)
+	}
+	next, err := s.createChild(request("two"))
+	if err != nil || next.ID == child.ID || next.PinnedSource == nil || *next.PinnedSource != *child.PinnedSource {
+		t.Fatalf("later phase lost the pinned worker: %+v %v", next, err)
+	}
+	reply, err := s.poll(worker)
+	if err != nil || len(reply.Requests) == 0 || reply.Requests[0].TaskID != taskID || reply.Requests[0].DeploymentSource == nil || *reply.Requests[0].DeploymentSource != *child.PinnedSource {
+		t.Fatalf("worker mailbox: %+v %v", reply, err)
+	}
+}
+
+// Anchor: Docs/automation-tenants-server.md#pool-subgraph-delivery
 func TestPinnedChildAdmission(t *testing.T) {
 	for _, stale := range []bool{true, false} {
 		s := mockService(t)

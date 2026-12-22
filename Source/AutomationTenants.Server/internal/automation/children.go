@@ -2,6 +2,7 @@ package automation
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -149,6 +150,50 @@ func (s *service) assignChildParent(name, tenantID, remoteID, localID, taskID st
 	return s.assignLocalRun(name, remoteID, localID, taskID)
 }
 
+// A separate published worker is looked up once per parent and source. Its
+// durable child records also pin later phases and reconnects after a restart.
+func childSource(state *tenantState, parentID, taskID string) *DeploymentSource {
+	for _, run := range state.Runs {
+		if run.ParentRunID == parentID && run.TaskID == taskID && run.PinnedSource != nil {
+			return run.PinnedSource
+		}
+	}
+	return nil
+}
+
+func (s *service) workerSource(request ChildRequest, name string) (*DeploymentSource, error) {
+	tenant, ok := s.config.tenantByID[request.TenantID]
+	if !ok || !strings.EqualFold(name, tenant.ServerMachine) || !strings.HasPrefix(request.TaskID, "official.") {
+		return nil, fault(403, "只有本租户服务器可以派发独立的官方子任务。")
+	}
+	s.store.mu.Lock()
+	assigned, err := s.assignMachine(name, request.TenantID)
+	if err != nil {
+		s.store.mu.Unlock()
+		return nil, err
+	}
+	state := s.store.states[assigned.TenantID]
+	parent, err := findParent(state, assigned, name, request.ParentLocalRunID)
+	if err != nil {
+		s.store.mu.Unlock()
+		return nil, err
+	}
+	pin := childSource(state, parent.ID, request.TaskID)
+	s.store.mu.Unlock()
+	if parent.ParentRunID != "" || parent.PinnedSource == nil || parent.PinnedSource.TaskID != parent.TaskID || request.TaskID == parent.TaskID {
+		return nil, fault(409, "独立子任务需要已固定发布版本的父任务。")
+	}
+	if pin != nil || request.CancelRequested || terminal(parent.State) || parent.CancelRequested {
+		return pin, nil
+	}
+	// Never wait for the publication service while holding the tenant lock.
+	source, err := s.deploymentSource(context.Background(), tenant, request.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	return &source, nil
+}
+
 func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 	if err := validateCancellationFailure(request.Failure); err != nil {
 		return RemoteRun{}, err
@@ -186,11 +231,12 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 		targetKey = target
 	}
 	requestBytes, err := json.Marshal(struct {
+		SourceID   string            `json:"child_source_id,omitempty"`
 		Target     string            `json:"target"`
 		TaskID     string            `json:"task_id"`
 		Parameters map[string]string `json:"parameters"`
 		Subgraph   json.RawMessage   `json:"subgraph"`
-	}{targetKey, request.TaskID, parameters(request.Parameters), invocation})
+	}{request.ChildSourceID, targetKey, request.TaskID, parameters(request.Parameters), invocation})
 	if err != nil {
 		return RemoteRun{}, err
 	}
@@ -198,6 +244,16 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 	requestHash := hex.EncodeToString(digest[:])
 	if len(request.ParentSnapshot) > 0 && !bytes.Equal(bytes.TrimSpace(request.ParentSnapshot), []byte("null")) {
 		if err := s.observeParent(name, request.TenantID, request.ParentLocalRunID, request.ParentSnapshot); err != nil {
+			return RemoteRun{}, err
+		}
+	}
+	var worker *DeploymentSource
+	if request.ChildSourceID != "" {
+		if pull || !clean(request.ChildSourceID, 128) || header.Target != target {
+			return RemoteRun{}, fault(400, "独立子任务需要明确且一致的目标机器和脚本源。")
+		}
+		worker, err = s.workerSource(request, name)
+		if err != nil {
 			return RemoteRun{}, err
 		}
 	}
@@ -271,6 +327,8 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 		task := &Task{ID: request.TaskID, Name: request.TaskID}
 		if definition, ok := s.config.tenantByID[assigned.TenantID].taskDefinition(request.TaskID, ""); ok {
 			task.ID, task.Name, task.ConfigurationID = definition.ID, definition.Name, request.TaskID
+		} else if request.ChildSourceID != "" {
+			return fault(404, "子任务尚未在本租户登记。")
 		} else {
 			// A child invocation belongs to its registered root workflow even when
 			// cancellation wins before the target advertises its configuration.
@@ -301,12 +359,30 @@ func (s *service) createChild(request ChildRequest) (RemoteRun, error) {
 				return fault(409, "目标机器尚不支持统一 Pregel 资源协调，请先升级 Agent。")
 			}
 			targetName = machine.MachineName
+			if request.ChildSourceID != "" {
+				// Concurrent first deliveries race only on catalog reads. The first
+				// admitted child selects the immutable revision for the whole batch.
+				pin = childSource(state, parent.ID, request.TaskID)
+				if pin == nil {
+					pin = worker
+				}
+				if agentCatalogPath(tenant, machine.Capabilities) == "" || pin == nil || pin.TaskID != task.ID ||
+					pin.SourceID != request.ChildSourceID || root.PinnedSource == nil ||
+					pin.SharedRevision != root.PinnedSource.SharedRevision || pin.SharedSha256 != root.PinnedSource.SharedSha256 {
+					return fault(409, "子任务来源、Shared 版本或目标机器脚本源能力不匹配。")
+				}
+			}
 			if pin != nil && agentCatalogPath(tenant, machine.Capabilities) != "" {
 				// The target validates the compiled root and mutation after installing this run's snapshot.
 				if existing := executionTask(machine, request.TaskID, false); existing != nil && taskConfiguration(*existing) == request.TaskID && !existing.CanRun {
 					return fault(409, "目标机器已禁用此流程。")
 				}
-				task = &Task{ID: root.TaskID, ConfigurationID: root.TaskID, Name: root.TaskName, CanRun: true, ScriptRevision: root.ScriptRevision}
+				if request.ChildSourceID != "" {
+					task.CanRun = true
+					task.ScriptRevision = pin.Revision + ":shared:" + pin.SharedRevision
+				} else {
+					task = &Task{ID: root.TaskID, ConfigurationID: root.TaskID, Name: root.TaskName, CanRun: true, ScriptRevision: root.ScriptRevision}
+				}
 			} else {
 				pin = nil
 				task = executionTask(machine, request.TaskID, true)

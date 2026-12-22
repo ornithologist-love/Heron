@@ -104,6 +104,25 @@ public sealed class ProtocolBoundaryTests
     }
 
     [Fact]
+    public void Independent_task_binding_preserves_the_invocation_and_checks_the_installed_leaf()
+    {
+        var steps = new MockSteps();
+        var (_, original) = Invocation(steps);
+        var leaf = Graph.Define<MockInput>("mock-child").Then(steps.Transform).Compile();
+        var worker = Graph.Define<MockInput>("mock-worker").Graph("local", leaf).Compile();
+        var binding = new AutomationSubgraphTask("MockWorker", worker.Compiled, ["local"], new Dictionary<string, string>());
+        var rebound = RemoteSubgraphExecutor.BindTask(original, binding);
+        rebound.Should().BeEquivalentTo(original with
+        {
+            MutationPath = ["local"], RootGraphFingerprint = worker.Compiled.Definition.Fingerprint
+        });
+        PregelMutations.Resolve(worker.Compiled, rebound).Definition.Fingerprint.Should().Be(original.GraphFingerprint);
+        var invalid = () => RemoteSubgraphExecutor.BindTask(original with { GraphFingerprint = "different" }, binding);
+        invalid.Should().Throw<PregelException>().Which.Code.Should().Be("subgraph_fingerprint_mismatch");
+        steps.TransformCalls.Should().Be(0);
+    }
+
+    [Fact]
     public async Task A_pool_delivery_runs_on_its_bound_target_and_replays_its_typed_output()
     {
         using var temporary = new TempDirectory();

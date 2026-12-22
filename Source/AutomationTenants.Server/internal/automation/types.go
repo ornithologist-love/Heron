@@ -154,6 +154,7 @@ type RunRequest struct {
 }
 
 type ChildRequest struct {
+	ChildSourceID     string               `json:"child_source_id,omitempty"`
 	MachineName       string               `json:"machine_name"`
 	TenantID          string               `json:"tenant_id,omitempty"`
 	ParentLocalRunID  string               `json:"parent_local_run_id"`
