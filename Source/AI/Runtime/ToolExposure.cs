@@ -32,7 +32,7 @@ internal sealed class ToolExposure
         tool.Name.StartsWith("file_access_", StringComparison.Ordinal) ||
         tool.Name is "exec_command" or "write_stdin" or "apply_patch" or "view_image" or SessionPlan.ToolName or
             "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
-            "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat";
+            "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat" or "ListAgentTargets";
 
     public IList<AITool> Select(IList<AITool> tools, IEnumerable<AITool> external, AgentDefinition role)
     {

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using Heron.Pregel;
 
 namespace Heron.AI.Workflow;
@@ -7,7 +8,15 @@ public sealed record AgentMessage(string Agent, string Text)
 {
     public string? Error { get; init; }
     public int? Seat { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentExecutionReceipt? Execution { get; init; }
 }
+
+// Safe identity supplied by the host, not a model's self-report or a transport configuration.
+public sealed record AgentExecutionReceipt(string ID, string Provider,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Executor,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Protocol);
 
 // Only an explicitly classified local failure can cross the barrier as a reply.
 public sealed class AgentTaskException(string code, string safeMessage) : Exception(safeMessage)
@@ -22,6 +31,7 @@ public sealed record AgentTurn(string Agent, string Task, IReadOnlyList<AgentMes
     internal int Seat { get; init; } = 1;
     internal int Round { get; init; } = 1;
     internal int Rounds { get; init; } = 1;
+    internal AgentExecutionReceipt? Execution { get; init; }
 }
 public delegate Task<string> AgentHandler(AgentTurn turn, CancellationToken token);
 
@@ -33,7 +43,8 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     public const int MaxSpawnsPerTurn = 16;
 
     private enum Operation { Spawn, Fanout, GroupChat, Handoff }
-    private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds, string[]? Tasks = null);
+    private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds, string[]? Tasks = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentExecutionReceipt? Execution = null);
     private readonly PregelNodeContext _context;
     private readonly string _owner;
     private readonly IReadOnlyDictionary<string, AgentHandler> _agents;
@@ -106,9 +117,11 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     }
 
     [Description("Start an approved agent. Wait collects the result and releases one concurrency slot, not the turn quota.")]
-    public string Spawn(string agent, string task, CancellationToken cancellationToken)
+    public string Spawn(string agent, string task, CancellationToken cancellationToken) => SpawnOn(agent, task, null, cancellationToken);
+
+    internal string SpawnOn(string agent, string task, AgentExecutionReceipt? execution, CancellationToken cancellationToken)
     {
-        var plan = Create(Operation.Spawn, [agent], task);
+        var plan = Create(Operation.Spawn, [agent], task) with { Execution = execution };
         var id = _callId();
         lock (_pending)
         {
@@ -248,10 +261,10 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
                 var turn = new AgentTurn(name, assignment, context.Read(history), context)
                 {
                     SpeakerSeat = plan.Kind == Operation.GroupChat ? seat : null,
-                    Seat = seat, Round = round, Rounds = plan.Rounds, Assignment = task
+                    Seat = seat, Round = round, Rounds = plan.Rounds, Assignment = task, Execution = plan.Execution
                 };
                 AgentMessage reply;
-                try { reply = new(name, await handler(turn, token).ConfigureAwait(false)); }
+                try { reply = new(name, await handler(turn, token).ConfigureAwait(false)) { Execution = turn.Execution }; }
                 catch (AgentTaskException error) when (!token.IsCancellationRequested)
                 {
                     reply = new(name, error.Message) { Error = error.Code };

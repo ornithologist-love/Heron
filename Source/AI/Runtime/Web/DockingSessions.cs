@@ -155,6 +155,6 @@ internal static class DockingSessions
     {
         child.ID, label = Label(child.Item), child.CreatedAt, mode = "one-shot", child.Running, child.Status,
         operation = child.Item.Agent?.Operation, task = Preview(child.Item.Agent?.Assignment),
-        round = child.Item.Agent?.Round, rounds = child.Item.Agent?.Rounds
+        round = child.Item.Agent?.Round, rounds = child.Item.Agent?.Rounds, execution = child.Item.Agent?.Execution
     }).ToArray();
 }

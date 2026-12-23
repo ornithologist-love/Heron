@@ -49,9 +49,17 @@ internal sealed partial class TurnRuntime
             catch { _bindings.TryRemove(id, out _); throw; }
         }
 
-        string Spawn(string task, CancellationToken cancellationToken, string? agent = null, string? worker = null)
+        string Spawn(string task, CancellationToken cancellationToken, string? agent = null, string? worker = null, string? target = null)
         {
             var fallback = taskFirst ? "implementer" : null;
+            if (target != null)
+            {
+                if (worker != null) throw new ArgumentException("A per-task execution target requires a fresh child; omit worker.");
+                var name = agent ?? fallback;
+                if (name == null || !roster.ContainsKey(name) || !CanChooseTarget(name))
+                    throw new ArgumentException("Choose an approved built-in role for a per-task execution target.");
+                return tools.SpawnOn(name, task, DescribeTarget(RequireTarget(target)), cancellationToken);
+            }
             if (worker == null) return tools.Spawn(agent ?? fallback ?? throw new ArgumentException("Choose an agent."), task, cancellationToken);
             if (worker.Length is < 1 or > 48 || worker.Any(c => !char.IsLetterOrDigit(c) && c is not ('-' or '_')))
                 throw new ArgumentException("A worker name accepts 1–48 letters, digits, hyphens or underscores.");
@@ -94,16 +102,30 @@ internal sealed partial class TurnRuntime
             saved.TryGetValue(sessionId, out var last) ? Start(last.Agent, task, null, last, cancellationToken)
                 : throw new ArgumentException("Unknown child session.");
 
+        var targets = TargetRoutes.Length != 0 && roster.Keys.Any(CanChooseTarget);
         var original = taskFirst ? tools.WithDefaultWorker("implementer") : tools.Functions;
         var available = original.Select(f => f.Method.Name switch
         {
             nameof(Spawn) => AIFunctionFactory.Create(Spawn, name: nameof(Spawn), description:
                 "Start one task. Optional worker names a persistent child for later tasks in this conversation. " +
                 "Reuse its name after Wait to resume its context. Omit worker for a fresh child. Return the task ID to Wait." +
-                (taskFirst ? " The default agent is implementer." : " Specify agent for new workers.")),
+                (taskFirst ? " The default agent is implementer." : " Specify agent for new workers.") +
+                (targets ? " For an explicitly requested execution target, set target to its exact ID from ListAgentTargets and omit worker. The role still determines capabilities."
+                    : " An explicit target is unavailable in this turn; requests that specify one are rejected.")),
             nameof(Wait) => AIFunctionFactory.Create(Wait, name: nameof(Wait), description: "Collect a Spawn or ContinueAgent task by ID. Releases the worker for reuse."),
             _ => AIFunctionFactory.Create(f)
         }).ToList();
+        if (targets)
+        {
+            available.Add(AIFunctionFactory.Create(ListAgentTargets, name: nameof(ListAgentTargets), description:
+                "Find available models and registered executors for a one-off Spawn. Search by provider, model or executor name. " +
+                "Returns up to 25 targets per page (optional offset), including the exact execution.id to pass as target."));
+            instructions += " When the user asks to delegate to a specific model or executor, look it up with ListAgentTargets. " +
+                "If it uniquely matches, call Spawn with that exact target ID and then Wait. " +
+                "If ambiguous ask which target they mean; if unavailable or the dispatch fails, report it without doing the task yourself or substituting a different target. " +
+                "Use the execution receipt from Wait to tell the user what ran.";
+        }
+        else instructions += " If the user explicitly requires a model or executor you cannot select, report that limit without substituting or doing the task yourself.";
         var resumable = named.Values.Where(c => Persistent(c.Agent) && c.Route == WorkerRouteKey(c.Agent)).ToList();
         if (resumable.Count != 0)
             instructions += " Resume named workers with Spawn(task, worker), then Wait. Available: " +

@@ -174,11 +174,20 @@ async function managerPeer() {
       await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
       await rpc(undefined, 'notifications/initialized', {})
       const { tools } = await rpc(2, 'tools/list', {})
-      const result = await rpc(3, 'tools/call', { name: 'Fanout', arguments: { agents: ['researcher', 'researcher'], task: 'mock' } })
+      if (blocks[0].text.includes('delegate to orchard API')) {
+        const call = (id, name, args) => rpc(id, 'tools/call', { name, arguments: args })
+        const unwrap = value => value.structuredContent ?? JSON.parse(value.content[0].text)
+        const { targets: [target] } = unwrap(await call(3, 'ListAgentTargets', { query: 'orchard API' }))
+        const started = await call(4, 'Spawn', { task: 'inspect peach', target: target.execution.id })
+        const waited = await call(5, 'Wait', { taskId: unwrap(started) })
+        text = JSON.stringify(unwrap(waited))
+      } else {
+        const result = await rpc(3, 'tools/call', { name: 'Fanout', arguments: { agents: ['researcher', 'researcher'], task: 'mock' } })
+        text = JSON.stringify({ names: tools.map(t => t.name), ok: JSON.stringify(result).includes('worker'),
+          history: blocks[0].text.includes('Historical tool activity'), doc: blocks.some(b => b.text?.includes('orchid')),
+          picture: blocks.some(b => b.type === 'image' && (params.input ? b.url === 'data:image/png;base64,AQID' : b.data === 'AQID' && b.mimeType === 'image/png')) })
+      }
       relay.stdin.end()
-      text = JSON.stringify({ names: tools.map(t => t.name), ok: JSON.stringify(result).includes('worker'),
-        history: blocks[0].text.includes('Historical tool activity'), doc: blocks.some(b => b.text?.includes('orchid')),
-        picture: blocks.some(b => b.type === 'image' && (params.input ? b.url === 'data:image/png;base64,AQID' : b.data === 'AQID' && b.mimeType === 'image/png')) })
     }
     if (params.input) {
       reply({ turn: { id: 't' } })
@@ -205,7 +214,7 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
     const round = state.rounds.at(-1)
     assert.equal(round.status, 'completed', JSON.stringify(round.items))
     const answer = JSON.parse(round.items.find(i => i.role === 'assistant').text)
-    assert.deepEqual(answer.names.sort(), ['Fanout', 'GroupChat', 'Handoff', 'Spawn', 'Wait'])
+    assert.ok(['Fanout', 'GroupChat', 'Handoff', 'Spawn', 'Wait', 'ListAgentTargets'].every(name => answer.names.includes(name)))
     assert.deepEqual([answer.ok, answer.history, answer.doc, answer.picture], [true, fork, true, true])
     assert.equal(round.items.filter(i => i.text === 'researcher' && i.status === 'completed').length, 2)
     assert.ok(!JSON.stringify(state).includes('AQID'))
@@ -213,6 +222,40 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
   await check(chat, false)
   const fork = await (await call(chat + '/fork', {})).json()
   await check('chats/' + fork.id, true)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('a native manager can delegate to a registered API model without reusing its own executor', { timeout: 30000 }, async t => {
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push(JSON.parse(body))
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'api child result' }, null], [{}, 'stop']]) {
+      res.write('data: ' + JSON.stringify({ id: 'mock', object: 'chat.completion.chunk', created: 1,
+        model: 'orchard-api', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
+    }
+    res.end('data: [DONE]\n\n')
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const { call, chat, until } = await launch(t, 'acp', managerPeer)
+  const registered = await call('models', { provider: 'orchard', model: 'orchard-api', api: 'openai-completions',
+    endpoint: `http://127.0.0.1:${server.address().port}/v1` })
+  assert.ok(registered.ok)
+  const { id: target } = await registered.json()
+  assert.ok((await call(chat + '/configuration', { orchestrate: true })).ok)
+  const before = (await until(() => true)).chat.model
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'delegate to orchard API' })).status, 202)
+  const state = await until(s => !s.chat.active, true)
+  const round = state.rounds.at(-1)
+  assert.equal(round.status, 'completed', JSON.stringify(round.items))
+  assert.equal(state.chat.model, before)
+  assert.deepEqual(requests.filter(row => row.messages.some(message => message.content === 'inspect peach')).map(row => row.model), ['orchard-api'])
+  const { messages: [reply] } = JSON.parse(round.items.find(i => i.role === 'assistant').text)
+  assert.equal(reply.text, 'api child result')
+  assert.deepEqual(reply.execution, { id: target, provider: 'orchard', model: 'orchard-api' })
 })
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent

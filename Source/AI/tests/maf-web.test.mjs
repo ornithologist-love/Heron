@@ -662,7 +662,7 @@ test('agent profiles select a registered executor and constrain the child to the
   assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).status, 202)
   const state = await until(s => !s.chat.active)
   assert.equal(state.rounds.at(-1).status, 'completed')
-  assert.doesNotMatch(JSON.stringify(seen[0].messages), /unavailable/)
+  assert.doesNotMatch(JSON.stringify(seen[0].messages), /Approved agents:[^.]*\bunavailable\b/)
   assert.match(JSON.stringify(seen.at(-1).messages.at(-1)), /readOnly-seen/)
 })
 
@@ -844,6 +844,87 @@ test('the local agent editor protects fixed roles, rejects stale writes and upda
   assert.match(JSON.stringify(seen[0].messages), /Inspect fruit/)
   assert.ok((await call(path, { revision: saved.revision, original: 'orchard' })).ok)
   assert.ok(!(await catalog()).agents.some(a => a.definition.name === 'orchard'))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('one-off Spawn discovers execution targets, pins the exact route and never substitutes', webOptions, async t => {
+  let turnStep = 0
+  let target, sameModel, missing
+  const { call, chat, until, seen, endpoint } = await webFixture(t, ({ model, messages }) => {
+    if (model !== 'sample') return 'result from ' + model
+    assert.ok(!messages.some(m => m.role === 'user' && m.content === 'one-off assignment'))
+    return [
+      ['ListAgentTargets', { query: 'Pear 6.2 Sol' }, 'targets'],
+      ['Spawn', { task: 'one-off assignment', target }, 'one-off'],
+      ['Wait', { taskId: 'one-off' }, 'receipt'],
+      ['Spawn', { task: 'must not run', target: missing }, 'unavailable'],
+      ['Spawn', { task: 'ordinary assignment' }, 'ordinary'],
+      ['Wait', { taskId: 'ordinary' }],
+      'done'
+    ][turnStep++] ?? 'done'
+  })
+  async function add(provider, model, address = endpoint) {
+    const response = await call('models', { provider, model, endpoint: address, api: 'openai-completions' })
+    assert.ok(response.ok, await response.clone().text())
+    return (await response.json()).id
+  }
+  const alternateRequests = []
+  const alternate = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    alternateRequests.push(JSON.parse(body))
+    const upstream = await fetch(endpoint + '/chat/completions', { method: 'POST', body })
+    res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') })
+    res.end(await upstream.text())
+  }).listen(0, '127.0.0.1')
+  await once(alternate, 'listening')
+  t.after(() => { alternate.closeAllConnections(); alternate.close() })
+  target = await add('channel-a', 'pear-6.2-sol')
+  sameModel = await add('channel-b', 'pear-6.2-sol', `http://127.0.0.1:${alternate.address().port}/v1`)
+  missing = await add('channel-c', 'pear-6.2-sol', 'https://unconfigured.invalid/v1')
+  const defaultID = await add('default-channel', 'default-child')
+  assert.ok((await call('agent-definitions/defaults', { modelID: defaultID, readOnly: true })).ok)
+  const before = (await until(() => true)).chat.model
+  assert.ok((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'delegate' })).ok)
+  const state = await until(s => !s.chat.active)
+  const round = state.rounds.at(-1)
+  assert.equal(round.status, 'completed')
+  assert.equal(state.chat.model, before)
+  const catalog = JSON.parse(round.items.find(item => item.id === 'targets').toolOutput)
+  assert.deepEqual(catalog.targets.map(row => row.execution.id).sort(), [target, sameModel].sort())
+  assert.equal(catalog.total, 2)
+  const receipt = { id: target, provider: 'channel-a', model: 'pear-6.2-sol' }
+  assert.deepEqual(JSON.parse(round.items.find(item => item.id === 'receipt').toolOutput).messages[0].execution, receipt)
+  assert.deepEqual(state.chat.subagentCatalog.find(child => child.task === 'one-off assignment').execution, receipt)
+  const rejection = round.items.find(item => item.id === 'unavailable')
+  assert.equal(rejection.status, 'failed')
+  assert.equal(JSON.parse(rejection.toolOutput).error, 'agent_unavailable')
+  const children = seen.filter(input => input.model !== 'sample')
+  assert.deepEqual(children.map(input => input.model), ['pear-6.2-sol', 'default-child'])
+  assert.deepEqual(children.map(input => input.messages.at(-1).content), ['one-off assignment', 'ordinary assignment'])
+  assert.deepEqual(alternateRequests, [])
+  assert.ok(children.every(input => !input.tools?.some(t => ['Spawn', 'ListAgentTargets', 'apply_patch'].includes(t.function.name))))
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('one-off Spawn can open a registered executor without a role binding', webOptions, async t => {
+  let target
+  const { call, chat, until } = await webFixture(t, (_, step) => [
+    ['ListAgentTargets', { query: 'codex' }, 'targets'],
+    ['Spawn', { task: 'inspect peach', target }, 'delegated'],
+    ['Wait', { taskId: 'delegated' }, 'receipt'], 'done'
+  ][step - 1] ?? 'done', { peer: routePeer })
+  const { models } = await (await call('bootstrap')).json()
+  target = models.find(m => m.externalProtocol === 'codex').id
+  assert.ok((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'delegate' })).ok)
+  const state = await until(s => !s.chat.active)
+  const round = state.rounds.at(-1)
+  assert.equal(round.status, 'completed')
+  const { targets } = JSON.parse(round.items.find(item => item.id === 'targets').toolOutput)
+  assert.deepEqual(targets.map(row => row.execution.id), [target])
+  const { messages: [reply] } = JSON.parse(round.items.find(item => item.id === 'receipt').toolOutput)
+  assert.match(reply.text, /-seen$/)
+  assert.deepEqual(reply.execution, { id: target, provider: 'codex', model: 'fixture', executor: 'codex', protocol: 'codex' })
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -1467,7 +1548,7 @@ test('scheduled turns isolate authority, preserve history and deduplicate after 
   assert.match(JSON.stringify(seen.at(-1).messages), /apple.*pear.*melon/)
   const tools = seen.at(-1).tools.map(x => x.function.name)
   assert.ok(tools.includes('cancel_schedule'))
-  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'exec_command', 'write_stdin', 'view_image', 'update_plan', 'apply_patch'])
+  for (const tool of ['create_schedule', 'update_schedule', 'run_automation', 'exec_command', 'write_stdin', 'view_image', 'update_plan', 'apply_patch', 'ListAgentTargets'])
     assert.ok(!tools.includes(tool), tool)
   await restart()
   assert.deepEqual(await submit(input), result)

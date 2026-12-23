@@ -123,6 +123,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                     "Pass the exact task ID from Spawn to Wait. Never construct a graph or write a tool call as message text.";
                 functions = BindWorkers(tools, roster, taskFirst, ref instructions);
             }
+            else instructions += " If the user asks for a specific model or executor to do the work, do not substitute or perform it yourself when delegation is unavailable.";
             if (_catalog.IsHost(owner) && browser is BrowserRun { External: false, OpenTool: { } open }) functions = [.. functions, open];
             if (direct?.Scheduled == true && _catalog.IsHost(owner) && browser is BrowserRun { Desktop: { } desktop })
                 functions = [.. functions, .. desktop.Tools()];
@@ -172,10 +173,14 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         {
             var spawn = ActiveSpawn;
             var thread = spawn?.Previous?.Thread ?? spawn?.Previous?.ID ?? id;
-            var title = spawn?.Worker is { } worker ? $"{worker} · {turn.Agent}" : turn.Agent;
+            var title = turn.Execution is { } target
+                ? target.Executor is { } executor
+                    ? target.Model == null ? executor : $"{executor} · {target.Model}"
+                    : $"{target.Provider} · {target.Model}"
+                : spawn?.Worker is { } worker ? $"{worker} · {turn.Agent}" : turn.Agent;
             live.ToolRow(id, title, status, call.CallId, status == "failed" ? null : detail,
                 null, status == "failed" ? detail : null,
-                new(thread, call.Name, turn.Assignment, turn.Seat, turn.Round, turn.Rounds));
+                new(thread, call.Name, turn.Assignment, turn.Seat, turn.Round, turn.Rounds, turn.Execution));
         }
         else browser?.Activity(id, turn.Agent, status, call?.CallId, detail);
     }
@@ -210,9 +215,10 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             if (call?.Name == "ContinueAgent" && previous == null)
                 throw new InvalidOperationException("Missing child session for continuation.");
             var reply = await Run(turn.Context, turn.Agent, instructions, assignment, [], false, token,
-                call?.Name is "Spawn" or "ContinueAgent", previous,
+                turn.Execution == null && (call?.Name is "Spawn" or "ContinueAgent"), previous,
                 // GroupChat gives each speaker a new invocation per round within the same workflow run.
-                childBudget: turn.SpeakerSeat is int speaker ? TurnStore.Hash(new { turn.Context.RunId, speaker }) : id);
+                childBudget: turn.SpeakerSeat is int speaker ? TurnStore.Hash(new { turn.Context.RunId, speaker }) : id,
+                execution: turn.Execution);
             Report("completed", call?.Name == "Handoff" ? null : reply);
             return reply;
         }
@@ -240,7 +246,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
 #pragma warning disable MAAI001, MEAI001 // HarnessAgent is experimental in the pinned SDK.
     private async Task<string> Run(PregelNodeContext context, string name, string instructions, string prompt,
         AIFunction[] functions, bool root, CancellationToken token, bool spawned = false, ChildSession? previous = null,
-        AgentWorkflowTools? workflow = null, string? childBudget = null)
+        AgentWorkflowTools? workflow = null, string? childBudget = null, AgentExecutionReceipt? execution = null)
     {
         var scope = context.InvocationId.Value;
         var role = _catalog.Roles[name];
@@ -257,19 +263,26 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         spawned &= role.Lifetime == AgentLifetime.Persistent;
         var selected = _catalog.Routes.GetValueOrDefault(name);
         var handoff = !root && CurrentCall?.Name == "Handoff";
-        if (!root && !handoff && WorkerRoute(name) is { } routeID && browser is BrowserRun local)
+        if (execution != null)
+        {
+            selected = RequireTarget(execution.ID);
+            if (DescribeTarget(selected) != execution)
+                throw new AgentTaskException("agent_unavailable", "The requested execution target changed. No substitute was started.");
+        }
+        else if (!root && !handoff && WorkerRoute(name) is { } routeID && browser is BrowserRun local)
             selected = local.AgentRoutes.FirstOrDefault(c => c.ID == routeID && !c.Gateway && c.Agent?.Protocol != "ag-ui")
                 ?? throw new AgentTaskException("agent_unavailable", "默认子 Agent 模型不可用，请在编排设置中重新选择。");
-        if (!root && (selected?.Agent != null || browser is BrowserRun { External: true }) &&
+        var peer = selected == null ? (browser as BrowserRun)?.Agent : selected.Agent;
+        if (!root && peer != null &&
             (role.AllowedTools != null || role.Skills != null))
             throw new AgentTaskException("tool_denied", "外部执行器无法应用当前工具或技能限制。");
         if (selected == null && role.Execution is ({ Provider: not null } or { External: not null }))
             throw new InvalidOperationException("Agent route unavailable.");
         var effortLevel = role.Execution?.ReasoningEffort ?? selected?.DefaultEffort ?? (selected == null ? direct?.ReasoningEffort : null);
-        if (browser is BrowserRun managerRun && (selected?.Agent ?? managerRun.Agent) is { } peer)
+        if (browser is BrowserRun managerRun && peer != null)
         {
             var writable = profile.WritableRole;
-            if (root) return await managerRun.RunExternalAsync(instructions, functions, token, writable);
+            if (root) return await managerRun.RunExternalAsync(instructions, functions.Where(f => role.Allows(f.Name)).ToArray(), token, writable);
             var workerID = ChildID(scope);
             string? resume = previous == null ? null : store.LoadChild(previous).GetString();
             var channel = new ExternalChild(managerRun, new(workerID, name));
@@ -578,6 +591,12 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             {
                 Report("interrupted");
                 return "Tool interrupted by the user. Do not retry without a new request.";
+            }
+            catch (AgentTaskException error) when (!cancellationToken.IsCancellationRequested)
+            {
+                var failure = new { error = error.Code, message = error.Message };
+                Report("failed", failure);
+                return failure;
             }
             catch { Report(cancellationToken.IsCancellationRequested ? "interrupted" : "failed"); throw; }
             finally

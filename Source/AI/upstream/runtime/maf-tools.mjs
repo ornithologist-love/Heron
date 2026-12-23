@@ -1,6 +1,6 @@
 // The managed runtime owns all delegation. Do not publish a second scheduler
 // or a programmatic tool dispatcher through the native tool bridge.
-const orchestration = /^(?:subagent(?:_.*)?|spawn_agent|list_subagent_models|list_agents|wait_agent|interrupt_agent|send_message|team_task_.*|workflow|run_code|spawn|wait|fanout|group_?chat|handoff|continue_?agent)$/i
+const orchestration = /^(?:subagent(?:_.*)?|spawn_agent|list_subagent_models|list_agents|wait_agent|interrupt_agent|send_message|team_task_.*|workflow|run_code|spawn|wait|fanout|group_?chat|handoff|continue_?agent|list_?agent_?targets)$/i
 
 function asText(content) {
   if (typeof content === 'string') return content

@@ -684,7 +684,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var local = !item.Gateway && request?.Headers.ContainsKey("x-heron-workspace") != true &&
                 request?.Headers.ContainsKey("x-dsh-model-remote") != true &&
                 request?.Headers.ContainsKey("x-dsh-model-grant") != true;
-            var localAgents = local && request != null && !WebHost.Remote(request.HttpContext) && prompt.Schedule == null;
+            var localAgents = local && !settings.GatewayOnly && request != null && !WebHost.Remote(request.HttpContext) && prompt.Schedule == null;
             var run = _active = new(this, round, prompt, connection, prompt.Schedule == null && local && DockingSessions.CanOpen(settings),
                 batch, status => workspaces.Finish(this, models, round, status))
             {

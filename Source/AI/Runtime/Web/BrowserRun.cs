@@ -37,7 +37,8 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
         return message;
     }
 }
-internal sealed record WebAgent(string Thread, string Operation, string Assignment, int Seat, int Round, int Rounds);
+internal sealed record WebAgent(string Thread, string Operation, string Assignment, int Seat, int Round, int Rounds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Heron.AI.Workflow.AgentExecutionReceipt? Execution = null);
 internal sealed record WebItem(string Role, string Text, string? ID = null, string? Parent = null,
     string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null,
     long? Started = null, long? Ended = null)
