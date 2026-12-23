@@ -17,7 +17,7 @@
  */
 
 import type { HTMLAttributes } from 'react'
-import { Fragment, createElement, useCallback, useState } from 'react'
+import { Fragment, createElement, useCallback, useEffect, useState } from 'react'
 import type { Key, ReactNode } from 'react'
 import clsx from 'clsx'
 import type * as Md from 'mdast'
@@ -60,6 +60,7 @@ function sanitizeUrl(url: string): string {
       case 'vbscript:':
       case 'data:':
       case 'blob:':
+      case 'file:':
         return ''
       default:
         return url
@@ -641,29 +642,49 @@ function MarkdownFileLink({ file, glyph, children }: {
 }): ReactNode {
   const { openFile, fileImages, getTriggerProps } = useMarkdownDelegate()
   const [load] = useState(nextImageLoad)
-  if (openFile === undefined) return <>{children}</>
   // Pure-image anchors already contain their preview and keep one navigation target.
-  const preview = glyph && classifyLinkPath(file.path) === 'image' ? fileImages : undefined
-  const resolved = preview?.resolve(file.path)
+  const preview = openFile !== undefined && glyph && classifyLinkPath(file.path) === 'image' ? fileImages : undefined
+  const [hovered, setHovered] = useState(false)
+  const media = useLocalImage(hovered ? preview?.read : undefined, file.path)
+  const resolved = preview?.read === undefined ? preview?.resolve(file.path) : media?.src
   const src = resolved === undefined ? undefined : freshImageUrl(resolved, load)
+  if (openFile === undefined) return <>{children}</>
   const anchor = (
     <button
       type="button"
       className={clsx(css.fileMention, css.fileLink)}
       title={src === undefined ? file.path : undefined}
       {...getTriggerProps?.({ kind: 'file', ...file })}
+      onMouseEnter={preview?.read === undefined ? undefined : () => { setHovered(true) }}
       onClick={() => { openFile(file.path, file.line === undefined ? undefined : { line: file.line }) }}
     >
       {glyph && <LinkIconMedium kind={classifyLinkPath(file.path)} className={css.linkIcon} />}
       {children}
     </button>
   )
-  if (src === undefined || preview === undefined) return anchor
+  if (preview === undefined || (src === undefined && preview.read === undefined)) return anchor
   return <HoverCard inline anchor={anchor}
     content={<>
-      <ImagePreview src={src} alt={file.path} loadingLabel={preview.labels.loading} failedLabel={preview.labels.failed} />
+      {src === undefined ? <span>{media?.failed ? preview.labels.failed : preview.labels.loading}</span>
+        : <ImagePreview src={src} alt={file.path} loadingLabel={preview.labels.loading} failedLabel={preview.labels.failed} />}
       <span className={css.previewName}>{file.path.split(/[\\/]/u).pop()}</span>
     </>} />
+}
+
+function useLocalImage(read: NonNullable<ReturnType<typeof useMarkdownDelegate>['fileImages']>['read'], path: string | undefined) {
+  const [result, setResult] = useState<{ path: string; src?: string; failed?: boolean }>()
+  useEffect(() => {
+    if (read === undefined || path === undefined) return
+    const controller = new AbortController()
+    let src: string | undefined
+    void read(path, controller.signal).then(blob => {
+      if (controller.signal.aborted) return
+      src = URL.createObjectURL(blob)
+      setResult({ path, src })
+    }).catch(() => { if (!controller.signal.aborted) setResult({ path, failed: true }) })
+    return () => { controller.abort(); if (src !== undefined) URL.revokeObjectURL(src) }
+  }, [read, path])
+  return result?.path === path ? result : undefined
 }
 
 /**
@@ -696,6 +717,12 @@ function MarkdownImage({ destination, alt, pathImages, streaming, inLink }: {
   const { fileImages } = useMarkdownDelegate()
   const [load] = useState(nextImageLoad)
   const file = streaming ? undefined : parseFileLink(destination)
+  const media = useLocalImage(file === undefined ? undefined : fileImages?.read, file?.path)
+  if (file !== undefined && fileImages?.read !== undefined) {
+    if (media?.src === undefined) return <span className={css.imageAlt}>
+      {media?.failed ? fileImages.labels.failed : fileImages.labels.loading} · {alt || file.path}</span>
+    return <LoadedMarkdownImage key={media.src} src={media.src} alt={alt} destination={destination} preview={inLink ? undefined : fileImages} />
+  }
   const resolved = file === undefined ? undefined : fileImages?.resolve(file.path)
   const src = resolved === undefined ? imageSource(destination, pathImages, load) : freshImageUrl(resolved, load)
   if (src === undefined) return <span className={css.imageAlt}>{alt}</span>

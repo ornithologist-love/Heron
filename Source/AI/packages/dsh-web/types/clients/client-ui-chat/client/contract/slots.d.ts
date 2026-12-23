@@ -36,6 +36,8 @@ export type UsePresentation = SnapshotSelectorHook<ChatPresentationPolicy>;
 export interface OpenFileOptions {
     /** 1-based line to reveal; absent = the file's beginning. */
     readonly line?: number;
+    /** Compare the current on-disk Git worktree against HEAD, not a historical edit snapshot. */
+    readonly currentDiff?: boolean;
 }
 /** Owner currency of the completed-Turn extension chain. */
 export interface TurnTailOwnerProps {
@@ -269,6 +271,7 @@ export interface ChatViewInjected {
     readonly fileDrag: FileDragActions;
     /** Resolve the reference against this Session and its current path base when the gesture begins. */
     resolveFilePath: (path: string) => string;
+    readFileImage?: (path: string, signal: AbortSignal) => Promise<Blob>;
     /** Dispatch one gesture to the Conversation plugin registry. */
     dispatchInteraction: (gesture: TextInteractionGesture) => string | null;
     hooks: {

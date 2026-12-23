@@ -181,7 +181,8 @@ public sealed partial class AIProductView
                 if (seat.Tab == null)
                 {
                     seat.Tab = new AINativeBrowserTab(GetNativeBrowserEnvironmentAsync, TryGetGuestUri,
-                        (url, title, loading, back, forward, error) => PublishNativeBrowserState(tabId, url, title, loading, back, forward, error));
+                        (url, title, loading, back, forward, error) => PublishNativeBrowserState(tabId, url, title, loading, back, forward, error),
+                        () => PublishCloseTab(_windowsBrowser, tabId));
                     _nativeBrowserLayer.Children.Add(seat.Tab);
                 }
                 seat.Tab.Navigate(uri!);
@@ -226,6 +227,21 @@ public sealed partial class AIProductView
     private static bool SameOrigin(string value, Uri origin) =>
         Uri.TryCreate(value, UriKind.Absolute, out var source) && source.Scheme == origin.Scheme &&
         source.Port == origin.Port && source.IdnHost == origin.IdnHost;
+
+    [SupportedOSPlatform("windows")]
+    private void PublishCloseTab(CoreWebView2? browser, string? guestId)
+    {
+        if (_disposed || browser == null || browser != _windowsBrowser || _nativeBrowserOrigin == null ||
+            _ownerWindow is not { IsActive: true } || !_browser.IsEffectivelyVisible) return;
+        try
+        {
+            if (!SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
+            browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                { @event = "heron-ai-close-tab", version = 1, guestId }, WebJson));
+            if (guestId != null) _windowsController?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException) { }
+    }
 
     [SupportedOSPlatform("windows")]
     private void PublishNativeBrowserState(string tabId, string url, string title, bool loading, bool canGoBack, bool canGoForward,

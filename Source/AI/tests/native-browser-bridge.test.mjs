@@ -39,3 +39,22 @@ test('the native browser channel is installed only in the top-level application 
   dispatch(state)
   assert.deepEqual(received, [state])
 })
+
+test('the top-level close channel keeps the guest identity separate from browser state', () => {
+  const { desktop, dispatch } = load(origin, true)
+  const requests = []
+  const states = []
+  desktop.nativeBrowser.subscribe(state => states.push(state))
+  const remove = desktop.nativeBrowser.subscribeCloseTab(guestId => requests.push(guestId))
+  const close = { event: 'heron-ai-close-tab', version: 1, guestId: 'browser:fixture' }
+  dispatch({ ...close, event: 'unknown' })
+  dispatch({ ...close, version: 2 })
+  dispatch({ ...close, guestId: undefined })
+  dispatch({ ...close, guestId: '' })
+  dispatch(close)
+  dispatch({ ...close, guestId: null })
+  remove()
+  dispatch(close)
+  assert.deepEqual(requests, [close.guestId, null])
+  assert.deepEqual(states, [])
+})

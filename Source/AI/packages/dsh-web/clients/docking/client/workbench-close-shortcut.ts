@@ -1,6 +1,7 @@
 import { closeTopModal, modalSelector } from '@deepseek-ai/dsh-client-ui-primitives'
 import { flushSync } from 'react-dom'
 import { collectOpenTabs } from './dock/TabLifecycleHost.tsx'
+import { confirmDiscardDraft } from './editor-dirty.ts'
 import { isLikelyImeKey } from './ime-guard.ts'
 import { t } from './locales.ts'
 import type { BetterSidebarService } from './service.ts'
@@ -31,6 +32,7 @@ const SURFACE = '[data-dsh-panel], [data-dsh-float-window], [data-dsh-workbench-
 const WORKBENCH_ROOT = '[data-dsh-panel-host], [data-dsh-session-workbench]'
 const NATIVE_DIALOG = 'dialog[open]'
 const FOREGROUND = `${modalSelector}, ${NATIVE_DIALOG}`
+const NATIVE_VIEWPORT = '[data-native-browser-viewport]:not([data-browser-hidden])'
 const PASS = { status: 'pass' } as const
 const MOD_W: Binding = { code: 'KeyW', modifiers: ['primary'] }
 const MOD_ALT_W: Binding = { code: 'KeyW', modifiers: ['primary', 'alt'] }
@@ -44,6 +46,9 @@ export function installWorkbenchCloseShortcut(
 ) {
   const doc = host.ownerDocument
   const win = doc.defaultView!
+  const native = (win as Window & { dshDesktop?: { nativeBrowser?: {
+    subscribeCloseTab?(listener: (guestId: string | null) => void): () => void
+  } } }).dshDesktop?.nativeBrowser
   let shortcuts: WorkbenchShortcuts | undefined
   let unregister: (() => void) | undefined
   let recent: { pane: HTMLElement; sessionId: string | undefined } | undefined
@@ -132,6 +137,7 @@ export function installWorkbenchCloseShortcut(
   }
 
   const close = ({ pane, tab, sessionId }: NonNullable<ReturnType<typeof resolveTab>>): void => {
+    if (!confirmDiscardDraft(tab.id, t('closeUnsavedConfirm'), sessionId)) return
     const origin = doc.activeElement
     const surface = pane.closest(SURFACE)
     // Commit the layout before moving focus so even the next keydown sees the surviving pane.
@@ -169,6 +175,25 @@ export function installWorkbenchCloseShortcut(
   const onKey = (event: KeyboardEvent): void => {
     keydown(event, event.target instanceof Element ? event.target : null, doc)
   }
+  // WebView2 owns the physical key even inside an opaque iframe or a separate native guest.
+  const offNative = native?.subscribeCloseTab?.(guestId => {
+    if (doc.querySelector(FOREGROUND) !== null) return
+    if (guestId !== null) {
+      const viewport = [...doc.querySelectorAll<HTMLElement>(NATIVE_VIEWPORT)]
+        .find(element => element.dataset.nativeBrowserViewport === guestId)
+      if (viewport === undefined || viewport.closest('[hidden], [inert], [aria-hidden="true"]') !== null) return
+      const active = resolveTab(viewport)
+      if (active !== undefined && viewport.closest<HTMLElement>('[data-dsh-tab-slot]')?.dataset.dshTabSlot === active.tab.id)
+        close(active)
+      return
+    }
+    const active = resolveTab(doc.activeElement)
+    if (active !== undefined) close(active)
+    else {
+      const empty = resolveEmptyPane(doc.activeElement)
+      if (empty !== undefined) closePane(empty)
+    }
+  })
   win.addEventListener('keydown', onKey, true)
   doc.addEventListener('pointerdown', remember, true)
   doc.addEventListener('focusin', remember, true)
@@ -213,6 +238,7 @@ export function installWorkbenchCloseShortcut(
     },
     dispose(): void {
       unregister?.()
+      offNative?.()
       offFrames()
       win.removeEventListener('keydown', onKey, true)
       doc.removeEventListener('pointerdown', remember, true)

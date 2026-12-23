@@ -16,6 +16,16 @@
         transport.addEventListener("message", receive);
         return () => transport.removeEventListener("message", receive);
       },
+      subscribeCloseTab(listener) {
+        const receive = ({ data }) => {
+          if (data?.event === "heron-ai-close-tab" && data.version === 1 &&
+              (data.guestId === null || (typeof data.guestId === "string" && data.guestId.length > 0 && data.guestId.length <= 256))) {
+            listener(data.guestId);
+          }
+        };
+        transport.addEventListener("message", receive);
+        return () => transport.removeEventListener("message", receive);
+      },
     }),
   };
 })

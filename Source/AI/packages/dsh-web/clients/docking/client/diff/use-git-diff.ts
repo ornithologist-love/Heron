@@ -79,8 +79,9 @@ export function useGitDiffTarget(ref: SidebarDiffRef | null, scope: SessionScope
           if (!cancelled) setDiffText(result.diff)
           return
         }
-        let result = await api.gitDiff(paneScope, ref.path, ref.staged, ref.worktree)
-        if (result.diff === '') {
+        let result = ref.againstHead === true ? await api.gitDiffHead(paneScope, ref.path, ref.worktree)
+          : await api.gitDiff(paneScope, ref.path, ref.staged, ref.worktree)
+        if (result.diff === '' && ref.againstHead !== true) {
           // The requested side is empty — try the OTHER side once (the change
           // may have moved sides after the preview target was minted).
           const other = await api.gitDiff(paneScope, ref.path, !ref.staged, ref.worktree)
@@ -97,7 +98,10 @@ export function useGitDiffTarget(ref: SidebarDiffRef | null, scope: SessionScope
         // to a full-file addition from its content. A child-repo path is
         // relative to ref.repoRoot, not the session cwd or the linked-worktree
         // root, so the read resolves against whichever the ref carries.
-        if (ref.untracked === true && !ref.staged) {
+        const untracked = ref.againstHead === true
+          ? (await api.gitShow(paneScope, 'HEAD', ref.path, ref.worktree)).content === null
+          : ref.untracked === true && !ref.staged
+        if (untracked) {
           const text = await api.fsRead(paneScope, resolveSidebarPath(ref.repoRoot ?? ref.worktree ?? paneScope.cwd, ref.path))
           if (!cancelled) {
             setDiffText('')
@@ -164,7 +168,7 @@ export function useGitDiffTarget(ref: SidebarDiffRef | null, scope: SessionScope
         const [oldSide, worktree] = await Promise.all([
           file.oldPath === '/dev/null'
             ? Promise.resolve({ content: null })
-            : api.gitShow(gitScope, ':0', displayPath(file.oldPath), ref.worktree),
+            : api.gitShow(gitScope, ref.againstHead === true ? 'HEAD' : ':0', displayPath(file.oldPath), ref.worktree),
           api.fsRead(gitScope, resolveSidebarPath(ref.repoRoot ?? ref.worktree ?? cwd, displayPath(file.newPath))).catch(() => null),
         ])
         return ofSides(oldSide.content, worktree !== null && worktree.kind === 'text' ? worktree.content : null)

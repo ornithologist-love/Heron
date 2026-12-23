@@ -7,7 +7,7 @@
  * Untracked files produce no `git diff` output; the caller passes their
  * content to render as a full-file addition instead.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { t } from '../locales.ts'
 import { diffStats, displayPath, parseUnifiedDiff, unifiedSegments, untrackedFile, type DiffFile, type DiffRow, type FoldSegment, type ParsedDiff } from './rows.ts'
@@ -73,6 +73,8 @@ export interface DiffFilesProps {
   /** Untracked-file content: when present, renders as a full-file addition instead of parsing. */
   untrackedPath?: string
   untrackedContent?: string
+  /** An explicit request to compare one file opens its text by default. */
+  expandSingle?: boolean
   /** Fetch a git gap fold's hidden rows on demand (both sides' contents by
    *  the fold's line ranges); forwarded to every file's DiffRows. Absent
    *  folds without `rows` stay non-expandable (session-op diffs and
@@ -80,15 +82,17 @@ export interface DiffFilesProps {
   resolveFold?: (file: DiffFile, segment: FoldSegment) => Promise<readonly DiffRow[]>
 }
 
-export function DiffFiles({ diff, parsed: provided, untrackedPath, untrackedContent, resolveFold }: DiffFilesProps) {
+export function DiffFiles({ diff, parsed: provided, untrackedPath, untrackedContent, resolveFold, expandSingle }: DiffFilesProps) {
   const parsed = useMemo(() => {
     if (untrackedPath !== undefined) {
       return { files: [untrackedFile(untrackedPath, untrackedContent ?? '')] }
     }
     return provided ?? parseUnifiedDiff(diff)
   }, [provided, diff, untrackedPath, untrackedContent])
-  const [expandedFiles, setExpandedFiles] = useState<Set<number>>(() => defaultExpandedFiles(parsed.files))
-  useEffect(() => { setExpandedFiles(defaultExpandedFiles(parsed.files)) }, [parsed])
+  const initial = useCallback(() => expandSingle && parsed.files.length === 1 && !parsed.files[0]?.binary
+    ? new Set([0]) : defaultExpandedFiles(parsed.files), [parsed, expandSingle])
+  const [expandedFiles, setExpandedFiles] = useState<Set<number>>(initial)
+  useEffect(() => { setExpandedFiles(initial()) }, [initial])
 
   // One in-flight/resolved promise per file+fold key, so a fold re-clicked
   // after a remount (file header collapsed and re-expanded) resolves without

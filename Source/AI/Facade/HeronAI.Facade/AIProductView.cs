@@ -43,7 +43,8 @@ public sealed partial class AIProductView : UserControl
     private readonly List<Visual> _visibilityAncestors = [];
     private CoreWebView2MemoryUsageTargetLevel? _memoryUsageTarget;
     private AIWebViewInputDiagnostics? _inputDiagnostics;
-    private IControllerZoom? _windowsZoom;
+    private IAppWebViewController? _windowsController;
+    private long? _closeShortcutToken;
     private bool _initialZoomApplied;
     private TaskCompletionSource<CoreWebView2?> _windowsBrowserReady = NewWindowsBrowserReady();
 
@@ -388,7 +389,7 @@ public sealed partial class AIProductView : UserControl
         {
             try
             {
-                _windowsZoom = Marshal.GetObjectForIUnknown(controllerPointer) as IControllerZoom;
+                _windowsController = Marshal.GetObjectForIUnknown(controllerPointer) as IAppWebViewController;
                 _initialZoomApplied = false;
             }
             catch (Exception error) when (error is COMException or InvalidCastException) { }
@@ -402,8 +403,21 @@ public sealed partial class AIProductView : UserControl
             _windowsBrowser.NavigationCompleted += OnWindowsNavigationCompleted;
             _windowsBrowser.NewWindowRequested += OnWindowsNewWindowRequested;
             _windowsBrowser.WebMessageReceived += OnNativeBrowserMessage;
+            var browser = _windowsBrowser;
+            if (_windowsController is { } controller)
+            {
+                try
+                {
+                    controller.AddAcceleratorKeyPressed(new AIWebViewCloseShortcut(() => PublishCloseTab(browser, null)), out var token);
+                    _closeShortcutToken = token;
+                }
+                catch (COMException error)
+                {
+                    _runtime.Logger.LogDebug("AI WebView close shortcut unavailable HResult={HResult}", error.HResult);
+                }
+            }
             _inputDiagnostics = new AIWebViewInputDiagnostics(_windowsBrowser, _browser, _runtime.Logger, _viewId, _view ?? "workspace",
-                () => _windowsZoom is { } controller ? controller.IsVisible != 0 : null);
+                () => _windowsController is { } viewController ? viewController.IsVisible != 0 : null);
             _windowsBrowserReady.TrySetResult(_windowsBrowser);
         }
         catch (Exception error) when (error is COMException or InvalidOperationException)
@@ -417,7 +431,7 @@ public sealed partial class AIProductView : UserControl
     [SupportedOSPlatform("windows")]
     private void ApplyInitial4KZoom()
     {
-        if (_initialZoomApplied || _windowsZoom is not { } zoom || _ownerWindow is not { } window) return;
+        if (_initialZoomApplied || _windowsController is not { } zoom || _ownerWindow is not { } window) return;
         var screen = window.Screens.ScreenFromWindow(window) ?? window.Screens.Primary;
         if (screen == null) return;
         _initialZoomApplied = true;
@@ -435,14 +449,6 @@ public sealed partial class AIProductView : UserControl
         }
     }
 
-    [ComImport, Guid("4D00C0D1-9434-4EB6-8078-8697A560334F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IControllerZoom
-    {
-        int IsVisible { get; set; }
-        void _VtblGap1_2(); // Bounds getter/setter.
-        double ZoomFactor { get; set; }
-    }
-
     private void OnWindowsNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
     {
         if (!args.IsSuccess)
@@ -454,7 +460,13 @@ public sealed partial class AIProductView : UserControl
     {
         if (OperatingSystem.IsWindows()) _inputDiagnostics?.Dispose();
         _inputDiagnostics = null;
-        _windowsZoom = null;
+        if (_closeShortcutToken is { } token)
+        {
+            try { _windowsController?.RemoveAcceleratorKeyPressed(token); }
+            catch (COMException) { }
+            _closeShortcutToken = null;
+        }
+        _windowsController = null;
         _initialZoomApplied = false;
         var browser = _windowsBrowser;
         ClearNativeBrowserTabs();

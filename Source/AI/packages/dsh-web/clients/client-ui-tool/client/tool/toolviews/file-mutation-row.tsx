@@ -7,12 +7,25 @@ import { diffCardModel } from '../models/diff-card-model.ts'
 import { toolRowModel } from '../models/tool-call-model.ts'
 import { ToolRow } from '../components/ToolRow.tsx'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
+import css from '../components/ToolRow.module.css'
 
 type FileMutationRowProps = ToolCallViewProps & ToolFileInjected & PropsLocale<'conversation'>
 const FILE_MUTATION_ICON = <IconEditOutlineRegular size={14} />
 
 const CONTENT_FIELDS = ['content', 'old_string', 'new_string']
 const KILOBYTE = 1024
+
+function externalEditPaths(output: string | null): string[] {
+  const paths = new Set<string>()
+  for (const row of output?.split('\n') ?? []) {
+    // Older activity only retained a basename; it is not reliable enough to open a diff.
+    const change = /^(新增|修改|删除|移动) (.+?)(?: · |（未提供)/u.exec(row)
+    if (change === null) continue
+    const path = change[1] === '移动' ? change[2]?.split(' → ').at(-1) : change[2]
+    if (path && !path.startsWith('［工作区外］') && !path.startsWith('…')) paths.add(path)
+  }
+  return [...paths]
+}
 
 /** Kilobytes of decoded input at every stage; null before any content field arrives. */
 function contentKilobytes(block: FileMutationRowProps['block']): number | null {
@@ -38,6 +51,14 @@ export function FileMutationRow({
   const model = toolRowModel(toolName, block, cwd, home)
   const path = model.filePath
   const diff = diffCardModel(block)
+  const paths = model.state === 'ok' && diff === null ? externalEditPaths(model.output) : []
+  const zh = document.documentElement.lang.toLowerCase().startsWith('zh')
+  const compare = paths.length === 0 ? undefined : <div className={css.ioSection}>
+    {paths.map(path => <button type="button" className={css.fileLink} key={path}
+      onClick={() => { openFile(path, { currentDiff: true }) }}>
+      {zh ? '查看当前 Git 差异' : 'View current Git diff'} · {path}
+    </button>)}
+  </div>
   const kilobytes = contentKilobytes(block)
   const size = kilobytes === null ? null : t('tool.preparing.content', { kilobytes })
   return (
@@ -56,6 +77,7 @@ export function FileMutationRow({
       output={model.output}
       errorSummary={model.errorSummary}
       diff={diff}
+      afterOutput={compare}
       state={model.state}
       filePath={model.filePath}
       fileTargets={model.fileTargets}

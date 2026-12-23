@@ -9,6 +9,9 @@ export function isExplicitFilePath(value: string): boolean {
   return /^(?:[\\/]|\.{1,2}[\\/]|[a-z]:[\\/])/i.test(value)
 }
 
+/** Reject drive-relative file URLs; dedicated file handling below requires a rooted destination. */
+const ROOTED_FILE_URL = /^file:\/\/(?:\/|localhost\/|[a-z]:\/)/i
+
 /**
  * Decode a file destination with a fragment, line range, or line/column suffix.
  * Explicit relative, slash/backslash-rooted, and Windows drive paths take
@@ -26,7 +29,16 @@ export function parseFileLink(value: string): { path: string; line?: number } | 
   if (destination.includes('?')) return undefined
   let path: string
   try {
-    path = decodeURIComponent(destination)
+    if (/^file:/i.test(destination)) {
+      if (!ROOTED_FILE_URL.test(destination)) return undefined
+      const url = new URL(destination)
+      // Never turn an authored URL into a network-share or device path.
+      if (url.hostname !== '' || /%(?:2f|5c)/i.test(url.pathname)) return undefined
+      path = decodeURIComponent(url.pathname).replace(/^\/([a-z]:\/)/i, '$1')
+      if (path === '/' || /^[\\/]{2}/.test(path)) return undefined
+    } else {
+      path = decodeURIComponent(destination)
+    }
   } catch (_error) {
     // Malformed percent escapes cannot identify a file unambiguously.
     return undefined

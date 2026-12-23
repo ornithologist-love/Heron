@@ -14,7 +14,8 @@ namespace HeronAI.Facade;
 internal sealed class AINativeBrowserTab(
     Func<Task<CoreWebView2Environment>> getEnvironment,
     AINativeBrowserTab.UriPolicy allowedUri,
-    Action<string, string, bool, bool, bool, AINativeBrowserTab.LoadError?> publish) : NativeControlHost, IDisposable
+    Action<string, string, bool, bool, bool, AINativeBrowserTab.LoadError?> publish,
+    Action closeShortcut) : NativeControlHost, IDisposable
 {
     private IPlatformHandle? _child;
     private IntPtr _holder;
@@ -137,6 +138,7 @@ internal sealed class AINativeBrowserTab(
             }
             _controller = controller;
             controller.IsVisible = false;
+            controller.AcceleratorKeyPressed += OnAcceleratorKeyPressed;
             var browser = controller.CoreWebView2;
             browser.Settings.IsWebMessageEnabled = false;
             browser.Settings.AreHostObjectsAllowed = false;
@@ -212,6 +214,18 @@ internal sealed class AINativeBrowserTab(
     }
 
     private void OnHistoryOrTitleChanged(object? sender, object args) => Publish();
+
+    private void OnAcceleratorKeyPressed(object? sender, CoreWebView2AcceleratorKeyPressedEventArgs args)
+    {
+        if (!AIWebViewCloseShortcut.Matches(args.KeyEventKind, args.VirtualKey)) return;
+        args.Handled = true;
+        if (args.PhysicalKeyStatus.WasKeyDown != 0) return;
+        var controller = _controller;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed && _controller == controller && IsEffectivelyVisible) closeShortcut();
+        });
+    }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs args)
     {
@@ -295,6 +309,8 @@ internal sealed class AINativeBrowserTab(
                 browser.ProcessFailed -= OnProcessFailed;
             }
         }
+        catch (Exception error) when (error is COMException or InvalidOperationException) { }
+        try { if (controller != null) controller.AcceleratorKeyPressed -= OnAcceleratorKeyPressed; }
         catch (Exception error) when (error is COMException or InvalidOperationException) { }
         try { controller?.Close(); }
         catch (Exception error) when (error is COMException or InvalidOperationException) { }

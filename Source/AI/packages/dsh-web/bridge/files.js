@@ -27,14 +27,28 @@ export function installFiles(ctx, host) {
       return result.ok ? result.value.absolutePath : undefined
     },
     download: (sessionId, path, signal) => host.api('sidebar/fs.download', { sessionId, path }, 'POST', signal),
+    async preview(sessionId, path, signal) {
+      const result = await readBytes(sessionId, path, {}, signal)
+      if (!result.ok) throw result.error
+      return result.value.data
+    },
     reveal: (sessionId, path, signal) => host.api('chats/' + encodeURIComponent(sessionId) + '/files/reveal',
       { path }, 'POST', signal),
   })
 
+  async function readBytes(id, path, options, signal) {
+    if (options.baseFile !== undefined || options.range !== undefined)
+      return fail('workspace-file/unsupported', '此宿主不支持带基准文档或区间的预览读取。', { path })
+    const result = await request(id, 'bytes', path, signal)
+    if (!result.ok) return result
+    const { data, ...stat } = result.value
+    return { ok: true, value: { ...stat, data: Uint8Array.fromBase64(data), offset: 0, eof: true } }
+  }
   host.remote.workspaceFiles = {
     list: (id, path, signal) => request(id, 'list', path, signal),
     stat: (id, path, signal) => request(id, 'stat', path, signal),
     read: (id, path, range, signal) => request(id, 'read', path, signal, range),
+    readBytes,
     async *changes(id, path, signal) {
       if (!remoteHost && !host.info.gatewayOnly && host.info.chats.some(chat => chat.id === id)) {
         yield* directoryChanges(id, [path], signal)

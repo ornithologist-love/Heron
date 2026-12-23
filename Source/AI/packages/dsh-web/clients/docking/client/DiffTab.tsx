@@ -21,6 +21,7 @@ import css from './sidebar.module.css'
 export function DiffTab(props: { scope: SessionScope; diff: SidebarDiffRef }) {
   const { scope, diff } = props
   const { loading, error, diffText, untracked, refresh, resolveFold } = useGitDiffTarget(diff, scope)
+  const expandSingle = diff.kind === 'worktree' && diff.againstHead === true
 
   return (
     <div className={css.gitDiffTab}>
@@ -43,8 +44,8 @@ export function DiffTab(props: { scope: SessionScope; diff: SidebarDiffRef }) {
       {!loading && error === null && diffText !== null && (
         <>
           {untracked !== undefined
-            ? <DiffFiles diff="" untrackedPath={diff.kind === 'worktree' ? diff.path : ''} untrackedContent={untracked} />
-            : <DiffFiles diff={diffText} resolveFold={resolveFold} />}
+            ? <DiffFiles diff="" untrackedPath={diff.kind === 'worktree' ? diff.path : ''} untrackedContent={untracked} expandSingle={expandSingle} />
+            : <DiffFiles diff={diffText} resolveFold={resolveFold} expandSingle={expandSingle} />}
           {diffText === '' && untracked === undefined && (
             <div className={css.gitEmpty}>{t('diffEmpty')}</div>
           )}

@@ -485,7 +485,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                             (kind, title) = web;
                         if (string.IsNullOrEmpty(title)) title = previousTool.Title ?? "";
                         var path = ToolPath(tool) ?? previousTool.Path;
-                        var detail = (kind == "web_search" ? ExternalWeb.Sources(tool) : ToolDetail(tool)) ?? previousTool.Detail;
+                        var detail = (kind == "web_search" ? ExternalWeb.Sources(tool) : ToolDetail(tool, cwd)) ?? previousTool.Detail;
                         // ACP updates are deltas. A late content-only update must not restart a finished call.
                         var status = StringField(tool, "status") switch
                         {
@@ -677,22 +677,10 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return summary.Length == 0 ? null : summary[..Math.Min(256, summary.Length)];
     }
 
-    private static string? ToolDetail(JsonElement tool)
+    private static string? ToolDetail(JsonElement tool, string cwd)
     {
-        if (tool.TryGetProperty("content", out var entries) && entries.ValueKind == JsonValueKind.Array)
-        {
-            var changes = new List<string>();
-            foreach (var entry in entries.EnumerateArray())
-            {
-                if (StringField(entry, "type") != "diff" || StringField(entry, "path") is not { } path) continue;
-                var before = StringField(entry, "oldText");
-                var after = StringField(entry, "newText");
-                var action = before == null ? "新增" : after == null ? "删除" : "修改";
-                changes.Add($"{action} {Path.GetFileName(path)}");
-                if (changes.Count == 20) break;
-            }
-            if (changes.Count != 0) return string.Join("\n", changes);
-        }
+        if (tool.TryGetProperty("content", out var entries) && EditActivity.FromACP(entries, cwd) is { } changes)
+            return changes;
         if (tool.TryGetProperty("rawOutput", out var output) && output.ValueKind == JsonValueKind.Object &&
             output.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var exit))
             return $"退出码 {exit}";

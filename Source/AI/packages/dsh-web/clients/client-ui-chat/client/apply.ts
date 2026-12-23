@@ -1,4 +1,6 @@
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type { WorkspaceFileActions } from '../../client-ui-file-actions/client/context-menus.tsx'
+import type { BetterSidebarService } from '../../docking/client/service.ts'
 /** Register the Chat Conversation target, renderers, stats, and details surface. */
 import type {} from '@deepseek-ai/dsh-client-ui-file-drag/client'
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
@@ -14,7 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-browser/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 // The `file` entry of `SidebarRightResourceParamsMap`, which types `{ params: { line } }` below.
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
-import { fileAddressFor, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileAddressFor, pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 // Type-only service and declaration merges used by the apply world.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -31,7 +33,7 @@ import type {
 import type { ChatSnapshot } from './contract/snapshot.ts'
 import { EMPTY_CHAT_SNAPSHOT } from './contract/snapshot.ts'
 import { ApprovalCommand } from './chat/ApprovalCommand.tsx'
-import { sessionFilePath } from './file-path.ts'
+import { imageMediaType, sessionFilePath } from './file-path.ts'
 import { ChatView } from './chat/ChatView.tsx'
 import { ChatFlow } from './chat/ChatFlow.tsx'
 import { registerChatNodeRenderers } from './chat/register-node-renderers.ts'
@@ -79,7 +81,7 @@ export const CHAT_NODE_INJECT: ChatNodeInjected = {
 /** Services required by the Chat target and its presentation registrations. */
 export const inject = [
   'slots', 'sessions', 'uiWorkspace', 'uiSession', 'uiConversation', 'locale',
-  'configForms', 'connection', 'remote', 'remote.session', 'sidebarRight', 'fileDrag',
+  'configForms', 'connection', 'remote', 'remote.session', 'sidebarRight', 'fileDrag', 'workspaceFileActions', 'betterSidebar',
 ]
 
 /**
@@ -252,6 +254,8 @@ export function apply(ctx: Context): void {
         if (binding === undefined) throw new Error(`ui-chat: unknown session "${sessionId}"`)
         const session = binding.session
         const chat = chatSource(binding)
+        const resolveFilePath = sessionFilePath(ctx, sessionId)
+        const files = ctx.get('workspaceFileActions') as WorkspaceFileActions
         return {
           ...nodeSources(binding),
           fileDrag: ctx.fileDrag.actions,
@@ -273,13 +277,31 @@ export function apply(ctx: Context): void {
           // to land.
           openFile: async (path, options) => {
             const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
-            const current = session.projections.faceOf('workingDirectory').getSnapshot() as string | null | undefined
-            const url = fileAddressFor(sessionId, cwd, resolveWorkspacePath(current ?? undefined, path))
-            if (options?.line === undefined) ctx.sidebarRight.openResource(url)
-            else ctx.sidebarRight.openResource(url, { params: { line: options.line } })
-            await Promise.resolve()
+            const resolved = resolveFilePath(path)
+            if (options?.currentDiff) {
+              const sidebar = ctx.get('betterSidebar') as BetterSidebarService
+              sidebar.openTab({ type: 'diff', id: `diff:head:${resolved}`, title: pathPartsOf(resolved).name,
+                diff: { kind: 'worktree', path: resolved, staged: false, againstHead: true } }, { sessionId })
+              return
+            }
+            const absolute = await files.stat(sessionId, resolved, AbortSignal.timeout(5000))
+            if (absolute === undefined) throw new Error(`${t('fileOpen.unknown')} · ${resolved}`)
+            // A transcript link must not launch executable content. Select it in Explorer instead.
+            if (/\.(?:exe|msi|msix|dll|zip|7z|rar)$/i.test(absolute) && files.canReveal()) {
+              await files.reveal(sessionId, absolute, AbortSignal.timeout(5000))
+              return
+            }
+            const url = fileAddressFor(sessionId, cwd, absolute)
+            const openOptions = options?.line === undefined ? undefined : { params: { line: options.line } }
+            if (openOptions === undefined) ctx.sidebarRight.openResource(url)
+            else ctx.sidebarRight.openResource(url, openOptions)
           },
-          resolveFilePath: sessionFilePath(ctx, sessionId),
+          readFileImage: async (path, signal) => {
+            const type = imageMediaType(path)
+            if (type === undefined) throw new Error(t('image.failed'))
+            return new Blob([await files.preview(sessionId, path, signal)], { type })
+          },
+          resolveFilePath,
           openExternalLink: (url) => {
             if (linkOpening.getSnapshot() === 'sidebar' && ctx.get('sidebarRightTabs')?.get('browser') !== undefined) {
               ctx.sidebarRight.openTab('browser', { params: { url } })

@@ -141,8 +141,8 @@ class Journal {
             ...(nextDetail ? { detail: nextDetail } : {}),
           } }, tool.ended ?? call.started)
         }
-        // ACP can send source metadata after its completion notification.
-        if (!running || (!tool.text.startsWith('ACP · web_search') &&
+        // ACP can send sources or edit details after its completion notification.
+        if (!running || (!/^ACP · (?:web_search|edit|delete|move)(?: ·|$)/u.test(tool.text) &&
             !['waiting', 'approved', 'running'].includes(nextStatus))) this.pending.delete(i)
         continue
       }

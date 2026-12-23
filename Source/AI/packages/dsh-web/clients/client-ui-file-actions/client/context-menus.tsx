@@ -14,6 +14,7 @@ export interface WorkspaceFileActions {
   canReveal(): boolean
   stat(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined>
   download(sessionId: SessionId, path: string, signal: AbortSignal): Promise<Blob>
+  preview(sessionId: SessionId, path: string, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>
   reveal(sessionId: SessionId, path: string, signal: AbortSignal): Promise<void>
 }
 

@@ -81,6 +81,7 @@ export interface ToolRowProps {
   web?: WebCardModelProps | null | undefined
   /** Read-only fields/list card derived from a successful recorded result. */
   details?: ToolDetailsModel | null | undefined
+  afterOutput?: ReactNode | undefined
   state: ToolRowState
   /**
    * Recorded file target or a supported argument fallback. With onOpenFile,
@@ -184,6 +185,7 @@ export const ToolRow = memo(function ToolRow({
   search,
   web,
   details,
+  afterOutput,
   state,
   filePath,
   filePathLine,
@@ -438,6 +440,7 @@ export const ToolRow = memo(function ToolRow({
                               )}
                             </div>
                           )}
+                          {afterOutput}
                         </>
                       )}
       {inspect !== undefined && (
@@ -453,7 +456,7 @@ export const ToolRow = memo(function ToolRow({
     </div>
   ) : undefined, [
     open, detailsBody, askQuestionBody, terminalBody, terminalLabels, diffBody, diffLabels, readBody, readLabels,
-    imageBody, renderSlot, loadImage, searchBody, searchLabels, webBody, webLabels, inspect, t, onOpenFile,
+    imageBody, renderSlot, loadImage, searchBody, searchLabels, webBody, webLabels, inspect, t, onOpenFile, afterOutput,
     variant, bodyText, cardBody, outputText, state,
   ])
   return (

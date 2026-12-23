@@ -293,12 +293,8 @@ internal static class CodexAgent
                     string? detail = Value(tool, "type") == "webSearch" ? ExternalWeb.Sources(tool) : null;
                     if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt32(out var number))
                         detail = $"退出码 {number}";
-                    if (tool.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
-                        detail = string.Join("\n", changes.EnumerateArray().Take(20).Select(c =>
-                        {
-                            var action = c.TryGetProperty("kind", out var change) ? Value(change, "type") : null;
-                            return (action switch { "add" => "新增", "delete" => "删除", _ => "修改" }) + " " + Path.GetFileName(Value(c, "path"));
-                        }));
+                    if (Value(tool, "type") == "fileChange" && tool.TryGetProperty("changes", out var changes))
+                        detail = EditActivity.FromCodex(changes, cwd);
                     channel.Activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed", detail: detail);
                 }
                 if (owner != threadId)

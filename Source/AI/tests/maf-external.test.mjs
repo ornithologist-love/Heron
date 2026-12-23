@@ -50,6 +50,9 @@ async function peer() {
       event('item/agentMessage/delta', { turnId: 'old', itemId: 'x', delta: 'stale' })
       event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'fixture-only' } })
       event('item/completed', { item: { id: 'pick', type: 'commandExecution', exitCode: 0 } })
+      event('item/completed', { item: { id: 'edit', type: 'fileChange', status: 'completed', changes: [{
+        path: 'tree/fruit.txt', kind: { type: 'update' }, diff: '@@ -4,1 +4,2 @@\n-fixture-only\n+pear\n+plum\n',
+      }] } })
       event('item/started', { item: { id: 'lookup', type: 'webSearch', query: 'pear' } })
       event('item/completed', { item: { id: 'lookup', type: 'webSearch' } })
       event('item/completed', { item: { id: 'page', type: 'webSearch',
@@ -248,6 +251,8 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   assert.deepEqual(rounds[0].items.filter(m => m.role === 'assistant').map(m => [m.id, m.phase, m.text]), [
     ['p', 'commentary', 'fruit'], ['q', 'partial_answer', 'two'], ['m', 'final_answer', 'fruit'],
   ])
+  const edited = rounds[0].items.find(i => i.text === 'Codex · 文件修改 · fruit.txt')
+  assert.match(edited.detail, /tree\/fruit\.txt.*\+2 \/ -1.*原 4 → 新 4/)
   assert.equal(await readFile(path.join(workspace, 'interrupted'), 'utf8'), 'second')
 })
 
@@ -403,7 +408,9 @@ test('ACP negotiates a model on new and load, processes steering during approval
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'completed'])
   assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
-  assert.ok(rounds[0].items.some(i => i.text === 'ACP · edit · fruit.txt' && i.detail === '修改 fruit.txt' && i.status === 'completed'))
+  const edited = rounds[0].items.find(i => i.text === 'ACP · edit · fruit.txt')
+  assert.equal(edited.status, 'completed')
+  assert.match(edited.detail, /tree\/fruit\.txt.*原 L1 → 新 L1/)
   assert.ok(rounds[0].items.some(i => i.text === 'ACP · read · Reading fruit' && i.status === 'completed'))
   const search = rounds[0].items.find(i => i.text === 'ACP · web_search · pear')
   assert.equal(search.status, 'completed')

@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
@@ -14,6 +14,7 @@ using Microsoft.Win32.SafeHandles;
 internal static class WorkspaceFiles
 {
     private const int MaxBytes = 1024 * 1024;
+    private const int MaxPreviewBytes = 16 * 1024 * 1024;
     private const int MaxEntries = 1000;
     private const FileAttributes Blocked = FileAttributes.ReparsePoint | FileAttributes.Device;
     internal static readonly Regex UnsafeName = new(
@@ -95,7 +96,7 @@ internal static class WorkspaceFiles
             async (HttpContext context, string id, string operation, Query query, CancellationToken token) =>
         {
             Local(context);
-            if (!chats.TryGetValue(id, out var chat) || chat.Deleted || operation is not ("list" or "directories" or "stat" or "read" or "reveal"))
+            if (!chats.TryGetValue(id, out var chat) || chat.Deleted || operation is not ("list" or "directories" or "stat" or "read" or "bytes" or "reveal"))
                 return Results.NotFound();
             var root = chat.Document.Workspace;
             if (!workspaces.List().Any(w => w.Path == root)) return Results.StatusCode(403);
@@ -118,7 +119,7 @@ internal static class WorkspaceFiles
                 }
                 if (operation is "list" or "directories")
                     return List(root, path, operation == "directories", token);
-                return await FileResult(path, query, operation == "read", token);
+                return await FileResult(path, query, operation, token);
             }
             catch (DecoderFallbackException) { return Results.BadRequest(new { error = "workspace-file/not-text" }); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }
@@ -270,14 +271,15 @@ internal static class WorkspaceFiles
                 hidden = i.Name.StartsWith('.') || (i.Attributes & FileAttributes.Hidden) != 0 }) });
     }
 
-    private static async Task<IResult> FileResult(string path, Query query, bool read, CancellationToken token)
+    private static async Task<IResult> FileResult(string path, Query query, string operation, CancellationToken token)
     {
         if (Directory.Exists(path)) return Results.BadRequest(new { error = "workspace-file/not-regular-file" });
         using var handle = OpenRegularFile(path);
         var bytes = RandomAccess.GetLength(handle);
         var version = $"{File.GetLastWriteTimeUtc(handle).Ticks:x}-{bytes:x}";
-        if (!read) return Results.Ok(new { absolutePath = path, bytes, version });
-        if (bytes > MaxBytes) return Results.BadRequest(new { error = "workspace-file/too-large" });
+        if (operation == "stat") return Results.Ok(new { absolutePath = path, bytes, version });
+        if (bytes > (operation == "bytes" ? MaxPreviewBytes : MaxBytes))
+            return Results.BadRequest(new { error = "workspace-file/too-large" });
         var data = new byte[(int)bytes];
         var offset = 0;
         while (offset < data.Length)
@@ -286,6 +288,7 @@ internal static class WorkspaceFiles
             if (count == 0) throw new IOException();
             offset += count;
         }
+        if (operation == "bytes") return Results.Ok(new { absolutePath = path, bytes, version, data });
         if (data.Contains((byte)0)) return Results.BadRequest(new { error = "workspace-file/not-text" });
         var text = new UTF8Encoding(false, true).GetString(data).TrimStart('\ufeff');
         using var reader = new StringReader(text);

@@ -63,7 +63,7 @@ const MOTION_TAIL_MS = 800
  */
 export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
-  sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu,
+  sessionId, openFile, openExternalLink, resolveFilePath, readFileImage, useContextMenu,
   loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, chatScroll, forkAt,
   usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag, hideInheritedSeed,
 }: ChatViewSlotProps) {
@@ -115,13 +115,14 @@ export function ChatView({
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const fileImages = useMemo(() => ({
     fileDrag,
-    resolve: (path: string) => fileMediaUrl(document.baseURI, resolveWorkspacePath(cwd, path)),
-    resourceAddress: (path: string) => sessionFileAddress(sessionId, resolveWorkspacePath(cwd, path)),
+    resolve: (path: string) => readFileImage === undefined ? fileMediaUrl(document.baseURI, resolveWorkspacePath(cwd, path)) : undefined,
+    read: readFileImage === undefined ? undefined : (path: string, signal: AbortSignal) => readFileImage(resolveFilePath(path), signal),
+    resourceAddress: (path: string) => sessionFileAddress(sessionId, resolveFilePath(path)),
     labels: {
       open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),
       dialog: t('image.dialog'), close: t('image.close'),
     },
-  }), [cwd, t, fileDrag, sessionId])
+  }), [cwd, t, fileDrag, sessionId, readFileImage, resolveFilePath])
   const codeLabels = useMemo(() => markdownLabels(t).code, [t])
   // Every fence in the flow dispatches by language; the content is the plain
   // code block, so a language without a layer renders as code without diff rows.
