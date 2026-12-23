@@ -10,9 +10,11 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using global::Avalonia.Media;
 using global::Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heron.ClientFramework.Infrastructure;
 using Heron.Pregel.Tooling;
 
 namespace Heron.Pregel.Avalonia.ViewModels;
@@ -50,7 +52,7 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(PreviewExtension))] private bool _isJsonString;
     [ObservableProperty] private bool _showLineNumbers;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private string _previewNotice = "";
-    [ObservableProperty] private Bitmap? _previewImage;
+    [ObservableProperty] private IImage? _previewImage;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(CanToggleMarkdown))] private bool _isMarkdown;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTextPreview))] private bool _isText;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(MarkdownButtonText))]
@@ -162,7 +164,7 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
                 var bitmap = await Task.Run(() =>
                 {
                     using var stream = File.OpenRead(file.Path);
-                    return Bitmap.DecodeToWidth(stream, 1600);
+                    return new TrackedBitmap(Bitmap.DecodeToWidth(stream, 1600));
                 }, read.Token);
                 if (read.IsCancellationRequested) { bitmap.Dispose(); return; }
                 PreviewImage = bitmap;

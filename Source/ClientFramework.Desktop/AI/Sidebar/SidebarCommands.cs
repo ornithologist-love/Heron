@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using Heron.ClientFramework.Infrastructure;
 using HeronAI.Facade;
 
 namespace HeronAI.Sidebar;
@@ -135,7 +136,8 @@ public sealed partial class SidebarCommands(AIProductRuntime runtime, AIProductV
         if (kind == "image" && edit.GetProperty("type").GetString() == "image/svg+xml")
             return await page.RequestPresentationAsync("sidebar-icon", input);
         const int size = 64;
-        using var image = kind == "image" ? new Bitmap(new MemoryStream(edit.GetProperty("data").GetBytesFromBase64())) : null;
+        using var inputImage = kind == "image" ? new MemoryStream(edit.GetProperty("data").GetBytesFromBase64()) : null;
+        using var image = inputImage == null ? null : new TrackedBitmap(new Bitmap(inputImage));
         var emoji = kind == "emoji" ? edit.GetProperty("emoji").GetString() : null;
         var text = kind == "text" ? string.Concat(edit.GetProperty("text").GetString()!.Trim().EnumerateRunes().Take(2)) : null;
         var color = kind == "text" ? edit.GetProperty("color").GetString() : null;

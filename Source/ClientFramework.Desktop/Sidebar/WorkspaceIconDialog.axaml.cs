@@ -12,6 +12,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Heron.ClientFramework.Infrastructure;
 
 namespace Heron.ClientFramework.Shell;
 
@@ -145,7 +146,6 @@ public partial class WorkspaceIconDialog : UserControl
             e.Handled = true;
             await LoadImage(e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().FirstOrDefault());
         });
-        _modal.Closed += (_, _) => (Preview.Source as Bitmap)?.Dispose();
     }
 
     private static string RemovalNotice(JsonElement form)
@@ -180,18 +180,17 @@ public partial class WorkspaceIconDialog : UserControl
         result.TryGetProperty("icon", out var icon);
         var hasIcon = icon.ValueKind == JsonValueKind.Object;
         Folder.IsVisible = !hasIcon;
-        var old = Preview.Source as Bitmap;
+        // A hidden dialog or a queued render can still reference the previous preview.
         Preview.Source = hasIcon ? Decode(icon.GetProperty("src").GetString()!) : null;
-        old?.Dispose();
         var emoji = hasIcon && icon.TryGetProperty("emoji", out var field) ? field.GetString() : null;
         foreach (var button in Emojis.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, emoji));
         foreach (var button in Colors.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, _color));
     }
 
-    public static Bitmap Decode(string src)
+    public static IImage Decode(string src)
     {
         using var stream = new MemoryStream(Convert.FromBase64String(src["data:image/png;base64,".Length..]));
-        return new Bitmap(stream);
+        return new TrackedBitmap(new Bitmap(stream));
     }
 
     private void Apply(object edit) => _pending = SaveAsync(_pending, edit);

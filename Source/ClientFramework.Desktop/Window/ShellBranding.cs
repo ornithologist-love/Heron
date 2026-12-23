@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Heron.ClientFramework.Infrastructure;
 
 namespace Heron.ClientFramework.Shell;
 
@@ -94,7 +95,7 @@ public static class ShellBranding
         buffer.Position = 0;
         var windowIcon = new WindowIcon(buffer);
         buffer.Position = 0;
-        var titleIcon = new Bitmap(buffer);
+        var titleIcon = new TrackedBitmap(new Bitmap(buffer));
         return (windowIcon, titleIcon);
     }
 }
