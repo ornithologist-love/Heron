@@ -90,22 +90,8 @@ public static class LayeredGraphLayout
                 return;
             }
             var ordered = layer.Select(i => (Id: i, Center: Target(i))).OrderBy(n => n.Center).ThenBy(n => n.Id).ToArray();
-            var groups = new Stack<(int Start, int Count, double Offset)>();
-            for (int i = 0; i < ordered.Length; ++i)
-            {
-                double offset = ordered[i].Center - i;
-                int size = 1;
-                while (groups.TryPeek(out var left) && left.Offset > offset)
-                {
-                    groups.Pop();
-                    offset = (left.Offset * left.Count + offset * size) / (left.Count + size);
-                    size += left.Count;
-                }
-                groups.Push((i + 1 - size, size, offset));
-            }
-            foreach (var group in groups)
-            for (int i = group.Start; i < group.Start + group.Count; ++i)
-                row[ordered[i].Id] = i + group.Offset;
+            var centers = GraphRowPacking.Pack(ordered.Select(n => n.Center).ToArray(), new double[ordered.Length], 1);
+            for (int i = 0; i < ordered.Length; i++) row[ordered[i].Id] = centers[i];
         }
     }
 }

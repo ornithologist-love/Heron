@@ -56,4 +56,13 @@ public sealed class AutomationFlowGraphTests
         for (int j = i + 1; j < boxes.Length; ++j)
             Assert.False(boxes[i].Intersects(boxes[j]));
     }
+    [Fact, Anchor("Docs/client-controls.md#图画布")]
+    public void RowPackingKeepsOrderAndSeparatesUnequalIntervals()
+    {
+        double[] sizes = [20, 100, 40];
+        var result = GraphRowPacking.Pack([0, 10, 200], sizes, 12);
+        Assert.True(result[1] - result[0] >= 72);
+        Assert.Equal(200, result[2]);
+        Assert.Equal(new double[] { 0, 90, 200 }, GraphRowPacking.Pack([0, 90, 200], sizes, 12));
+    }
 }
