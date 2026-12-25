@@ -15,17 +15,24 @@ using Xunit;
 namespace Heron.Pregel.Avalonia.Tests;
 
 [Anchor("Docs/pregel-avalonia.md#执行与页面生命周期")]
+[Collection("Pregel Avalonia UI")]
 public sealed class AutomationWorkspaceTests
 {
-    [Fact]
-    public void WorkspaceProjectsHostRuns_AndHidingOrDisposingItNeverStopsExecution()
+    internal static void EnsureHeadlessApplication()
     {
+        if (Application.Current is not null) return;
         AppBuilder.Configure<Application>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
         Application.Current!.Styles.Add(new SemiTheme());
         Application.Current.Resources.MergedDictionaries.Add(new ResourceInclude(new Uri("avares://Heron.ClientControls/"))
             { Source = new Uri("avares://Heron.ClientControls/Themes/Controls.axaml") });
         Application.Current.Styles.Add(new StyleInclude(new Uri("avares://Heron.ClientControls/"))
             { Source = new Uri("avares://Heron.ClientControls/Themes/HeronTheme.axaml") });
+    }
+
+    [Fact]
+    public void WorkspaceProjectsHostRuns_AndHidingOrDisposingItNeverStopsExecution()
+    {
+        EnsureHeadlessApplication();
         var root = Path.Combine(Path.GetTempPath(), "heron-ui-test-" + Guid.NewGuid().ToString("N"));
         var host = new AutomationHost(new AutomationStore(root), Path.Combine(root, "evidence"), true);
         var template = new BlockingTemplate();

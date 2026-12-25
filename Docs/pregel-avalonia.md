@@ -38,6 +38,12 @@ covers: [Source/Pregel.Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 - **Gallery 内存 Mock 与设计期隔离**：
   控件库 Gallery 中的自动化页面始终保持为纯内存 Mock，不启动真实 `AutomationHost`。工作台提供的设计期投影辅助方法仅消费隔离的静态样本数据，不会在预览器中拉起后台运行时。`Debug` 构建保留物理源码路径以支持 AXAML 热重载，`Release` 包不包含任何热重载依赖。
 
+<a id="artifact-markdown-preview"></a>
+
+## Markdown 产物预览
+
+Heron 独立宿主和嵌入方使用同一产物视图。Markdown 产物以[原生只读文档](client-controls.md#render-as-edit)显示，「原文／渲染」在同一文档内切换，不丢选区；只有源码和普通文本视图提供行号选项。JSON 中的 Markdown 字符串可切回原始 JSON，其他文本保留语法高亮的原文视图。人工审核报告也使用原生只读文档，审核对话中的短消息仍走轻量渲染。产物预览不写文件、不加载 Markdown 内引用的资源；原有的打开文件命令仍由宿主触发。
+
 ## 周期与单次调度
 
 间隔计划从固定 UTC 基准按整分钟倍数计算，缺省基准为 Unix 纪元。重新打开编辑器不改变相位。系统睡眠期间错过的间隔合并为一条跳过记录。单次计划使用所选时区的日期与时间，经过该时刻后不再产生下一次运行。多条计划同时到期只触发一次。
