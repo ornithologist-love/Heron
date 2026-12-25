@@ -368,10 +368,11 @@ export function terminalCardModel(
   }
   const process = typeof block.meta === 'object' && block.meta !== null && 'process' in block.meta ? block.meta.process : undefined
   if (typeof process === 'object' && process !== null && 'status' in process) {
+    const yielded = 'yielded' in process && process.yielded === true
     const exitCode = 'exitCode' in process && typeof process.exitCode === 'number' ? process.exitCode : process.status === 'failed' ? null : undefined
     const signal = process.status === 'interrupted' ? 'Ctrl+C' : undefined
     return { copy, card: { cwd: 'cwd' in process && typeof process.cwd === 'string' ? process.cwd : cwd, output: singleResultText(block), exitCode, signal,
-      running: process.status === 'running' || process.status === 'approved', yielded: process.status === 'waiting' } }
+      running: !yielded && (process.status === 'running' || process.status === 'approved' || process.status === 'waiting'), yielded } }
   }
   if (block.isError || (call.kind === 'shell' && call.persistent) || isSpilledShellCall(block)) return null
   if (call.kind === 'shell' && call.background) {

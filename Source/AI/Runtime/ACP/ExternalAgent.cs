@@ -421,7 +421,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 new { outcome = "selected", optionId = decision };
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             try { await Send(new { jsonrpc = "2.0", id, result = new { outcome } }, deadline.Token); }
-            catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+            catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException or ObjectDisposedException)
             {
                 promptLifetime.Cancel();
             }
@@ -693,17 +693,26 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         {
             registerSteer(null);
             promptLifetime.Cancel();
-            await Task.WhenAll(permissions.Values);
-            await write.WaitAsync();
-            try { peer.StandardInput.Close(); } catch (IOException) { }
-            finally { write.Release(); }
+            if (await write.WaitAsync(TimeSpan.FromSeconds(1)))
+            {
+                try { peer.StandardInput.Close(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+                finally { write.Release(); }
+            }
+            else
+            {
+                try { peer.StandardInput.Close(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            }
             using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             try { await peer.WaitForExitAsync(grace.Token); }
             catch (OperationCanceledException)
             {
-                if (!peer.HasExited) peer.Kill(entireProcessTree: true);
-                await peer.WaitForExitAsync();
+                try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                using var killWait = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await peer.WaitForExitAsync(killWait.Token); } catch (OperationCanceledException) { }
             }
+            try { await Task.WhenAll(permissions.Values).WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception) { }
         }
     }
 

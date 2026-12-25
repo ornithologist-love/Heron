@@ -17,11 +17,20 @@ internal sealed class ACPWorkspace(string workspace, string[] members)
 
     private (string Root, string Prefix, string Target) ResolveTarget(string path)
     {
-        var parts = path.Replace('\\', '/').Split('/', 2);
-        var member = members.FirstOrDefault(root => WorkspaceFileStore.Prefix(root) == parts[0]);
-        if (member != null)
-            return (member, parts[0], WorkspaceFiles.Resolve(member, parts.Length == 1 ? "." : parts[1]));
-        return (workspace, "", WorkspaceFiles.Resolve(workspace, path));
+        var input = path.Replace('\\', '/');
+        if (input.StartsWith("./", StringComparison.Ordinal)) input = input[2..];
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var parts = input.Split('/', 2);
+        foreach (var root in members)
+        {
+            var prefix = WorkspaceFileStore.Prefix(root);
+            if (string.Equals(prefix, parts[0], comparison))
+                return (root, prefix, WorkspaceFiles.Resolve(root, parts.Length == 1 ? "." : parts[1]));
+            var normalized = Path.TrimEndingDirectorySeparator(root).Replace('\\', '/');
+            if (string.Equals(input, normalized, comparison) || input.StartsWith(normalized + "/", comparison))
+                return (root, prefix, WorkspaceFiles.Resolve(root, input));
+        }
+        return (workspace, "", WorkspaceFiles.Resolve(workspace, input));
     }
 
     private string Resolve(string path) => ResolveTarget(path).Target;

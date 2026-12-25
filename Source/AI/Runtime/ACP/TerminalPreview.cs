@@ -10,8 +10,10 @@ internal static class TerminalPreview
     private static string? Text(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
 
+    private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
     private static int? Code(JsonElement value) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty("exitCode", out var code) &&
-        code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var parsed) ? parsed : null;
+        code.ValueKind == JsonValueKind.Number && code.TryGetInt64(out var parsed) ? unchecked((int)parsed) : null;
 
     private static string? ContentText(JsonElement item)
     {
@@ -40,13 +42,13 @@ internal static class TerminalPreview
         {
             var raw = result.GetString();
             var match = raw == null ? null : ExitHeader.Match(raw);
-            exit = match is { Success: true } && int.TryParse(match.Groups[1].Value, out var parsed) ? parsed : null;
+            exit = match is { Success: true } && long.TryParse(match.Groups[1].Value, out var parsed) ? unchecked((int)parsed) : null;
             var body = match is { Success: true } ? raw![match.Length..] : raw;
             output = string.IsNullOrWhiteSpace(body) ? null : body;
         }
         else
         {
-            output = Text(result, "output") ?? Join(Text(result, "stdout"), Text(result, "stderr"));
+            output = NonEmpty(Text(result, "output")) ?? Join(Text(result, "stdout"), Text(result, "stderr"));
             exit = Code(result);
         }
         output ??= ContentText(item);
@@ -54,19 +56,29 @@ internal static class TerminalPreview
     }
 
     public static TerminalActivity? Codex(JsonElement item, TerminalActivity? previous, string? buffered = null) =>
-        Build(Text(item, "command"), Text(item, "cwd"), Text(item, "aggregatedOutput") is { Length: > 0 } output ? output : buffered,
+        Build(Text(item, "command"), Text(item, "cwd"), Text(item, "aggregatedOutput") is { Length: > 0 } output ? output : NonEmpty(buffered),
             Code(item), previous);
 
     private static TerminalActivity? Build(string? command, string? cwd, string? output, int? exit, TerminalActivity? previous)
     {
         if (string.IsNullOrWhiteSpace(command) && previous == null) return null;
         return new((string.IsNullOrWhiteSpace(command) ? null : Bounded(command, 4096)) ?? previous!.Command, Bounded(cwd, 512) ?? previous?.Cwd,
-            Bounded(output, 16384) ?? previous?.Output, exit ?? previous?.ExitCode);
+            Bounded(NonEmpty(output), 16384) ?? previous?.Output, exit ?? previous?.ExitCode);
     }
 
-    private static string? Join(string? stdout, string? stderr) => stdout == null ? stderr : stderr == null ? stdout : stdout + "\n" + stderr;
+    private static string? Join(string? stdout, string? stderr) =>
+        NonEmpty(stdout) is not { } o ? NonEmpty(stderr) : NonEmpty(stderr) is not { } e ? o : o + "\n" + e;
 
-    // Strip terminal OSC/CSI escapes, then apply the common preview redaction before journaling.
-    private static string? Bounded(string? value, int limit) => value == null ? null : ToolActivity.RedactPreview(
-        Regex.Replace(value[..Math.Min(value.Length, limit + 1)], @"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~])|[\x00-\x08\x0b-\x0c\x0e-\x1f]", "", RegexOptions.NonBacktracking), limit);
+    // Strip terminal OSC/CSI escapes before enforcing the preview length limit, then redact secrets.
+    private static string? Bounded(string? value, int limit)
+    {
+        if (value == null) return null;
+        var rawCap = Math.Min(value.Length, limit * 4 + 256);
+        if (rawCap < value.Length && rawCap > 0 && char.IsHighSurrogate(value[rawCap - 1])) rawCap--;
+        var cleaned = Regex.Replace(value[..rawCap],
+            @"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\[[0-?]*[ -/]*[@-~])|[\x00-\x08\x0b-\x0c\x0e-\x1f]",
+            "", RegexOptions.NonBacktracking);
+        if (rawCap < value.Length && cleaned.Length <= limit) cleaned += "\n…（已截断）";
+        return ToolActivity.RedactPreview(cleaned, limit);
+    }
 }

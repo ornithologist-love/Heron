@@ -19,12 +19,13 @@ export class ProcessActivity {
         command: '', output: '', status: 'running' }
   }
 
-  settle(job, item) {
+  settle(job, item, isOrigin = true) {
     job.interruptible = false
     let output = item.toolOutput ?? item.detail ?? ''
     const settled = item.status === 'completed'
     const yielded = settled && handle.exec(output)
     const exit = settled && exited.exec(output)
+    const keepLiveSession = !isOrigin && !yielded && !exit && job.sessionId && this.jobs.get(job.sessionId) === job
     if (yielded) {
       job.sessionId = yielded[1]
       this.jobs.set(job.sessionId, job)
@@ -36,8 +37,12 @@ export class ProcessActivity {
       job.status = /\bcancelled=True\b/i.test(flags) ? 'interrupted' : job.exitCode === 0 && !/\btimed_out=True\b/i.test(flags) ? 'completed' : 'failed'
       output = /(?:^|\s)(?:timed_out=True|error=)/i.test(flags) ? output.slice(0, exit[0].trimEnd().length) + '\n' + output.slice(exit[0].length)
         : output.slice(exit[0].length)
-    } else job.status = item.status === 'interrupted' || ['running', 'waiting', 'approved'].includes(item.status) ? 'interrupted' : 'failed'
-    if (!yielded && job.sessionId) this.jobs.delete(job.sessionId)
+    } else {
+      if (item.status === 'denied' && !output) output = '已拒绝'
+      if (!keepLiveSession)
+        job.status = item.status === 'interrupted' || ['running', 'waiting', 'approved'].includes(item.status) ? 'interrupted' : 'failed'
+    }
+    if (!yielded && !keepLiveSession && job.sessionId) this.jobs.delete(job.sessionId)
     const combined = job.output + output
     if (combined.length > maxOutput) job.truncated = true
     job.output = combined.slice(-maxOutput)

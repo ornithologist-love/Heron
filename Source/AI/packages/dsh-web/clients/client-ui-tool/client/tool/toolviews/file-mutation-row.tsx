@@ -51,11 +51,19 @@ export function FileMutationRow({
   const model = toolRowModel(toolName, block, cwd, home)
   const diff = diffCardModel(block)
   const hunks = diff?.card.appliedHunks ?? []
-  const applied = [...new Map(hunks.map(hunk => [hunk.path, {
-    id: hunk.path, label: hunk.path, from: hunk.from ?? undefined,
-    filePath: (hunk.newStart === 0 && !hunk.from) || hunk.path.startsWith('［工作区外］') || hunk.path.startsWith('…')
-      ? undefined : hunk.path,
-  }])).values()]
+  const byPath = new Map<string, { id: string; label: string; from?: string; filePath?: string }>()
+  for (const hunk of hunks) {
+    const openable = (hunk.newStart === 0 && !hunk.from) || hunk.path.startsWith('［工作区外］') || hunk.path.startsWith('…')
+      ? undefined : hunk.path
+    const existing = byPath.get(hunk.path)
+    if (existing) {
+      if (!existing.from && hunk.from) existing.from = hunk.from
+      if (!existing.filePath && openable) existing.filePath = openable
+    } else {
+      byPath.set(hunk.path, { id: hunk.path, label: hunk.path, from: hunk.from ?? undefined, filePath: openable })
+    }
+  }
+  const applied = [...byPath.values()]
   const summary = applied.length === 0 ? model.summary : applied.map(file => file.from ? `${file.from} → ${file.label}` : file.label).join(', ')
   const path = applied.length === 0 ? model.filePath : applied.length === 1 && applied[0]?.from === undefined
     ? applied[0]?.filePath : undefined

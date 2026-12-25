@@ -498,7 +498,12 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             var last = messages[^1];
             if (last.Role == ChatRole.User)
             {
-                var updated = new ChatMessage(ChatRole.User, [new TextContent($"[Runtime state: {dynamicNote}]"), .. last.Contents]);
+                var updated = new ChatMessage(ChatRole.User, [new TextContent($"[Runtime state: {dynamicNote}]\n\n"), .. last.Contents])
+                {
+                    MessageId = last.MessageId,
+                    AuthorName = last.AuthorName,
+                    AdditionalProperties = last.AdditionalProperties
+                };
                 messages = [.. messages[..^1], updated];
             }
         }

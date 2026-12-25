@@ -6,10 +6,12 @@ import { directoryChanges, remoteHost, remoteWorkspace } from './api.js'
 export function installFiles(ctx, host) {
   const fail = (code, message, details) => ({ ok: false, error: new RemoteError(code, message, details) })
   const unavailable = path => fail('directory-picker/unreadable', '请在已授权工作区的会话中浏览。', { path })
+  const ownerChatId = id => host.info.chats.find(chat => chat.id === id || chat.subagentCatalog?.some(child => child.id === id))?.id
   async function request(id, action, path, signal, range = {}) {
     try {
-      if (!host.info.chats.some(chat => chat.id === id)) return unavailable(path)
-      const value = await host.api('chats/' + encodeURIComponent(id) + '/files/' + action,
+      const chatId = ownerChatId(id)
+      if (!chatId) return unavailable(path)
+      const value = await host.api('chats/' + encodeURIComponent(chatId) + '/files/' + action,
         { path, offset: range.offset, limit: range.limit }, 'POST', signal)
       return { ok: true, value }
     } catch (error) {
@@ -26,13 +28,13 @@ export function installFiles(ctx, host) {
       const result = await request(sessionId, 'stat', path, signal)
       return result.ok ? result.value.absolutePath : undefined
     },
-    download: (sessionId, path, signal) => host.api('sidebar/fs.download', { sessionId, path }, 'POST', signal),
+    download: (sessionId, path, signal) => host.api('sidebar/fs.download', { sessionId: ownerChatId(sessionId) ?? sessionId, path }, 'POST', signal),
     async preview(sessionId, path, signal) {
       const result = await readBytes(sessionId, path, {}, signal)
       if (!result.ok) throw result.error
       return result.value.data
     },
-    reveal: (sessionId, path, signal) => host.api('chats/' + encodeURIComponent(sessionId) + '/files/reveal',
+    reveal: (sessionId, path, signal) => host.api('chats/' + encodeURIComponent(ownerChatId(sessionId) ?? sessionId) + '/files/reveal',
       { path }, 'POST', signal),
   })
 
@@ -50,8 +52,9 @@ export function installFiles(ctx, host) {
     read: (id, path, range, signal) => request(id, 'read', path, signal, range),
     readBytes,
     async *changes(id, path, signal) {
-      if (!remoteHost && !host.info.gatewayOnly && host.info.chats.some(chat => chat.id === id)) {
-        yield* directoryChanges(id, [path], signal)
+      const chatId = ownerChatId(id)
+      if (!remoteHost && !host.info.gatewayOnly && chatId) {
+        yield* directoryChanges(chatId, [path], signal)
         if (signal.aborted) return
       }
       throw new RemoteError('workspace-file/watch-unsupported', '请手动刷新目录。', { path })

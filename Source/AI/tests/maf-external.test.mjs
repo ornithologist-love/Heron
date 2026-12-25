@@ -52,6 +52,8 @@ async function peer() {
       event('item/commandExecution/outputDelta', { itemId: 'pick', delta: '\x1b[32mfruit\x1b[0m\napi_key=' })
       event('item/commandExecution/outputDelta', { itemId: 'pick', delta: 'fixture-only\n' })
       event('item/completed', { item: { id: 'pick', type: 'commandExecution', exitCode: 0 } })
+      event('item/started', { item: { id: 'crash', type: 'commandExecution', command: 'exit-ntstatus' } })
+      event('item/completed', { item: { id: 'crash', type: 'commandExecution', exitCode: 3221225786 } })
       event('item/completed', { item: { id: 'edit', type: 'fileChange', status: 'completed', changes: [{
         path: 'tree/fruit.txt', kind: { type: 'update' }, diff: '@@ -4,1 +4,2 @@\n-old-fruit\n+pear\n+plum\n',
       }] } })
@@ -422,6 +424,9 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   assert.equal(command.status, 'completed')
   assert.equal(command.toolInput, null)
   assert.deepEqual(command.terminal, { command: 'echo fruit', cwd: null, output: 'fruit\napi_key="***"\n', exitCode: 0 })
+  const crashed = rounds[0].items.find(m => m.id?.endsWith('/crash'))
+  assert.equal(crashed.status, 'failed')
+  assert.equal(crashed.terminal.exitCode, -1073741510)
   assert.ok(rounds.every(round => !round.items.some(item => /^(?:codex|acp)__/.test(item.text))))
   const search = rounds[0].items.find(m => m.id?.endsWith('/lookup'))
   assert.equal(search.text, 'Codex · web_search · pear')
@@ -499,6 +504,7 @@ async function acpPeer() {
         { sessionUpdate: 'tool_call', kind: 'execute', title: 'Git status check', rawInput: { CommandLine: 'git status' } },
         { sessionUpdate: 'tool_call_update', status: 'completed',
           rawOutput: 'Command exited with code 0.\n\nCommand output:\nOn branch master\ntoken="fixture-only"\n' },
+        { sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: { stdout: '', stderr: '', exitCode: 0 } },
       ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'cmd', ...update } } })
       for (const update of [
         { sessionUpdate: 'tool_call', kind: 'search', title: '"pear" on Web' },

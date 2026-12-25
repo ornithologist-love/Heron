@@ -514,8 +514,9 @@ internal static class WebHost
                 {
                     ForkSessions = doc.PrefixSessions(count, model.Provider.Model),
                     Attachments = doc.Rounds.Take(count).SelectMany(r => r.Items)
-                        .Where(i => i.Role == "user" && i.ID != null && doc.Attachments.ContainsKey(i.ID))
-                        .Select(i => i.ID!).Distinct().ToDictionary(key => key, key => doc.Attachments[key]),
+                        .Select(i => i.Role == "user" ? i.ID : i.Role == "tool" ? i.Image : null)
+                        .Where(key => key != null && doc.Attachments.ContainsKey(key))
+                        .Select(key => key!).Distinct().ToDictionary(key => key, key => doc.Attachments[key]),
                     Title = doc.Title, ForkRounds = count, Effort = doc.Effort, Fast = doc.Fast,
                     Orchestrate = doc.Orchestrate, ConfirmedFullAccess = fullAccess
                 };
@@ -611,7 +612,11 @@ internal static class WebHost
             if (string.IsNullOrWhiteSpace(input.Target) || input.Text == null || input.Text.Length > 100_000 ||
                 string.IsNullOrWhiteSpace(input.Text) && input.Files is not { Length: > 0 }) return Results.BadRequest();
             var chat = OpenChat(id);
-            var item = new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission);
+            var item = new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission)
+            {
+                LocalSkills = WebCapabilities.LocalSkillAccess(settings, request.HttpContext),
+                LocalOrigin = !Remote(request.HttpContext) && WorkspaceFiles.IsLocal(request.HttpContext)
+            };
             // DSH's foreground gesture becomes a follow-up only on a definite miss.
             // Bare protocol requests and targeted child messages never change turns.
             var fallback = input.QueueIfClosed && input.Target == "main" && input.RequestId != null && input.Permission != null;

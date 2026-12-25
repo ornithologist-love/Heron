@@ -52,7 +52,7 @@ function applyExternalActivity(state: ToolState, match: ConversationMatch): Tool
     const name = activity.title ? 'exec_command' : 'write_stdin'
     const input = activity.title ? { cmd: activity.title, workdir: terminal.cwd } : { session_id: terminal.sessionId, chars: '' }
     const argsRaw = jsonArguments(input)
-    const time = state.root?.time ?? activity.started ?? event.time
+    const time = (state.root && 'kind' in state.root ? state.root.callTime : state.root?.time) ?? activity.started ?? event.time
     const head = { callId, name, args: PartialArguments.fromObject(input), subCalls: [] }
     // A running process may already have output. Keep the expandable result shape while the card reports its real state.
     return { ...state, root: { ...head, kind: 'tool-result', seq: event.seq, time: event.time, callTime: time,
@@ -80,12 +80,11 @@ function applyExternalActivity(state: ToolState, match: ConversationMatch): Tool
   const input = delegation ? { title: delegation.name + (delegation.seat ? ' #' + delegation.seat : ''), task: delegation.task }
     : name === 'web_search' && title ? { query: title }
     : name === 'web_fetch' && title ? { ...(url ? { url } : {}), ...(title !== url ? { description: title } : {}) }
-    : name === 'read' && title ? { fileName: title }
     : external ? null : activity.kind === 'command' ? { command: title } : { title }
   const argsRaw = input ? jsonArguments(input) : ''
   const args = PartialArguments.fromObject(input ?? { description: title ||
     (name === 'web_search' || name === 'web_fetch' ? '' : '未提供操作详情') })
-  const time = state.root?.time ?? activity.started ?? event.time
+  const time = (state.root && 'kind' in state.root ? state.root.callTime : state.root?.time) ?? activity.started ?? event.time
   const head = { callId, name, args, subCalls: [] }
   if (activity.status === 'running' || activity.status === 'waiting' || activity.status === 'approved') {
     return { ...state, externalDetail, externalPatch, root: { ...head, phase: 'start', argsRaw, turn, step, time,

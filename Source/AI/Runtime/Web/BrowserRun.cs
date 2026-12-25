@@ -328,7 +328,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             // Never infer a tool's start from the enclosing turn.
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var active = status is "running" or "waiting" or "approved";
-            var row = new WebItem("tool", title, id, parent, status, detail ?? previous?.Detail,
+            var resolvedDetail = detail ?? previous?.Detail;
+            if (detail != null && previous?.Detail is { Length: > 0 } prior && detail.Length < prior.Length &&
+                round.Items.Any(i => i.Parent == id && i.TextOffset is > 0 && i.TextOffset <= prior.Length))
+                resolvedDetail = prior;
+            var row = new WebItem("tool", title, id, parent, status, resolvedDetail,
                 input ?? previous?.ToolInput, output ?? previous?.ToolOutput,
                 previous?.Started ?? (active ? now : null), active ? null : previous?.Ended ?? now)
             {
@@ -534,6 +538,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 token.ThrowIfCancellationRequested();
                 _requests.Add(challenge);
                 if (!synthetic) Activity(callID, call.Name, "waiting", child?.ID);
+                else chat.Changed();
                 chat.Save();
             }
             granted = await challenge.Reply.Task.WaitAsync(token);
@@ -547,6 +552,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 if (_requests.Remove(challenge))
                 {
                     if (!synthetic) Activity(callID, call.Name, token.IsCancellationRequested ? "interrupted" : granted ? "approved" : "denied", child?.ID);
+                    else chat.Changed();
                     chat.Save();
                 }
             }
@@ -596,7 +602,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         if (chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
             throw new InvalidOperationException("External agents require a plain text conversation.");
         var text = prompt.Text;
-        var baseContext = workflow == null ? null : instructions + "\nUse the heron MCP tools for delegation.";
+        var baseContext = string.IsNullOrWhiteSpace(instructions) ? null :
+            workflow == null ? instructions : instructions + "\nUse the heron MCP tools for delegation.";
         if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
             baseContext = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + (baseContext == null ? "" : "\n\n" + baseContext);
         var contextHash = baseContext == null ? null : TurnStore.Hash(baseContext);

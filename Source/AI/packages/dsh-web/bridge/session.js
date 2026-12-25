@@ -168,7 +168,7 @@ class Journal {
         continue
       }
       if (call.process) {
-        this.processes.settle(call.process, tool)
+        this.processes.settle(call.process, tool, call.process.callId === call.callId)
         this.processEvent(call.process, tool.ended)
         this.pending.delete(i)
         continue
@@ -395,6 +395,7 @@ export function installSessions(ctx, host) {
     })
   }
   const chats = new Map(info.chats.map(chat => [chat.id, chat]))
+  const imageIndex = new Map()
   function get(id) {
     const chat = chats.get(id)
     if (!chat) throw Error('会话不可用。')
@@ -427,6 +428,7 @@ export function installSessions(ctx, host) {
       } : null,
       contextPressure: { pressureTokens: chat.contextTokens ?? undefined, contextWindow: model?.window ?? undefined },
       subagentCatalog: chat.subagentCatalog ?? [],
+      workingDirectory: chat.workspace,
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
       sessionListMetadata: { blank: chat.blank, lastPromptAt: chat.blank ? null : chat.updated },
       inbox: { 'next-turn': inboxRows(chat.queued), 'next-step': inboxRows(chat.steering),
@@ -476,6 +478,7 @@ export function installSessions(ctx, host) {
     for (const id of chats.keys()) if (!ids.has(id)) {
       chats.delete(id)
       revisions.delete(id)
+      for (const [key, entry] of imageIndex) if (entry.chatId === id) imageIndex.delete(key)
       emit('api-session/removed', id)
     }
   })
@@ -506,6 +509,9 @@ export function installSessions(ctx, host) {
     return stream(signal, send => {
       const stop = host.follow(id, data => {
         publish(data.chat)
+        for (const [message, list] of Object.entries(data.images ?? {}))
+          for (const [index, ref] of (list ?? []).entries())
+            if (ref?.attachmentId) imageIndex.set(ref.attachmentId, { chatId: id, message: ref.message ?? message, index: ref.index ?? index })
         if (child) {
           const transcript = childTranscript(data, child, positions)
           if (transcript) {
@@ -666,8 +672,15 @@ export function installSessions(ctx, host) {
   Object.assign(host.remote.session ??= {}, {
     commandCatalog: list,
     attachment: rpc(async ({ sessionId, attachment }) => {
-      const chat = chats.get(sessionId) ?? [...chats.values()].find(parent => parent.subagentCatalog?.some(child => child.id === sessionId)) ?? get(sessionId)
-      const path = 'chats/' + chat.id + '/images/' + encodeURIComponent(attachment.message) + '/' + attachment.index
+      const indexed = attachment?.attachmentId ? imageIndex.get(attachment.attachmentId) : undefined
+      const chat = (indexed ? chats.get(indexed.chatId) : undefined)
+        ?? chats.get(sessionId)
+        ?? [...chats.values()].find(parent => parent.subagentCatalog?.some(child => child.id === sessionId))
+        ?? get(sessionId)
+      const message = attachment?.message ?? indexed?.message
+      const index = attachment?.index ?? indexed?.index
+      if (message === undefined || index === undefined) throw Error('图片附件索引不可用。')
+      const path = 'chats/' + chat.id + '/images/' + encodeURIComponent(message) + '/' + index
       const image = await api(path, undefined, 'GET')
       return { attachment: { ...attachment, mediaType: image.mediaType }, data: image.data }
     }),

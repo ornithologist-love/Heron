@@ -369,7 +369,7 @@ public sealed partial class AIQuotaFooter
         {
             var layout = new UniformGrid { Columns = !_compact && metrics.Length > 1 ? 2 : 1 };
             foreach (var m in _compact ? metrics.Take(1) : metrics)
-                layout.Children.Add(Meter(m, _compact, _compact ? item.Summary : null));
+                layout.Children.Add(Meter(m, _compact, _compact && (m.Percent == null || !_remaining) ? item.Summary : null));
             row.Children.Add(layout);
         }
         else if ((item.Summary ?? item.Note) is { } note) row.Children.Add(Note(note, item.State == "error"));

@@ -45,5 +45,20 @@ test('a denied call or a closed turn without a process receipt never looks succe
     activity.settle(job, item)
     assert.equal(activity.snapshot(job).status, expected)
     assert.equal(activity.snapshot(job).terminal.exitCode, undefined)
+    if (source === 'denied') assert.equal(activity.snapshot(job).detail, '已拒绝')
   }
+})
+
+test('a denied or errored write_stdin follow-up does not tear down a live yielded session', () => {
+  const activity = new ProcessActivity()
+  const pos = { turn: 1, step: 1 }
+  const launch = call('exec_command', { cmd: 'sleep 10' }, 'session_id=99 running\nstarted\n')
+  const job = activity.start(launch, 'launch', pos, 1)
+  activity.settle(job, launch, true)
+  const deniedWrite = call('write_stdin', { session_id: 99, chars: 'x' }, undefined, 'denied')
+  assert.equal(activity.start(deniedWrite, 'poll-1', pos, 2), job)
+  activity.settle(job, deniedWrite, false)
+  assert.equal(activity.jobs.get('99'), job)
+  assert.equal(activity.snapshot(job).status, 'running')
+  assert.match(activity.snapshot(job).detail, /已拒绝/)
 })

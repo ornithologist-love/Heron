@@ -317,13 +317,14 @@ internal static class CodexAgent
                 {
                     var key = $"codex/{active.Child?.ID ?? "main"}/{keyID}";
                     var failed = Value(tool, "status") is "failed" or "declined" or "interrupted" ||
-                        tool.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 0;
+                        tool.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number &&
+                        code.TryGetInt64(out var codeVal) && codeVal != 0;
                     if (method == "item/started") activities[key] = title;
                     else if (activities.Remove(key, out var previous) && title == "Codex · web_search")
                         title = previous;
                     string? detail = Value(tool, "type") == "webSearch" ? ExternalWeb.Sources(tool) : null;
-                    if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt32(out var number))
-                        detail = $"退出码 {number}";
+                    if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt64(out var number))
+                        detail = $"退出码 {unchecked((int)number)}";
                     AppliedPatch? patch = null;
                     if (Value(tool, "type") == "fileChange" && tool.TryGetProperty("changes", out var changes))
                     {
@@ -399,15 +400,17 @@ internal static class CodexAgent
                 try { await rpc.SendAsync(new { id = -1, method = "turn/interrupt", @params = new { threadId, turnId } }, interrupt.Token); }
                 catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException) { }
             }
-            try { peer.StandardInput.Close(); } catch (IOException) { }
+            try { peer.StandardInput.Close(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { }
             using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             try { await peer.WaitForExitAsync(grace.Token); }
             catch (OperationCanceledException)
             {
-                if (!peer.HasExited) peer.Kill(entireProcessTree: true);
-                await peer.WaitForExitAsync();
+                try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                using var killWait = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await peer.WaitForExitAsync(killWait.Token); } catch (OperationCanceledException) { }
             }
-            await pump;
+            try { await pump; } catch (Exception) { }
             foreach (var (key, title) in activities)
             {
                 if (terminals.TryGetValue(key, out var terminal))

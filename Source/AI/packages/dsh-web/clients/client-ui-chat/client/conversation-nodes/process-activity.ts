@@ -148,8 +148,10 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
       const kind = activity(call.name)
       const started = isRunningTool(tool)
       const process = !started && typeof tool.meta === 'object' && tool.meta !== null && 'process' in tool.meta
-        ? tool.meta.process as { status?: string } | undefined : undefined
-      if ((started || process?.status === 'running') && tool.time >= runningTime) {
+        ? tool.meta.process as { status?: string; yielded?: boolean } | undefined : undefined
+      const processActive = process !== undefined && process.yielded !== true
+        && (process.status === 'running' || process.status === 'approved' || process.status === 'waiting')
+      if ((started || processActive) && tool.time >= runningTime) {
         running = kind
         preparing = started && tool.phase === 'preparing'
         runningDetail = liveToolDetail(tool.name, tool.args)

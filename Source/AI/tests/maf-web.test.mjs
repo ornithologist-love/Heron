@@ -1573,6 +1573,10 @@ test('view_image supplies workspace bytes only to the next inference', {
   assert.equal(rejected.image, undefined)
   const receipt = await call(`${chat}/images/${preview.message}/${preview.index}`)
   assert.equal((await receipt.json()).data, png)
+  const forked = await (await call(`${chat}/fork`, {})).json()
+  const forkedReceipt = await call(`chats/${forked.id}/images/${preview.message}/${preview.index}`)
+  assert.equal(forkedReceipt.status, 200)
+  assert.equal((await forkedReceipt.json()).data, png)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

@@ -86,8 +86,8 @@ public sealed partial class AIProductView
             {
                 if (await pick(owner) is { } file)
                 {
-                    if (System.Text.Encoding.UTF8.GetByteCount(file.Markdown) > 1024 * 1024)
-                        error = "此会话的 Markdown 超过 1 MiB，无法附加。请选择较短的会话。";
+                    if (System.Text.Encoding.UTF8.GetByteCount(file.Markdown) > 512 * 1024)
+                        error = "此会话的 Markdown 超过 512 KiB，无法附加。请选择较短的会话。";
                     else (fileName, markdown) = file;
                 }
             }

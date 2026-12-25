@@ -75,11 +75,17 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
     .sort((left, right) => left.finalNode.seq - right.finalNode.seq)
   const closing = finalized.findLast(hasText) ?? null
   let latestTranscriptSeq = finalized.at(-1)?.finalNode.seq
+  const seenActivities = new Set<string>()
   for (const match of context.matches) {
     const event = match.event
+    let isNewActivity = false
+    if (event.type === 'agent/activity' && !('detailDelta' in event.data.activity) && !seenActivities.has(event.data.activity.id)) {
+      seenActivities.add(event.data.activity.id)
+      isNewActivity = true
+    }
     const candidate = event.type === 'tool/call'
       || (event.type === 'tool/result' && event.surfaceOp === 'append')
-      || event.type === 'agent/activity'
+      || isNewActivity
       || (event.type === 'turn/end' && event.data.reason.kind === 'error')
       || event.type === 'llm/retry'
       ? event.seq

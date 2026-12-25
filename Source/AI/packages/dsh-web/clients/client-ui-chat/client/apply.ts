@@ -276,7 +276,8 @@ export function apply(ctx: Context): void {
           // its top or at line 400, so the same tab is revealed and told where
           // to land.
           openFile: async (path, options) => {
-            const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+            const cwd = (ctx.sessions.binding(sessionId)?.session.projections.faceOf('workingDirectory').getSnapshot() as string | null | undefined)
+              ?? ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
             const resolved = resolveFilePath(path)
             if (options?.currentDiff) {
               const sidebar = ctx.get('betterSidebar') as BetterSidebarService
