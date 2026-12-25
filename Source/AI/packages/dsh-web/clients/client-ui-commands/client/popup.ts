@@ -33,7 +33,7 @@ export type TokenSegment =
  * session wiring passes its session projection; the controller only carries
  * it from open() to the callbacks).
  */
-export interface PopupSpec<TCtx> extends Pick<PopupSelectSpec, 'searchLabels' | 'searchMode'> {
+export interface PopupSpec<TCtx> extends Pick<PopupSelectSpec, 'searchLabels' | 'searchMode' | 'replacementText'> {
   /** Load the option rows once per open (retry after failure reuses the same signal). */
   options(context: TCtx, signal: AbortSignal): Promise<readonly SelectOption[]>
   /** Settle the picked option against the open-time context. */
@@ -49,7 +49,7 @@ export interface PopupSelectDeps {
    * @returns whether the token was consumed; false (CAS miss) is benign and
    * never retried.
    */
-  consume(segment: TokenSegment): boolean
+  consume(segment: TokenSegment, replacement?: string): boolean
   /** Return focus to the session composer (successful settle and Escape close paths). */
   focusComposer(): void
 }
@@ -302,7 +302,7 @@ export class PopupSelectController<TCtx = unknown> {
       return
     }
     if (this.binding !== binding) return // late success: no state write, no consumption
-    this.deps.consume(binding.segment)
+    this.deps.consume(binding.segment, binding.spec.replacementText?.(option))
     this.binding = null
     this.state.set(CLOSED)
     this.deps.focusComposer()

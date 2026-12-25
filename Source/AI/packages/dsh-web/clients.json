@@ -656,15 +656,6 @@
     ]
   },
   {
-    "id": "@common/agent-protocols",
-    "entry": "agent-protocols/client.js",
-    "format": "factory",
-    "inject": [
-      "@deepseek-ai/dsh-client-ui-conversation",
-      "@deepseek-ai/dsh-client-ui-primitives"
-    ]
-  },
-  {
     "id": "heron-provider-cards",
     "entry": "providers/ProviderCards.jsx",
     "inject": [

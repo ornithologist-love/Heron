@@ -76,7 +76,9 @@ public sealed partial class AIProductView
     {
         string? fileName = null, markdown = null, error = null;
         if (_pickingArchive) error = "会话选择器已打开。";
-        else if (_runtime.PickArchivedSession is not { } pick) error = "此宿主不支持 Personal 会话归档。";
+        else if (_runtime.PickArchivedSession is not { } pick) error = "当前客户端不支持附加历史会话。";
+        else if (!_runtime.CanPickArchivedSession)
+            error = "当前「会话归档」插件未提供历史会话选择功能。请在「设置 → 插件市场」安装或更新该插件，然后重启客户端。";
         else
         {
             _pickingArchive = true;
@@ -85,14 +87,14 @@ public sealed partial class AIProductView
                 if (await pick(owner) is { } file)
                 {
                     if (System.Text.Encoding.UTF8.GetByteCount(file.Markdown) > 1024 * 1024)
-                        error = "此会话超过 demo 的 1 MiB 附件上限。";
+                        error = "此会话的 Markdown 超过 1 MiB，无法附加。请选择较短的会话。";
                     else (fileName, markdown) = file;
                 }
             }
             catch (Exception exception)
             {
-                error = "无法打开会话归档，请确认已安装并启用 demo Personal 插件。";
-                _runtime.Logger.LogDebug("Archive picker failed ErrorType={Type}", exception.GetType().Name);
+                error = "无法打开历史会话选择器，请重试。";
+                _runtime.Logger.LogWarning("Archive picker failed ErrorType={Type}", exception.GetType().Name);
             }
             finally { _pickingArchive = false; }
         }

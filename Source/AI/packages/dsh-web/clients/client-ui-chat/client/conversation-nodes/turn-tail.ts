@@ -79,6 +79,7 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
     const event = match.event
     const candidate = event.type === 'tool/call'
       || (event.type === 'tool/result' && event.surfaceOp === 'append')
+      || event.type === 'agent/activity'
       || (event.type === 'turn/end' && event.data.reason.kind === 'error')
       || event.type === 'llm/retry'
       ? event.seq
@@ -107,7 +108,7 @@ export const turnTailDefinition: ConversationNodeDefinition<TurnTailState> = {
   match: (event) => {
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
     if (event.type === 'turn/end') return { id: String(event.data.turn), role: 'update' }
-    if (event.type === 'tool/call' || event.type === 'tool/result') {
+    if (event.type === 'tool/call' || event.type === 'tool/result' || event.type === 'agent/activity') {
       return { id: String(event.data.turn), role: 'update' }
     }
     const coordinates = turnCoordinates(event)
@@ -152,6 +153,7 @@ export function registerTurnTailConversationNode(ctx: Context): void {
       'turn/end': match,
       'tool/call': match,
       'tool/result': match,
+      'agent/activity': match,
       'assistant/message': match,
       'assistant/attempt': match,
       'assistant/live-chunk': match,

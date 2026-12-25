@@ -64,6 +64,8 @@ export interface TerminalBlockProps {
    * line alone; with output it renders the live text under the running state.
    */
   running?: boolean | undefined
+  /** The job yielded but this turn ended without observing its exit. */
+  yielded?: boolean | undefined
   /**
    * The call launches background work (default false). `running` describes the
    * launch call only; after it returns, retain the command without job status
@@ -178,6 +180,7 @@ export function TerminalBlock({
   exitCode,
   signal,
   running = false,
+  yielded = false,
   background = false,
   maxLines = DEFAULT_TERMINAL_MAX_LINES,
   copyText,
@@ -210,7 +213,7 @@ export function TerminalBlock({
 
   const status = background ? undefined : statusText(exitCode, signal, copy)
   const state = runState(running, exitCode, signal, copy)
-  const showState = runStateDot && (!background || running)
+  const showState = runStateDot && !yielded && (!background || running)
   // A multi-line command gets one prompt row per line, so a two-command shell
   // snippet reads as the two commands it is instead of collapsing into one
   // ellipsized row. A trailing newline is a terminator, not an empty command.
@@ -260,6 +263,7 @@ export function TerminalBlock({
           ))}
         </div>
         {status !== undefined && <Pill className={css.status}>{status}</Pill>}
+        {yielded && <Pill>{document.documentElement.lang.toLowerCase().startsWith('zh') ? '未记录退出' : 'Exit not observed'}</Pill>}
         {(copyText !== undefined || (!background && !running && !empty)) && (
           <button type="button" className={css.copyButton} onClick={onCopy}>
             {copied ? copy.copied : copy.copy}

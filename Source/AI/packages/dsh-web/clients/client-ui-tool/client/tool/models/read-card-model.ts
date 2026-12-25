@@ -38,8 +38,9 @@ function positiveInteger(value: unknown): value is number {
 
 function validReadCall(block: ToolCallBlock): boolean {
   const call = parsedToolCall(block)
-  if (call?.name !== 'read') return false
-  const { file_path: path, offset, limit } = call.args
+  if (!call || !['read', 'read_lines', 'file_access_read', 'file_access_read_lines'].includes(call.name)) return false
+  const { offset = call.args.startLine, limit } = call.args
+  const path = call.args.file_path ?? call.args.fileName
   if (typeof path !== 'string' || path.trim() === '') return false
   if (offset !== undefined && !positiveInteger(offset)) return false
   if (limit !== undefined && !positiveInteger(limit)) return false
@@ -84,7 +85,8 @@ function readMeta(meta: unknown): ReadMeta | null {
  */
 export function readCallLine(block: ToolCallBlock): number | undefined {
   if (!validReadCall(block)) return undefined
-  const { offset } = parsedToolCall(block)?.args ?? {}
+  const args = parsedToolCall(block)?.args
+  const offset = args?.offset ?? args?.startLine
   return positiveInteger(offset) ? offset : undefined
 }
 
@@ -109,7 +111,7 @@ export function readCardModel(
   const text = singleResultText(block)
   if (text === undefined) return null
   const body = /^<path>[^\n]*<\/path>\n<type>file<\/type>\n<content>\n([\s\S]*)\n<\/content>$/u.exec(text)?.[1]
-  if (body === undefined) return null
+  if (body === undefined && !(typeof block.meta === 'object' && block.meta !== null && 'heronRead' in block.meta && block.meta.heronRead === true)) return null
   return {
     label: abbreviateHomePath(relativizeToCwd(meta.path, sessionCwd), home),
     lines: meta.lines,

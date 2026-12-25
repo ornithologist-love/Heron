@@ -147,29 +147,33 @@ internal static class CodexAgent
         }
     }
 
-    private static async Task<object[]> TurnInputAsync(Connection rpc, string cwd, string text, Upload[]? files, CancellationToken token)
+    private static async Task<object[]> TurnInputAsync(Connection rpc, string cwd, string text, Upload[]? files,
+        CancellationToken token, string? context = null)
     {
+        var combined = ExternalAgent.PromptWithContext(text, context);
         if (text.StartsWith('/') && text.Split((char[]?)null, 2)[0][1..] is { Length: > 0 } name && !name.Contains('/'))
         {
             // Resolve against the sending process. Never accept a skill path from the browser.
             var skill = (await SkillsAsync(rpc, cwd, token)).FirstOrDefault(s => s.Name == name);
             if (skill != null)
-                return [.. ExternalAgent.Input("$" + text[1..], files, true), new { type = "skill", name, path = skill.Path }];
+                return [.. ExternalAgent.Input("$" + combined[1..], files, true), new { type = "skill", name, path = skill.Path }];
         }
-        return ExternalAgent.Input(text, files, true);
+        return ExternalAgent.Input(combined, files, true);
     }
 
     public static async Task<string> RunAsync(ProcessStartInfo start, string? resumeID, string text, ITurnChannel channel,
         CancellationToken token, string model,
         string effort, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?>? registerSteer = null,
         Action<string>? checkpoint = null, string? serviceTier = null,
-        Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
+        Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null, string? context = null)
     {
         token.ThrowIfCancellationRequested();
         if (permission is not ("read-only" or "workspace-write" or "danger-full-access")) throw new UnauthorizedAccessException();
         var cwd = start.WorkingDirectory;
         var writable = permission != "read-only";
-        var approvalPolicy = permission == "workspace-write" ? "on-request" : "never";
+        object approvalPolicy = permission != "workspace-write" && workflow != null
+            ? new { granular = new { sandbox_approval = false, rules = false, mcp_elicitations = true, request_permissions = false, skill_approval = false } }
+            : permission == "workspace-write" ? "on-request" : "never";
         object sandboxPolicy = permission switch
         {
             "danger-full-access" => new { type = "dangerFullAccess" },
@@ -185,6 +189,8 @@ internal static class CodexAgent
         var pump = rpc.ReadAsync(lifetime.Token);
         string? threadId = null, turnId = null;
         var activities = new Dictionary<string, string>();
+        var terminals = new Dictionary<string, TerminalActivity>();
+        var commandOutput = new Dictionary<string, System.Text.StringBuilder>();
         var approvals = new Dictionary<string, (string Thread, CancellationTokenSource Stop, Task Reply)>();
         try
         {
@@ -208,7 +214,7 @@ internal static class CodexAgent
                 throw new InvalidDataException("Unexpected Codex thread.");
             // A missing start receipt must never cause the prompt to be sent to a second thread.
             checkpoint?.Invoke(threadId);
-            var input = await TurnInputAsync(rpc, cwd, text, files, startup.Token);
+            var input = await TurnInputAsync(rpc, cwd, text, files, startup.Token, context);
             var started = await rpc.RequestAsync("turn/start", serviceTier != null
                 ? (object)new { threadId, model, effort, serviceTier, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }
                 : new { threadId, model, effort, input, sandboxPolicy, approvalPolicy, approvalsReviewer = "user" }, startup.Token);
@@ -250,6 +256,20 @@ internal static class CodexAgent
                 var current = active.Turn != null && active.Turn == Value(data, "turnId");
                 if (frame.TryGetProperty("id", out var id))
                 {
+                    if (method == "mcpServer/elicitation/request")
+                    {
+                        if (!current || owner != threadId || workflow == null || Value(data, "serverName") != "heron" ||
+                            Value(data, "mode") is not (null or "form") || !IsApprovalForm(data))
+                        {
+                            await rpc.SendAsync(new { id, result = new { action = "decline" } }, token);
+                            continue;
+                        }
+                        var requestKey = id.GetRawText();
+                        if (approvals.ContainsKey(requestKey)) throw new InvalidDataException("Duplicate Codex approval.");
+                        var approval = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                        approvals.Add(requestKey, (owner!, approval, ApproveOrchestrationAsync(rpc, id, data, channel, approval.Token)));
+                        continue;
+                    }
                     if (!current || method is not ("item/commandExecution/requestApproval" or
                         "item/fileChange/requestApproval" or "item/permissions/requestApproval"))
                     {
@@ -280,6 +300,17 @@ internal static class CodexAgent
                 if (method == "serverRequest/resolved" && data.TryGetProperty("requestId", out var resolved)
                     && approvals.TryGetValue(resolved.GetRawText(), out var challenge) && challenge.Thread == owner)
                     challenge.Stop.Cancel();
+                if (current && method == "item/commandExecution/outputDelta" &&
+                    Value(data, "itemId") is { } commandId && Value(data, "delta") is { Length: > 0 } outputDelta)
+                {
+                    var key = $"codex/{active.Child?.ID ?? "main"}/{commandId}";
+                    if (terminals.ContainsKey(key))
+                    {
+                        if (!commandOutput.TryGetValue(key, out var buffer)) commandOutput[key] = buffer = new();
+                        // Keep a bounded raw prefix in memory until settlement so redaction sees split fields together.
+                        buffer.Append(outputDelta.AsSpan(0, Math.Min(outputDelta.Length, 16385 - buffer.Length)));
+                    }
+                }
                 if (current && (method is "item/started" or "item/completed") &&
                     data.TryGetProperty("item", out var tool) && Value(tool, "id") is { } keyID &&
                     ToolTitle(tool) is { } title)
@@ -293,9 +324,21 @@ internal static class CodexAgent
                     string? detail = Value(tool, "type") == "webSearch" ? ExternalWeb.Sources(tool) : null;
                     if (tool.TryGetProperty("exitCode", out var exit) && exit.ValueKind == JsonValueKind.Number && exit.TryGetInt32(out var number))
                         detail = $"退出码 {number}";
+                    AppliedPatch? patch = null;
                     if (Value(tool, "type") == "fileChange" && tool.TryGetProperty("changes", out var changes))
-                        detail = EditActivity.FromCodex(changes, cwd);
-                    channel.Activity(key, title, method == "item/started" ? "running" : failed ? "failed" : "completed", detail: detail);
+                    {
+                        detail = EditActivity.FromCodex(changes, cwd, additionalRoots);
+                        patch = EditActivity.FromCodexPatch(changes, cwd, additionalRoots);
+                    }
+                    var status = method == "item/started" ? "running" : Value(tool, "status") == "interrupted" ? "interrupted" : failed ? "failed" : "completed";
+                    commandOutput.Remove(key, out var buffered);
+                    if (Value(tool, "type") == "commandExecution" && TerminalPreview.Codex(tool, terminals.GetValueOrDefault(key), buffered?.ToString()) is { } terminal)
+                    {
+                        if (status == "running") terminals[key] = terminal;
+                        else terminals.Remove(key);
+                        channel.Terminal(key, title, status, terminal);
+                    }
+                    else channel.Activity(key, title, status, detail: detail, patch: patch);
                 }
                 if (owner != threadId)
                 {
@@ -307,11 +350,27 @@ internal static class CodexAgent
                     }
                     continue;
                 }
+                if (method == "thread/tokenUsage/updated" && data.TryGetProperty("tokenUsage", out var tu) &&
+                    tu.TryGetProperty("last", out var lastUsage) && lastUsage.ValueKind == JsonValueKind.Object)
+                {
+                    long? Num(string k) => lastUsage.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) && n >= 0 ? n : null;
+                    var totalTokens = Num("totalTokens") ?? Num("total_tokens");
+                    var inputTokens = Num("inputTokens") ?? Num("input_tokens");
+                    var outputTokens = Num("outputTokens") ?? Num("output_tokens");
+                    if (totalTokens != null || inputTokens != null || outputTokens != null)
+                        channel.Account(new() { InputTokenCount = inputTokens, OutputTokenCount = outputTokens, TotalTokenCount = totalTokens });
+                }
                 if (method == "turn/completed")
                 {
                     var turn = data.GetProperty("turn");
                     if (Value(turn, "id") != turnId) continue;
-                    if (Value(turn, "status") != "completed") throw new ExternalAgentException("Codex 本轮执行失败，请检查登录状态和模型。");
+                    if (Value(turn, "status") != "completed")
+                    {
+                        var errMsg = turn.TryGetProperty("error", out var turnErr) ? Value(turnErr, "message")?.Trim() : null;
+                        throw new ExternalAgentException(string.IsNullOrEmpty(errMsg)
+                            ? "Codex 本轮执行失败，请检查登录状态和模型。"
+                            : "Codex 本轮执行失败：" + ToolActivity.RedactPreview(errMsg, 200));
+                    }
                     if (messages.OnlyProgress) throw new ExternalAgentException("Codex 只返回了进度，未收到最终答复。");
                     messages.Finish();
                     await steering.WaitAsync(token);
@@ -349,7 +408,12 @@ internal static class CodexAgent
                 await peer.WaitForExitAsync();
             }
             await pump;
-            foreach (var (key, title) in activities) channel.Activity(key, title, "interrupted");
+            foreach (var (key, title) in activities)
+            {
+                if (terminals.TryGetValue(key, out var terminal))
+                    channel.Terminal(key, title, "interrupted", TerminalPreview.Codex(default, terminal, commandOutput.GetValueOrDefault(key)?.ToString())!);
+                else channel.Activity(key, title, "interrupted");
+            }
             foreach (var item in approvals.Values)
             {
                 try { await item.Reply; }
@@ -358,6 +422,19 @@ internal static class CodexAgent
             }
         }
     }
+
+    private static async Task ApproveOrchestrationAsync(Connection rpc, JsonElement id, JsonElement data, ITurnChannel channel,
+        CancellationToken token)
+    {
+        var call = new FunctionCallContent(Guid.NewGuid().ToString("N"), "codex__heron",
+            new Dictionary<string, object?> { ["title"] = Value(data, "message") ?? "Heron orchestration request" });
+        var approved = await channel.ApproveAsync(call, null, token).WaitAsync(token);
+        await rpc.SendAsync(new { id, result = new { action = approved ? "accept" : "decline", content = approved ? new { } : null } }, token);
+    }
+
+    private static bool IsApprovalForm(JsonElement data) => data.TryGetProperty("requestedSchema", out var schema) &&
+        schema.ValueKind == JsonValueKind.Object &&
+        (!schema.TryGetProperty("properties", out var fields) || fields.ValueKind == JsonValueKind.Object && !fields.EnumerateObject().Any());
 
     // Keep display metadata only. Never persist shell arguments, patches or raw tool results.
     private static string? ToolTitle(JsonElement item)
@@ -381,8 +458,8 @@ internal static class CodexAgent
             switch (Value(action, "type"))
             {
                 case "read": label = "读取"; summary = Value(action, "name"); break;
-                case "search": label = "文件搜索"; break;
-                case "listFiles": label = "列目录"; break;
+                case "search": label = "文件搜索"; summary = Value(action, "query") ?? Value(action, "path"); break;
+                case "listFiles": label = "列目录"; summary = Value(action, "path"); break;
             }
         }
         if (label == "文件修改" && item.TryGetProperty("changes", out var changes) && changes.ValueKind == JsonValueKind.Array)
@@ -461,9 +538,13 @@ internal static class CodexAgent
                 while (await peer.StandardOutput.ReadLineAsync(token) is { } line)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
-                    var frame = JsonSerializer.Deserialize<JsonElement>(line);
+                    JsonElement frame;
+                    try { frame = JsonSerializer.Deserialize<JsonElement>(line); }
+                    catch (JsonException) { continue; }
+                    if (frame.ValueKind != JsonValueKind.Object) continue;
                     if (frame.TryGetProperty("method", out _)) Events.Writer.TryWrite(frame);
-                    else if (_pending.TryGetValue(frame.GetProperty("id").GetInt32(), out var request)) request.TrySetResult(frame);
+                    else if (frame.TryGetProperty("id", out var rid) && rid.TryGetInt32(out var id) && _pending.TryGetValue(id, out var request))
+                        request.TrySetResult(frame);
                 }
             }
             catch (Exception e) { failure = e; }

@@ -196,8 +196,8 @@ export function imageCardModel(block: ToolCallBlock): ImageCardModel | null {
   // content, so it has no card here.
   if (!('kind' in block) || block.isError) return null
   const call = parsedToolCall(block)
-  if (call?.name !== 'read_image') return null
-  const { file_path: filePath } = call.args
+  if (call?.name !== 'read_image' && call?.name !== 'view_image') return null
+  const filePath = call.args.file_path ?? call.args.path
   if (typeof filePath !== 'string' || filePath.trim() === '') return null
   // Historical nested records without metadata use the authored file_path
   // for the path. A root call with missing or malformed meta
@@ -214,10 +214,10 @@ export function imageCardModel(block: ToolCallBlock): ImageCardModel | null {
   const refs = imageReferences(block.content)
   if (refs === null) return null
   // A result without the envelope is not a well-formed image read.
-  if (!block.content.some(part => part.type === 'text' && typeof part.text === 'string' && IMAGE_ENVELOPE.test(part.text))) return null
+  if (call.name === 'read_image' && !block.content.some(part => part.type === 'text' && typeof part.text === 'string' && IMAGE_ENVELOPE.test(part.text))) return null
   return {
     path,
     images: refs.map(ref => ({ attachment: ref })),
-    extraText: extraTexts(block.content),
+    extraText: call.name === 'view_image' ? null : extraTexts(block.content),
   }
 }

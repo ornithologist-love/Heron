@@ -36,6 +36,7 @@ interface TurnProcessState {
   readonly messageCount: number
   readonly toolCallCount: number
   readonly subagentCount: number
+  readonly seenActivities: ReadonlySet<string>
 }
 
 type ConversationEvent = Parameters<ConversationNodeDefinition['match']>[0]
@@ -84,6 +85,7 @@ function processEvidence(event: ConversationEvent): ProcessEvidence | undefined 
   }
   if (event.type === 'tool/call'
     || (event.type === 'tool/result' && event.surfaceOp === 'append')
+    || event.type === 'agent/activity'
     || event.type === 'llm/retry') return { kind: 'other', seq: event.seq }
   return undefined
 }
@@ -99,6 +101,7 @@ function durableEvidenceStep(event: ConversationEvent): { readonly turn: number;
     case 'assistant/message':
     case 'tool/call':
     case 'tool/result':
+    case 'agent/activity':
     case 'llm/retry':
       return { turn: event.data.turn, step: event.data.step }
     default:
@@ -143,6 +146,7 @@ function fallbackState(context: ConversationNodeContext<TurnProcessState>): Turn
     messageCount: 0,
     toolCallCount: 0,
     subagentCount: 0,
+    seenActivities: new Set(),
   }
   for (const match of context.matches) state = updateProcessState(state, match.event)
   return state
@@ -224,6 +228,19 @@ function updateProcessState(state: TurnProcessState, event: ConversationEvent): 
       subagentCount: current.subagentCount + (subagent ? 1 : 0),
     }
   }
+  if (event.type === 'agent/activity'
+    && !('detailDelta' in event.data.activity)
+    && !current.seenActivities.has(event.data.activity.id)) {
+    const seenActivities = new Set(current.seenActivities)
+    seenActivities.add(event.data.activity.id)
+    const subagent = event.data.activity.delegation !== undefined
+    current = {
+      ...current,
+      seenActivities,
+      toolCallCount: current.toolCallCount + (subagent ? 0 : 1),
+      subagentCount: current.subagentCount + (subagent ? 1 : 0),
+    }
+  }
   const evidence = processEvidence(event)
   if (evidence === undefined) return current
   if (evidence.kind === 'other') {
@@ -257,6 +274,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
       || event.type === 'assistant/message'
       || event.type === 'tool/call'
       || event.type === 'tool/result'
+      || event.type === 'agent/activity'
       || event.type === 'llm/retry'
       || event.type === 'step/start'
       || event.type === 'step/end'
@@ -274,6 +292,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
       messageCount: 0,
       toolCallCount: 0,
       subagentCount: 0,
+      seenActivities: new Set(),
     }
   },
   update: (context, match) => updateProcessState(context.state, match.event),
@@ -355,6 +374,7 @@ export function registerTurnProcess(ctx: Context): void {
       'assistant/message': match,
       'tool/call': match,
       'tool/result': match,
+      'agent/activity': match,
       'llm/retry': match,
       'step/start': match,
       'step/end': match,
@@ -368,6 +388,7 @@ export function registerTurnProcess(ctx: Context): void {
       'assistant/message': evidence,
       'tool/call': evidence,
       'tool/result': evidence,
+      'agent/activity': evidence,
       'llm/retry': evidence,
     },
   })

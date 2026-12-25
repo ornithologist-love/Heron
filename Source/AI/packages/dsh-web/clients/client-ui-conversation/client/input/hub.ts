@@ -169,7 +169,7 @@ export class InputHub implements SessionInputResolver {
         actx.on('slash/input-insert-reference', req =>
           shell.insertReference(req.reference, req.span) ? true : undefined),
         actx.on('slash/input-consume-token', req =>
-          shell.consumeToken(req.guard) ? true : undefined),
+          shell.consumeToken(req.guard, req.replacement) ? true : undefined),
         actx.on('slash/input-insert-text', req =>
           shell.insertText(req.text, req.span, req.continue === true) ? true : undefined),
       ]

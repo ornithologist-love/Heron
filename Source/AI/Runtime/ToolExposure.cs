@@ -11,7 +11,7 @@ internal sealed class ToolExposure
     public readonly AIFunction SearchTool;
 
     public ToolExposure() => SearchTool = AIFunctionFactory.Create(Search, name: "tool_search",
-        description: "Find deferred tools by name or keywords (skill resources/scripts, sidebar, automation, desktop plugins, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
+        description: "Find deferred tools by name or keywords (sidebar, automation, desktop plugins, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
 
     public bool Visible(AITool tool)
     {
@@ -31,7 +31,8 @@ internal sealed class ToolExposure
         (Scheduled && tool.Name is "cancel_schedule" or "list_schedules") ||
         tool.Name.StartsWith("file_access_", StringComparison.Ordinal) ||
         tool.Name is "exec_command" or "write_stdin" or "apply_patch" or "view_image" or SessionPlan.ToolName or
-            "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or "load_skill" or
+            "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or
+            "load_skill" or "read_skill_resource" or "run_skill_script" or
             "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat" or "ListAgentTargets";
 
     public IList<AITool> Select(IList<AITool> tools, IEnumerable<AITool> external, AgentDefinition role)
@@ -39,7 +40,8 @@ internal sealed class ToolExposure
         // Explicit lists without discovery already define a small fixed interface.
         if (!tools.Any(t => t.Name == SearchTool.Name)) return tools;
         var deferred = tools.Where(t => t.Name != SearchTool.Name && !Direct(t))
-            .Concat(external.Where(t => role.Allows(t.Name))).DistinctBy(t => t.Name).ToArray();
+            .Concat(external.Where(t => role.Allows(t.Name) && !tools.Any(visible => visible.Name == t.Name && Direct(visible))))
+            .DistinctBy(t => t.Name).ToArray();
         _catalog = deferred;
         return tools.Where(t => t.Name == SearchTool.Name ? deferred.Length != 0 : Direct(t) || Visible(t)).ToList();
     }

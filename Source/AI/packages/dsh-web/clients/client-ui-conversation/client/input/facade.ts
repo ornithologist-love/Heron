@@ -548,13 +548,13 @@ export class SessionInputShell implements SessionInput {
    * @param guard - exact span or bare-token guard.
    * @returns whether the token was consumed.
    */
-  consumeToken(guard: ConsumeTokenRequest['guard']): boolean {
+  consumeToken(guard: ConsumeTokenRequest['guard'], replacement = ''): boolean {
     if (guard.kind === 'span') {
       if (guard.span.draftRev !== this.rev || guard.span.start === guard.span.end) return false
-      return this.draftEditor.replaceText(guard.span, '')
+      return this.draftEditor.replaceText(guard.span, replacement)
     }
     if (guard.token === '' || this.projection.clipboardText.trim() !== guard.token) return false
-    this.setDraft('')
+    this.setDraft(replacement)
     return true
   }
 

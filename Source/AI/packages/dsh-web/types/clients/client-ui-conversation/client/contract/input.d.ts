@@ -72,6 +72,7 @@ export interface InsertReferenceRequest {
 }
 /** Scoped request to consume a command token after business settlement. */
 export interface ConsumeTokenRequest {
+    readonly replacement?: string;
     readonly guard: {
         readonly kind: 'span';
         readonly span: TokenSpan;

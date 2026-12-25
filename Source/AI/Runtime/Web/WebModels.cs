@@ -45,6 +45,10 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
             ? RemoteMachine(context) || RemoteOwner(context) != null
             : SupportsRemoteGateway;
     }
+    public bool RemoteLocal(HttpContext context, WebSettings settings) =>
+        SupportsRemoteGateway && Agent == null && !Gateway && !settings.GatewayOnly &&
+        context.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { PersonalRemote: true } product &&
+        product.CanUseRemoteLocalModels(context);
     public object Describe(bool hasKey, bool remote = false)
     {
         var limits = Agent == null ? Provider.Limits() : default;
@@ -574,6 +578,10 @@ internal sealed class WebModels(WebSettings settings)
             if (!model.RemoteAvailable(request.HttpContext, settings)) throw new UnauthorizedAccessException();
             return model.Local();
         }
+        // Managed turns retain their explicit gateway authorization. Only an
+        // authenticated owner of a personal host may use its local credentials.
+        if (!request.Headers.ContainsKey("x-dsh-model-grant") && model.RemoteLocal(request.HttpContext, settings))
+            return model.Local();
         if (model.RemoteMachine(request.HttpContext))
         {
             if (settings.ModelGatewayUrl != null || request.Headers.ContainsKey("x-dsh-model-grant"))

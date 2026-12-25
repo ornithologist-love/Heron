@@ -18,7 +18,27 @@ export interface DiffCardModel {
    * spreads exactly the primitive's own surface and can never leak a
    * neighbouring field into it.
    */
-  card: Pick<DiffBlockProps, 'diffs'>
+  card: Pick<DiffBlockProps, 'diffs' | 'appliedHunks'>
+  totals?: { added: number; removed: number }
+  truncated?: boolean
+}
+
+function appliedPatch(meta: unknown): DiffCardModel | null {
+  if (typeof meta !== 'object' || meta === null || !('appliedPatch' in meta)) return null
+  const patch = meta.appliedPatch
+  if (typeof patch !== 'object' || patch === null) return null
+  const { added, removed, diffs, truncated } = patch as Record<string, unknown>
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+  if (!count(added) || !count(removed) || !Array.isArray(diffs) || typeof truncated !== 'boolean') return null
+  const hunks: NonNullable<DiffBlockProps['appliedHunks']> = []
+  for (const diff of diffs as unknown[]) {
+    if (typeof diff !== 'object' || diff === null) return null
+    const { path, from, oldStart, newStart, lines } = diff as Record<string, unknown>
+    if (typeof path !== 'string' || !(from == null || typeof from === 'string') || !count(oldStart) || !count(newStart) ||
+        !Array.isArray(lines) || !lines.every((line): line is string => typeof line === 'string' && /^[ +\-]/u.test(line))) return null
+    hunks.push({ path, from: from ?? null, oldStart, newStart, lines })
+  }
+  return { card: { diffs: [], appliedHunks: hunks }, totals: { added, removed }, truncated }
 }
 
 /**
@@ -100,6 +120,10 @@ function appliedDiffs(meta: unknown): DiffHunk[] | 'empty' | null {
  * @returns the diff-card props, or null for the generic path.
  */
 export function diffCardModel(block: ToolCallBlock): DiffCardModel | null {
+  if ('kind' in block && !block.isError) {
+    const applied = appliedPatch(block.meta)
+    if (applied !== null) return applied
+  }
   if (block.parentCallId !== undefined) return null
   const intended = intendedDiff(block)
   if (intended === null) {

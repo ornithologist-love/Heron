@@ -48,10 +48,12 @@ async function peer() {
       check.equal(params.approvalPolicy, 'on-request')
       reply({ turn: { id: turnId } })
       event('item/agentMessage/delta', { turnId: 'old', itemId: 'x', delta: 'stale' })
-      event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'fixture-only' } })
+      event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'echo fruit' } })
+      event('item/commandExecution/outputDelta', { itemId: 'pick', delta: '\x1b[32mfruit\x1b[0m\napi_key=' })
+      event('item/commandExecution/outputDelta', { itemId: 'pick', delta: 'fixture-only\n' })
       event('item/completed', { item: { id: 'pick', type: 'commandExecution', exitCode: 0 } })
       event('item/completed', { item: { id: 'edit', type: 'fileChange', status: 'completed', changes: [{
-        path: 'tree/fruit.txt', kind: { type: 'update' }, diff: '@@ -4,1 +4,2 @@\n-fixture-only\n+pear\n+plum\n',
+        path: 'tree/fruit.txt', kind: { type: 'update' }, diff: '@@ -4,1 +4,2 @@\n-old-fruit\n+pear\n+plum\n',
       }] } })
       event('item/started', { item: { id: 'lookup', type: 'webSearch', query: 'pear' } })
       event('item/completed', { item: { id: 'lookup', type: 'webSearch' } })
@@ -118,8 +120,8 @@ async function launch(t, protocol, fixture, providerGroup) {
   const [line] = await once(createInterface({ input: host.stdout }), 'line')
   const url = new URL(JSON.parse(line).url)
   const headers = { authorization: 'Bearer ' + url.searchParams.get('auth'), 'content-type': 'application/json' }
-  const call = (route, body) => fetch(url.origin + '/api/' + route, {
-    headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body), signal: t.signal
+  const call = (route, body, extraHeaders) => fetch(url.origin + '/api/' + route, {
+    headers: { ...headers, ...extraHeaders }, method: body ? 'POST' : 'GET', body: JSON.stringify(body), signal: t.signal
   })
   const { models } = await (await call('bootstrap')).json()
   const model = models.find(m => m.api === protocol && m.model === protocol)
@@ -153,14 +155,26 @@ async function managerPeer() {
     const { id, method, params } = JSON.parse(line)
     const reply = result => send({ id, result })
     if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } })
+    if (method === 'skills/list') reply({ data: [{ skills: [
+      { name: 'pear', description: 'Native skill', enabled: true, path: 'fixture-skill' },
+      { name: 'disabled', description: 'Disabled skill', enabled: false, path: 'inactive-skill' },
+    ] }] })
     if (method === 'thread/start' || method === 'session/new') {
-      server = params.config?.mcp_servers.heron ?? params.mcpServers?.[0]
+      server = params.config?.mcp_servers.heron ?? params.mcpServers?.find(server => server.name === 'heron')
       reply({ thread: { id: 'a' }, sessionId: 'a', models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+      if (method === 'session/new') send({ method: 'session/update', params: { sessionId: 'a', update: {
+        sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'pear', description: 'Native command' }],
+      } } })
     }
     if (method !== 'session/prompt' && method !== 'turn/start') continue
     const blocks = params.input ?? params.prompt
     let text = 'worker'
-    if (server) {
+    if (blocks[0].text.startsWith('/pear') || blocks[0].text.startsWith('$pear')) {
+      text = JSON.stringify({ leading: blocks[0].text.split('\n')[0],
+        skill: blocks.find(b => b.type === 'skill') ?? null, orchestration: Boolean(server),
+        context: blocks.some(b => b.text?.includes('Use the heron MCP tools for delegation')) })
+    } else if (blocks.some(b => b.text?.includes('[Heron orchestration skill]'))) {
+      if (!server) throw Error('missing orchestration server')
       const relay = spawn(server.command, server.args, { windowsHide: true })
       const lines = createInterface({ input: relay.stdout })[Symbol.asyncIterator]()
       const rpc = async (id, method, params) => {
@@ -214,7 +228,7 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
     const round = state.rounds.at(-1)
     assert.equal(round.status, 'completed', JSON.stringify(round.items))
     const answer = JSON.parse(round.items.find(i => i.role === 'assistant').text)
-    assert.ok(['Fanout', 'GroupChat', 'Handoff', 'Spawn', 'Wait', 'ListAgentTargets'].every(name => answer.names.includes(name)))
+    assert.ok(['Fanout', 'GroupChat', 'Spawn', 'Wait', 'ListAgentTargets', 'Handoff'].every(name => answer.names.includes(name)))
     assert.deepEqual([answer.ok, answer.history, answer.doc, answer.picture], [true, fork, true, true])
     assert.equal(round.items.filter(i => i.text === 'researcher' && i.status === 'completed').length, 2)
     assert.ok(!JSON.stringify(state).includes('AQID'))
@@ -222,6 +236,127 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' manager delegates via
   await check(chat, false)
   const fork = await (await call(chat + '/fork', {})).json()
   await check('chats/' + fork.id, true)
+})
+
+async function nativeHandoffPeer() {
+  const { spawn } = await import('node:child_process')
+  const { readFileSync, writeFileSync } = await import('node:fs')
+  const { createInterface } = await import('node:readline')
+  const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }))
+  let relay, server, thread, resume = false, isCodex
+  let begin
+  const stopped = 'original-interrupted'
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params, result } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+    if (['thread/start', 'thread/resume', 'session/new', 'session/load'].includes(method)) {
+      isCodex = method.startsWith('thread/')
+      resume = method.endsWith('/resume') || method.endsWith('/load')
+      server = params.config?.mcp_servers.heron ?? params.mcpServers?.find(server => server.name === 'heron')
+      if (resume && isCodex && server) throw Error('solo follow-up unexpectedly retained manager tools')
+      if (resume && !isCodex && !params.mcpServers?.some(server => server.name === 'heron_workspace'))
+        throw Error('read-only receiver lost workspace tools')
+      thread = resume ? params.threadId ?? params.sessionId : server ? 'original' : 'receiver'
+      reply({ thread: { id: thread }, sessionId: thread, models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    }
+    if (method === 'turn/interrupt' || method === 'session/cancel') {
+      if ((params.threadId ?? params.sessionId) === 'original') writeFileSync(stopped, 'yes')
+      relay?.stdin.end()
+      if (id != null) reply({})
+    }
+    if (id === 'untrusted-approval') {
+      if (result?.action !== 'decline') throw Error('untrusted MCP approval was not denied')
+      send({ id: 'handoff-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'turn',
+        serverName: 'heron', mode: 'form', message: 'Allow Handoff?', requestedSchema: { type: 'object', properties: {} } } })
+    }
+    if (id === 'handoff-approval' && result?.action === 'accept') begin?.()
+    if (method !== 'turn/start' && method !== 'session/prompt') continue
+    if (isCodex) reply({ turn: { id: 'turn' } })
+    const finish = text => {
+      if (isCodex) {
+        send({ method: 'item/agentMessage/delta', params: { threadId: thread, turnId: 'turn', itemId: 'final', delta: text } })
+        send({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'turn', status: 'completed' } } })
+      } else {
+        send({ method: 'session/update', params: { sessionId: thread, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+        reply({ stopReason: 'end_turn' })
+      }
+    }
+    if (resume) {
+      const stoppedOriginal = readFileSync(stopped, 'utf8') === 'yes'
+      finish(thread === 'receiver' && stoppedOriginal ? 'continued receiver' : 'wrong thread')
+    } else if ((params.input ?? params.prompt)[0].text.includes('Handoff assignment to perform now:')) {
+      const input = (params.input ?? params.prompt)[0].text
+      finish(input.includes('Handoff assignment to perform now:\nreceive pear') ? 'received pear' : 'wrong assignment')
+    } else {
+      // Keep the original turn open even after Handoff returns. The host has to interrupt it.
+      begin = () => {
+        relay = spawn(server.command, server.args, { windowsHide: true })
+        const lines = createInterface({ input: relay.stdout })
+        const call = (id, method, params) => relay.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+        lines.on('line', raw => {
+          const response = JSON.parse(raw)
+          if (response.id !== 1) return
+          call(undefined, 'notifications/initialized', {})
+          call(2, 'tools/call', { name: 'Handoff', arguments: { agent: 'reviewer', task: 'receive pear' } })
+        })
+        call(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+      }
+      if (isCodex) {
+        const rules = params.approvalPolicy?.granular
+        if (!rules?.mcp_elicitations || rules.sandbox_approval || rules.request_permissions) throw Error('incorrect read-only approval policy')
+        send({ id: 'untrusted-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'turn',
+          serverName: 'untrusted', mode: 'form', message: 'Allow another server?', requestedSchema: { type: 'object', properties: {} } } })
+      } else begin()
+    }
+  }
+  relay?.kill()
+}
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+for (const [protocol, permission] of [['codex', 'read-only'], ['acp', 'read-only'], ['codex', 'danger-full-access']])
+test(protocol + ' native Handoff stops the old turn and resumes the receiving thread (' + permission + ')', {
+  timeout: 30000
+}, async t => {
+  const { call, chat, until } = await launch(t, protocol, nativeHandoffPeer)
+  assert.ok((await call(chat + '/configuration', { orchestrate: true, permission,
+    ...(permission === 'danger-full-access' ? { confirmFullAccess: true } : {}) })).ok)
+  for (const [text, expected] of [['transfer now', 'received pear'], ['next', 'continued receiver']]) {
+    if (text === 'next' && protocol === 'codex') assert.ok((await call(chat + '/configuration', { orchestrate: false })).ok)
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text, permission })).status, 202)
+    const settle = s => s.rounds.some(round => round.id === id && round.status !== 'running')
+    let state = await until(s => s.pending || settle(s), true)
+    if (state.pending) {
+      assert.equal(protocol, 'codex')
+      assert.equal(permission, 'read-only')
+      assert.equal(state.pending.tool, 'codex__heron')
+      assert.match(state.pending.arguments, /Allow Handoff/)
+      assert.equal((await call(chat + '/turns/' + id + '/approve', { challenge: state.pending.id, allow: true })).status, 204)
+      state = await until(settle, true)
+    }
+    const round = state.rounds.find(r => r.id === id)
+    assert.equal(round.status, 'completed', JSON.stringify(round.items))
+    assert.equal(round.owner, 'reviewer')
+    assert.equal(round.items.filter(item => item.role === 'assistant').at(-1).text, expected)
+  }
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+for (const provider of ['codex', 'agy', 'cursor']) test(provider + ' lists and preserves native skill or command in orchestrated turns', { timeout: 30000 }, async t => {
+  const codex = provider === 'codex'
+  const { call, chat, until } = await launch(t, codex ? 'codex' : 'acp', managerPeer, provider)
+  assert.ok((await call(chat + '/configuration', { orchestrate: true })).ok)
+  const catalog = await call(chat + '/commands?interactive=true')
+  assert.equal(catalog.status, 200)
+  assert.deepEqual(await catalog.json(), [{ name: 'pear', description: codex ? 'Native skill' : 'Native command' }])
+  assert.equal((await call(chat + '/commands?interactive=true', undefined, { 'X-Forwarded-For': '192.0.2.1' })).status, 403)
+  assert.equal((await until(() => true)).rounds.length, 0)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: '/pear task' })).status, 202)
+  const round = (await until(s => !s.chat.active)).rounds.at(-1)
+  const answer = JSON.parse(round.items.find(item => item.role === 'assistant').text)
+  assert.deepEqual(answer, { leading: codex ? '$pear task' : '/pear task',
+    skill: codex ? { type: 'skill', name: 'pear', path: 'fixture-skill' } : null, orchestration: true, context: true })
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -283,7 +418,11 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   await until(s => !s.chat.active)
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'cancelled'])
-  assert.equal(rounds[0].items.find(m => m.id?.endsWith('/pick'))?.status, 'completed')
+  const command = rounds[0].items.find(m => m.id?.endsWith('/pick'))
+  assert.equal(command.status, 'completed')
+  assert.equal(command.toolInput, null)
+  assert.deepEqual(command.terminal, { command: 'echo fruit', cwd: null, output: 'fruit\napi_key="***"\n', exitCode: 0 })
+  assert.ok(rounds.every(round => !round.items.some(item => /^(?:codex|acp)__/.test(item.text))))
   const search = rounds[0].items.find(m => m.id?.endsWith('/lookup'))
   assert.equal(search.text, 'Codex · web_search · pear')
   assert.ok(rounds[0].started <= search.started && search.started <= search.ended && search.ended <= rounds[0].ended)
@@ -296,6 +435,10 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   ])
   const edited = rounds[0].items.find(i => i.text === 'Codex · 文件修改 · fruit.txt')
   assert.match(edited.detail, /tree\/fruit\.txt.*\+2 \/ -1.*原 4 → 新 4/)
+  assert.deepEqual(edited.patch, {
+    diffs: [{ path: 'tree/fruit.txt', from: null, oldStart: 4, newStart: 4, lines: ['-old-fruit', '+pear', '+plum'] }],
+    added: 2, removed: 1, truncated: false,
+  })
   assert.equal(await readFile(path.join(workspace, 'interrupted'), 'utf8'), 'second')
 })
 
@@ -343,11 +486,20 @@ async function acpPeer() {
         { sessionUpdate: 'tool_call', kind: 'read', title: 'Reading fruit', rawInput: { secret: 'fixture-only' } },
         { sessionUpdate: 'tool_call_update', status: 'completed' },
       ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'fruit', ...update } } })
+      const baseLines = Array.from({ length: 14 }, (_, idx) => `line-${idx + 1}`)
+      const nextLines = [...baseLines]
+      nextLines[0] = 'apple'
+      nextLines[13] = 'token="fixture-only"'
       for (const update of [
         { sessionUpdate: 'tool_call', kind: 'edit', locations: [{ path: 'tree/fruit.txt' }] },
-        { sessionUpdate: 'tool_call_update', content: [{ type: 'diff', path: 'tree/fruit.txt', oldText: 'fixture-only', newText: 'apple' }] },
+        { sessionUpdate: 'tool_call_update', content: [{ type: 'diff', path: 'tree/fruit.txt', oldText: baseLines.join('\n'), newText: nextLines.join('\n') }] },
         { sessionUpdate: 'tool_call_update', status: 'completed' },
       ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'edit', ...update } } })
+      for (const update of [
+        { sessionUpdate: 'tool_call', kind: 'execute', title: 'Git status check', rawInput: { CommandLine: 'git status' } },
+        { sessionUpdate: 'tool_call_update', status: 'completed',
+          rawOutput: 'Command exited with code 0.\n\nCommand output:\nOn branch master\ntoken="fixture-only"\n' },
+      ]) send({ method: 'session/update', params: { sessionId, update: { toolCallId: 'cmd', ...update } } })
       for (const update of [
         { sessionUpdate: 'tool_call', kind: 'search', title: '"pear" on Web' },
         { sessionUpdate: 'tool_call_update', status: 'completed' },
@@ -439,7 +591,8 @@ test('ACP negotiates a model on new and load, processes steering during approval
   timeout: 30000
 }, async t => {
   const { chat, call, until } = await launch(t, 'acp', acpPeer, 'agy')
-  assert.deepEqual(await (await call(chat + '/commands')).json(), [{ name: 'orchard', description: 'Fruit' }])
+  assert.deepEqual(await (await call(chat + '/commands')).json(), [])
+  assert.deepEqual(await (await call(chat + '/commands?interactive=true')).json(), [{ name: 'orchard', description: 'Fruit' }])
   const first = crypto.randomUUID()
   const turns = chat + '/turns', route = turns + '/' + first
   assert.equal((await call(turns, { id: first, text: 'begin' })).status, 202)
@@ -453,13 +606,197 @@ test('ACP negotiates a model on new and load, processes steering during approval
   assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
   const edited = rounds[0].items.find(i => i.text === 'ACP · edit · fruit.txt')
   assert.equal(edited.status, 'completed')
-  assert.match(edited.detail, /tree\/fruit\.txt.*原 L1 → 新 L1/)
+  assert.equal(edited.patch.added, 2)
+  assert.equal(edited.patch.removed, 2)
+  assert.equal(edited.patch.diffs.length, 2)
+  assert.equal(edited.patch.diffs[0].oldStart, 1)
+  assert.ok(edited.patch.diffs[0].lines.includes('-line-1') && edited.patch.diffs[0].lines.includes('+apple'))
+  assert.equal(edited.patch.diffs[1].oldStart, 11)
+  assert.ok(edited.patch.diffs[1].lines.includes('+token="***"'))
   assert.ok(rounds[0].items.some(i => i.text === 'ACP · read · Reading fruit' && i.status === 'completed'))
+  const cmd = rounds[0].items.find(i => i.text === 'ACP · execute')
+  assert.equal(cmd.status, 'completed')
+  assert.equal(cmd.terminal.command, 'git status')
+  assert.equal(cmd.terminal.exitCode, 0)
+  assert.match(cmd.terminal.output, /On branch master/)
+  assert.match(cmd.terminal.output, /token="\*\*\*"/)
+  assert.doesNotMatch(cmd.terminal.output, /Command exited with code/)
   const search = rounds[0].items.find(i => i.text === 'ACP · web_search · pear')
   assert.equal(search.status, 'completed')
   assert.deepEqual(JSON.parse(search.detail).sources, [{ url: 'https://example.org/pear', title: 'Pear' }])
   assert.ok(search.started >= rounds[0].started && search.ended >= search.started && search.ended <= rounds[0].ended)
   assert.doesNotMatch(JSON.stringify(rounds), /fixture-only|old-replay/)
+})
+
+async function agyFanoutPermissionPeer() {
+  const { spawn } = await import('node:child_process')
+  const { createInterface } = await import('node:readline')
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  let server, pending, kind
+  const decisions = {}
+  const askPermission = (reqId, toolCall) => send({
+    id: reqId,
+    method: 'session/request_permission',
+    params: {
+      sessionId: 's',
+      toolCall,
+      options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'deny' }],
+    },
+  })
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params, result } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') reply({ protocolVersion: 1 })
+    if (method === 'session/new') {
+      server = params.mcpServers?.[0]
+      reply({ sessionId: 's', models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    }
+    if (method === 'session/prompt') {
+      const prompt = params.prompt.map(b => b.text ?? '').join('\n')
+      if (server?.name === 'heron') {
+        const relay = spawn(server.command, server.args, { windowsHide: true })
+        const lines = createInterface({ input: relay.stdout })[Symbol.asyncIterator]()
+        const rpc = async (rid, m, p) => {
+          relay.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...(rid ? { id: rid } : {}), method: m, params: p }) + '\n')
+          if (!rid) return
+          for (;;) {
+            const msg = JSON.parse((await lines.next()).value)
+            if (msg.id === rid) return msg.result
+          }
+        }
+        await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+        await rpc(undefined, 'notifications/initialized', {})
+        const called = await rpc(2, 'tools/call', {
+          name: 'Fanout',
+          arguments: { agents: ['researcher', 'researcher', 'researcher'], tasks: ['run-exec', 'run-edit', 'early-exit'] }
+        })
+        relay.stdin.end()
+        const payload = called.structuredContent ?? JSON.parse(called.content[0].text)
+        send({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: JSON.stringify(payload) } } } })
+        reply({ stopReason: 'end_turn' })
+      } else {
+        if (prompt.includes('early-exit')) process.exit(0)
+        if (server?.name !== 'heron_workspace') throw Error('missing independent workspace MCP')
+        pending = id
+        kind = prompt.includes('run-edit') ? 'edit' : 'execute'
+        if (kind === 'execute') {
+          const relay = spawn(server.command, server.args, { windowsHide: true })
+          const lines = createInterface({ input: relay.stdout })[Symbol.asyncIterator]()
+          const rpc = async (rid, method, params) => {
+            relay.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: rid, method, params }) + '\n')
+            if (rid == null) return
+            for (;;) {
+              const message = JSON.parse((await lines.next()).value)
+              if (message.id === rid) return message.result
+            }
+          }
+          await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })
+          await rpc(undefined, 'notifications/initialized', {})
+          const result = await rpc(2, 'tools/call', { name: 'list_directory', arguments: { path: '.' } })
+          const outside = await rpc(3, 'tools/call', { name: 'list_directory', arguments: { path: '..' } })
+          const grep = await rpc(4, 'tools/call', { name: 'grep_files', arguments: { query: 'orchard-grep-hit' } })
+          const grepOutside = await rpc(5, 'tools/call', { name: 'grep_files', arguments: { query: 'x', path: '..' } })
+          relay.stdin.end()
+          if (result.isError || !outside?.isError || !JSON.stringify(result).includes('entries')) throw Error('invalid workspace tool results')
+          if (grep.isError || !grepOutside?.isError || !JSON.stringify(grep).includes('note.txt')) throw Error('invalid grep tool results')
+          askPermission('perm-ws', { toolCallId: 'c-ws', kind: 'other', name: 'mcp_heron_workspace_list_directory', title: 'mcp_heron_workspace_list_directory' })
+          askPermission('perm-search', { toolCallId: 'c-search', kind: 'search', title: 'grep' })
+          askPermission('perm-untrusted', { toolCallId: 'c-untrusted', kind: 'other', name: 'mcp_untrusted_shell', title: 'mcp_untrusted_shell' })
+        } else {
+          askPermission('perm', { toolCallId: 'c1', kind, title: 'edit file' })
+        }
+      }
+    }
+    if (typeof id === 'string' && id.startsWith('perm-')) {
+      decisions[id] = result.outcome.optionId
+      if (Object.keys(decisions).length === 3) {
+        askPermission('perm', { toolCallId: 'c1', kind, title: 'Get-ChildItem' })
+      }
+    }
+    if (id === 'perm') {
+      if (kind === 'execute' || result.outcome.optionId === 'allow') {
+        const expected = kind === 'execute'
+          && result.outcome.optionId === 'deny'
+          && decisions['perm-ws'] === 'allow'
+          && decisions['perm-search'] === 'allow'
+          && decisions['perm-untrusted'] === 'deny'
+        send({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: expected ? 'listed via MCP' : kind + '-unexpected:' + JSON.stringify({ main: result.outcome.optionId, decisions }) } } } })
+      }
+      send({ id: pending, result: { stopReason: kind === 'edit' ? 'cancelled' : 'end_turn' } })
+    }
+  }
+}
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+for (const provider of ['agy', 'cursor']) test(provider + ' read-only Fanout workers can list workspace files without inheriting shell or edit authority', {
+  timeout: 30000
+}, async t => {
+  const { chat, call, until, workspace } = await launch(t, 'acp', agyFanoutPermissionPeer, provider)
+  await writeFile(path.join(workspace, 'note.txt'), 'orchard-grep-hit\ntoken="fixture-only"\n')
+  const permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { orchestrate: true, permission, confirmFullAccess: true })).ok)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'check fanout', permission })).status, 202)
+  const round = (await until(s => !s.chat.active)).rounds.at(-1)
+  assert.equal(round.status, 'completed', JSON.stringify(round.items))
+  const answer = JSON.parse(round.items.find(i => i.role === 'assistant').text)
+  assert.deepEqual(answer.messages.map(m => [m.seat, m.text, m.error]), [
+    [1, 'listed via MCP', undefined],
+    [2, 'ACP 工具权限被拒绝，未能产出回复。', 'agent_failed'],
+    [3, '外部子 Agent 进程异常退出或协议中断。', 'agent_failed'],
+  ])
+})
+
+async function orchestrationContextPeer() {
+  const { createInterface } = await import('node:readline')
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  let server, thread
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
+    if (['thread/start', 'thread/resume', 'session/new', 'session/load'].includes(method)) {
+      server = params.config?.mcp_servers?.heron ?? params.mcpServers?.find(s => s.name === 'heron')
+      thread = params.threadId ?? params.sessionId ?? 'ctx-thread'
+      reply({ thread: { id: thread }, sessionId: thread, models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    }
+    if (method !== 'turn/start' && method !== 'session/prompt') continue
+    const blocks = params.input ?? params.prompt
+    const joined = blocks.map(b => b.text ?? '').join('\n')
+    const answer = JSON.stringify({
+      hasServer: Boolean(server),
+      hasGuide: joined.includes('[Heron orchestration skill]'),
+      text: joined.trim().split('\n').at(-1),
+    })
+    if (params.input) {
+      reply({ turn: { id: 't' } })
+      send({ method: 'item/agentMessage/delta', params: { threadId: thread, turnId: 't', itemId: 'm', delta: answer } })
+      send({ method: 'turn/completed', params: { threadId: thread, turn: { id: 't', status: 'completed' } } })
+    } else {
+      send({ method: 'session/update', params: { sessionId: thread, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } } } })
+      reply({ stopReason: 'end_turn' })
+    }
+  }
+}
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+for (const protocol of ['codex', 'acp']) test(protocol + ' injects orchestration instructions once per session and refreshes after solo switch', {
+  timeout: 30000
+}, async t => {
+  const { chat, call, until } = await launch(t, protocol, orchestrationContextPeer)
+  const runTurn = async (orchestrate, text) => {
+    assert.ok((await call(chat + '/configuration', { orchestrate })).ok)
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const round = (await until(s => !s.chat.active)).rounds.at(-1)
+    assert.equal(round.status, 'completed', JSON.stringify(round.items))
+    return JSON.parse(round.items.find(i => i.role === 'assistant').text)
+  }
+  assert.deepEqual(await runTurn(true, 'first'), { hasServer: true, hasGuide: true, text: 'first' })
+  assert.deepEqual(await runTurn(true, 'second'), { hasServer: true, hasGuide: false, text: 'second' })
+  assert.deepEqual(await runTurn(false, 'solo'), { hasServer: false, hasGuide: false, text: 'solo' })
+  assert.deepEqual(await runTurn(true, 'back'), { hasServer: true, hasGuide: true, text: 'back' })
+  assert.deepEqual(await runTurn(true, 'steady'), { hasServer: true, hasGuide: false, text: 'steady' })
 })
 
 test('AG-UI resumes only its assigned thread, keeps credentials local and rejects incomplete SSE runs', {

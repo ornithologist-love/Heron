@@ -83,6 +83,9 @@ const ToolCall = memo(function ToolCall({
     () => call.phase === 'result' && toolRowModel(toolName, call.block).autoReviewDenial !== null,
     [toolName, call],
   )
+  const meta = call.phase === 'result' ? call.block.meta as { process?: { status?: string }; interruptible?: boolean } | undefined : undefined
+  const interruptAt = call.phase === 'start' && call.block.interruptible !== false ? call.block.time
+    : call.phase === 'result' && meta?.interruptible && meta.process?.status === 'running' ? call.block.callTime : null
   return (
     <div
       className={css.callRow}
@@ -96,8 +99,8 @@ const ToolCall = memo(function ToolCall({
           entryKey: toolName === 'view_image' ? 'read_image' : toolName === 'update_plan' ? 'todo_write' : toolName,
           fallback: renderFallback(owner),
         })}
-      {call.phase === 'start' && (
-        <InterruptControl startedAt={call.block.time} onInterrupt={() => { interruptCall(callId) }} t={t} />
+      {interruptAt != null && (
+        <InterruptControl startedAt={interruptAt} onInterrupt={() => { interruptCall(callId) }} t={t} />
       )}
       {children}
     </div>

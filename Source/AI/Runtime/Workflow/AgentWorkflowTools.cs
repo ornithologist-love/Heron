@@ -44,7 +44,9 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
 
     private enum Operation { Spawn, Fanout, GroupChat, Handoff }
     private sealed record Plan(Operation Kind, string Owner, string[] Agents, string Task, int Rounds, string[]? Tasks = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentExecutionReceipt? Execution = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentExecutionReceipt? Execution = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentExecutionReceipt[]? Targets = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Worker = null);
     private readonly PregelNodeContext _context;
     private readonly string _owner;
     private readonly IReadOnlyDictionary<string, AgentHandler> _agents;
@@ -119,9 +121,9 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     [Description("Start an approved agent. Wait collects the result and releases one concurrency slot, not the turn quota.")]
     public string Spawn(string agent, string task, CancellationToken cancellationToken) => SpawnOn(agent, task, null, cancellationToken);
 
-    internal string SpawnOn(string agent, string task, AgentExecutionReceipt? execution, CancellationToken cancellationToken)
+    internal string SpawnOn(string agent, string task, AgentExecutionReceipt? execution, CancellationToken cancellationToken, string? worker = null)
     {
-        var plan = Create(Operation.Spawn, [agent], task) with { Execution = execution };
+        var plan = Create(Operation.Spawn, [agent], task) with { Execution = execution, Worker = execution == null ? null : worker };
         var id = _callId();
         lock (_pending)
         {
@@ -166,9 +168,21 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     public Task<AgentWorkflowResult> Fanout(string[] agents, string task, CancellationToken cancellationToken) =>
         ExecuteAsync(_callId(), Create(Operation.Fanout, agents, task), cancellationToken);
 
+    internal Task<AgentWorkflowResult> FanoutOn(string[] agents, string? task, string[]? tasks, AgentExecutionReceipt[]? targets,
+        CancellationToken token)
+    {
+        if (tasks != null && (task != null || tasks.Length != agents.Length || tasks.Any(string.IsNullOrWhiteSpace)))
+            throw new ArgumentException("Supply one shared task or one task per participant.");
+        var plan = Create(Operation.Fanout, agents, task ?? tasks?.FirstOrDefault() ?? "") with { Tasks = tasks, Targets = targets };
+        return ExecuteAsync(_callId(), plan, token);
+    }
+
     [Description("Discuss in participant order for 1 to 6 rounds, at most 64 turns. Roles may repeat with numbered assignments in topic. Each speaker sees earlier replies.")]
     public Task<AgentWorkflowResult> GroupChat(string[] agents, string topic, int rounds, CancellationToken cancellationToken) =>
         ExecuteAsync(_callId(), Create(Operation.GroupChat, agents, topic, rounds), cancellationToken);
+
+    internal Task<AgentWorkflowResult> GroupChatOn(string[] agents, string topic, int rounds, AgentExecutionReceipt[]? targets,
+        CancellationToken token) => ExecuteAsync(_callId(), Create(Operation.GroupChat, agents, topic, rounds) with { Targets = targets }, token);
 
     [Description("Transfer this task to another approved owner. Ends your turn.")]
     public async Task<AgentWorkflowResult> Handoff(string agent, string task, CancellationToken cancellationToken)
@@ -222,8 +236,9 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
         _context.RunChildAsync<Plan, AgentWorkflowResult>(id, "agent-workflow:v1",
             _ => ValueTask.FromResult(request), (builder, saved) =>
             {
-                if (saved with { Agents = request.Agents, Tasks = request.Tasks } != request ||
-                    !saved.Agents.SequenceEqual(request.Agents) || !(saved.Tasks ?? []).SequenceEqual(request.Tasks ?? []))
+                if (saved with { Agents = request.Agents, Tasks = request.Tasks, Targets = request.Targets } != request ||
+                    !saved.Agents.SequenceEqual(request.Agents) || !(saved.Tasks ?? []).SequenceEqual(request.Tasks ?? []) ||
+                    !(saved.Targets ?? []).SequenceEqual(request.Targets ?? []))
                     throw new PregelException("agent_call_mismatch", "A tool call ID was reused with different arguments.");
                 return Build(builder, saved);
             }, token).AsTask();
@@ -244,7 +259,7 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
 
         // All fanout branches have exactly one step, so the next BSP barrier joins all replies.
         var previous = start;
-        var numbered = plan.Agents.Distinct().Count() != plan.Agents.Length;
+        var numbered = plan.Targets != null || plan.Agents.Distinct().Count() != plan.Agents.Length;
         for (var i = 0; i < plan.Rounds * plan.Agents.Length; i++)
         {
             var name = plan.Agents[i % plan.Agents.Length];
@@ -261,7 +276,8 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
                 var turn = new AgentTurn(name, assignment, context.Read(history), context)
                 {
                     SpeakerSeat = plan.Kind == Operation.GroupChat ? seat : null,
-                    Seat = seat, Round = round, Rounds = plan.Rounds, Assignment = task, Execution = plan.Execution
+                    Seat = seat, Round = round, Rounds = plan.Rounds, Assignment = task,
+                    Execution = plan.Targets?[seat - 1] ?? plan.Execution
                 };
                 AgentMessage reply;
                 try { reply = new(name, await handler(turn, token).ConfigureAwait(false)) { Execution = turn.Execution }; }
@@ -283,12 +299,19 @@ public sealed class AgentWorkflowTools : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Task<AgentWorkflowResult>[] remaining;
+        CancellationTokenSource[] stops;
         lock (_pending)
         {
             _closed = true;
             remaining = _pending.Values.ToArray();
+            stops = _spawnStops.Values.ToArray();
+        }
+        foreach (var stop in stops)
+        {
+            try { await stop.CancelAsync().ConfigureAwait(false); } catch { }
         }
         try { await Task.WhenAll(remaining).ConfigureAwait(false); }
-        finally { foreach (var stop in _spawnStops.Values) stop.Dispose(); }
+        catch when (remaining.Length > 0) { }
+        finally { foreach (var stop in stops) stop.Dispose(); }
     }
 }

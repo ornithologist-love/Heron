@@ -63,6 +63,22 @@
   content: '  ';
 }
 
+.numbered {
+  display: grid;
+  grid-template-columns: 6ch 6ch minmax(0, 1fr);
+}
+
+.numbered::before {
+  content: none;
+}
+
+.lineNumber {
+  padding-right: 1ch;
+  text-align: right;
+  color: var(--dsw-alias-label-tertiary);
+  user-select: none;
+}
+
 .expand {
   display: block;
   width: 100%;

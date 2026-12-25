@@ -230,7 +230,7 @@ export const ToolRow = memo(function ToolRow({
   const failureLine = state === 'error' && exitLabel === null ? errorSummary ?? normalSummary : null
   const summaryText = failureLine ?? normalSummary
   // Diff totals remain visible after the optional summary suffix.
-  const diffStat = useMemo(() => diffBody === null ? null : diffTotals(diffBody.card.diffs), [diffBody])
+  const diffStat = useMemo(() => diffBody === null ? null : diffBody.totals ?? diffTotals(diffBody.card.diffs), [diffBody])
   const settledWithCue = state === 'error' || state === 'stopped'
   const suffix = settledWithCue ? null : summarySuffix ?? null
   const totals = settledWithCue ? null : diffStat
@@ -257,7 +257,7 @@ export const ToolRow = memo(function ToolRow({
   // The code variant's program renders through CodeBlock (shiki), so only its
   // output joins the IN/OUT card; every other variant's input does too.
   const cardBody = variant === 'code' ? null : bodyText
-  const collapsedContent = useMemo(() => summaryText !== '' && (
+  const collapsedContent = useMemo(() => (summaryText !== '' || totals !== null) && (
     /* An empty summary drops the separator with it (a row that is only
        its title shows no trailing dot). */
     <>
@@ -348,6 +348,9 @@ export const ToolRow = memo(function ToolRow({
             ? (
               <>
                 <DiffBlock {...diffBody.card} labels={diffLabels} maxLines={CHAT_DIFF_MAX_LINES} className={css.diffBody} />
+                {diffBody.truncated && <div className={css.ioSection}>
+                  {document.documentElement.lang.toLowerCase().startsWith('zh') ? '差异预览已截断，行数统计为完整结果。' : 'Diff preview truncated; line counts cover the full patch.'}
+                </div>}
                 {state === 'error' && outputText !== null && (
                   <div className={css.ioCard}>
                     <div className={css.ioSection}>

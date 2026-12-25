@@ -9,6 +9,7 @@ internal sealed class RunBudget : IDisposable
 {
     private readonly CancellationTokenSource _lifetime;
     private readonly SemaphoreSlim _slots;
+    private readonly SemaphoreSlim _externalSlots;
     private readonly TurnStore _store;
     private readonly object _accounting = new();
     private readonly int? _limit;
@@ -30,6 +31,7 @@ internal sealed class RunBudget : IDisposable
         _reserve = tokens is int limit ? Math.Min(limit, reserve) : 0;
         _childLimit = childLimit;
         _slots = new(concurrency, concurrency);
+        _externalSlots = new(concurrency, concurrency);
         _limit = tokens;
     }
 
@@ -54,27 +56,38 @@ internal sealed class RunBudget : IDisposable
     public string? Failure => Volatile.Read(ref _failure);
     public Action<string, string, long, long, bool>? Charged { get; set; }
     public IChatClient Wrap(IChatClient client, AgentDefinition role, string scope, string? child) => new MeteredClient(client, this, role, scope, child);
-    public void Dispose() => _slots.Dispose();
+    public void Dispose()
+    {
+        _slots.Dispose();
+        _externalSlots.Dispose();
+    }
 
-    // External CLIs expose their final text but not every internal inference.
+    // External CLIs manage their own process lifetime; do not hold MAF inference slots
+    // across external tool/approval waits, or parallel external spawns will starve the root manager.
     public async Task<string> ExternalAsync(AgentDefinition role, string scope, string child, string task,
         Func<CancellationToken, Task<string>> execute, CancellationToken token)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
-        await _slots.WaitAsync(linked.Token);
+        await _externalSlots.WaitAsync(linked.Token);
         try
         {
             long cost = (Encoding.UTF8.GetByteCount(task) + 2L) / 3;
             var held = await AdmitAsync(role, child, cost, new() { MaxOutputTokens = 4096 }, linked.Token);
+            var failed = false;
             try
             {
                 var answer = await execute(linked.Token);
                 cost += (Encoding.UTF8.GetByteCount(answer) + 2L) / 3;
                 return answer;
             }
-            finally { Settle(role, scope, child, held, cost, true); }
+            catch { failed = true; throw; }
+            finally
+            {
+                if (failed) SettleQuiet(role, scope, child, held, cost, true);
+                else Settle(role, scope, child, held, cost, true);
+            }
         }
-        finally { _slots.Release(); }
+        finally { _externalSlots.Release(); }
     }
 
     private void Exhausted()
@@ -132,6 +145,12 @@ internal sealed class RunBudget : IDisposable
         return held;
     }
 
+    private void SettleQuiet(AgentDefinition role, string scope, string? child, long held, long cost, bool estimated)
+    {
+        try { Settle(role, scope, child, held, cost, estimated); }
+        catch (Exception error) when (error is AgentTaskException or InvalidOperationException) { }
+    }
+
     private void Settle(AgentDefinition role, string scope, string? child, long held, long cost, bool estimated)
     {
         lock (_accounting)
@@ -176,6 +195,7 @@ internal sealed class RunBudget : IDisposable
                 var prompt = InnerClient.GetService<ModelClient>() != null ? 0 : (inputBytes + 2) / 3;
                 var held = await budget.AdmitAsync(role, child, prompt, controls, linked.Token);
                 long reported = 0, cached = 0, outputBytes = 0;
+                var finished = false;
                 try
                 {
                     await using var stream = InnerClient.GetStreamingResponseAsync(request, controls, linked.Token)
@@ -205,11 +225,13 @@ internal sealed class RunBudget : IDisposable
                         }
                         yield return update;
                     }
+                    finished = true;
                 }
                 finally
                 {
                     var cost = reported > 0 ? reported - cached : outputBytes == 0 ? 0 : (inputBytes + outputBytes + 2) / 3;
-                    budget.Settle(role, scope, child, held, cost, reported == 0);
+                    if (finished) budget.Settle(role, scope, child, held, cost, reported == 0);
+                    else budget.SettleQuiet(role, scope, child, held, cost, reported == 0);
                 }
             }
             finally { budget._slots.Release(); }

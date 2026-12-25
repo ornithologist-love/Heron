@@ -11,6 +11,7 @@ import { installCapabilities } from './capabilities.js'
 import { installFacade } from './facade.js'
 import { installTerminal } from './terminal.js'
 import { installArchivedPicker } from './archived-picker.js'
+import { installSkillPicker } from './skill-picker.js'
 
 export { RemoteSnapshotStream } from '@gateway/snapshot-stream.ts'
 export { RemoteJournalStream } from '@gateway/journal-stream.ts'
@@ -145,6 +146,7 @@ export async function apply(ctx) {
   ctx.provide('managedHost', { api, directoryChanges, unboundWorkspaceId: host.unboundWorkspaceId,
     toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
   installCapabilities(ctx, host)
+  installSkillPicker(ctx, host)
   if (host.info.terminalSupported) installTerminal(ctx, host)
   host.publish()
   if (host.info.pendingHistory) ctx.effect(() => {

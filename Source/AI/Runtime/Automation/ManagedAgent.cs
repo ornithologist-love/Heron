@@ -161,7 +161,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         public void ToolCall(string agentId, string role, FunctionCallContent call) =>
             events?.Invoke(new { kind = "tool", agentId, role, id = call.CallId, title = call.Name, status = "requested" });
         public void Text(string text) => delta?.Invoke(text);
-        public void Activity(string id, string title, string status, string? parent = null, string? detail = null)
+        public void Activity(string id, string title, string status, string? parent = null, string? detail = null, AppliedPatch? patch = null)
         {
             progress?.Invoke(id, title, status, parent, detail);
             events?.Invoke(new { kind = "activity", id, title, status, parent });

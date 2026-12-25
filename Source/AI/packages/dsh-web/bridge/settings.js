@@ -222,7 +222,13 @@ function installApproval(ctx, host) {
       let display = pending.arguments
       try {
         const args = JSON.parse(display)
-        display = typeof args?.command === 'string' ? args.command : JSON.stringify(args)
+        const patchHeader = typeof args?.input === 'string'
+          ? args.input.split(/\r?\n/).find(line => /^\*\*\* (?:Add|Update|Delete) File:/.test(line))?.replace(/^\*\*\*\s*/, '')
+            ?? args.input.split(/\r?\n/).find(line => line.trim())?.slice(0, 160)
+          : undefined
+        display = [args?.command, args?.cmd, args?.input?.command, args?.input?.cmd,
+          args?.input?.CommandLine, args?.input?.commandLine, args?.title, patchHeader]
+          .find(value => typeof value === 'string' && value.trim()) ?? JSON.stringify(args)
       } catch { /* External approvals may already be plain text. */ }
       const owner = !pending.child ? '' : pending.child.id.startsWith('codex-')
         ? pending.child.name + ' · ' : pending.child.name + ' (' + pending.child.id.slice(0, 8) + ') · '

@@ -27,12 +27,22 @@ export interface DiffHunk {
 export interface DiffBlockProps {
   /** One entry per applied hunk, in file order; empty renders nothing. */
   diffs: DiffHunk[]
+  /** Exact applied patch rows, with file coordinates from the executor. */
+  appliedHunks?: AppliedDiffHunk[] | undefined
   /** Localized chrome supplied by the owning render site. */
   labels: DiffBlockLabels
   /** Height cap in body lines before the middle collapses (default {@link DEFAULT_DIFF_MAX_LINES}). */
   maxLines?: number | undefined
   /** Extra class merged onto the wrapper (callers position; this component draws). */
   className?: string | undefined
+}
+
+export interface AppliedDiffHunk {
+  path: string
+  from: string | null
+  oldStart: number
+  newStart: number
+  lines: string[]
 }
 
 /** Localized chrome for {@link DiffBlock}. */
@@ -49,6 +59,8 @@ export interface DiffBlockLabels extends CodeToolbarLabels {
 interface DiffRow {
   kind: 'path' | 'del' | 'add' | 'context' | 'gap'
   text: string
+  oldLine?: number | undefined
+  newLine?: number | undefined
 }
 
 /** Local exhaustiveness helper — this package does not depend on `dsh-llm`. */
@@ -125,6 +137,31 @@ function buildRows(diffs: DiffHunk[]): DiffRow[] {
   return rows
 }
 
+function appliedRows(hunks: AppliedDiffHunk[]): DiffRow[] {
+  const rows: DiffRow[] = []
+  let previous: string | undefined
+  for (const hunk of hunks) {
+    if (hunk.path !== previous) rows.push({ kind: 'path', text: hunk.from ? `${hunk.from} → ${hunk.path}` : hunk.path })
+    else rows.push({ kind: 'gap', text: '⋯' })
+    previous = hunk.path
+    let oldLine = hunk.oldStart, newLine = hunk.newStart
+    for (const line of hunk.lines) {
+      const kind = line[0] === '-' ? 'del' : line[0] === '+' ? 'add' : 'context'
+      rows.push({ kind, text: line.slice(1),
+        oldLine: kind === 'add' ? undefined : oldLine++, newLine: kind === 'del' ? undefined : newLine++ })
+    }
+  }
+  return rows
+}
+
+function renderRow(row: DiffRow, index: number) {
+  const numbered = row.oldLine !== undefined || row.newLine !== undefined
+  return <div key={index} className={clsx(css.line, ROW_CLASS[row.kind], numbered && css.numbered)}>
+    {numbered ? <><span className={css.lineNumber}>{row.oldLine}</span><span className={css.lineNumber}>{row.newLine}</span>
+      <span>{row.kind === 'del' ? '- ' : row.kind === 'add' ? '+ ' : '  '}{row.text}</span></> : row.text}
+  </div>
+}
+
 /**
  * Split a side's text into its content lines. Empty text is zero lines (a full
  * deletion's `newText` or a create's absent `oldText` side draws nothing), and a
@@ -165,13 +202,14 @@ function copyText(rows: DiffRow[]): string {
  * @param props - see {@link DiffBlockProps}.
  * @returns the diff block element.
  */
-export function DiffBlock({ diffs, labels, maxLines = DEFAULT_DIFF_MAX_LINES, className }: DiffBlockProps) {
-  const rows = useMemo(() => buildRows(diffs), [diffs])
+export function DiffBlock({ diffs, appliedHunks, labels, maxLines = DEFAULT_DIFF_MAX_LINES, className }: DiffBlockProps) {
+  const rows = useMemo(() => appliedHunks === undefined ? buildRows(diffs) : appliedRows(appliedHunks), [diffs, appliedHunks])
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
   const [wrapped, setWrapped] = useState(false)
-  const firstLanguage = diffs[0] === undefined ? undefined : languageForPath(diffs[0].path)
-  const language = diffs.every(diff => languageForPath(diff.path) === firstLanguage) ? firstLanguage : undefined
+  const files = appliedHunks ?? diffs
+  const firstLanguage = files[0] === undefined ? undefined : languageForPath(files[0].path)
+  const language = files.every(diff => languageForPath(diff.path) === firstLanguage) ? firstLanguage : undefined
 
   const onCopy = useCallback(() => {
     if (copied) return
@@ -200,9 +238,7 @@ export function DiffBlock({ diffs, labels, maxLines = DEFAULT_DIFF_MAX_LINES, cl
       <CodeToolbar lang={language} labels={labels} copyLabel={labels.copy} copiedLabel={labels.copied}
         copied={copied} wrapped={wrapped} onCopy={onCopy} onWrap={() => { setWrapped(value => !value) }} />
       <div className={css.body}>
-        {head.map((row, index) => (
-          <div key={index} className={clsx(css.line, ROW_CLASS[row.kind])}>{row.text}</div>
-        ))}
+        {head.map(renderRow)}
         {hidden > 0 && (
           <FoldToggle
             className={css.expand}
@@ -212,9 +248,7 @@ export function DiffBlock({ diffs, labels, maxLines = DEFAULT_DIFF_MAX_LINES, cl
             onToggle={onToggle}
           />
         )}
-        {tail.map((row, index) => (
-          <div key={index} className={clsx(css.line, ROW_CLASS[row.kind])}>{row.text}</div>
-        ))}
+        {tail.map((row, index) => renderRow(row, rows.length - tail.length + index))}
       </div>
     </div>
   )

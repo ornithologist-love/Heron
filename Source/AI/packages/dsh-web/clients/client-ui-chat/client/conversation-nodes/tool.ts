@@ -24,6 +24,7 @@ interface ToolState {
   readonly children: ReadonlyMap<string, readonly ToolCallBlock[]>
   readonly parents: ReadonlyMap<string, string>
   readonly externalDetail?: string
+  readonly externalPatch?: unknown
 }
 
 /** Older ACP sessions only retained the display title from AGY or Cursor. */
@@ -38,18 +39,34 @@ function legacyWebQuery(title: string | undefined): string | undefined {
   }
 }
 
-function applyExternalActivity(state: ToolState, callId: string, match: ConversationMatch): ToolState {
+function applyExternalActivity(state: ToolState, match: ConversationMatch): ToolState {
   const event = match.event
   if (event.type !== 'agent/activity') return state
   const { activity, turn, step } = event.data
+  const callId = activity.id
   if ('detailDelta' in activity) {
     return { ...state, externalDetail: ((state.externalDetail ?? '') + activity.detailDelta).slice(-65536) }
   }
+  if (activity.terminal !== undefined) {
+    const terminal = activity.terminal
+    const name = activity.title ? 'exec_command' : 'write_stdin'
+    const input = activity.title ? { cmd: activity.title, workdir: terminal.cwd } : { session_id: terminal.sessionId, chars: '' }
+    const argsRaw = jsonArguments(input)
+    const time = state.root?.time ?? activity.started ?? event.time
+    const head = { callId, name, args: PartialArguments.fromObject(input), subCalls: [] }
+    // A running process may already have output. Keep the expandable result shape while the card reports its real state.
+    return { ...state, root: { ...head, kind: 'tool-result', seq: event.seq, time: event.time, callTime: time,
+      call: { name, argsRaw }, content: [{ type: 'text', text: activity.detail ?? '' }],
+      isError: activity.status === 'failed' || activity.status === 'interrupted',
+      meta: { process: { ...terminal, status: activity.status }, interruptible: activity.interruptible === true } } }
+  }
   const externalDetail = activity.detail?.trim() || state.externalDetail || ''
+  const externalPatch = activity.patch ?? state.externalPatch
   const external = /^(ACP|Codex) · ([^·]+?)(?: · ([\s\S]*))?$/.exec(activity.title)
   const kind = external?.[2]
   const query = kind === 'search' ? legacyWebQuery(external?.[3]) : undefined
-  const name = query || kind === '搜索' || kind === 'web_search' ? 'web_search'
+  const delegation = activity.delegation
+  const name = delegation ? 'subagent' : query || kind === '搜索' || kind === 'web_search' ? 'web_search'
     : kind === 'read' || kind === '读取' ? 'read'
     : kind === 'search' || kind === '文件搜索' ? 'grep'
     : kind === '列目录' ? 'glob'
@@ -60,25 +77,30 @@ function applyExternalActivity(state: ToolState, callId: string, match: Conversa
   const title = external ? query ?? external[3] : activity.title === 'ACP' ? undefined : activity.title
   const url = name === 'web_fetch' ? /^https?:\/\/\S+/i.exec(title ?? '')?.[0] : undefined
   // Descriptive labels are row summaries, not an expandable copy of the input.
-  const input = name === 'web_search' && title ? { query: title }
+  const input = delegation ? { title: delegation.name + (delegation.seat ? ' #' + delegation.seat : ''), task: delegation.task }
+    : name === 'web_search' && title ? { query: title }
     : name === 'web_fetch' && title ? { ...(url ? { url } : {}), ...(title !== url ? { description: title } : {}) }
+    : name === 'read' && title ? { fileName: title }
     : external ? null : activity.kind === 'command' ? { command: title } : { title }
   const argsRaw = input ? jsonArguments(input) : ''
   const args = PartialArguments.fromObject(input ?? { description: title ||
     (name === 'web_search' || name === 'web_fetch' ? '' : '未提供操作详情') })
   const time = state.root?.time ?? activity.started ?? event.time
   const head = { callId, name, args, subCalls: [] }
-  if (activity.status === 'running' || activity.status === 'waiting') {
-    return { ...state, externalDetail, root: { ...head, phase: 'start', argsRaw, turn, step, time } }
+  if (activity.status === 'running' || activity.status === 'waiting' || activity.status === 'approved') {
+    return { ...state, externalDetail, externalPatch, root: { ...head, phase: 'start', argsRaw, turn, step, time,
+      interruptible: activity.interruptible === true } }
   }
-  const result = externalDetail || (activity.status === 'completed' ? '' :
+  const result = delegation?.error || externalDetail || (activity.status === 'completed' ? '' :
     activity.status === 'failed' ? '调用失败，未记录错误详情' : '调用已中断')
   return {
-    ...state, externalDetail,
+    ...state, externalDetail, externalPatch,
     root: {
       ...head, kind: 'tool-result', seq: event.seq, time: event.time,
       call: { name, argsRaw }, callTime: time,
       content: result ? [{ type: 'text', text: result }] : [],
+      ...(activity.status === 'completed' && externalPatch ? { meta: { appliedPatch: externalPatch } } : {}),
+      ...(delegation && activity.status === 'completed' ? { meta: { delegation: true } } : {}),
       isError: activity.status !== 'completed',
     },
   }
@@ -331,7 +353,7 @@ function sameReferences<T>(left: readonly T[], right: readonly T[]): boolean {
 
 function interruption(context: ConversationNodeContext<ToolState>): { seq: number; time: number } | undefined {
   const location = context.start?.location
-  if (location?.kind === 'step' && location.step.status === 'closed') return location.step.end
+  if (context.start?.event.type !== 'agent/activity' && location?.kind === 'step' && location.step.status === 'closed') return location.step.end
   if ((location?.kind === 'step' || location?.kind === 'turn') && location.turn.status === 'closed') {
     return location.turn.end
   }
@@ -380,11 +402,11 @@ export const toolDefinition: ConversationNodeDefinition<ToolState> = {
   },
   start: (context, match) => {
     const state: ToolState = { root: undefined, children: new Map(), parents: new Map() }
-    if (match.event.type === 'agent/activity') return applyExternalActivity(state, context.id, match)
+    if (match.event.type === 'agent/activity') return applyExternalActivity(state, match)
     return match.event.type === 'tool/call' ? { ...state, root: rootCall(match) } : applyDelta(state, match)
   },
   update: (context, match) => {
-    if (match.event.type === 'agent/activity') return applyExternalActivity(context.state, context.id, match)
+    if (match.event.type === 'agent/activity') return applyExternalActivity(context.state, match)
     if (match.event.type === 'assistant/live-chunk') return applyDelta(context.state, match)
     if (match.event.type === 'tool/call') return { ...context.state, root: rootCall(match, context.state.root) }
     if (match.event.type === 'tool/result') {

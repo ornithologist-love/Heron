@@ -32,7 +32,7 @@ export function childTranscript(data, child, positions) {
         row.status === 'failed' ? 'failed' : 'completed'
       if (text.length > offset) items.push({ role: 'assistant', text: text.slice(offset) })
       if (status === 'failed') items.push({ role: 'error', text: row.toolOutput ?? '' })
-      rounds.push({ id: row.id, started: row.started ?? round.started, ended: row.ended, status, items })
+      rounds.push({ id: row.id, originId: round.id, started: row.started ?? round.started, ended: row.ended, status, items })
     }
   }
   if (!rounds.length) return
@@ -40,5 +40,5 @@ export function childTranscript(data, child, positions) {
   const descriptor = data.chat.subagentCatalog?.find(item => item.id === child)
   const chat = { ...data.chat, id: child, title: descriptor?.label ?? title, parentSessionId: data.chat.id,
     active: last.status === 'running' ? last.id : null, subagentCatalog: [], canSteer: false, queued: [], steering: [] }
-  return { chat, from, rounds }
+  return { chat, from, rounds, images: data.images }
 }

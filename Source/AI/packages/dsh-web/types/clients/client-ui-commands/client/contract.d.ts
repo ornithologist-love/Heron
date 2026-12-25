@@ -68,6 +68,8 @@ export interface PopupSelectSpec {
     searchLabels?(): PopupSearchLabels;
     options(session: ClientSessionContext, signal: AbortSignal): Promise<readonly SelectOption[]>;
     onSelect(option: SelectOption, session: ClientSessionContext): void | Promise<void>;
+    /** Replace the invoking token with draft text after a successful, still-current selection. */
+    replacementText?(option: SelectOption): string;
 }
 /**
  * Business registration for the action command kind: a bare invocation

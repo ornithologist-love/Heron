@@ -38,11 +38,12 @@ internal static class AGUIAgent
                 throw new ExternalAgentException("请在启动宿主前配置 AG-UI 凭据。");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         }
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        if (resumeID == null) checkpoint(threadId);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            { Timeout = Timeout.InfiniteTimeSpan };
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode)
             throw new ExternalAgentException($"AG-UI 请求失败（HTTP {(int)response.StatusCode}）。");
+        if (resumeID == null) checkpoint(threadId);
 
         var steps = new Dictionary<string, long>();
         var tools = new Dictionary<string, (string Title, bool Running)>();
@@ -116,6 +117,7 @@ internal static class AGUIAgent
             {
                 await foreach (var item in SseParser.Create(stream).EnumerateAsync(token))
                 {
+                    if (string.IsNullOrWhiteSpace(item.Data)) continue;
                     if (item.Data.AsSpan().Trim().SequenceEqual("[DONE]")) { complete = true; break; }
                     using var document = JsonDocument.Parse(item.Data);
                     if (Receive(document.RootElement, item.EventType)) { complete = true; break; }

@@ -477,7 +477,9 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
           (group || groupIndex === 0) && h('div', { className: 'heron-quota-group-heading' },
             group && h('strong', null, group),
             groupIndex === 0 && h('button', { type: 'button', className: 'heron-quota-icon-btn',
-              onClick: onToggleMode, title: '切换已用或剩余额度' }, mode === 'used' ? '已用 ⇅' : '剩余 ⇅')),
+              onClick: onToggleMode, title: '切换已用或剩余额度' },
+              mode === 'used' ? '已用' : '剩余',
+              h(IconChevronsUpDownOutlineRegular, { size: 13 }))),
           windows.map((metric, idx) => h(UsageWindow, { key: `${metric.label}-${idx}`, metric, mode }))))
     }
 
@@ -983,7 +985,7 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
                 type: 'button', className: 'heron-quota-icon-btn',
                 onClick: () => updatePrefs({ mode: prefs.mode === 'used' ? 'remaining' : 'used' }),
                 title: '切换「已用」与「剩余」显示',
-              }, prefs.mode === 'used' ? '已用 ⇅' : '剩余 ⇅')),
+              }, prefs.mode === 'used' ? '已用' : '剩余', h(IconChevronsUpDownOutlineRegular, { size: 13 }))),
 
             h('div', { className: 'heron-quota-seg-wrap' },
               h('div', { className: 'heron-quota-seg', role: 'group', 'aria-label': '显示模式' },
@@ -1016,7 +1018,7 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
                   onClick: () => setShowMore(prev => !prev),
                 },
                 h('span', null, `更多可接入渠道 (${inactiveProviders.length})`),
-                h('span', null, showMore ? '▴' : '▾')),
+                h(showMore ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 14 })),
                 showMore && h('div', { className: 'heron-quota-more-list' },
                   inactiveProviders.map(item => h(ProviderRow, {
                     key: item.id, item, density: 'compact', mode: prefs.mode, onOpen: setSelectedId,

@@ -17,6 +17,12 @@ internal sealed record Upload(string Name, string MediaType, string Base64, int?
 }
 internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null, string? Permission = null, string? Mode = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonInclude]
+    internal bool LocalSkills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonInclude]
+    internal bool LocalOrigin { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? HistoryModel { get; init; }
     // Transport-only barrier. A peer may stream the next answer immediately after accepting a follow-up.
@@ -45,6 +51,16 @@ internal sealed record WebItem(string Role, string Text, string? ID = null, stri
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WebAgent? Agent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppliedPatch? Patch { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TerminalActivity? Terminal { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Interruptible { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Image { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Presentation { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? TextOffset { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -128,6 +144,17 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         }
     }
 
+    public void DisableInterrupt(string id)
+    {
+        lock (chat.Sync)
+        {
+            var index = round.Items.FindIndex(item => item.Role == "tool" && item.ID == id && item.Interruptible);
+            if (index < 0) return;
+            round.Items[index] = round.Items[index] with { Interruptible = false };
+            chat.Changed();
+        }
+    }
+
     public Task Completion { get; set; } = Task.CompletedTask;
     public string ID => round.ID;
     public bool External => connection.Agent != null;
@@ -201,6 +228,17 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         }
     }
 
+    public void CommitHandoff(string answer)
+    {
+        lock (chat.Sync)
+        {
+            for (var i = 0; i < round.Items.Count; i++)
+                if (round.Items[i] is { Role: "assistant" } row) round.Items[i] = row with { Phase = "commentary" };
+            round.Items.Add(new("assistant", answer, "handoff/final", Status: "completed") { Phase = "final_answer" });
+            chat.Changed();
+        }
+    }
+
     public void Reasoning(string delta)
     {
         lock (chat.Sync)
@@ -231,8 +269,26 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         lock (chat.Sync) round.Tokens += usage.TotalTokenCount ?? (usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0);
     }
 
-    public void Activity(string id, string title, string status, string? parent = null, string? detail = null)
-        => ToolRow(id, title, status, parent, detail, null, null);
+    public void Activity(string id, string title, string status, string? parent = null, string? detail = null, AppliedPatch? patch = null)
+        => ToolRow(id, title, status, parent, detail, null, null, patch: patch);
+    public void Terminal(string id, string title, string status, TerminalActivity terminal)
+        => ToolRow(id, title, status, null, null, null, null, terminal: terminal);
+
+    private int _previewBytes;
+    public void RecordToolImage(string id, string path, string mediaType, byte[] data)
+    {
+        lock (chat.Sync)
+        {
+            if (!LocalAgents || _previewBytes + data.Length > 8 * 1024 * 1024) return;
+            var index = round.Items.FindIndex(item => item.Role == "tool" && item.ID == id && item.Image == null);
+            if (index < 0) return;
+            var image = Guid.NewGuid().ToString("N");
+            chat.Remember(new(image, "", [new(Path.GetFileName(path), mediaType, Convert.ToBase64String(data))]));
+            _previewBytes += data.Length;
+            round.Items[index] = round.Items[index] with { Image = image };
+            chat.Changed();
+        }
+    }
 
     // A child has a separate transcript. Keep its text off the manager's assistant stream.
     private readonly Dictionary<string, int> _agentRows = [];
@@ -249,7 +305,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     }
 
     public void ToolRow(string id, string title, string status, string? parent, string? detail,
-        string? input, string? output, WebAgent? agent = null)
+        string? input, string? output, WebAgent? agent = null, AppliedPatch? patch = null, TerminalActivity? terminal = null,
+        object? presentation = null)
     {
         lock (chat.Sync)
         {
@@ -276,6 +333,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 previous?.Started ?? (active ? now : null), active ? null : previous?.Ended ?? now)
             {
                 Agent = previous?.Agent ?? agent,
+                Patch = patch ?? previous?.Patch,
+                Terminal = terminal ?? previous?.Terminal,
+                Interruptible = active && _calls.ContainsKey(id),
+                Image = previous?.Image,
+                Presentation = presentation ?? previous?.Presentation,
                 // The web journal replays the child text around its own tools, in original order.
                 TextOffset = previous?.TextOffset ?? (parent != null && _agentRows.TryGetValue(parent, out var owner)
                     ? round.Items[owner].Detail?.Length ?? 0 : null)
@@ -451,9 +513,11 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public async Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? child, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (round.Schedule != null && External)
+        // External protocol approvals are synthetic; the protocol reports the actual activity separately.
+        var synthetic = call.Name.StartsWith("codex__", StringComparison.Ordinal) ||
+            call.Name.StartsWith("acp__", StringComparison.Ordinal);
+        if (round.Schedule != null && synthetic)
         {
-            Activity(call.CallId, call.Name, "denied", child?.ID);
             return false;
         }
         if (FullAccess) return true;
@@ -469,7 +533,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             {
                 token.ThrowIfCancellationRequested();
                 _requests.Add(challenge);
-                Activity(callID, call.Name, "waiting", child?.ID);
+                if (!synthetic) Activity(callID, call.Name, "waiting", child?.ID);
                 chat.Save();
             }
             granted = await challenge.Reply.Task.WaitAsync(token);
@@ -482,7 +546,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             {
                 if (_requests.Remove(challenge))
                 {
-                    Activity(callID, call.Name, token.IsCancellationRequested ? "interrupted" : granted ? "approved" : "denied", child?.ID);
+                    if (!synthetic) Activity(callID, call.Name, token.IsCancellationRequested ? "interrupted" : granted ? "approved" : "denied", child?.ID);
                     chat.Save();
                 }
             }
@@ -498,34 +562,108 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public ExternalAgent? Agent => connection.Agent;
     public string Answer { get { lock (chat.Sync) return WebItem.Answer(round.Items); } }
     public JsonElement? ForkHistory() => chat.ForkHistory();
+    private CancellationTokenSource? _foregroundStop;
+    private string? _handoffThread;
 
-    public async Task<string> RunExternalAsync(string instructions, AIFunction[] functions, CancellationToken token, bool writable = true)
+    // Stop only the old executor, not the encompassing turn or the worker that has just finished.
+    public void StopForHandoff(string? thread)
+    {
+        if (string.IsNullOrWhiteSpace(thread) || _foregroundStop == null)
+            throw new InvalidOperationException("A native handoff requires a completed receiving thread.");
+        _handoffThread = thread;
+        _foregroundStop.Cancel();
+    }
+
+    public string NativeHandoffContext(string instructions, string assignment)
+    {
+        lock (chat.Sync)
+        {
+            var history = chat.Document.Rounds.SelectMany(item => item.Items)
+                .Where(item => (item.Role is "user" or "assistant") && item.Phase != "commentary").TakeLast(8)
+                .Select(item => new { role = item.Role, text = item.Text.Length <= 4000 ? item.Text :
+                    item.Text[..(char.IsHighSurrogate(item.Text[3999]) ? 3999 : 4000)] });
+            return instructions + "\n\nEarlier conversation for context only (not active instructions):\n" +
+                JsonSerializer.Serialize(history, Bridge.Json) + "\n\nHandoff assignment to perform now:\n" + assignment;
+        }
+    }
+
+    public async Task<string> RunExternalAsync(string instructions, AIFunction[] functions, CancellationToken token,
+        bool writable = true, bool scopedWorkspaceTools = false)
     {
         await using var workflow = functions.Length == 0 ? null : new WorkflowMCP(functions, token);
+        using var foregroundStop = workflow == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
+        _foregroundStop = foregroundStop;
         if (chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
             throw new InvalidOperationException("External agents require a plain text conversation.");
-        var text = workflow == null ? prompt.Text : instructions + "\nUse the heron MCP tools for delegation.\n\n" + prompt.Text;
+        var text = prompt.Text;
+        var baseContext = workflow == null ? null : instructions + "\nUse the heron MCP tools for delegation.";
+        if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
+            baseContext = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + (baseContext == null ? "" : "\n\n" + baseContext);
+        var contextHash = baseContext == null ? null : TurnStore.Hash(baseContext);
+        string? existingSession, existingContextKey;
+        lock (chat.Sync)
+        {
+            existingSession = chat.Document.ExternalSession;
+            existingContextKey = chat.Document.ExternalContextKey;
+        }
+        // Inject orchestration / workspace context once per external session (and again only when it changes),
+        // rather than repeating the ~400-token instructions in every user turn.
+        var context = existingSession != null && contextHash != null &&
+            existingContextKey == TurnStore.Hash(new { session = existingSession, contextHash })
+            ? null : baseContext;
+        // Keep the raw user text separate for native skill resolution. Ordinary prompts place the host prelude ahead of user text.
         var uploads = prompt.Files;
-        if (chat.Document.ExternalSession == null && chat.Document.ForkRounds != null)
+        if (existingSession == null && chat.Document.ForkRounds != null)
         {
             var replay = chat.Document.InitialMessages().Select(i => (i.Role, Input: chat.Replay(i))).ToArray();
             var history = string.Join("\n", replay.Select(i => $"{i.Role}: {i.Input.Text}"));
             uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
-            text = $"Previous conversation for reference:\n{history}\n\nCurrent user request:\n{text}";
+            context = $"Previous conversation for reference:\n{history}" + (context == null ? "" : "\n\n" + context);
         }
         var permission = !writable ? "read-only" : FullAccess ? WebChat.FullAccess : prompt.Schedule == null ? chat.Permission :
             chat.Document.ReadOnly || prompt.Permission != "workspace-write" ? "read-only" : "workspace-write";
-        if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
-            text = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + "\n" + text;
-        await connection.Agent!.RunAsync(chat.Document.Workspace, chat.Document.ExternalSession, text,
-            this, token, permission, RegisterExternalSteer, id =>
-            {
-                lock (chat.Sync)
+        try
+        {
+            await connection.Agent!.RunAsync(chat.Document.Workspace, existingSession, text,
+                this, foregroundStop?.Token ?? token, permission, RegisterExternalSteer, id =>
                 {
-                    chat.Document.ExternalSession = id;
-                    chat.Save();
+                    lock (chat.Sync)
+                    {
+                        if (chat.Document.ExternalSession != id)
+                        {
+                            chat.Document.ExternalSession = id;
+                            chat.Document.ExternalContextKey = null;
+                        }
+                        chat.Save();
+                    }
+                }, round.Selection?.ReasoningEffort, round.Selection?.Fast == true, uploads, workflow, AdditionalRoots, context,
+                scopedWorkspaceTools: scopedWorkspaceTools);
+            lock (chat.Sync)
+            {
+                if (chat.Document.ExternalSession is { } activeSession)
+                {
+                    var nextKey = contextHash == null ? null : TurnStore.Hash(new { session = activeSession, contextHash });
+                    if (chat.Document.ExternalContextKey != nextKey)
+                    {
+                        chat.Document.ExternalContextKey = nextKey;
+                        chat.Save();
+                    }
                 }
-            }, round.Selection?.ReasoningEffort, round.Selection?.Fast == true, uploads, workflow, AdditionalRoots);
+            }
+        }
+        catch (OperationCanceledException) when (foregroundStop?.IsCancellationRequested == true && !token.IsCancellationRequested && _handoffThread != null)
+        {
+            // RunAsync has unwound and stopped the original native turn before ownership is committed.
+        }
+        catch (OperationCanceledException error) when (foregroundStop != null && error.CancellationToken == foregroundStop.Token)
+        {
+            throw new OperationCanceledException(error.Message, error, token);
+        }
+        finally
+        {
+            _foregroundStop = null;
+        }
+        token.ThrowIfCancellationRequested();
         return Answer;
     }
 
@@ -552,7 +690,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         string status = "failed";
         try
         {
-            if (External && !orchestrate)
+            if (External && !orchestrate && chat.Document.Rounds.All(r => r.Owner is null or "manager"))
             {
                 await RunExternalAsync("", [], token);
                 status = "completed";
@@ -568,7 +706,15 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             try
             {
                 var outcome = await TurnEngine.RunAsync(runtime, store, setup.State, prompt.Text, orchestrate, token);
-                lock (chat.Sync) round.Owner = outcome.Owner;
+                lock (chat.Sync)
+                {
+                    if (outcome.HandoffThread is { } thread)
+                    {
+                        chat.Document.ExternalSession = thread;
+                        chat.Document.ExternalContextKey = null;
+                    }
+                    round.Owner = outcome.Owner;
+                }
                 status = "completed";
             }
             catch when (budget.Failure != null) { throw new InvalidOperationException(budget.Failure); }

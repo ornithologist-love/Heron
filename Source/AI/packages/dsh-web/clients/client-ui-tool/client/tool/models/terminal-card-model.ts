@@ -44,7 +44,7 @@ export interface TerminalCardModel {
    * The locale-neutral props {@link TerminalBlock} draws. The render site adds
    * `command` after resolving {@link copy} through its locale seat.
    */
-  card: Pick<TerminalBlockProps, 'cwd' | 'output' | 'exitCode' | 'signal' | 'running' | 'background'>
+  card: Pick<TerminalBlockProps, 'cwd' | 'output' | 'exitCode' | 'signal' | 'running' | 'background' | 'yielded'>
   /**
    * Verbatim Tool data or semantic `terminal_send` data. Product copy stays
    * unresolved until a render site supplies its locale seat.
@@ -55,7 +55,7 @@ export interface TerminalCardModel {
 }
 
 interface LocalizedTerminalCardModel {
-  readonly card: Pick<TerminalBlockProps, 'command' | 'cwd' | 'output' | 'exitCode' | 'signal' | 'running' | 'background'>
+  readonly card: Pick<TerminalBlockProps, 'command' | 'cwd' | 'output' | 'exitCode' | 'signal' | 'running' | 'background' | 'yielded'>
   readonly description: string | undefined
 }
 
@@ -365,6 +365,13 @@ export function terminalCardModel(
         ...(call.kind === 'shell' && call.background ? { background: call.background } : {}),
       },
     }
+  }
+  const process = typeof block.meta === 'object' && block.meta !== null && 'process' in block.meta ? block.meta.process : undefined
+  if (typeof process === 'object' && process !== null && 'status' in process) {
+    const exitCode = 'exitCode' in process && typeof process.exitCode === 'number' ? process.exitCode : process.status === 'failed' ? null : undefined
+    const signal = process.status === 'interrupted' ? 'Ctrl+C' : undefined
+    return { copy, card: { cwd: 'cwd' in process && typeof process.cwd === 'string' ? process.cwd : cwd, output: singleResultText(block), exitCode, signal,
+      running: process.status === 'running' || process.status === 'approved', yielded: process.status === 'waiting' } }
   }
   if (block.isError || (call.kind === 'shell' && call.persistent) || isSpilledShellCall(block)) return null
   if (call.kind === 'shell' && call.background) {

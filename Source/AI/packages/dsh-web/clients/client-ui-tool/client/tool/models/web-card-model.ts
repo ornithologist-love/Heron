@@ -63,7 +63,7 @@ export function webCardModel(block: ToolCallBlock): WebCardModelProps | null {
   // MAF and native agents deliver the source list as a bounded text result.
   // Leave plain summaries and truncated JSON visible via the normal row fallback.
   let value = block.meta
-  if (tool === 'web_search' && value == null) {
+  if (value == null) {
     const text = singleResultText(block)
     if (!text) return null
     try { value = JSON.parse(text) } catch { return null }

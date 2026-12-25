@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 
 internal sealed record TargetAgent(string ID, string Name);
+internal sealed record TerminalActivity(string Command, string? Cwd = null, string? Output = null, int? ExitCode = null);
 
 internal interface ITurnChannel
 {
@@ -15,7 +16,8 @@ internal interface ITurnChannel
     void Reasoning(string delta) { }
     void ToolCall(string agentId, string role, FunctionCallContent call) { }
     void Account(UsageDetails usage) { }
-    void Activity(string id, string title, string status, string? parent = null, string? detail = null);
+    void Activity(string id, string title, string status, string? parent = null, string? detail = null, AppliedPatch? patch = null);
+    void Terminal(string id, string title, string status, TerminalActivity terminal) => Activity(id, title, status, detail: terminal.Output);
     void Register(string id, string name, LiveInput input) { }
     void Unregister(string id) { }
     Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? child, CancellationToken token);

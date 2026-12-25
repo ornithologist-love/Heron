@@ -348,7 +348,7 @@ internal static class WebHost
                 terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !gatewayOnly,
                 workspaces = workspaces.List(), chats = ListChats(remote ? ctx : null),
                 personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins(ctx) : null,
-                history = remote ? [] : history, plugins = settings.Plugins.Describe(), skills = !remote && settings.SkillRoots.Length > 0,
+                history = remote ? [] : history, plugins = settings.Plugins.Describe(), skills = WebCapabilities.LocalSkillAccess(settings, ctx),
                 mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
                     Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
             };
@@ -529,7 +529,7 @@ internal static class WebHost
         {
             return OpenChat(id).Edit(edit, remote: Remote(ctx));
         });
-        app.MapGet("/api/chats/{id}/commands", async (string id, HttpContext ctx, CancellationToken token) =>
+        app.MapGet("/api/chats/{id}/commands", async (string id, bool? interactive, HttpContext ctx, CancellationToken token) =>
         {
             if (Remote(ctx)) throw new UnauthorizedAccessException();
             WorkspaceFiles.Local(ctx);
@@ -538,7 +538,7 @@ internal static class WebHost
             if (doc.Model.Length == 0) return Array.Empty<object>();
             if (workspaces.ByPath(doc.Workspace) == null) throw new UnauthorizedAccessException();
             var agent = models.Get(doc.Model).Agent;
-            return agent == null ? Array.Empty<object>() : await agent.ListCommandsAsync(doc.Workspace, token);
+            return agent == null ? Array.Empty<object>() : await agent.ListCommandsAsync(doc.Workspace, token, interactive == true);
         });
         app.MapGet("/api/chats/{id}/images/{message}/{index:int}", (string id, string message, int index, HttpContext context) =>
         {

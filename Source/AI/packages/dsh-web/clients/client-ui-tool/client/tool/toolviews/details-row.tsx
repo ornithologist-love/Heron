@@ -40,6 +40,9 @@ function detailIcon(toolName: string) {
 
 /** Read the streamed description directly; old complete calls may use their prompt instead. */
 function subagentSummary(block: ToolCallViewProps['block']): string {
+  const label = block.args.text('title')
+  const task = block.args.text('task')?.split(/\r?\n/u, 1)[0]
+  if (label) return task ? `${label} · ${task}` : label
   const description = block.args.text('description')?.trimStart()
   if (description) return description.split(/\r?\n/u, 1)[0] ?? ''
   if (!('kind' in block) && block.phase === 'preparing') return ''
@@ -56,6 +59,10 @@ export function DetailsRow({ toolName, block, cwd, home, openFile, inspect, useD
   const locale = document.documentElement.lang
   const taskSummary = toolName === 'subagent' || toolName === 'subagent_fork' ? subagentSummary(block) : undefined
   const details = useMemo(() => {
+    if ('kind' in block && typeof block.meta === 'object' && block.meta !== null && 'delegation' in block.meta) {
+      const markdown = block.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim()
+      if (markdown) return { items: [{ fields: [], markdown }], summary: taskSummary }
+    }
     const result = detailsCardModel(block, t, locale)
     return result !== null && taskSummary !== undefined
       ? { ...result, summary: taskSummary, expandedSummary: taskSummary }

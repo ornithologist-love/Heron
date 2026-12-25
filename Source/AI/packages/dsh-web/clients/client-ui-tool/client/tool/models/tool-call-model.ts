@@ -53,6 +53,17 @@ const TOOL_VARIANTS: Record<string, ToolRowVariant> = {
   // with its own title from TOOL_TITLE_KEYS, not the generic `others` row.
   pwsh: 'bash',
   read: 'read',
+  read_lines: 'read',
+  file_access_read: 'read',
+  file_access_read_lines: 'read',
+  ls: 'search',
+  file_access_ls: 'search',
+  file_access_grep: 'search',
+  file_access_write: 'write',
+  file_access_replace: 'edit',
+  file_access_replace_lines: 'edit',
+  file_access_delete: 'edit',
+  run_shell: 'bash',
   // read_image is a single-file read: the same browse icon and the same openable
   // path summary (FILE_PATH_VARIANTS covers `read`), with its own title key below.
   // Left unclassified it falls to `others`, which titles the row generically and
@@ -280,7 +291,7 @@ function deriveSummary(variant: ToolRowVariant, argsRaw: string): string {
 }
 
 /** Path keys only — never `url` (web_fetch lands on the read variant). */
-const FILE_PATH_KEYS = ['path', 'file_path'] as const
+const FILE_PATH_KEYS = ['path', 'file_path', 'fileName'] as const
 
 /** File-tool variants whose summary may be an openable workspace path. */
 const FILE_PATH_VARIANTS: ReadonlySet<ToolRowVariant> = new Set(['read', 'write', 'edit'])

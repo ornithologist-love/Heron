@@ -291,11 +291,18 @@ export type AgentActivity = {
   /** User-facing command, paths, Tool name, or connection description. */
   readonly title: string
   /** Current external execution state. */
-  readonly status: 'running' | 'waiting' | 'completed' | 'failed' | 'interrupted'
+  readonly status: 'running' | 'waiting' | 'approved' | 'completed' | 'failed' | 'interrupted'
   /** Unix epoch ms of the original tool start, including settled snapshots. */
   readonly started?: number
   /** Complete bounded output or change summary, when available. */
   readonly detail?: string
+  /** Local process presentation; absent on external command summaries. */
+  readonly terminal?: { readonly sessionId?: string; readonly cwd?: string; readonly exitCode?: number; readonly yielded?: boolean }
+  readonly interruptible?: boolean
+  readonly delegation?: { readonly name: string; readonly task?: string; readonly seat?: number;
+    readonly round?: number; readonly rounds?: number; readonly error?: string }
+  /** Bounded applied diff presentation for external file edits. */
+  readonly patch?: unknown
 })
 
 /**

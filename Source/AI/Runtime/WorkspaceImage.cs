@@ -2,7 +2,7 @@ using Microsoft.Extensions.AI;
 
 // Tool results are journalled and shown to the user. Supply the image separately to
 // the next inference so the journal and the transcript only carry the file metadata.
-internal sealed class WorkspaceImage(string workspace, string[] members)
+internal sealed class WorkspaceImage(string workspace, string[] members, Action<string, string, string, byte[]>? preview = null)
 {
     private const int MaxBytes = 8 * 1024 * 1024;
     private readonly List<AIContent> _pending = [];
@@ -56,6 +56,10 @@ internal sealed class WorkspaceImage(string workspace, string[] members)
                 _pending.Add(new TextContent(label));
                 _pending.Add(new DataContent(data, type));
                 _bytes += data.Length;
+                if (preview != null && FunctionInvokingChatClient.CurrentContext?.CallContent.CallId is { } id)
+                {
+                    try { preview(id, path, type, data); } catch (IOException) { /* Model input does not depend on preview storage. */ }
+                }
                 return $"{label} ({type}, {length} bytes)";
             }
         }

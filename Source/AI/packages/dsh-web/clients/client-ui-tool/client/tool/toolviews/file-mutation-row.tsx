@@ -49,8 +49,16 @@ export function FileMutationRow({
 }: FileMutationRowProps) {
   const { getTriggerProps } = useContextMenu()
   const model = toolRowModel(toolName, block, cwd, home)
-  const path = model.filePath
   const diff = diffCardModel(block)
+  const hunks = diff?.card.appliedHunks ?? []
+  const applied = [...new Map(hunks.map(hunk => [hunk.path, {
+    id: hunk.path, label: hunk.path, from: hunk.from ?? undefined,
+    filePath: (hunk.newStart === 0 && !hunk.from) || hunk.path.startsWith('［工作区外］') || hunk.path.startsWith('…')
+      ? undefined : hunk.path,
+  }])).values()]
+  const summary = applied.length === 0 ? model.summary : applied.map(file => file.from ? `${file.from} → ${file.label}` : file.label).join(', ')
+  const path = applied.length === 0 ? model.filePath : applied.length === 1 && applied[0]?.from === undefined
+    ? applied[0]?.filePath : undefined
   const paths = model.state === 'ok' && diff === null ? externalEditPaths(model.output) : []
   const zh = document.documentElement.lang.toLowerCase().startsWith('zh')
   const compare = paths.length === 0 ? undefined : <div className={css.ioSection}>
@@ -72,15 +80,15 @@ export function FileMutationRow({
       toolName={toolName}
       icon={FILE_MUTATION_ICON}
       title={t(model.titleKey)}
-      summary={model.summary}
-      summarySuffix={size !== null && model.summary !== '' ? size : undefined}
+      summary={summary}
+      summarySuffix={size !== null && summary !== '' ? size : undefined}
       output={model.output}
       errorSummary={model.errorSummary}
       diff={diff}
       afterOutput={compare}
       state={model.state}
-      filePath={model.filePath}
-      fileTargets={model.fileTargets}
+      filePath={path}
+      fileTargets={applied.length > 1 || applied[0]?.from !== undefined ? applied : model.fileTargets}
       fileTargetContextMenuProps={target => getTriggerProps(() => ({
         kind: 'file', value: { sessionId, path: resolveFilePath(target) },
       }))}

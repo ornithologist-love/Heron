@@ -22,6 +22,7 @@ type SubagentCatalogSnapshot = Omit<SessionProjectionSnapshot, 'values' | 'state
   state: 'idle' | 'loading' | 'ready' | 'migration-required' | 'error'
   entries: (SessionProjectionMap['subagentCatalog'][number] & {
     activity: 'running' | 'inactive'
+    completed?: boolean
     externalOutcome?: 'completed' | 'stopped'
   })[]
 }
@@ -227,7 +228,7 @@ function entryName(entry: SubagentCatalogSnapshot['entries'][number]): string {
 function completedEntry(entry: SubagentCatalogSnapshot['entries'][number], summary: SessionSummary | undefined): boolean {
   return entry.activity === 'inactive' && (entry.mode === 'external'
     ? entry.externalOutcome === 'completed'
-    : summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true)
+    : summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true || entry.completed === true)
 }
 
 /** Count each direct catalog member by its latest known state. */
@@ -566,8 +567,11 @@ function CatalogDropdown(props: CatalogDropdownProps) {
           }
           return {
             ...entry,
-            activity: (statuses.get(entry.id)?.running ?? summaries[entry.id]?.running) === true
+            activity: (entry.running ?? (projections[entry.id]?.values.subagentTiming
+              ? projections[entry.id]?.values.subagentTiming?.active !== undefined
+              : statuses.get(entry.id)?.running ?? summaries[entry.id]?.running)) === true
               ? 'running' : 'inactive',
+            completed: entry.status !== undefined ? entry.status === 'completed' : projections[entry.id]?.values.subagentTiming?.lastTurnCompleted,
           }
         }),
       } satisfies SubagentCatalogSnapshot]

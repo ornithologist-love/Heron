@@ -1,4 +1,4 @@
-﻿using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -207,6 +207,7 @@ public sealed partial class AIQuotaFooter : StackPanel
 
     private void RenderStrip()
     {
+        ApplyStyles(_strip.Styles);
         _strip.Children.Clear();
         foreach (var item in _items)
         {

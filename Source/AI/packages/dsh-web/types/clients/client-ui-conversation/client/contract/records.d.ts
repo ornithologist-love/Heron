@@ -288,6 +288,7 @@ export interface PreparingToolCall extends ToolCallHead {
 }
 /** A dispatched tool call with complete arguments and no result yet. */
 export interface StartedToolCall extends ToolCallHead {
+    readonly interruptible?: boolean;
     readonly phase: 'start';
     readonly argsRaw: string;
 }

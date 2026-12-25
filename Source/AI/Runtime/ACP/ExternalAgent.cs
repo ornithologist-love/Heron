@@ -21,8 +21,13 @@ internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child) : IT
         _answer.Append(delta);
         if (parent is BrowserRun run) run.AgentText(child.ID, delta);
     }
-    public void Activity(string id, string title, string status, string? owner = null, string? detail = null) =>
-        parent.Activity(child.ID + ":" + id, title, status, child.ID, detail);
+    public void Activity(string id, string title, string status, string? owner = null, string? detail = null, AppliedPatch? patch = null) =>
+        parent.Activity(child.ID + ":" + id, title, status, child.ID, detail, patch);
+    public void Terminal(string id, string title, string status, TerminalActivity terminal)
+    {
+        if (parent is BrowserRun run) run.ToolRow(child.ID + ":" + id, title, status, child.ID, null, null, null, terminal: terminal);
+        else Activity(id, title, status, detail: terminal.Output);
+    }
     public Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? target, CancellationToken token) =>
         parent.ApproveAsync(call, child, token);
     public string Instructions => parent.Instructions;
@@ -62,7 +67,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         : Protocol == "codex" ? Model
         : $"{(ID == "cursor" ? "Cursor" : ID == "agy" ? "Antigravity" : ID)} · {Model}");
 
-    public static string[] PrepareAcpArgs(string[] baseArgs, string? group, string permission)
+    public static string[] PrepareAcpArgs(string[] baseArgs, string? group, string permission, string[]? additionalRoots = null)
     {
         var list = baseArgs.ToList();
         var acpIndex = list.IndexOf("acp");
@@ -95,7 +100,14 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             list.RemoveAll(a => a == "--sandbox" || a.StartsWith("--sandbox=", StringComparison.Ordinal)
                 || a == "--dangerously-skip-permissions" || a.StartsWith("--dangerously-skip-permissions=", StringComparison.Ordinal));
             acpIndex = list.IndexOf("acp");
-            list.Insert(acpIndex + 1, fullAccess ? "--dangerously-skip-permissions" : "--sandbox");
+            var insert = new List<string> { fullAccess ? "--dangerously-skip-permissions" : "--sandbox" };
+            foreach (var root in additionalRoots ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                insert.Add("--add-dir");
+                insert.Add(root);
+            }
+            list.InsertRange(acpIndex + 1, insert);
             return list.ToArray();
         }
         return baseArgs;
@@ -152,13 +164,25 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 
     internal bool SupportsCommands => Protocol == "codex" || Protocol == "acp" && (ProviderGroup ?? ID) is "agy" or "cursor";
 
-    public async Task<object[]> ListCommandsAsync(string cwd, CancellationToken token)
+    public async Task<object[]> ListCommandsAsync(string cwd, CancellationToken token, bool interactive = false)
     {
         if (!SupportsCommands) return [];
         if (Protocol == "codex")
             return await CodexAgent.ListCommandsAsync(StartInfo(cwd, "read-only"), token);
-        if (AgyCatalog != null) return AgyCatalog.Commands(cwd);
-        return ParseCommands(await ProbeAcpAsync(this, cwd, true, token));
+        // Background completion must not start Antigravity: session/new can open a login window.
+        if (AgyCatalog != null)
+        {
+            var cached = AgyCatalog.Commands(cwd);
+            if (!interactive || cached.Length > 0) return cached;
+        }
+        else if (!interactive && (ProviderGroup ?? ID) == "agy") return [];
+        var reported = await ProbeAcpAsync(this, cwd, true, token);
+        if (AgyCatalog != null && reported.ValueKind == JsonValueKind.Array)
+        {
+            AgyCatalog.UpdateCommands(cwd, reported);
+            return AgyCatalog.Commands(cwd);
+        }
+        return ParseCommands(reported);
     }
 
     private static object[] ParseCommands(JsonElement list)
@@ -169,7 +193,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             .DistinctBy(c => c.name).Take(512).ToArray();
     }
 
-    private ProcessStartInfo StartInfo(string cwd, string permission)
+    private ProcessStartInfo StartInfo(string cwd, string permission, string[]? additionalRoots = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Command);
         var start = new ProcessStartInfo(Command)
@@ -178,13 +202,16 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
         };
-        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission) : (Args ?? []);
+        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission, additionalRoots) : (Args ?? []);
         foreach (var arg in effectiveArgs) start.ArgumentList.Add(arg);
-        // Do not forward model credentials, host control tokens, proxy settings or injected runtimes.
+        // Do not forward model credentials, host control tokens or injected runtimes.
         start.Environment.Clear();
-        // PowerShell needs PATHEXT to run .cmd hooks in the existing redirected console.
-        foreach (var key in new[] { "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
-            "TEMP", "TMP", "TMPDIR", "LANG" })
+        // Forward standard OS and toolchain variables, not ambient proxies (which may embed credentials).
+        foreach (var key in new[] { "PATH", "PATHEXT", "ComSpec", "SystemRoot", "SystemDrive", "WINDIR",
+            "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "ProgramData", "ALLUSERSPROFILE",
+            "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "APPDATA", "LOCALAPPDATA",
+            "TEMP", "TMP", "TMPDIR", "LANG", "PROCESSOR_ARCHITECTURE", "DOTNET_ROOT", "PSModulePath",
+            "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS" })
             if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
         if (Env != null) foreach (var pair in Env) start.Environment[pair.Key] = pair.Value;
 
@@ -258,8 +285,13 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 try { if (!peer.HasExited) peer.Kill(entireProcessTree: true); } catch { }
             }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return default; }
     }
+
+    // Native commands must stay the first token, even with orchestration or restored history.
+    internal static string PromptWithContext(string text, string? context) => string.IsNullOrEmpty(context) ? text :
+        text.StartsWith('/') ? text + "\n\n" + context : context + "\n\n" + text;
 
     internal static object[] Input(string text, Upload[]? files, bool codex, bool images = true)
     {
@@ -283,30 +315,42 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 
     public async Task<string> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
         CancellationToken token, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?> registerSteer,
-        Action<string> checkpoint, string? effortOverride = null, bool fast = false, Upload[]? files = null, WorkflowMCP? workflow = null, string[]? additionalRoots = null)
+        Action<string> checkpoint, string? effortOverride = null, bool fast = false, Upload[]? files = null,
+        WorkflowMCP? workflow = null, string[]? additionalRoots = null, string? context = null, bool scopedWorkspaceTools = false)
     {
         token.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(ID);
         if (Protocol == "ag-ui")
-            return await AGUIAgent.RunAsync(this, resumeID, text, channel, checkpoint, token);
+            return await AGUIAgent.RunAsync(this, resumeID, PromptWithContext(text, context), channel, checkpoint, token);
         var cwd = Path.GetFullPath(workspace);
-        var start = StartInfo(cwd, permission);
+        var start = StartInfo(cwd, permission, additionalRoots);
 
         if (Protocol == "codex")
         {
             var effectiveEffort = string.IsNullOrWhiteSpace(effortOverride) ? (Effort ?? "medium") : effortOverride;
             var tier = FastServiceTier != null ? (fast ? FastServiceTier : "default") : null;
             return await CodexAgent.RunAsync(start, resumeID, text, channel, token, Model!, effectiveEffort,
-                permission, registerSteer, checkpoint, tier, files, workflow, additionalRoots);
+                permission, registerSteer, checkpoint, tier, files, workflow, additionalRoots, context);
         }
 
+        await using var readTools = permission == "read-only" && (channel is ExternalChild || scopedWorkspaceTools)
+            ? new WorkflowMCP(new ACPWorkspace(cwd, additionalRoots ?? []).Tools(), token, "heron_workspace") : null;
+        if (readTools != null)
+        {
+            var guide = "Do not use shell or write tools in this read-only session.";
+            guide += " Use the heron_workspace MCP list_directory, read_file, and grep_files tools for workspace exploration." +
+                ((additionalRoots?.Length ?? 0) == 0 ? "" : " Additional roots: " + string.Join(", ", additionalRoots!.Select(root => WorkspaceFileStore.Prefix(root) + " = " + root)));
+            context = context == null ? guide : context + "\n" + guide;
+        }
+        var trustedMcp = new[] { workflow, readTools }.OfType<WorkflowMCP>().ToArray();
         using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");
         _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
         peer.StandardInput.NewLine = "\n";
         var sequence = 0;
         bool images = false;
         var receivedText = false;
-        var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail, string Status)>();
+        var permissionDenied = false;
+        var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail, string Status, AppliedPatch? Patch, TerminalActivity? Terminal)>();
         string? sessionId = null;
         var permissions = new Dictionary<string, Task>();
         var write = new SemaphoreSlim(1, 1);
@@ -365,12 +409,14 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         async Task RespondAsync(JsonElement id, JsonElement data, bool current)
         {
             string? decision = null;
+            var denied = false;
             try
             {
                 if (current)
-                    decision = await Permission(data, permission, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
+                    (decision, denied) = await Permission(data, permission, trustedMcp, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
             }
             catch (Exception) { /* Cancel an invalid, withdrawn or interrupted permission. */ }
+            if (denied && !promptLifetime.IsCancellationRequested) Volatile.Write(ref permissionDenied, true);
             object outcome = decision == null || promptLifetime.IsCancellationRequested ? new { outcome = "cancelled" } :
                 new { outcome = "selected", optionId = decision };
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -394,9 +440,12 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             {
                 ct.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(line)) continue;
-                using var document = JsonDocument.Parse(line);
+                JsonDocument document;
+                try { document = JsonDocument.Parse(line); }
+                catch (JsonException) { continue; }
+                using var owned = document;
                 var frame = document.RootElement;
-                if (StringField(frame, "jsonrpc") != "2.0") throw new InvalidDataException("Invalid ACP frame.");
+                if (frame.ValueKind != JsonValueKind.Object || StringField(frame, "jsonrpc") != "2.0") continue;
                 var hasID = frame.TryGetProperty("id", out var replyID);
                 if (StringField(frame, "method") is not { } incoming)
                 {
@@ -405,6 +454,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                         // Serialize end-of-turn with the write so the peer cannot acknowledge
                         // the old prompt before the replacement ID has been installed.
                         FollowUp? accepted = null;
+                        FollowUp? rejected = null;
                         await write.WaitAsync(ct);
                         try
                         {
@@ -417,7 +467,12 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                                     nextPrompt = null;
                                     id = accepted.ID;
                                 }
-                                else promptOpen = false;
+                                else
+                                {
+                                    promptOpen = false;
+                                    rejected = nextPrompt;
+                                    nextPrompt = null;
+                                }
                             }
                             else if (ack == nextPrompt?.ID && frame.TryGetProperty("error", out _))
                             {
@@ -427,6 +482,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                             }
                         }
                         finally { write.Release(); }
+                        rejected?.Receipt.TrySetResult(false);
                         if (accepted != null)
                         {
                             accepted.Receipt.TrySetResult(true);
@@ -441,10 +497,15 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                         else receipt.TrySetException(new InvalidDataException("Unknown ACP steering outcome."));
                         continue;
                     }
-                    if (!hasID || replyID.GetInt32() != id) throw new InvalidDataException("Unexpected ACP response.");
+                    if (!hasID || !replyID.TryGetInt32(out var replyNum) || replyNum != id) throw new InvalidDataException("Unexpected ACP response.");
                     if (frame.TryGetProperty("error", out var error))
-                        throw new ExternalAgentException(error.TryGetProperty("code", out var code) && code.TryGetInt32(out var n) && n == -32000
-                            ? "请先在本机登录外部 Agent，然后重试。" : $"ACP {method} 请求失败。");
+                    {
+                        if (error.TryGetProperty("code", out var code) && code.TryGetInt32(out var n) && n == -32000)
+                            throw new ExternalAgentException("请先在本机登录外部 Agent，然后重试。");
+                        var msg = StringField(error, "message")?.Trim();
+                        var detail = string.IsNullOrEmpty(msg) ? "" : "：" + ToolActivity.RedactPreview(msg, 200);
+                        throw new ExternalAgentException($"ACP {method} 请求失败{detail}");
+                    }
                     return frame.GetProperty("result").Clone();
                 }
 
@@ -485,13 +546,15 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                             (kind, title) = web;
                         if (string.IsNullOrEmpty(title)) title = previousTool.Title ?? "";
                         var path = ToolPath(tool) ?? previousTool.Path;
-                        var detail = (kind == "web_search" ? ExternalWeb.Sources(tool) : ToolDetail(tool, cwd)) ?? previousTool.Detail;
+                        var detail = (kind == "web_search" ? ExternalWeb.Sources(tool) : ToolDetail(tool, cwd, additionalRoots)) ?? previousTool.Detail;
+                        var patch = (tool.TryGetProperty("content", out var diffEntries) ? EditActivity.FromACPPatch(diffEntries, cwd, additionalRoots) : null) ?? previousTool.Patch;
                         // ACP updates are deltas. A late content-only update must not restart a finished call.
                         var status = StringField(tool, "status") switch
                         {
                             "completed" => "completed", "failed" => "failed", _ => previousTool.Status ?? "running"
                         };
-                        tools[key] = (kind, title.Length > 256 ? title[..256] + "…" : title, path, detail, status);
+                        var terminal = kind == "execute" ? TerminalPreview.ACP(tool, previousTool.Terminal) : null;
+                        tools[key] = (kind, title.Length > 256 ? title[..256] + "…" : title, path, detail, status, patch, terminal);
                         var label = kind is "read" or "edit" or "delete" or "move" or "search" or
                             "execute" or "think" or "fetch" or "switch_mode" or "web_search" or "web_fetch" ? "ACP · " + kind : "ACP · other";
                         var summary = tools[key].Title;
@@ -499,7 +562,9 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                             summary = summary.Length == 0 || summary.Contains(path, StringComparison.OrdinalIgnoreCase)
                                 ? path : $"{path} — {summary}";
                         if (summary.Length > 0) label += " · " + summary;
-                        channel.Activity("acp-" + TurnStore.Hash(key), label, status, detail: detail);
+                        var activityId = "acp-" + TurnStore.Hash(key);
+                        if (terminal != null) channel.Terminal(activityId, "ACP · execute", status, terminal);
+                        else channel.Activity(activityId, ToolActivity.RedactPreview(label, 512), status, detail: detail, patch: patch);
                     }
                     continue;
                 }
@@ -537,8 +602,12 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             images = init.TryGetProperty("agentCapabilities", out var caps) &&
                 caps.TryGetProperty("promptCapabilities", out var prompts) &&
                 prompts.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.True;
-            var blocks = Input(text, files, false, images);
-            object[] mcpServers = workflow == null ? [] : [workflow.ACP];
+            // ACP's first text block is the native slash command when present. Keep the
+            // host instructions in a separate block so they cannot become command arguments.
+            var blocks = text.StartsWith('/') && !string.IsNullOrEmpty(context)
+                ? [.. Input(text, files, false, images), new { type = "text", text = context }]
+                : Input(PromptWithContext(text, context), files, false, images);
+            var mcpServers = new[] { workflow, readTools }.OfType<WorkflowMCP>().Select(server => server.ACP).ToArray();
             JsonElement session;
             if (resumeID == null)
             {
@@ -591,10 +660,22 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             }
             checkpoint(sessionId);
             var completed = await Request("session/prompt", new { sessionId, prompt = blocks }, promptLifetime.Token);
-            if (StringField(completed, "stopReason") == "cancelled") throw new OperationCanceledException(token);
+            if (completed.TryGetProperty("usage", out var usageObj) && usageObj.ValueKind == JsonValueKind.Object)
+            {
+                long? Num(string k) => usageObj.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) && n >= 0 ? n : null;
+                var inputTokens = Num("inputTokens") ?? Num("input_tokens");
+                var outputTokens = Num("outputTokens") ?? Num("output_tokens");
+                var totalTokens = Num("totalTokens") ?? Num("total_tokens");
+                if (totalTokens != null || inputTokens != null || outputTokens != null)
+                    channel.Account(new() { InputTokenCount = inputTokens, OutputTokenCount = outputTokens, TotalTokenCount = totalTokens });
+            }
+            var stopReason = StringField(completed, "stopReason");
             token.ThrowIfCancellationRequested();
-            if (StringField(completed, "stopReason") is not ("end_turn" or "max_tokens"))
-                throw new ExternalAgentException("ACP 未正常结束当前回合。");
+            if (!receivedText && Volatile.Read(ref permissionDenied))
+                throw new ExternalAgentException("ACP 工具权限被拒绝，未能产出回复。");
+            if (stopReason == "cancelled") throw new ExternalAgentException("外部 Agent 取消了当前回合。");
+            if (stopReason is not ("end_turn" or "max_tokens"))
+                throw new ExternalAgentException(string.IsNullOrWhiteSpace(stopReason) ? "ACP 未正常结束当前回合。" : $"ACP 回合未正常结束（{stopReason}）。");
             if (!receivedText) throw new InvalidOperationException(TurnStore.EmptyReply);
             return sessionId;
         }
@@ -677,9 +758,9 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return summary.Length == 0 ? null : summary[..Math.Min(256, summary.Length)];
     }
 
-    private static string? ToolDetail(JsonElement tool, string cwd)
+    private static string? ToolDetail(JsonElement tool, string cwd, string[]? additionalRoots = null)
     {
-        if (tool.TryGetProperty("content", out var entries) && EditActivity.FromACP(entries, cwd) is { } changes)
+        if (tool.TryGetProperty("content", out var entries) && EditActivity.FromACP(entries, cwd, additionalRoots) is { } changes)
             return changes;
         if (tool.TryGetProperty("rawOutput", out var output) && output.ValueKind == JsonValueKind.Object &&
             output.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var exit))
@@ -691,25 +772,54 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private async Task<string?> Permission(JsonElement data, string permission, Func<FunctionCallContent, CancellationToken, Task<bool>> approve,
-        CancellationToken token)
+    private static bool IsTrustedMcpCall(JsonElement call, string kind, WorkflowMCP[] trustedMcp)
+    {
+        if (trustedMcp.Length == 0 || kind is not ("" or "other" or "read" or "search")) return false;
+        var name = StringField(call, "name") ?? "";
+        var title = StringField(call, "title") ?? "";
+        foreach (var server in trustedMcp)
+        {
+            var s = server.ServerName;
+            foreach (var tool in server.ToolNames)
+            {
+                static bool Match(string candidate, string serverName, string toolName)
+                {
+                    if (string.IsNullOrEmpty(candidate)) return false;
+                    return candidate.Equals($"mcp_{serverName}_{toolName}", StringComparison.OrdinalIgnoreCase)
+                        || candidate.Equals($"{serverName}__{toolName}", StringComparison.OrdinalIgnoreCase)
+                        || candidate.Equals($"{serverName}/{toolName}", StringComparison.OrdinalIgnoreCase)
+                        || candidate.Equals($"{serverName}:{toolName}", StringComparison.OrdinalIgnoreCase)
+                        || candidate.Equals($"{serverName}: {toolName}", StringComparison.OrdinalIgnoreCase)
+                        || candidate.Equals($"{serverName}.{toolName}", StringComparison.OrdinalIgnoreCase);
+                }
+                if (Match(name, s, tool) || Match(title, s, tool)) return true;
+            }
+        }
+        return false;
+    }
+
+    private async Task<(string? OptionId, bool Denied)> Permission(JsonElement data, string permission, WorkflowMCP[] trustedMcp,
+        Func<FunctionCallContent, CancellationToken, Task<bool>> approve, CancellationToken token)
     {
         var call = data.GetProperty("toolCall");
         var options = data.GetProperty("options");
         string? Option(string kind) => StringField(options.EnumerateArray().FirstOrDefault(o => StringField(o, "kind") == kind), "optionId");
         var allow = Option("allow_once");
         var reject = Option("reject_once");
-        if (allow == null) return reject;
+        if (allow == null) return (reject, true);
         // Full access: auto-approve without blocking on a per-call dialog.
-        if (permission == WebChat.FullAccess) return allow;
+        if (permission == WebChat.FullAccess) return (allow, false);
         var kind = StringField(call, "kind")?.ToLowerInvariant() ?? "";
-        // Read-only: enforce hard denial on any mutating or shell execution tool.
-        if (permission == "read-only" && kind is "edit" or "delete" or "move" or "execute" or "write" or "bash" or "shell" or "command")
-            return reject;
+        // Do not infer a read-only shell from a sandbox flag or inherit the parent's approval authority.
+        // Allow built-in read/search/think tools and Heron's own scoped MCP servers (heron / heron_workspace).
+        if (permission == "read-only")
+            return kind is "read" or "search" or "think" || IsTrustedMcpCall(call, kind, trustedMcp)
+                ? (allow, false) : (reject, true);
         var request = new FunctionCallContent(Guid.NewGuid().ToString("N"), "acp__" + (ProviderGroup ?? ID),
             new Dictionary<string, object?> { ["title"] = StringField(call, "title") ?? StringField(call, "name"),
                 ["kind"] = StringField(call, "kind"), ["toolCallId"] = StringField(call, "toolCallId"),
                 ["input"] = call.TryGetProperty("rawInput", out var raw) ? raw.Clone() : null });
-        return await approve(request, token).WaitAsync(token) ? allow : reject;
+        var approved = await approve(request, token).WaitAsync(token);
+        return approved ? (allow, false) : (reject, true);
     }
 }

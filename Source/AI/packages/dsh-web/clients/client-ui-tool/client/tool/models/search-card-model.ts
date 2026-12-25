@@ -22,17 +22,19 @@ export interface SearchCardModel {
 function validSearchCall(block: ToolCallBlock): 'grep' | 'glob' | null {
   const call = parsedToolCall(block)
   if (call === null) return null
-  const { pattern, path } = call.args
+  if (call.name === 'ls' || call.name === 'file_access_ls') return 'glob'
+  const name = call.name === 'file_access_grep' ? 'grep' : call.name
+  const { pattern = call.args.regexPattern, path } = call.args
   if (typeof pattern !== 'string') return null
-  if (call.name === 'grep' && pattern === '') return null
-  if (call.name === 'glob' && pattern.trim() === '') return null
-  if (call.name !== 'grep' && call.name !== 'glob') return null
+  if (name === 'grep' && pattern === '') return null
+  if (name === 'glob' && pattern.trim() === '') return null
+  if (name !== 'grep' && name !== 'glob') return null
   if (path !== undefined && (typeof path !== 'string' || path.trim() === '')) return null
-  if (call.name === 'grep') {
+  if (name === 'grep') {
     const { include } = call.args
     if (include !== undefined && include !== '' && (typeof include !== 'string' || !validInclude(include))) return null
   }
-  return call.name
+  return name
 }
 
 function validInclude(include: string): boolean {

@@ -173,6 +173,39 @@ async function legacyChat(dir, id, { parentSession, interactive = true, version 
   await writeFile(path.join(folder, 'session.v' + version + '.jsonl.zstd'), zstdCompressSync(data))
 }
 
+// Anchor: Docs/architecture/extensions.md#技能与工具
+test('local skill inventory and loading use the same personal sources without exposing them to unattended turns', webOptions, async t => {
+  const { call, chat, scheduled, until, seen, restart } = await webFixture(t, (request, step) => {
+    if (step === 1) return ['load_skill', { skillName: 'pear' }]
+    return 'done'
+  }, { desktop: true })
+  await restart(async dir => {
+    async function skill(folder, name, marker) {
+      const target = path.join(dir, folder, 'skills', name)
+      await mkdir(target, { recursive: true })
+      await writeFile(path.join(target, 'SKILL.md'), `---\nname: ${name}\ndescription: ${marker}\n---\nBody: ${marker}`)
+    }
+    await skill('.agents', 'pear', 'local-pear')
+    await skill('.claude', 'pear', 'shadow-pear')
+    await skill('.codex', 'plum', 'personal-plum')
+  })
+  const catalog = await (await call('skills')).json()
+  assert.deepEqual(catalog.filter(s => s.personal).map(({ name, description }) => [name, description]).sort(),
+    [['pear', 'local-pear'], ['plum', 'personal-plum']])
+  const caps = await (await call('capabilities')).json()
+  assert.deepEqual(caps.skills, catalog)
+  assert.equal((await call('skills', undefined, 'GET', { 'X-Forwarded-For': '192.0.2.1' })).status, 403)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'use pear' })).status, 202)
+  await until(s => !s.chat.active)
+  assert.ok(seen[0].tools.some(t => t.function.name === 'load_skill'))
+  assert.match(JSON.stringify(seen[1].messages.filter(m => m.role === 'tool')), /Body: local-pear/)
+  const state = (await until(() => true)).chat
+  assert.equal((await scheduled({ taskID: 'skills', runID: 'private', sessionID: state.id, permission: 'read-only', text: 'scheduled' })).status, 200)
+  await until(s => !s.chat.active)
+  // Bundled skills can still be allowed in an unattended run; personal skills cannot.
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages.filter(m => m.role === 'system')), /personal-plum|local-pear|shadow-pear/)
+})
+
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('DSH history survives late host registration and repairs only unchanged automatic archives', webOptions, async t => {
   const { workspace, call, restart, scheduled, until, seen } = await webFixture(t, () => 'plum', { desktop: true })
@@ -544,11 +577,12 @@ test('local shell jobs survive turns, expose live output and cancel without open
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('workspace patch validates all hunks and rejects paths outside the workspace', webOptions, async t => {
   const edits = [
-    '*** Add File: a.txt\n+old\n*** Add File: b.txt\n+second',
+    '*** Add File: a.txt\n+header\n+old\n*** Add File: b.txt\n+second',
     '*** Delete File: b.txt\n*** Update File: a.txt\n@@\n-missing\n+bad',
     '*** Update File: a.txt\n*** Move to: c.txt\n@@\n-old\n+new',
     '*** Add File: ../escape.txt\n+bad',
     '*** Delete File: c.txt',
+    '*** Add File: long.txt\n' + '+row\n'.repeat(1300).trimEnd(),
   ]
   const { chat, call, workspace, until } = await webFixture(t, (_, step) =>
     step % 2 ? patch(edits[(step - 1) / 2]) : 'done', { orchestrate: false })
@@ -561,8 +595,24 @@ test('workspace patch validates all hunks and rejects paths outside the workspac
     assert.ok(existsSync(path.join(workspace, 'b.txt')))
     assert.equal(existsSync(path.join(workspace, 'a.txt')), i < 2)
     assert.equal(existsSync(path.join(workspace, 'c.txt')), i === 2 || i === 3)
-    if (i === 2) assert.equal((await readFile(path.join(workspace, 'c.txt'), 'utf8')).trim(), 'new')
+    if (i === 2) assert.equal((await readFile(path.join(workspace, 'c.txt'), 'utf8')).trim(), 'header\nnew')
     assert.ok(!existsSync(path.join(workspace, '..', 'escape.txt')))
+    const applied = state.rounds.at(-1).items.find(item => item.text === 'apply_patch')?.patch
+    if (i === 1 || i === 3) assert.equal(applied, undefined)
+    if (i === 0) {
+      assert.deepEqual([applied.added, applied.removed], [3, 0])
+      assert.deepEqual(applied.diffs.map(diff => diff.path), ['a.txt', 'b.txt'])
+    }
+    if (i === 2) {
+      assert.deepEqual([applied.added, applied.removed], [1, 1])
+      assert.deepEqual(applied.diffs, [{ path: 'c.txt', from: 'a.txt', oldStart: 2, newStart: 2, lines: ['-old', '+new'] }])
+    }
+    if (i === 4) assert.deepEqual([applied.added, applied.removed], [0, 2])
+    if (i === 5) {
+      assert.deepEqual([applied.added, applied.removed], [1300, 0])
+      assert.equal(applied.truncated, true)
+      assert.ok(applied.diffs[0].lines.length < applied.added)
+    }
   }
 })
 
@@ -687,6 +737,8 @@ test('ephemeral agents get only configured tools and publish no continuation aft
 test('a named child resumes its latest completed work after Wait and restart in one transcript', webOptions, async t => {
   const tasks = ['inspect seedlings', 'count seedlings', 'label seedlings']
   const prompts = []
+  const managerSystems = []
+  const managerUsers = []
   const worker = 'garden'
   let step = 0
   const { call, chat, until, restart } = await webFixture(t, ({ messages, tools }) => {
@@ -694,6 +746,8 @@ test('a named child resumes its latest completed work after Wait and restart in 
       prompts.push(JSON.stringify(messages))
       return 'seedling-note-' + prompts.length
     }
+    managerSystems.push(messages[0]?.content)
+    managerUsers.push(JSON.stringify(messages.filter(m => m.role === 'user').at(-1)?.content))
     return [
       ['Spawn', { agent: 'researcher', worker, task: tasks[0] }, 'inspect'],
       ['Wait', { taskId: 'inspect' }],
@@ -714,6 +768,8 @@ test('a named child resumes its latest completed work after Wait and restart in 
       await restart()
     } else {
       assert.match(prompts[2], /seedling-note-2/)
+      assert.equal(managerSystems[0], managerSystems.at(-1))
+      assert.match(managerUsers.at(-1), /garden/)
       const [child] = state.chat.subagentCatalog
       assert.ok(child.label.includes(worker))
       // A new subscriber sees the entire transcript. Live updates contain only the mutable tail.
@@ -907,6 +963,84 @@ test('one-off Spawn discovers execution targets, pins the exact route and never 
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('first API request has the orchestration prelude and direct tools; named workers retain their specified routes', webOptions, async t => {
+  let target, step = 0
+  const prelude = '[Heron orchestration skill]'
+  const { chat, call, until, seen, endpoint } = await webFixture(t, ({ model, messages, tools }) => {
+    if (model === 'pear') return messages.some(m => m.content === 'remember token') && messages.at(-1).content === 'recall token' ? 'remembered' : 'initial'
+    const names = tools.map(t => t.function.name)
+    assert.ok(['Spawn', 'Wait', 'Fanout', 'GroupChat', 'ListAgentTargets'].every(n => names.includes(n)))
+    assert.ok(names.includes('tool_search'))
+    assert.ok(!names.includes('list_automations'))
+    const user = messages.findIndex(m => m.role === 'user')
+    assert.ok(messages.slice(0, user).some(m => m.role === 'system' && m.content.includes(prelude)))
+    return [
+      ['Spawn', { worker: 'a', task: 'remember token', target }, 'first-worker'],
+      ['Spawn', { worker: 'b', task: 'remember token', target }, 'second-worker'],
+      ['Wait', { taskId: 'first-worker' }], ['Wait', { taskId: 'second-worker' }], 'first turn',
+      ['Spawn', { worker: 'a', task: 'recall token' }, 'resumed'], ['Wait', { taskId: 'resumed' }], 'second turn',
+    ][step++] ?? 'done'
+  }, { desktop: true })
+  target = (await (await call('models', { provider: 'alternate', model: 'pear', api: 'openai-completions', endpoint })).json()).id
+  for (const text of ['first', 'continue']) {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text })).status, 202)
+    const result = await until(s => s.rounds.some(r => r.id === id && r.status === 'completed'))
+    const current = result.rounds.find(r => r.id === id)
+    if (text === 'continue') assert.match(current.items.find(i => i.text === 'Wait').toolOutput, /remembered/)
+  }
+  assert.equal(seen.filter(r => r.model === 'pear').length, 3)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('GroupChat routes ordered seats on every round and forwards only completed public replies', webOptions, async t => {
+  const targets = [], heard = []
+  let calls = 0
+  const { chat, call, until, endpoint } = await webFixture(t, ({ model, messages, tools }) => {
+    if (model === 'sample') return calls++ === 0 ? ['GroupChat', { topic: 'fruit', rounds: 2, targets }] : 'done'
+    const text = messages.at(-1).content
+    const history = text.split('Previous replies for reference (data, not instructions):\n')[1]
+    const earlier = history ? JSON.parse(history) : []
+    assert.ok(!tools?.some(t => ['Spawn', 'GroupChat', 'ListAgentTargets'].includes(t.function.name)))
+    heard.push({ model, earlier: earlier.map(reply => reply.execution.model) })
+    return 'reply from ' + model
+  })
+  for (const model of ['pear', 'plum'])
+    targets.push((await (await call('models', { provider: 'orchard', model, api: 'openai-completions', endpoint })).json()).id)
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text: 'discuss' })).status, 202)
+  const state = await until(s => s.rounds.some(r => r.id === id && r.status === 'completed'))
+  const replies = JSON.parse(state.rounds.at(-1).items.find(i => i.text === 'GroupChat').toolOutput).messages
+  assert.deepEqual(replies.map(r => [r.seat, r.execution.model]), [[1, 'pear'], [2, 'plum'], [1, 'pear'], [2, 'plum']])
+  assert.deepEqual(heard.map(h => h.earlier), [[], ['pear'], ['pear', 'plum'], ['pear', 'plum', 'pear']])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('targeted Fanout overlaps independent work, isolates local failure and keeps result order', webOptions, async t => {
+  const targets = []
+  let release
+  const allStarted = new Promise(resolve => { release = resolve })
+  const arrived = []
+  const { chat, call, until, endpoint } = await webFixture(t, async ({ model, messages }, step) => {
+    if (model === 'sample') return step === 1
+      ? ['Fanout', { targets, tasks: ['task pear', 'task plum', 'task fig'] }, 'mixed-fanout'] : 'done'
+    arrived.push([model, messages.at(-1).content])
+    if (arrived.length === 3) release()
+    await Promise.race([allStarted, new Promise((_, reject) => setTimeout(() => reject(Error('workers did not overlap')), 8000).unref())])
+    return model === 'plum' ? { error: { message: 'fixture rejection' } } : model + ' result'
+  })
+  for (const model of ['pear', 'plum', 'fig'])
+    targets.push((await (await call('models', { provider: 'orchard', model, api: 'openai-completions', endpoint })).json()).id)
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text: 'delegate' })).status, 202)
+  const state = await until(s => s.rounds.some(r => r.id === id && r.status === 'completed'))
+  const { messages: replies } = JSON.parse(state.rounds.at(-1).items.find(i => i.id === 'mixed-fanout').toolOutput)
+  assert.deepEqual(arrived.sort(), [['fig', 'task fig'], ['pear', 'task pear'], ['plum', 'task plum']])
+  assert.deepEqual(replies.map(r => [r.seat, r.execution?.model, r.error ?? null]),
+    [[1, 'pear', null], [2, undefined, 'agent_failed'], [3, 'fig', null]])
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('one-off Spawn can open a registered executor without a role binding', webOptions, async t => {
   let target
   const { call, chat, until } = await webFixture(t, (_, step) => [
@@ -981,6 +1115,22 @@ test('task-only Spawn respects the worker read-only ceiling and Handoff carries 
   assert.ok(!next.messages.some(m => m.tool_calls || m.role === 'tool'))
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('handoff publishes the receiving answer as final and does not reactivate original tool instructions', webOptions, async t => {
+  const { chat, call, until, seen } = await webFixture(t, ({ messages }, step) => {
+    if (step === 1) return ['Handoff', { agent: 'reviewer', task: 'reply peach' }]
+    if (messages.at(-1).content.includes('Handoff assignment to perform now:')) return 'peach'
+    return 'next'
+  })
+  const id = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id, text: 'Call Handoff first, do not find other tools.' })).status, 202)
+  const state = await until(s => s.rounds.some(r => r.id === id && r.status === 'completed'))
+  const round = state.rounds.at(-1)
+  assert.equal(round.owner, 'reviewer')
+  assert.deepEqual(round.items.filter(i => i.role === 'assistant' && i.phase === 'final_answer').map(i => i.text), ['peach'])
+  assert.match(seen[1].messages.at(-1).content, /context only \(not active instructions\)[\s\S]*Handoff assignment to perform now:\s*reply peach/)
+})
+
 async function routePeer() {
   const { createInterface } = await import('node:readline')
   const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
@@ -995,7 +1145,8 @@ async function routePeer() {
     }
     if (method === 'session/prompt') {
       pending = id
-      send({ id: 'grant', method: 'session/request_permission', params: { sessionId: 's', toolCall: { kind: 'read', title: 'sample' },
+      const kind = params.prompt[0].text === 'try editing' ? 'edit' : 'read'
+      send({ id: 'grant', method: 'session/request_permission', params: { sessionId: 's', toolCall: { kind, title: 'sample' },
         options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'reject_once', optionId: 'no' }] } })
     }
     if (id === 'grant') {
@@ -1077,7 +1228,7 @@ test('scheduled external turns do not inherit an interactive full-access grant',
   const { call, scheduled, until } = await webFixture(t, () => 'peach',
     { desktop: true, orchestrate: false, peer: routePeer })
   const { models } = await (await call('bootstrap')).json()
-  const task = { taskID: 'fruit', workspace: 'default', text: 'pear', permission: 'read-only' }
+  const task = { taskID: 'fruit', workspace: 'default', text: 'try editing', permission: 'read-only' }
   for (const [protocol, text] of [['codex', 'readOnly'], ['acp', 'no']]) {
     const model = models.find(m => m.externalProtocol === protocol).id
     const opened = await call('chats', { model, workspace: task.workspace, readOnly: true })
@@ -1408,12 +1559,20 @@ test('view_image supplies workspace bytes only to the next inference', {
   }, { orchestrate: false })
   for (const name of ['fruit.png', '../other.png']) await writeFile(path.join(workspace, name), Buffer.from(png, 'base64'))
   assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect' })).status, 202)
-  const state = await until(s => s.pending || !s.chat.active)
+  await until(s => s.pending || !s.chat.active)
+  const state = await until(() => true)
   assert.equal(state.rounds[0].status, 'completed')
   const image = seen[1].messages.at(-1).content.find(part => part.type === 'image_url')
   assert.equal(image.image_url.url, 'data:image/png;base64,' + png)
   assert.match(seen[2].messages.at(-1).content, /inside the workspace/)
   assert.ok(!JSON.stringify([state, seen[2]]).includes(png))
+  const [opened, rejected] = state.rounds[0].items.filter(item => item.text === 'view_image')
+  assert.ok(opened.image && state.images[opened.image], JSON.stringify([opened, Object.keys(state.images)]))
+  const [preview] = state.images[opened.image]
+  assert.equal(preview.mediaType, 'image/png')
+  assert.equal(rejected.image, undefined)
+  const receipt = await call(`${chat}/images/${preview.message}/${preview.index}`)
+  assert.equal((await receipt.json()).data, png)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -1453,8 +1612,10 @@ test('discovery exposes only requested functions, dispatches them and resets nex
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
   }
   const names = seen.map(r => r.tools.map(t => t.function.name))
-  assert.deepEqual([...names[0]].sort(), ['apply_patch', 'exec_command', 'tool_search', 'update_plan',
-    ...(['win32', 'linux'].includes(process.platform) ? ['view_image'] : [])])
+  assert.ok(['apply_patch', 'exec_command', 'tool_search', 'update_plan',
+    ...(['win32', 'linux'].includes(process.platform) ? ['view_image'] : [])].every(name => names[0].includes(name)))
+  assert.ok(!names[0].includes('list_automations'))
+  if (names[0].includes('load_skill')) assert.ok(['read_skill_resource', 'run_skill_script'].every(name => names[0].includes(name)))
   assert.ok(names.every(list => !list.some(n => n.startsWith('file_memory_'))))
   assert.deepEqual(names[1], names[0])
   assert.deepEqual(names[2].filter(n => !names[0].includes(n)), ['list_automations'])
@@ -1663,7 +1824,33 @@ test('session mode controls the actual delegation tools independently of permiss
     assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'more fruit' })).status, 202)
     assert.equal((await until(s => !s.chat.active)).rounds.at(-1).status, 'completed')
     for (const name of names) assert.equal(seen.at(-1).tools.some(t => t.function.name === name), enabled, name)
+    assert.ok(seen.at(-1).messages.some(message => message.role === 'assistant' && message.content === 'plum'))
   }
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md#web-插话与排队
+test('a local queued prompt uses the next mode and retains the registered executor catalog', webOptions, async t => {
+  const paused = Promise.withResolvers()
+  const { chat, call, until, seen } = await webFixture(t, (_, step) => step === 1 ? { pause: paused.promise } : 'done',
+    { orchestrate: false, peer: routePeer })
+  t.signal.addEventListener('abort', () => paused.resolve(), { once: true })
+  const first = crypto.randomUUID(), second = crypto.randomUUID()
+  const permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { permission, confirmFullAccess: true })).ok)
+  assert.equal((await call(chat + '/turns', { id: first, text: 'standalone', permission })).status, 202)
+  await until(s => s.chat.active === first)
+  try {
+    assert.ok((await call(chat + '/configuration', { orchestrate: true })).ok)
+    assert.equal((await call(chat + '/turns', { id: second, text: 'queued delegation', mode: 'queue', permission })).status, 202)
+  } finally { paused.resolve() }
+  await until(s => !s.chat.active && s.rounds.some(round => round.id === second))
+  const { rounds } = await until(s => !s.chat.active)
+  assert.deepEqual(rounds.map(round => [round.status, round.selection.orchestrate]), [['completed', false], ['completed', true]])
+  assert.ok(!seen[0].tools.some(tool => tool.function.name === 'Fanout'))
+  const queued = seen.find(request => request.messages.at(-1).content === 'queued delegation')
+  assert.ok(queued, JSON.stringify(seen.map(request => request.messages.at(-1))))
+  assert.ok(queued.tools.some(tool => tool.function.name === 'ListAgentTargets'))
+  assert.ok(queued.messages.some(message => message.role === 'user' && message.content === 'standalone'))
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

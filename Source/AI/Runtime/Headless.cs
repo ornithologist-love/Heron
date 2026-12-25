@@ -95,7 +95,8 @@ internal readonly record struct CapabilityProfile(bool Root, bool WritableRole, 
 internal static class RuntimeTools
 {
     public static void Configure(Headless? config, WebTurn? web, HarnessAgentOptions options,
-        MCPHost mcp, bool browser, CapabilityProfile profile)
+        MCPHost mcp, bool browser, CapabilityProfile profile, Action<string, AppliedPatch>? patchApplied = null,
+        ToolActivity? activity = null)
     {
         if (config?.NoTools == true) return;
         var root = profile.HostAuthority;
@@ -132,12 +133,12 @@ internal static class RuntimeTools
             else if (!profile.WritableRole)
                 options.AIContextProviders = [new ReadOnlyWorkspace(files)];
             else if (!config.ReadOnly)
-                options.ChatOptions!.Tools!.Add(new WorkspacePatch(files).Tool());
+                options.ChatOptions!.Tools!.Add(new WorkspacePatch(files, patchApplied).Tool());
         }
         if (profile.Unattended) return;
 
         var tools = options.ChatOptions!.Tools!;
-        if (profile.WritableRole && config is { Workspace: not null } && (config.Sandbox || config.FullAccess))
+        if (profile.WritableRole && config is { Workspace: not null } && (config.Sandbox || config.FullAccess && profile.LocalShell))
         {
             if (config.FullAccess && (!browser || config.Sandbox || config.ReadOnly)) throw new UnauthorizedAccessException();
             var shell = OperatingSystem.IsWindows() ? "PowerShell" : "bash";
@@ -150,10 +151,10 @@ internal static class RuntimeTools
                 Task<string> Exec(string cmd, string? workdir = null, int yield_time_ms = 10000, int? max_output_tokens = null,
                     CancellationToken cancellationToken = default)
                     => jobs.Run(cmd, workdir, yield_time_ms, max_output_tokens, config.TurnID, cancellationToken);
-                tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(Exec, name: "exec_command",
+                tools.Add(new ApprovalRequiredAIFunction(Track(AIFunctionFactory.Create(Exec, name: "exec_command",
                     description: $"Run a local {shell} command in workdir (defaults to the workspace). No sandbox. " +
                     "After yield_time_ms (0-30000), use write_stdin with the returned session_id for more output or input. " +
-                    "max_output_tokens is approximate. Pipes only. Run directly, never detach via WMI, Start-Process or another terminal.")));
+                    "max_output_tokens is approximate. Pipes only. Run directly, never detach via WMI, Start-Process or another terminal."))));
                 tools.Add(new ApprovalRequiredAIFunction(AIFunctionFactory.Create(jobs.WriteStdin, name: "write_stdin",
                     description: "Write chars to a command's stdin and read new output. Use empty chars to poll, a newline to submit a line, " +
                     "U+0003 to stop the process tree or U+0004 to close stdin. Poll session_id 0 to list this chat's sessions.")));
@@ -170,11 +171,12 @@ internal static class RuntimeTools
                     return ShellJobs.Limit(result, max_output_tokens);
                 }
                 Task<string> Legacy(string command, CancellationToken cancellationToken) => Run(command, null, cancellationToken);
-                tools.Add(new ApprovalRequiredAIFunction(foreground
+                tools.Add(new ApprovalRequiredAIFunction(Track(foreground
                     ? AIFunctionFactory.Create(Once, name: "exec_command", description: description +
                         " Use cmd for reading files and searching. Optional workdir and approximate max_output_tokens. No stdin or background jobs.")
-                    : AIFunctionFactory.Create(Legacy, name: "run_shell", description: description)));
+                    : AIFunctionFactory.Create(Legacy, name: "run_shell", description: description))));
             }
+            AIFunction Track(AIFunction tool) => activity == null ? tool : activity.Interruptible(tool);
         }
         if ((config?.MCP ?? web?.Servers) is { Length: > 0 } || mcp.DesktopTools.Length > 0)
         {

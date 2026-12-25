@@ -211,10 +211,11 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     const existing = popups.get(binding)
     if (existing !== undefined) return existing
     const controller = new PopupSelectController<ClientSessionContext>({
-      consume: segment => binding.ctx.bail(binding.ctx, 'slash/input-consume-token', {
+      consume: (segment, replacement) => binding.ctx.bail(binding.ctx, 'slash/input-consume-token', {
         guard: segment.via === 'menu'
           ? { kind: 'span', span: segment.span }
           : { kind: 'bare-token', token: segment.token },
+        replacement,
       }) === true,
       // The shell took the keyboard; the composer restores it, caret included.
       focusComposer: () => { binding.ctx.get('conversation')?.input.for(binding.ctx).focus() },

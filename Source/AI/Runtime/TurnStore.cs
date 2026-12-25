@@ -5,9 +5,13 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 internal sealed record ChildSession(string ID, string Agent, string Turn, string? Route = null,
-    string? Worker = null, string? Thread = null, int Revision = 0);
+    string? Worker = null, string? Thread = null, int Revision = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    AgentExecutionReceipt? Execution = null);
 internal sealed record Conversation(string Owner, string Answer, JsonElement? Session, ChildSession[]? Children = null,
-    string? Model = null);
+    string? Model = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? HandoffThread = null);
 
 // One writer per conversation. Pregel commits the node before the session pointer moves.
 // A crash between those two writes is repaired by resubmitting the same turn ID.

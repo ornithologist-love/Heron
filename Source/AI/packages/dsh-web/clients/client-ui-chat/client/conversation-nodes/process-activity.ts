@@ -12,7 +12,7 @@ function activity(name: string): RunningProcessActivity {
   if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) return 'search'
   if (name === 'write') return 'write'
   if (name === 'edit' || name === 'apply_patch') return 'edit'
-  if (['bash', 'pwsh', 'exec_command', 'write_stdin', 'shell_command', 'shell_job'].includes(name) || name.startsWith('terminal_')) return 'commands'
+  if (['bash', 'pwsh', 'exec_command', 'write_stdin', 'shell_command', 'shell_job', 'run_shell'].includes(name) || name.startsWith('terminal_')) return 'commands'
   if (name === 'run_code') return 'code'
   if (name === 'web_search') return 'webSearch'
   if (name === 'web_fetch') return 'webFetch'
@@ -146,9 +146,12 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
     const call = isRunningTool(tool) ? tool : tool.call
     if (call !== null) {
       const kind = activity(call.name)
-      if (isRunningTool(tool) && tool.time >= runningTime) {
+      const started = isRunningTool(tool)
+      const process = !started && typeof tool.meta === 'object' && tool.meta !== null && 'process' in tool.meta
+        ? tool.meta.process as { status?: string } | undefined : undefined
+      if ((started || process?.status === 'running') && tool.time >= runningTime) {
         running = kind
-        preparing = tool.phase === 'preparing'
+        preparing = started && tool.phase === 'preparing'
         runningDetail = liveToolDetail(tool.name, tool.args)
         runningTime = tool.time
       }

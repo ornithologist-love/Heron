@@ -49,7 +49,7 @@ const en: typeof zh = {
   pluginsHint: 'Changes apply to the entire package, including skills and services. Start a new chat after a change.',
 }
 
-type Skill = { name: string, description: string, package?: string }
+type Skill = { name: string, description: string, package?: string, personal?: boolean }
 type Server = { name: string, origin?: string, enabled?: boolean, custom?: boolean, transport?: CustomMcpServer['transport'], active: boolean, oauth: boolean, needsLogin?: boolean, package?: string, connectionStatus?: 'connecting' | 'connected', toolNames?: string[] }
 type Plugin = {
   name: string, title: string, version: string, kind: string, bundled: boolean, enabled: boolean,
@@ -313,7 +313,7 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
     }))
     const entries: SkillManagerEntry[] = (data?.skills ?? []).map(row => ({
       name: row.name, description: row.description, provider: row.package || t('host'),
-      tier: row.package ? 'plugin' : 'system', readOnly: true, modelInvocable: true, userInvocable: false,
+      tier: row.personal ? 'user' : row.package ? 'plugin' : 'system', readOnly: true, modelInvocable: true, userInvocable: true,
     }))
     const catalog = {
       ...initialSkills, loading: data === undefined, error: data !== undefined && !data?.skills ? t('failed') : null,

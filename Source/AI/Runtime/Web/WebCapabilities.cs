@@ -111,10 +111,8 @@ internal static class WebCapabilities
 
         bool Local(HttpContext context)
         {
-            var headers = context.Request.Headers;
             HostFeatures.Local(settings, context.Request);
-            return context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer)
-                && !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
+            return LocalSkillAccess(settings, context);
         }
 
         app.MapGet("/api/skills", async (HttpContext context, CancellationToken token) =>
@@ -316,8 +314,10 @@ internal static class WebCapabilities
 #pragma warning disable MAAI001
     private static async Task<object[]> SkillsAsync(WebSettings settings, CancellationToken token)
     {
-        var roots = settings.SkillRoots;
+        var roots = settings.LocalSkillRoots;
         if (roots.Length == 0) return [];
+        var packages = settings.Plugins.Files("skills", true).ToHashSet();
+        var personal = settings.PersonalSkillRoots.ToHashSet();
         using var source = RuntimeTools.Skills(roots, null);
         using var local = new ModelClient(new Bridge(), "skills", true);
         var context = new AgentSkillsSourceContext(new ChatClientAgent(local), null);
@@ -329,9 +329,19 @@ internal static class WebCapabilities
                 var relative = Path.GetRelativePath(dir, file.Path);
                 return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar);
             }) : null;
-            var package = root == null || root == settings.SkillsDir ? null : Path.GetFileName(Path.GetDirectoryName(root));
-            return new { skill.Frontmatter.Name, skill.Frontmatter.Description, package };
+            var package = root != null && packages.Contains(root) ? Path.GetFileName(Path.GetDirectoryName(root)) : null;
+            return new { skill.Frontmatter.Name, skill.Frontmatter.Description, package, personal = root != null && personal.Contains(root) };
         }).ToArray();
     }
 #pragma warning restore MAAI001
+
+    internal static bool LocalSkillAccess(WebSettings settings, HttpContext context)
+    {
+        var headers = context.Request.Headers;
+        return !settings.GatewayOnly && !WebHost.Remote(context) &&
+            context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
+            !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For") &&
+            !headers.ContainsKey("x-heron-workspace") && !headers.ContainsKey("x-dsh-model-remote") &&
+            !headers.ContainsKey("x-dsh-model-grant");
+    }
 }

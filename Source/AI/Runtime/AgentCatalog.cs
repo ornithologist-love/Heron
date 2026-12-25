@@ -13,7 +13,6 @@ internal sealed class AgentCatalog
     public bool IsHost(string name) => IsBuiltIn(name) && Roles[name].Writable;
 
     public IReadOnlyDictionary<string, ChannelModel> Routes { get; }
-    public string? RouteID(string name) => Routes.GetValueOrDefault(name)?.ID ?? Roles[name].Model;
     public bool WorkerOnly(string name) => Roles[name].Lifetime == AgentLifetime.Ephemeral || Routes.ContainsKey(name);
 
     public AgentCatalog(Headless? config, IEnumerable<AgentGraphDefinition>? graphs, ChannelModel[]? channels = null)

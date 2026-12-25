@@ -3,7 +3,7 @@ using Microsoft.Extensions.AI;
 #pragma warning disable MAAI001
 
 // Reuse MAF's scoped store, including the routing for additional workspace roots.
-internal sealed class WorkspacePatch(AgentFileStore files)
+internal sealed class WorkspacePatch(AgentFileStore files, Action<string, AppliedPatch>? publish = null)
 {
     public AIFunction Tool() => new ApprovalRequiredAIFunction(AIFunctionFactory.Create(ApplyAsync,
         name: "apply_patch", description:
@@ -27,6 +27,7 @@ internal sealed class WorkspacePatch(AgentFileStore files)
             throw new ArgumentException("Expected *** Begin Patch and *** End Patch.");
         var changes = new Dictionary<string, (string? Before, string? After)>(
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var presentation = publish == null ? null : new AppliedPatchBuilder();
         async Task<string?> Read(string path) =>
             await files.FileExistsAsync(path, token) ? await files.ReadAsync(path, token) : null;
 
@@ -43,12 +44,21 @@ internal sealed class WorkspacePatch(AgentFileStore files)
             while (i < lines.Length - 1 && (!lines[i].StartsWith("*** ", StringComparison.Ordinal) || lines[i] == "*** End of File")) i++;
             var body = lines[start..i];
             if (header[0] == "*** Add File" && before == null && body.All(l => l.StartsWith('+')))
+            {
                 changes.Add(path, (null, string.Concat(body.Select(l => l[1..] + "\n"))));
+                presentation?.Add(path, null, 0, 1, body);
+            }
             else if (header[0] == "*** Delete File" && before != null && body.Length == 0)
+            {
                 changes.Add(path, (before, null));
+                presentation?.Add(path, null, 1, 0, DeletedLines(before));
+            }
             else if (header[0] == "*** Update File" && before != null)
             {
-                var after = Update(before, body);
+                var from = path == target ? null : path;
+                var after = Update(before, body, presentation == null ? null :
+                    (oldStart, newStart, hunk) => presentation.Add(target, from, oldStart, newStart, hunk));
+                if (from != null && body.Length == 0) presentation?.Add(target, from, 0, 0, []);
                 if (path == target) changes.Add(path, (before, after));
                 else
                 {
@@ -67,10 +77,19 @@ internal sealed class WorkspacePatch(AgentFileStore files)
             if (change.After is { } content) await files.WriteAsync(path, content, token);
             else if (!await files.DeleteAsync(path, token)) throw new IOException($"Delete failed: {path}");
         }
+        if (presentation != null && FunctionInvokingChatClient.CurrentContext?.CallContent.CallId is { } id)
+            publish!(id, presentation.Build());
         return "Applied: " + string.Join(", ", changes.Keys);
     }
 
-    private static string Update(string original, string[] body)
+    private static IEnumerable<string> DeletedLines(string text)
+    {
+        if (text.Length == 0) yield break;
+        using var reader = new StringReader(text.ReplaceLineEndings("\n"));
+        while (reader.ReadLine() is { } line) yield return "-" + line;
+    }
+
+    private static string Update(string original, string[] body, Action<int, int, IEnumerable<string>>? report)
     {
         if (original.IndexOfAny(['\0', '\uFFFD']) >= 0) throw new IOException("Expected UTF-8 text.");
         if (body.Length == 0) return original;
@@ -78,6 +97,7 @@ internal sealed class WorkspacePatch(AgentFileStore files)
         var lines = original.ReplaceLineEndings("\n").Split('\n').ToList();
         if (lines[^1] == "") lines.RemoveAt(lines.Count - 1);
         var cursor = 0;
+        var delta = 0;
         for (var i = 0; i < body.Length;)
         {
             if (body[i] == "@@" || body[i].StartsWith("@@ ", StringComparison.Ordinal))
@@ -91,6 +111,7 @@ internal sealed class WorkspacePatch(AgentFileStore files)
             }
             var old = new List<string>();
             var replacement = new List<string>();
+            var first = i;
             while (i < body.Length && !body[i].StartsWith("@@", StringComparison.Ordinal) && body[i] != "*** End of File")
             {
                 var line = body[i++];
@@ -99,15 +120,19 @@ internal sealed class WorkspacePatch(AgentFileStore files)
                 if (line[0] != '-') replacement.Add(line[1..]);
             }
             if (old.Count + replacement.Count == 0) throw new ArgumentException("Empty hunk.");
+            var hunkEnd = i;
             var end = i < body.Length && body[i] == "*** End of File";
             if (end) i++;
             var at = end || old.Count == 0 ? lines.Count - old.Count : cursor;
             if (at < cursor) throw new ArgumentException("Overlapping patch hunks.");
             while (at <= lines.Count - old.Count && !lines.Skip(at).Take(old.Count).SequenceEqual(old)) at++;
             if (at > lines.Count - old.Count) throw new ArgumentException("Patch context not found.");
+            if (report != null && !old.SequenceEqual(replacement))
+                report(at - delta + 1, at + 1, new ArraySegment<string>(body, first, hunkEnd - first));
             lines.RemoveRange(at, old.Count);
             lines.InsertRange(at, replacement);
             cursor = at + replacement.Count;
+            delta += replacement.Count - old.Count;
         }
         return string.Join(newline, lines) + (lines.Count > 0 && (original.Length == 0 || original.EndsWith('\n')) ? newline : "");
     }

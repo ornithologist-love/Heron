@@ -1,4 +1,4 @@
-﻿// Anchor: Docs/architecture/HOST-INTEGRATION.md#原生会话归档选择器
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#原生会话归档选择器
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { installArchivedPicker } from '../packages/dsh-web/bridge/archived-picker.js'

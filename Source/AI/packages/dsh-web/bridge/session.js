@@ -1,6 +1,8 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { attachment } from './api.js'
 import { childTranscript } from './child-transcript.js'
+import { skillRequest } from './skill-picker.js'
+import { ProcessActivity } from './process-activity.js'
 import { isSurfaceEligibleType } from '../wire/session/surface.ts'
 import { planItems } from '../clients/client-ui-tool/client/tool/toolviews/plan-summary.ts'
 
@@ -80,6 +82,22 @@ function endReason(round) {
   return { kind: round.status }
 }
 
+const orchestrationTools = new Set(['Spawn', 'ContinueAgent', 'Fanout', 'GroupChat', 'Wait', 'Handoff'])
+
+function externalActivity(tool, callId, kind, status, started) {
+  const terminal = tool.terminal
+  const detail = terminal?.output ?? tool.detail
+  const delegated = tool.agent || orchestrationTools.has(tool.text)
+  const agent = tool.agent
+  return { id: callId, kind, status, started, title: terminal?.command ?? tool.text,
+    ...(terminal ? { terminal: { cwd: terminal.cwd, exitCode: terminal.exitCode } } : {}),
+    ...(detail ? { detail } : {}), ...(tool.patch ? { patch: tool.patch } : {}),
+    ...(delegated ? { delegation: { name: tool.text, task: agent?.assignment, seat: agent?.seat,
+      round: agent?.round, rounds: agent?.rounds, error: status === 'failed' ? tool.toolOutput : undefined } } : {}),
+    ...(tool.interruptible === true ? { interruptible: true } : {}),
+  }
+}
+
 // MAF snapshots replace the mutable tail, whereas DSH requires contiguous
 // durable events and a separate, densely numbered assistant preview stream.
 class Journal {
@@ -129,39 +147,54 @@ class Journal {
     for (const [i, call] of this.pending) {
       const tool = round.items[i]
       if (call.external) {
-        const nextStatus = tool.status ?? (running ? 'running' : 'completed')
-        const nextDetail = tool.detail ?? ''
-        if (nextStatus !== call.status || nextDetail !== call.detail || tool.text !== call.title) {
-          call.title = tool.text
-          call.kind = this.activityKind(tool.text)
-          call.status = nextStatus
-          call.detail = nextDetail
-          this.event('agent/activity', { turn: call.turn, step: call.step, provider: call.provider, activity: {
-            id: call.callId, kind: call.kind, title: tool.text, status: nextStatus,
-            ...(nextDetail ? { detail: nextDetail } : {}),
-          } }, tool.ended ?? call.started)
+        const nextStatus = !running && ['running', 'waiting', 'approved'].includes(tool.status) ? 'interrupted'
+          : tool.status ?? (running ? 'running' : 'completed')
+        const activity = externalActivity(tool, call.callId, this.activityKind(tool.text), nextStatus, call.started)
+        const key = JSON.stringify(activity)
+        if (key !== call.key) {
+          call.key = key
+          this.event('agent/activity', { turn: call.turn, step: call.step, provider: call.provider, activity }, tool.ended ?? call.started)
         }
         // ACP can send sources or edit details after its completion notification.
-        if (!running || (!/^ACP · (?:web_search|edit|delete|move)(?: ·|$)/u.test(tool.text) &&
+        if (!running || (!/^ACP · /u.test(tool.text) &&
             !['waiting', 'approved', 'running'].includes(nextStatus))) this.pending.delete(i)
         continue
       }
-      if (running && ['waiting', 'approved', 'running'].includes(tool.status)) continue
+      if (running && ['waiting', 'approved', 'running'].includes(tool.status)) {
+        if (call.process && call.process.callId === call.callId && call.process.interruptible !== Boolean(tool.interruptible)) {
+          call.process.interruptible = Boolean(tool.interruptible)
+          this.processEvent(call.process)
+        }
+        continue
+      }
+      if (call.process) {
+        this.processes.settle(call.process, tool)
+        this.processEvent(call.process, tool.ended)
+        this.pending.delete(i)
+        continue
+      }
       const update = tool.text === 'update_plan'
       const accepted = update && tool.status === 'completed' && tool.toolOutput === 'Plan updated'
       if (accepted && !tool.parent && call.todos) {
         this.todos = call.todos
         this.event('todo/write', { todos: this.todos }, tool.ended ?? call.started)
       }
-      this.event('tool/result', { turn: call.turn, step: call.step, message: {
+      const images = tool.status === 'completed' ? this.images.get(tool.image) ?? [] : []
+      const meta = tool.patch ? { appliedPatch: tool.patch } : images.length ? { path: tool.detail } : tool.presentation
+      this.event('tool/result', { turn: call.turn, step: call.step,
+        ...(tool.status === 'completed' && meta ? { meta } : {}), message: {
         id: this.id + '/' + i, role: 'tool', source: { kind: 'tool', callId: call.callId },
         toolCallId: call.callId, isError: update ? !accepted : ['failed', 'interrupted', 'denied'].includes(tool.status),
-        content: [{ type: 'text', text: tool.toolOutput ?? (tool.detail || ({
+        content: [...images.map(attachment => ({ type: 'image', attachment })), { type: 'text', text: tool.toolOutput ?? (tool.detail || ({
           denied: '已拒绝', interrupted: '已中断', failed: '工具执行失败',
         }[tool.status] ?? '未记录工具输出')) }],
       } }, tool.ended ?? call.started)
       this.pending.delete(i)
     }
+  }
+
+  processEvent(job, time) {
+    this.event('agent/activity', { ...job.position, provider: 'local-process', activity: this.processes.snapshot(job) }, time ?? job.started)
   }
 
   checkpoints = new Set()
@@ -179,6 +212,7 @@ class Journal {
       this.id = round.id
       this.time = round.started
       this.step = this.index = 0
+      this.processes = new ProcessActivity()
       this.event('turn/start', { turn: ++this.turn })
     }
     const running = round.status === 'running'
@@ -248,39 +282,48 @@ class Journal {
         this.event('step/end', this.position)
         this.position = null
       } else if (item.role === 'tool') {
+        if (/^(?:codex|acp)__/.test(item.text)) continue // historical synthetic approval rows
         // Child tools keep their full owner-prefixed ID for updates and interruption.
-        const external = typeof item.id === 'string' && /(?:^|:)(?:codex\/|acp-)/.test(item.id)
-        const callId = this.id + '/' + item.id
+        const external = item.agent || orchestrationTools.has(item.text) || typeof item.id === 'string' && /(?:^|:)(?:codex\/|acp-)/.test(item.id)
+        const callId = (round.originId ?? this.id) + '/' + item.id
         // Older snapshots lack per-call clocks. Start live timers on first sight;
         // a settled call without a start time has no measurable duration.
         const started = item.started ?? item.ended ?? (running ? Date.now() : round.ended ?? round.started)
+        if (!external && ['exec_command', 'write_stdin', 'run_shell'].includes(item.text)) {
+          // Finish earlier launch receipts first; a following poll can then find the original card.
+          this.results(round, running)
+          const process = this.processes.start(item, callId, this.position, started)
+          if (process) {
+            this.pending.set(this.index, { process, callId })
+            if (process.callId === callId) this.processEvent(process)
+            continue
+          }
+        }
         if (external) {
-          const kind = this.activityKind(item.text)
           const status = item.status ?? (running ? 'running' : 'completed')
-          const detail = item.detail ?? ''
           const provider = source?.provider ?? 'external'
-          this.pending.set(this.index, { ...this.position, callId, started, external: true, kind, status, detail, provider, title: item.text })
-          this.event('agent/activity', { ...this.position, provider, activity: {
-            id: callId, kind, title: item.text, status, started, ...(detail ? { detail } : {}),
-          } }, item.ended ?? started)
+          const activity = externalActivity(item, callId, this.activityKind(item.text), status, started)
+          this.pending.set(this.index, { ...this.position, callId, started, external: true, provider, key: JSON.stringify(activity) })
+          this.event('agent/activity', { ...this.position, provider, activity }, item.ended ?? started)
         } else {
           let todos
           if (item.text === 'update_plan' && item.toolInput) {
             try { todos = planItems(JSON.parse(item.toolInput)) } catch { /* Truncated preview: keep the raw call. */ }
           }
           this.pending.set(this.index, { ...this.position, callId, started, todos })
-          const agent = item.agent
-          const seat = agent && (agent.operation === 'GroupChat' || agent.operation === 'Fanout')
-          const assignment = agent && JSON.stringify({ task: agent.assignment,
-            ...(seat && { seat: agent.seat }), ...(agent.rounds > 1 && { round: agent.round, rounds: agent.rounds }) })
-          this.event('tool/call', { ...this.position, callId, name: seat ? item.text + ' #' + agent.seat : item.text,
-            arguments: item.toolInput ?? assignment ?? (item.parent ? JSON.stringify({ parent: item.parent,
+          this.event('tool/call', { ...this.position, callId, name: item.text,
+            arguments: item.toolInput ?? (item.parent ? JSON.stringify({ parent: item.parent,
               ...(item.text.startsWith('file_access_') && item.detail ? { fileName: item.detail } : {}) }) : '未记录工具参数') }, started)
         }
       }
     }
     this.results(round, running)
     if (running) return
+    for (const job of this.processes.jobs.values()) {
+      // Historical turns must not keep a live spinner or claim an unobserved exit.
+      job.status = round.status === 'cancelled' ? 'interrupted' : 'waiting'
+      this.processEvent(job, round.ended)
+    }
     if (this.position) this.event('step/end', this.position)
     this.position = null
     this.time = round.ended ?? this.time
@@ -544,11 +587,16 @@ export function installSessions(ctx, host) {
   }
 
   const agentCatalogs = new Map()
+  host.skillContext = sessionId => {
+    const chat = chats.get(sessionId)
+    if (!chat) return undefined
+    return { chat, model: info.models.find(m => m.id === chat.model) }
+  }
   async function agentCommands(chat) {
     const key = JSON.stringify([chat.model, chat.workspace])
     if (!agentCatalogs.has(key)) {
       const request = api('chats/' + encodeURIComponent(chat.id) + '/commands', undefined, 'GET')
-        .then(items => items.filter(c => !['file', 'model'].includes(c.name)).map(c => ({
+        .then(items => items.filter(c => !['file', 'model', 'skills'].includes(c.name)).map(c => ({
           name: c.name, description: c.description || c.name, input: { hint: '输入任务', attachments: true },
         })))
       agentCatalogs.set(key, request)
@@ -558,10 +606,11 @@ export function installSessions(ctx, host) {
     return agentCatalogs.get(key)
   }
 
-  async function commands(sessionId) {
+  async function commands(sessionId, signal) {
     const chat = get(sessionId)
     const model = info.models.find(m => m.id === chat.model)
-    if (model?.agentCommands) return agentCommands(chat)
+    if (model?.agentCommands) return [{ name: 'skills', description: '查看当前执行器的技能与命令' },
+      ...await agentCommands(chat).catch(() => [])]
     if (model?.externalProtocol) return []
     const rows = [
       { name: 'compact', description: '压缩当前会话上下文' },
@@ -569,7 +618,10 @@ export function installSessions(ctx, host) {
     ]
     if (!info.skills) return rows
     rows.push({ name: 'skills', description: '查看可用技能' })
-    const skills = await api('skills', undefined, 'GET').catch(() => [])
+    const skills = await api('skills', undefined, 'GET', signal).catch(() => {
+      signal?.throwIfAborted()
+      return [] // /skills still opens its own retryable picker if discovery fails here.
+    })
     for (const skill of skills) {
       if (!skill.name || ['file', 'model'].includes(skill.name) || rows.some(row => row.name === skill.name)) continue
       rows.push({ name: skill.name, description: skill.description || skill.name,
@@ -586,11 +638,10 @@ export function installSessions(ctx, host) {
       const scope = ctx.get('sessions')?.scope(sessionId)
       const notify = (level, text) => scope?.get('conversation')?.input.for(scope).notify(level, text)
       const model = info.models.find(m => m.id === get(sessionId).model)
-      if (model?.agentCommands) {
+      if (name === 'skills') {
+        return undefined // The local command decoration owns the searchable picker.
+      } else if (model?.agentCommands) {
         await prompt({ requestId: commandId, sessionId, content: [{ type: 'text', text: line }, ...attachments] })
-      } else if (name === 'skills') {
-        const names = (await commands(sessionId)).filter(c => c.input).map(c => '/' + c.name)
-        notify('info', names.join('  ') || '当前没有可用技能。')
       } else if (name === 'compact') {
         if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')
         const notices = scope?.get('conversation')?.input.for(scope).notices
@@ -607,7 +658,7 @@ export function installSessions(ctx, host) {
         const skill = (await commands(sessionId)).find(row => row.input && row.name === name)
         if (!skill) return undefined
         await prompt({ requestId: commandId, sessionId,
-          content: [{ type: 'text', text: '请加载并使用技能 ' + name + '。\n' + line.trim().slice(name.length + 1).trim() }, ...attachments] })
+          content: [{ type: 'text', text: skillRequest(name) + '\n' + line.trim().slice(name.length + 1).trim() }, ...attachments] })
       }
       return { commandId, result: { kind: 'success' } }
     }),
@@ -615,7 +666,8 @@ export function installSessions(ctx, host) {
   Object.assign(host.remote.session ??= {}, {
     commandCatalog: list,
     attachment: rpc(async ({ sessionId, attachment }) => {
-      const path = 'chats/' + get(sessionId).id + '/images/' + encodeURIComponent(attachment.message) + '/' + attachment.index
+      const chat = chats.get(sessionId) ?? [...chats.values()].find(parent => parent.subagentCatalog?.some(child => child.id === sessionId)) ?? get(sessionId)
+      const path = 'chats/' + chat.id + '/images/' + encodeURIComponent(attachment.message) + '/' + attachment.index
       const image = await api(path, undefined, 'GET')
       return { attachment: { ...attachment, mediaType: image.mediaType }, data: image.data }
     }),
@@ -637,7 +689,18 @@ export function installSessions(ctx, host) {
       return { accepted: true }
     }),
     list: rpc(() => ({ items: info.chats.map(summary) })),
-    projections: rpc(({ sessionId }) => ({ kind: 'sequenced', ...projections(get(sessionId)) })),
+    projections: rpc(({ sessionId }) => {
+      const chat = chats.get(sessionId)
+      if (chat) return { kind: 'sequenced', ...projections(chat) }
+      for (const parent of chats.values()) {
+        const child = parent.subagentCatalog?.find(entry => entry.id === sessionId)
+        if (child) return { kind: 'sequenced', asOfSeq: revisions.get(parent.id) ?? parent.updated,
+          values: { subagentCatalog: [], subagentTiming: { settledMs: 0,
+            ...(child.running ? { active: { since: child.createdAt, through: Math.max(child.createdAt, parent.updated) } }
+              : { lastTurnCompleted: child.status === 'completed' }) } } }
+      }
+      throw Error('会话不可用。')
+    }),
     // Follow always supplies the complete durable window, including imported rows.
     page: rpc(() => ({ records: [], hasMore: false })),
     search: rpc(({ query }) => {
@@ -671,9 +734,11 @@ export function installSessions(ctx, host) {
       return { title: chat.title, seq: chat.updated }
     }),
     interruptToolCall: rpc(async ({ sessionId, callId }) => {
-      const chat = get(sessionId)
+      const chat = chats.get(sessionId) ?? [...chats.values()].find(parent => parent.subagentCatalog?.some(child => child.id === sessionId))
+      if (!chat) return { accepted: false }
       const prefix = chat.active + '/'
-      if (!chat.active || !callId.startsWith(prefix)) return { accepted: false }
+      if (!chat.active) return { accepted: false }
+      if (!callId.startsWith(prefix)) return { accepted: false }
       return api('chats/' + chat.id + '/turns/' + chat.active + '/interrupt', { callId: callId.slice(prefix.length) })
     }),
     cancel: rpc(async ({ sessionId }) => {
