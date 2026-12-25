@@ -1,5 +1,6 @@
 **/bin/
 **/obj/
+/Source/Syntax.Native/target/
 /Binaries/
 /.work/
 /.vs/

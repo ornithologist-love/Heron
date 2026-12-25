@@ -53,6 +53,11 @@ internal static class TextSyntaxHighlighting
         <Import ruleSet="JavaScript/" />
         """);
 
+    private static readonly Lazy<IHighlightingDefinition> Python = Definition("Heron Python", """
+        <Import ruleSet="Python/" />
+        <Rule color="Number">(?&lt;![\w.])(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[oO][0-7](?:_?[0-7])*|0[bB][01](?:_?[01])*|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?[jJ]?)(?!\w)</Rule>
+        """);
+
     internal static IHighlightingDefinition? GetDefinition(string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return null;
@@ -64,6 +69,7 @@ internal static class TextSyntaxHighlighting
             ".yaml" or ".yml" => Yaml.Value,
             ".sh" or ".bash" or ".zsh" or ".bashrc" or ".zshrc" => Shell.Value,
             ".ts" or ".tsx" or ".mts" or ".cts" => TypeScript.Value,
+            ".py" or ".pyw" => Python.Value,
             ".md" or ".markdown" => HighlightingManager.Instance.GetDefinition("MarkDown"),
             _ => HighlightingManager.Instance.GetDefinitionByExtension(extension switch
             {
@@ -80,6 +86,30 @@ internal static class TextSyntaxHighlighting
 
     internal static IVisualLineTransformer CreateColorizer(TextEditor editor, IHighlightingDefinition definition) =>
         new ThemedColorizer(editor, definition);
+
+    // XSHD grammars use different names for the same token class. Keep one translation for both
+    // whole-file editors and fenced snippets; never use a grammar's hard-coded light-theme colors.
+    internal static string? BrushKey(string? name) => (name ?? "") switch
+    {
+        var n when n.Contains("Comment", StringComparison.OrdinalIgnoreCase) => "SyntaxCommentBrush",
+        "String" or "Character" or "Char" or "AttributeValue" or "CData" or "Regex" or "StringLiteral" or
+            "StringInterpolation" or "RawString" => "SyntaxStringBrush",
+        "Number" or "NumberLiteral" or "Digits" => "SyntaxNumberBrush",
+        "Preprocessor" or "PreprocessorDirective" or "DocType" or "XmlDeclaration" => "SyntaxDirectiveBrush",
+        "FieldName" or "PropertyName" or "AttributeName" or "XmlTag" or "Tag" or "Attribute" => "SyntaxFieldBrush",
+        "ControlFlow" or "LoopKeywords" or "JumpKeywords" or "GotoKeywords" or "ExceptionHandling" or "ExceptionKeywords" => "SyntaxFlowBrush",
+        "Type" or "TypeKeywords" or "ValueTypeKeywords" or "ReferenceTypeKeywords" or "TypeName" => "SyntaxTypeBrush",
+        "MethodName" or "MethodCall" or "FunctionName" or "JavaScriptGlobalFunctions" => "SyntaxCallableBrush",
+        "Bool" or "Null" or "BooleanConstants" or "TrueFalse" or "JavaScriptLiterals" or "Modifiers" or "Visibility" or
+            "Namespace" or "Friend" or "This" or "ThisOrBaseReference" or "GetSetAddRemove" or "ParameterModifiers" or
+            "Operators" or "Variable" or "JavaScriptIntrinsics" => "SyntaxKeywordBrush",
+        var n when n.Contains("Keyword", StringComparison.OrdinalIgnoreCase) => "SyntaxKeywordBrush",
+        _ => null
+    };
+
+    internal static IBrush? FindBrush(StyledElement element, string key, ThemeVariant variant) =>
+        (element.TryFindResource(key, variant, out var resource) || Application.Current?.TryGetResource(key, variant, out resource) == true)
+        && resource is IBrush brush ? brush : null;
 
     private static Lazy<IHighlightingDefinition> Definition(string name, string rules) => new(() =>
     {
@@ -102,53 +132,20 @@ internal static class TextSyntaxHighlighting
         : HighlightingColorizer(definition)
     {
         private ThemeVariant? currentVariant;
-        private SyntaxPalette? palette;
+        private readonly Dictionary<string, IBrush?> palette = new(StringComparer.Ordinal);
 
         protected override void ApplyColorToElement(VisualLineElement element, HighlightingColor color)
         {
-            var name = color.Name ?? "";
             var variant = editor.ActualThemeVariant;
-            if (palette == null || currentVariant != variant)
+            if (currentVariant != variant)
             {
                 currentVariant = variant;
-                palette = new SyntaxPalette(
-                    FindBrush("TextDefaultBrush", variant) ?? editor.Foreground,
-                    FindBrush("SyntaxCommentBrush", variant),
-                    FindBrush("SyntaxStringBrush", variant),
-                    FindBrush("SyntaxNumberBrush", variant),
-                    FindBrush("SyntaxKeywordBrush", variant),
-                    FindBrush("SyntaxDirectiveBrush", variant),
-                    FindBrush("SyntaxFieldBrush", variant),
-                    FindBrush("SyntaxFlowBrush", variant),
-                    FindBrush("SyntaxTypeBrush", variant),
-                    FindBrush("SyntaxCallableBrush", variant));
+                palette.Clear();
             }
-
-            // Resolve only known grammar roles. Unrecognized runs retain the editor foreground.
-            var foreground = name switch
-            {
-                _ when name.Contains("Comment", StringComparison.OrdinalIgnoreCase) => palette.Comment,
-                "String" or "Character" or "Char" or "AttributeValue" or "CData" or "Regex" => palette.String,
-                "Number" or "NumberLiteral" or "Digits" => palette.Number,
-                "Preprocessor" or "DocType" or "XmlDeclaration" => palette.Directive,
-                "FieldName" or "AttributeName" or "XmlTag" => palette.Field,
-                "ControlFlow" or "LoopKeywords" or "JumpKeywords" or "ExceptionHandling" => palette.Flow,
-                "Type" or "TypeKeywords" => palette.Type,
-                "MethodName" => palette.Callable,
-                "Bool" or "Null" or "BooleanConstants" or "TrueFalse" or "JavaScriptLiterals" or
-                    "Modifiers" or "Visibility" or "Namespace" or "Friend" or "This" or "Operators" or "Variable" => palette.Keyword,
-                _ when name.Contains("Keyword", StringComparison.OrdinalIgnoreCase) => palette.Keyword,
-                _ => palette.Neutral,
-            } ?? palette.Neutral;
-            if (foreground != null) element.TextRunProperties.SetForegroundBrush(foreground);
+            var key = BrushKey(color.Name) ?? "TextDefaultBrush";
+            if (!palette.TryGetValue(key, out var foreground))
+                palette[key] = foreground = FindBrush(editor, key, variant);
+            if ((foreground ?? editor.Foreground) is { } brush) element.TextRunProperties.SetForegroundBrush(brush);
         }
-
-        private IBrush? FindBrush(string key, ThemeVariant variant) =>
-            (editor.TryFindResource(key, variant, out var resource)
-             || Application.Current?.TryGetResource(key, variant, out resource) == true)
-            && resource is IBrush brush ? brush : null;
-
-        private sealed record SyntaxPalette(IBrush? Neutral, IBrush? Comment, IBrush? String, IBrush? Number,
-            IBrush? Keyword, IBrush? Directive, IBrush? Field, IBrush? Flow, IBrush? Type, IBrush? Callable);
     }
 }

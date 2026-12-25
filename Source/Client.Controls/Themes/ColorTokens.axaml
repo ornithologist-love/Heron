@@ -218,7 +218,7 @@
   <SolidColorBrush x:Key="SyntaxNumberBrush">#B45309</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxKeywordBrush">#454B7E</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxFlowBrush">#6B72A8</SolidColorBrush>
-  <SolidColorBrush x:Key="SyntaxCallableBrush">#454B7E</SolidColorBrush>
+  <SolidColorBrush x:Key="SyntaxCallableBrush">#00627A</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxTypeBrush">#1F5F8B</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxFieldBrush">#172033</SolidColorBrush>
   <SolidColorBrush x:Key="TextSuccessBrush">#15803D</SolidColorBrush>
@@ -554,7 +554,7 @@
   <SolidColorBrush x:Key="SyntaxNumberBrush">#D9A55C</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxKeywordBrush">#8B93C9</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxFlowBrush">#B9C0E8</SolidColorBrush>
-  <SolidColorBrush x:Key="SyntaxCallableBrush">#B9C0E8</SolidColorBrush>
+  <SolidColorBrush x:Key="SyntaxCallableBrush">#78AFE8</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxTypeBrush">#7FA6D6</SolidColorBrush>
   <SolidColorBrush x:Key="SyntaxFieldBrush">#EEEEEC</SolidColorBrush>
   <SolidColorBrush x:Key="TextSuccessBrush">#4ADE80</SolidColorBrush>

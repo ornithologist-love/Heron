@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -25,7 +26,7 @@ public sealed partial class GalleryView : UserControl
         ThemePicker.IsVisible = ownsTheme;
         ScalePicker.IsVisible = ownsTheme;
         Groups.ItemsSource = GalleryCatalog.Scenes.Select(scene => scene.Group).Distinct()
-            .Select(group => new TabItem { Header = group }).ToArray();
+            .Select(group => NamedTab(group)).ToArray();
         Groups.SelectedIndex = 0;
         _ready = true;
         LoadGroup();
@@ -47,7 +48,7 @@ public sealed partial class GalleryView : UserControl
     {
         if (Groups.SelectedItem is not TabItem group) return;
         var scenes = GalleryCatalog.Scenes.Where(scene => scene.Group == (string)group.Header!)
-            .Select(scene => new TabItem { Header = scene.Title, Tag = scene.Id }).ToArray();
+            .Select(scene => NamedTab(scene.Title, scene.Id)).ToArray();
         _changingGroup = true;
         try
         {
@@ -61,6 +62,14 @@ public sealed partial class GalleryView : UserControl
         {
             _changingGroup = false;
         }
+    }
+
+    private static TabItem NamedTab(string title, string? id = null)
+    {
+        var tab = new TabItem { Header = title, Tag = id };
+        AutomationProperties.SetName(tab, title);
+        if (id is not null) AutomationProperties.SetAutomationId(tab, $"gallery-scene-{id}");
+        return tab;
     }
 
     private void ChangeScene(object? sender, SelectionChangedEventArgs args)

@@ -8,14 +8,18 @@
     <IsPackable>true</IsPackable>
     <PackHeronFontCharacters>true</PackHeronFontCharacters>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.AvaloniaEdit" />
     <PackageReference Include="Avalonia.Controls.DataGrid" />
     <PackageReference Include="FluentIcons.Avalonia" />
     <PackageReference Include="Markdig" />
+    <PackageReference Include="Mermaider" />
     <AvaloniaResource Include="Assets\Icons\AITools.png" />
     <None Update="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
   </ItemGroup>
+  <Import Project="../Syntax.Native/Build.targets" />
 </Project>
