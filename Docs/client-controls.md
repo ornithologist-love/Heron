@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Client.Controls.Gallery.Plugin/**]
+covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Client.Controls.Gallery.Plugin/**, Source/Syntax.Native/**]
 ---
 
 <a id="clientcontrols-与控件-gallery"></a>
@@ -30,11 +30,55 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
   - `IconButton`、`TitleBarButton`、`StatusBadge`、`MenuCardItem`、`Avatar` 与 `ConfirmDialog` 自动从自身可见标签、首字母、标题或 `ToolTip` 推导默认的 `AutomationProperties.Name`，并在来源属性变化时自动同步；当调用方显式设置了 `AutomationProperties.Name`（含数据绑定）时，始终以显式值为准。
   - `ToastCard`（`PART_CloseButton`）与 `ModalDialog`（`PART_Close`）的关闭按钮自带可独立识别的无障碍名称。
 
+<a id="render-as-edit"></a>
+
+## 原生 Markdown 编辑（RenderAsEdit）
+
+`Heron.ClientControls.Text.RenderAsEdit` 基于 AvaloniaEdit 和 Markdig，不使用 WebView。`Text` 可双向绑定；渲染、源码共用同一份文档、光标和撤销历史，切换 `ShowSource` 不改写原文，也不改变换行符。`IsReadOnly` 同时约束文字与表格编辑。需要把 YAML 作为文档顶部区块呈现时，显式启用 `ShowYamlFrontMatter`。`Compact` 为窄栏减少留白。列数规整的 Markdown 表格（首尾竖线可省略）在原生网格中编辑，列宽不足时仅表格横向滚动；单元格修改保留原有分隔符和单元格留白。未投影的语法仍可在源码模式查看。
+
+表格遵循分隔行的左／中／右列对齐；宿主可用 `ShowSourceLineNumbers` 控制源码行号。控件不会自行访问文件、网络或打开链接。图片由宿主按需提供 `ImageResolver`，返回的 Bitmap 归控件管理；不提供解析器时只显示占位。保存、查找 UI、文件策略和业务状态由宿主管理；保存前可调用 `CommitPendingEdit()` 合并仍在编辑的表格单元格。桌面控件 Gallery 的「Markdown」页提供渲染、源码和只读切换的样例。
+
+会话等长只读内容可通过 `SetReadOnlyDocument(text, sectionOffsets)` 装入一个编辑器。各段在换行处独立解析，未闭合的代码围栏不会影响后续段；选择和复制仍使用同一个原文坐标系，可以跨段。替换文档时重置选择和滚动。只读表格随可见行创建，不保留已经滚出视口的网格。
+
+GitHub 风格的 `> [!NOTE]`、`TIP`、`IMPORTANT`、`WARNING`、`CAUTION` 显示紧凑直角提示标题、Fluent 图标与主题语义色，不改写 Markdown。`![Codex](heron-icon:Codex)` 等引用内置 AI 工具图集，不访问文件或网络。图片按可用宽度等比缩小、不放大，用替代文本作无障碍名称和失败占位。宿主可用 `MediaResolver` 提供位图或矢量 `DrawingImage`，旧的 `ImageResolver` 仍可用。
+
+`MarkdownSvg.Load` 将宿主已授权的流转换为原生静态矢量，支持 `viewBox`、分组、路径、矩形、圆、椭圆、线段和纯色填充／描边。它不是完整 SVG 引擎：拒绝脚本、事件属性、外部引用、DTD、CSS、渐变、滤镜及未支持的属性或节点，不执行内联 HTML，也不负责打开文件。
+
+围栏代码在正文中原位编辑，不新建第二个编辑器。原生块头显示语言和 `⋯` 操作，语言可就地更改，操作菜单可复制不含围栏的代码；只读时不提供语言修改或编辑。渲染模式下光标在代码正文，按 `Ctrl+A`／`Cmd+A` 先选代码，再按一次选整篇文档。更改语言只改围栏首行的语言标识，保留围栏字符、额外参数和换行，并与正文共用撤销历史。未知语言可保留原标识并按纯文本显示。
+
+围栏与 `TextCanvas` 文件编辑共用[语法分词和主题映射](#shared-syntax)。
+
+编辑模式下，光标所在行临时显示 ATX 标题、列表、强调、行内代码及链接的语法标记。移开光标恢复渲染，移动光标不改原文、不产生撤销步骤；只读时不揭示语法。任务列表 `- [ ]`／`- [x]` 使用原生复选框，切换只修改方括号里的状态字符，可撤销；只读时不可切换。
+
+<a id="mermaid"></a>
+
+### Mermaid 图表
+
+独立且闭合的 `mermaid` 围栏默认显示原生图表。目前支持 `graph`／`flowchart` 和 `stateDiagram`／`stateDiagram-v2`。Mermaider 提供语法解析与布局坐标，Heron 用 Avalonia 绘制节点、连线、标签和分组，不生成或加载 SVG、HTML，不执行回调，不联网；标签按纯文本显示，图色跟随应用主题，不应用文档内联样式。大图在块内滚动。解析失败、超出预览限制或不支持的图类型显示提示，原文始终保留。
+
+「编辑图表」就地展开该围栏的原文，使用同一份 Markdown、光标和撤销栈；「预览图表」回到画布。只读文档可在块内查看源码，但不允许写入。查找定位到图表原文会自动展开当前围栏。没有闭合的围栏或嵌套围栏继续按普通代码块显示。
+
+短说明、发版摘要等只读内容仍可使用轻量的 `SelectableMarkdownTextBlock`。脑图节点、会话消息的持久化与列表布局不属于共用编辑器。
+
+Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；可编辑时整篇替换进入同一撤销栈，只读或禁用时拒绝写入。可编辑表格单元格提供 `InvokePattern` 进入原位编辑，只读表格不提供编辑动作。此接口不提供 UIA `TextPattern` 范围操作。
+
+<a id="shared-syntax"></a>
+
+## 共享语法着色
+
+`Source/Syntax.Native` 是独立的 Rust Tree-sitter 库。它只接收语言和源码，输出按原始文本定位的有序、互不重叠的 UTF-16 半开区间和语法类别，不访问文件、不返回颜色、不依赖 UI 或产品。路径识别只读取传入字符串。同一份源码可作为 Rust 库直接引用，也可经 `heron_syntax` C ABI 供 .NET 调用；ABI v1 用固定宽度的区间字段和明确的分配／释放接口。
+
+`TextCanvas` 与 `RenderAsEdit` 的围栏在原生库可用时使用同一语法后端和 Heron 主题角色。C# 保有文档与撤销历史；AvaloniaEdit 负责文字布局、输入与绘制。分词在后台进行，编辑或离开控件后过期结果不再应用，Markdown 只为进入视口的代码块发起分词。切换主题不重新分词。原生库不可用、语言不支持或文本超出限制时，有现成托管语法定义则使用它，否则保留纯文本。宿主可以继续使用自己的配色；例如源码差异视图可保留原有的主题和差异标记。
+
+源码构建可加 `-p:HeronBuildNativeSyntax=true` 开启 Cargo 编译；可用 `-p:HeronSyntaxCargo="cargo +stable"` 选择本机工具链。启用时原生库随对应 RID 的构建或发布输出；打包时进入 `runtimes/<rid>/native/`。未启用时普通 .NET 构建和包不要求 Rust。验证原生路径时设置 `HERON_REQUIRE_NATIVE_SYNTAX=1`，缺少兼容库即测试失败。
+
 ## 图画布
 
 `GraphViewport` 统一绘图坐标、缩放、拖动平移和点选。自绘内容与原生子控件使用同一变换，控件内部的按钮保留自己的点击行为。颜色跟随实际主题。
 
 `NodeGraphCanvas` 接收原生节点及以节点下标为端点的连线。`LayeredGraphLayout` 将无环依赖从左向右分层，同一层及不同连通分量的节点互不重叠，布局相同时按声明顺序排布。带回路的历史图也应能完成布局。条件边与普通边分别绘制，选中节点时突出与它直接相连的边。
+
+`GraphRowPacking.Pack` 是分层布局共用的单轴避让算法。传入按需保留的节点顺序、期望中心、实际尺寸和最小间距；它移动有碰撞的区间，保留顺序并满足最小间距，无碰撞时保留期望位置。调用方可用子树尺寸代替单节点尺寸。
 
 ## 窗口外壳控件
 

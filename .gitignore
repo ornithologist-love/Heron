@@ -8,3 +8,4 @@
 *.nupkg
 !Source/ClientFramework.Compatibility/Baselines/*.nupkg
 *.snupkg
+/Source/Syntax.Native/target/

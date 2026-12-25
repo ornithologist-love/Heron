@@ -1,0 +1,46 @@
+﻿<Project>
+  <PropertyGroup>
+    <!-- Native compilation is opt-in for source builds; managed editing remains available without Cargo. -->
+    <HeronBuildNativeSyntax Condition="'$(HeronBuildNativeSyntax)' == ''">false</HeronBuildNativeSyntax>
+    <HeronSyntaxCargo Condition="'$(HeronSyntaxCargo)' == ''">cargo</HeronSyntaxCargo>
+    <_HeronSyntaxProfile Condition="'$(Configuration)' == 'Release'">release</_HeronSyntaxProfile>
+    <_HeronSyntaxProfile Condition="'$(_HeronSyntaxProfile)' == ''">dev</_HeronSyntaxProfile>
+    <_HeronSyntaxProfileDir Condition="'$(_HeronSyntaxProfile)' == 'release'">release</_HeronSyntaxProfileDir>
+    <_HeronSyntaxProfileDir Condition="'$(_HeronSyntaxProfileDir)' == ''">debug</_HeronSyntaxProfileDir>
+    <!-- Product graphs can keep the managed Controls project RID-less while targeting a known native RID. -->
+    <_HeronSyntaxRid Condition="'$(HeronSyntaxRuntimeIdentifier)' != ''">$(HeronSyntaxRuntimeIdentifier)</_HeronSyntaxRid>
+    <_HeronSyntaxRid Condition="'$(_HeronSyntaxRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_HeronSyntaxRid>
+    <_HeronSyntaxRid Condition="'$(_HeronSyntaxRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_HeronSyntaxRid>
+    <_HeronSyntaxWin Condition="$([System.String]::Copy('$(_HeronSyntaxRid)').StartsWith('win-'))">true</_HeronSyntaxWin>
+    <_HeronSyntaxOsx Condition="$([System.String]::Copy('$(_HeronSyntaxRid)').StartsWith('osx-'))">true</_HeronSyntaxOsx>
+    <_HeronSyntaxLinux Condition="$([System.String]::Copy('$(_HeronSyntaxRid)').StartsWith('linux-'))">true</_HeronSyntaxLinux>
+    <_HeronSyntaxCpu Condition="$([System.String]::Copy('$(_HeronSyntaxRid)').EndsWith('-x64'))">x86_64</_HeronSyntaxCpu>
+    <_HeronSyntaxCpu Condition="$([System.String]::Copy('$(_HeronSyntaxRid)').EndsWith('-arm64'))">aarch64</_HeronSyntaxCpu>
+    <_HeronSyntaxTriple Condition="'$(_HeronSyntaxCpu)' != '' and '$(_HeronSyntaxWin)' == 'true'">$(_HeronSyntaxCpu)-pc-windows-msvc</_HeronSyntaxTriple>
+    <_HeronSyntaxTriple Condition="'$(_HeronSyntaxCpu)' != '' and '$(_HeronSyntaxOsx)' == 'true'">$(_HeronSyntaxCpu)-apple-darwin</_HeronSyntaxTriple>
+    <_HeronSyntaxTriple Condition="'$(_HeronSyntaxCpu)' != '' and '$(_HeronSyntaxLinux)' == 'true'">$(_HeronSyntaxCpu)-unknown-linux-gnu</_HeronSyntaxTriple>
+    <_HeronSyntaxLibrary Condition="'$(_HeronSyntaxWin)' == 'true'">heron_syntax.dll</_HeronSyntaxLibrary>
+    <_HeronSyntaxLibrary Condition="'$(_HeronSyntaxOsx)' == 'true'">libheron_syntax.dylib</_HeronSyntaxLibrary>
+    <_HeronSyntaxLibrary Condition="'$(_HeronSyntaxLinux)' == 'true'">libheron_syntax.so</_HeronSyntaxLibrary>
+    <_HeronSyntaxRoot>$(MSBuildThisFileDirectory)</_HeronSyntaxRoot>
+    <_HeronSyntaxBinary>$(_HeronSyntaxRoot)target/$(_HeronSyntaxTriple)/$(_HeronSyntaxProfileDir)/$(_HeronSyntaxLibrary)</_HeronSyntaxBinary>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(HeronBuildNativeSyntax)' == 'true' and '$(_HeronSyntaxTriple)' != ''">
+    <None Include="$(_HeronSyntaxBinary)" Link="$(_HeronSyntaxLibrary)" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="runtimes/$(_HeronSyntaxRid)/native/" />
+    <None Include="$(_HeronSyntaxRoot)THIRD-PARTY-NOTICES.txt" Link="licenses/Heron.Syntax.txt" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="licenses/Heron.Syntax.txt" />
+    <_HeronSyntaxSource Include="$(_HeronSyntaxRoot)src/**/*.rs;$(_HeronSyntaxRoot)Cargo.toml;$(_HeronSyntaxRoot)Cargo.lock;$(MSBuildThisFileFullPath)" />
+  </ItemGroup>
+  <Target Name="BuildHeronNativeSyntax" BeforeTargets="PrepareForBuild"
+          Condition="'$(HeronBuildNativeSyntax)' == 'true' and '$(DesignTimeBuild)' != 'true'"
+          Inputs="@(_HeronSyntaxSource)" Outputs="$(_HeronSyntaxBinary)">
+    <Exec WorkingDirectory="$(_HeronSyntaxRoot)" Command="$(HeronSyntaxCargo) build --locked --target-dir &quot;$(_HeronSyntaxRoot)target&quot; --target $(_HeronSyntaxTriple) --profile $(_HeronSyntaxProfile)" />
+  </Target>
+  <Target Name="ValidateHeronNativeSyntaxTarget" BeforeTargets="PrepareForBuild"
+          Condition="'$(HeronBuildNativeSyntax)' == 'true' and '$(_HeronSyntaxTriple)' == ''">
+    <Error Text="Heron native syntax cannot target '$(_HeronSyntaxRid)'." />
+  </Target>
+</Project>

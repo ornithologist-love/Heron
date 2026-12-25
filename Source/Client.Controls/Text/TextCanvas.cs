@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Highlighting;
@@ -15,9 +16,16 @@ namespace Heron.ClientControls.Text;
 /// <summary>Shared, virtualized read-only text surface. Consumers own documents, wrapping and custom gutters.</summary>
 public class TextCanvas : TextEditor
 {
+    private string? nativeLanguage;
+    private IHighlightingDefinition? managedSyntax;
+    private CancellationTokenSource? syntaxWork;
+    private readonly SyntaxRuns syntaxRuns;
+
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
-    public TextCanvas()
+    public TextCanvas() : this(useCodeFontFallback: true) { }
+
+    internal TextCanvas(bool useCodeFontFallback)
     {
         IsReadOnly = true;
         var copy = new MenuItem { Header = "复制" };
@@ -38,11 +46,58 @@ public class TextCanvas : TextEditor
         TextArea.Bind(EditorTextArea.SelectionBrushProperty, new DynamicResourceExtension("NavSelectedBgBrush"));
         TextArea.Bind(EditorTextArea.SelectionForegroundProperty, new DynamicResourceExtension("TextDefaultBrush"));
 
-        TextArea.TextView.LineTransformers.Add(new ChineseFontTransformer());
+        if (useCodeFontFallback) TextArea.TextView.LineTransformers.Add(new ChineseFontTransformer());
+        syntaxRuns = new SyntaxRuns(this);
+        TextArea.TextView.LineTransformers.Add(syntaxRuns);
+        TextChanged += (_, _) => { if (nativeLanguage is not null) RefreshSyntax(debounce: true); };
+        AttachedToVisualTree += (_, _) => { if (nativeLanguage is not null) RefreshSyntax(debounce: false); };
+        DetachedFromVisualTree += (_, _) => { CancelSyntax(); syntaxRuns.Spans = []; };
         ActualThemeVariantChanged += (_, _) => TextArea.TextView.Redraw();
     }
 
-    protected void SetSyntax(string? fileName) => SyntaxHighlighting = TextSyntaxHighlighting.GetDefinition(fileName);
+    protected void SetSyntax(string? fileName) => SetDocumentSyntax(fileName);
+
+    internal void SetDocumentSyntax(string? fileName)
+    {
+        nativeLanguage = NativeSyntax.ForPath(fileName);
+        managedSyntax = TextSyntaxHighlighting.GetDefinition(fileName);
+        RefreshSyntax(debounce: false);
+    }
+
+    private void CancelSyntax()
+    {
+        syntaxWork?.Cancel();
+        syntaxWork?.Dispose();
+        syntaxWork = null;
+    }
+
+    private void RefreshSyntax(bool debounce)
+    {
+        CancelSyntax();
+        syntaxRuns.Spans = [];
+        SyntaxHighlighting = managedSyntax;
+        TextArea.TextView.Redraw();
+        if (nativeLanguage is not { } language || !this.IsAttachedToVisualTree() || Document is not { TextLength: <= 2 * 1024 * 1024 }) return;
+        syntaxWork = new CancellationTokenSource();
+        _ = NativeSyntax.ParseInBackground(language, Text, syntaxWork.Token, spans =>
+        {
+            if (spans is null) return;
+            SyntaxHighlighting = null;
+            syntaxRuns.Spans = spans;
+            TextArea.TextView.Redraw();
+        }, debounce ? 140 : 0);
+    }
+
+    private sealed class SyntaxRuns(TextCanvas owner) : DocumentColorizingTransformer
+    {
+        internal NativeSyntax.Span[] Spans = [];
+        protected override void ColorizeLine(DocumentLine line)
+        {
+            foreach (var run in NativeSyntax.OnLine(Spans, line.Offset, line.EndOffset))
+                if (TextSyntaxHighlighting.FindBrush(owner, run.Brush, owner.ActualThemeVariant) is { } brush)
+                    ChangeLinePart(run.Start, run.End, part => part.TextRunProperties.SetForegroundBrush(brush));
+        }
+    }
 
     protected override IVisualLineTransformer CreateColorizer(IHighlightingDefinition definition) =>
         TextSyntaxHighlighting.CreateColorizer(this, definition);
