@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -226,7 +226,10 @@ internal static class WebHost
             res.Headers["Referrer-Policy"] = "no-referrer";
             res.Headers["X-Content-Type-Options"] = "nosniff";
             var frameOrigin = req.Path == "/" && req.Query.ContainsKey("remoteHost") ? "'self'" : "'none'";
-            res.Headers["Content-Security-Policy"] = $"default-src 'self'; connect-src 'self' ws://127.0.0.1:{context.Connection.LocalPort}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors {frameOrigin}; base-uri 'none'; object-src 'none'; form-action 'self'";
+            res.Headers["Content-Security-Policy"] = req.Path == "/html-preview-frame.html"
+                // A separate response keeps file scripts out of the host's origin and CSP.
+                ? "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+                : $"default-src 'self'; connect-src 'self' ws://127.0.0.1:{context.Connection.LocalPort}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors {frameOrigin}; base-uri 'none'; object-src 'none'; form-action 'self'";
             if (product?.AcceptRemote(req) == true)
             {
                 req.Headers.Remove("Authorization");

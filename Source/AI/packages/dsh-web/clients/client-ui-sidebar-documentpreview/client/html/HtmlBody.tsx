@@ -1,11 +1,11 @@
-/** Static or interactive HTML in an opaque iframe, without parent application access. */
-import { useEffect, useMemo, useState } from 'react'
+﻿/** Static or interactive HTML in an opaque iframe, without parent application access. */
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import { LoadingIndicator } from '../LoadingIndicator.tsx'
-import { createHtmlDocument } from './bootstrap.ts'
+import { createHtmlPayload } from './bootstrap.ts'
+import type { HtmlPayload } from './bootstrap.ts'
 import { createBasicHtmlDocument } from './basic-document.ts'
 import { packHtml } from './pack.ts'
 import { createReadHtmlRelative } from './read-relative.ts'
@@ -16,9 +16,8 @@ import css from './HtmlBody.module.css'
 /** Standard document inputs plus this renderer's dictionary. */
 export type HtmlBodyProps = DocumentPreviewProps & PropsLocale<'documentHtml'> & InjectFace<HtmlBodyInjected>
 
-/** Related-file reader and accepted preview mode supplied by the plugin. */
+/** Related-file reader supplied by the plugin. */
 export interface HtmlBodyInjected {
-  hooks: { interactivePreview: ObservableSnapshot<boolean> }
   /** Ordinary Remote callback bound by this renderer's Slot inject. */
   readonly readRelated: ReadHtmlRelated
 }
@@ -29,9 +28,9 @@ type FrameInput = Pick<HtmlBodyProps, 'resourceAddress' | 'readRelated' | 'addRe
   readonly frameName: string
 }
 
-type FrameState = Pick<FrameInput, 'data' | 'readRelated'> & { readonly url: string | undefined }
+type FrameState = Pick<FrameInput, 'data' | 'readRelated'> & { readonly payload: HtmlPayload | undefined }
 
-/** One mounted file owns its root Blob; replacing content also replaces the browsing context. */
+/** Prepare one document and send it to a dedicated opaque browsing context. */
 function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResources, signal, frameName, t }: FrameInput & { t: HtmlBodyProps['t'] }): ReactNode {
   const [frame, setFrame] = useState<FrameState>()
   useEffect(() => {
@@ -41,31 +40,38 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
       resources.add(address)
       addResource(address)
     })
-    let url: string | undefined
     void (async () => {
       try {
         const bundle = await packHtml(data, readRelative, controller.signal)
         controller.signal.throwIfAborted()
-        const html = createHtmlDocument(bundle)
-        url = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
-        setFrame({ data, readRelated, url })
+        setFrame({ data, readRelated, payload: createHtmlPayload(bundle) })
       } catch {
-        if (!controller.signal.aborted) setFrame({ data, readRelated, url: undefined })
+        if (!controller.signal.aborted) setFrame({ data, readRelated, payload: undefined })
       } finally {
         if (!controller.signal.aborted && !signal.aborted) setResources([...resources])
       }
     })()
     return () => {
       controller.abort()
-      if (url !== undefined) URL.revokeObjectURL(url)
     }
   }, [data, readRelated, resourceAddress, addResource, setResources, signal])
 
   if (frame?.data !== data || frame.readRelated !== readRelated) {
     return <LoadingIndicator label={t('loading')} />
   }
-  if (frame.url === undefined) return <p className={css.status} role="alert">{t('failed')}</p>
-  return <iframe key={frame.url} name={frameName} className={css.frame} src={frame.url} sandbox="allow-scripts" title={t('frame')} data-html-preview />
+  if (frame.payload === undefined) return <p className={css.status} role="alert">{t('failed')}</p>
+  return <InteractiveHtmlFrame frameName={frameName} payload={frame.payload} title={t('frame')} />
+}
+
+function InteractiveHtmlFrame({ frameName, payload, title }: { frameName: string; payload: HtmlPayload; title: string }): ReactNode {
+  const sent = useRef(false)
+  return <iframe name={frameName} className={css.frame} src="./html-preview-frame.html" sandbox="allow-scripts"
+    title={title} data-html-preview onLoad={({ currentTarget }) => {
+      if (sent.current || !currentTarget.contentWindow) return
+      sent.current = true
+      // The runner has an opaque origin; send only to this WindowProxy, never to a global listener.
+      currentTarget.contentWindow.postMessage(payload, '*')
+    }} />
 }
 
 /**
@@ -74,18 +80,34 @@ function HtmlFrame({ data, resourceAddress, readRelated, addResource, setResourc
  * @returns an isolated HTML document, or nothing for text delivery.
  */
 export function HtmlBody({
-  content, resourceAddress, readRelated, useTabInfo, useInteractivePreview, addResource, setResources, t,
+  content, resourceAddress, readRelated, useTabInfo, addResource, setResources, t,
 }: HtmlBodyProps): ReactNode {
-  const interactivePreview = useInteractivePreview(value => value)
   const { tab } = useTabInfo()
-  useEffect(() => {
-    if (!interactivePreview) setResources([])
-  }, [interactivePreview, setResources])
   if (content.kind !== 'bytes') return null
-  const frameName = `dsh-sidebar-html-${tab.id}`
-  if (!interactivePreview) return <BasicHtmlFrame data={content.data} frameName={frameName} t={t} />
-  return <HtmlFrame key={resourceAddress} data={content.data} resourceAddress={resourceAddress}
-    readRelated={readRelated} signal={tab.signal} frameName={frameName} addResource={addResource} setResources={setResources} t={t} />
+  return <HtmlPreview key={JSON.stringify([tab.id, resourceAddress])} data={content.data} resourceAddress={resourceAddress}
+    readRelated={readRelated} signal={tab.signal} frameName={`dsh-sidebar-html-${tab.id}`}
+    addResource={addResource} setResources={setResources} t={t} />
+}
+
+/** Explicit script consent applies only to these bytes in this tab. */
+function HtmlPreview({ data, setResources, t, ...frame }: FrameInput & { t: HtmlBodyProps['t'] }): ReactNode {
+  const [approvedData, setApprovedData] = useState<FrameInput['data']>()
+  const interactive = approvedData === data
+  useEffect(() => {
+    if (!interactive) setResources([])
+    if (approvedData !== undefined && !interactive) setApprovedData(undefined)
+  }, [interactive, approvedData, setResources])
+  return <div className={css.preview}>
+    <div className={css.controls}>
+      <span>{t(interactive ? 'interactiveNotice' : 'staticNotice')}</span>
+      <button type="button" onClick={() => setApprovedData(interactive ? undefined : data)}>
+        {t(interactive ? 'returnToStatic' : 'enableInteractive')}
+      </button>
+    </div>
+    {interactive
+      ? <HtmlFrame {...frame} data={data} setResources={setResources} t={t} />
+      : <BasicHtmlFrame data={data} frameName={frame.frameName} t={t} />}
+  </div>
 }
 
 /** Static preview mounts a separate browsing context so a mode change retires running scripts. */

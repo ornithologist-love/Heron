@@ -1,0 +1,29 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<script>
+if (window.parent !== window && window.origin === 'null') {
+  window.addEventListener('message', function render(event) {
+    if (event.source !== window.parent || event.origin !== location.origin) return
+    const { html, assets } = event.data ?? {}
+    if (typeof html !== 'string' || !Array.isArray(assets)) return
+    window.removeEventListener('message', render)
+    // Local asset Blob URLs must be created inside this opaque origin.
+    const urls = new Map(assets.map(({ kind, reference, text }) => [kind + ':' + reference,
+      URL.createObjectURL(new Blob([text], { type: kind === 'script' ? 'application/javascript' : 'text/css' }))]))
+    let output = html
+    if (urls.size) {
+      const parsed = new DOMParser().parseFromString(html, 'text/html')
+      for (const node of parsed.querySelectorAll('script[src], link[rel~="stylesheet" i][href]')) {
+        const script = node.localName === 'script'
+        const attribute = script ? 'src' : 'href'
+        const url = urls.get((script ? 'script:' : 'stylesheet:') + node.getAttribute(attribute))
+        if (url) node.setAttribute(attribute, url)
+      }
+      output = '<!doctype html>' + parsed.documentElement.outerHTML
+    }
+    document.open()
+    document.write(output)
+    document.close()
+  })
+}
+</script>

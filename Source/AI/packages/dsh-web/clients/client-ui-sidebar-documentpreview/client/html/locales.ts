@@ -1,9 +1,13 @@
-/** Locale-owned HTML implementation name and iframe status text. */
+﻿/** Locale-owned HTML implementation name and iframe status text. */
 export const zh = {
   title: 'HTML',
   frame: 'HTML 文档预览',
   loading: '文档渲染中...',
   failed: '无法预览这份 HTML 文档',
+  staticNotice: '静态预览不会运行脚本；请仅对可信文件开启交互预览。',
+  interactiveNotice: '此文档正在隔离环境中运行脚本。',
+  enableInteractive: '开启交互预览',
+  returnToStatic: '返回静态预览',
 } satisfies Record<string, string>
 
 /** HTML renderer dictionary keys. */
@@ -15,6 +19,10 @@ export const en = {
   frame: 'HTML document preview',
   loading: 'Rendering document...',
   failed: 'This HTML document could not be previewed.',
+  staticNotice: 'Static preview does not run scripts. Enable interactive preview only for files you trust.',
+  interactiveNotice: 'This document is running scripts in an isolated frame.',
+  enableInteractive: 'Enable interactive preview',
+  returnToStatic: 'Return to static preview',
 } satisfies Record<HtmlPreviewKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -26,6 +34,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...en,
   'title': 'HTML',
   'frame': 'HTMLドキュメントのプレビュー',
   'loading': 'ドキュメントをレンダリング中...',
@@ -34,6 +43,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...en,
   title: 'HTML',
   frame: 'Vista previa del documento HTML',
   loading: 'Representando documento...',
@@ -42,6 +52,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...en,
   title: 'HTML',
   frame: 'Aperçu du document HTML',
   loading: 'Rendu du document...',
@@ -50,6 +61,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...en,
   title: 'HTML',
   frame: 'Vorschau des HTML-Dokuments',
   loading: 'Dokument wird gerendert...',
@@ -58,6 +70,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...en,
   title: 'HTML',
   frame: 'Предварительный просмотр HTML-документа',
   loading: 'Оформление документа...',
@@ -66,6 +79,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...en,
   title: 'HTML',
   frame: 'Pré-visualização do documento HTML',
   loading: 'Renderizando documento...',

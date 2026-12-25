@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/ARCHITECTURE.md
+﻿// Anchor: Docs/architecture/ARCHITECTURE.md
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -16,6 +16,31 @@ import { zstdCompressSync } from 'node:zlib'
 const dll = runtimeBinary({ override: process.env.HERON_TEST_RUNTIME_DLL })
 
 const webOptions = { timeout: 35000 }
+
+// Anchor: Docs/architecture/ARCHITECTURE.md#html-文档预览
+test('only the isolated HTML preview response permits document scripts', webOptions, async t => {
+  const state = await mkdtemp(path.join(tmpdir(), 'maf-html-preview-'))
+  const child = spawn('dotnet', [dll, '--web', '--state-dir', state], {
+    windowsHide: true, signal: t.signal, env: { ...Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => !/HERON_|PROXY|TOKEN|API_KEY/i.test(key))), HOME: state, USERPROFILE: state, LOCALAPPDATA: state },
+  })
+  const closed = once(child, 'close')
+  t.after(async () => { child.stdin.end(); await closed; await rm(state, { recursive: true, force: true }) })
+  const [line] = await once(createInterface({ input: child.stdout }), 'line')
+  const { origin } = new URL(JSON.parse(line).url)
+  const host = await fetch(origin + '/index.html')
+  const frame = await fetch(origin + '/html-preview-frame.html')
+  assert.equal(host.status, 200)
+  assert.equal(frame.status, 200)
+  const hostPolicy = host.headers.get('content-security-policy')
+  const framePolicy = frame.headers.get('content-security-policy')
+  assert.match(hostPolicy, /default-src 'self'/)
+  assert.doesNotMatch(hostPolicy, /(?:^|;)\s*script-src[^;]*'unsafe-inline'/)
+  assert.match(framePolicy, /(?:^|;)\s*sandbox allow-scripts\s*(?:;|$)/)
+  assert.match(framePolicy, /frame-ancestors 'self'/)
+  assert.match(framePolicy, /default-src 'none'/)
+  await Promise.all([host.text(), frame.text()])
+})
 
 const patch = body => ['apply_patch', { input: '*** Begin Patch\n' + body + '\n*** End Patch' }]
 const readFruit = ['exec_command', { cmd: 'cat fruit.txt' }]
