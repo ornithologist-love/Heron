@@ -46,6 +46,10 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog
     private readonly Dictionary<string, (string Owner, ClientPluginPage Page)> _pages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Owner, ClientPluginCommand Command)> _commands = new(StringComparer.OrdinalIgnoreCase);
     public event Action? Changed;
+    public ClientPluginPage? FirstVisiblePage(string owner) => !IsOwnerVisible(owner) ? null : _pages.Values
+        .Where(p => string.Equals(p.Owner, owner, StringComparison.OrdinalIgnoreCase))
+        .Select(p => p.Page).OrderBy(p => p.Order).ThenBy(p => p.Id).FirstOrDefault();
+
     public IReadOnlyList<ClientPluginPage> AllPages => _pages.Values.Select(p => p.Page).OrderBy(p => p.Order).ThenBy(p => p.Id).ToArray();
     public IReadOnlyList<ClientPluginPage> Pages => _pages.Values.Where(p => IsOwnerVisible(p.Owner)).Select(p => p.Page).OrderBy(p => p.Order).ThenBy(p => p.Id).ToArray();
     public IReadOnlyList<ClientPluginCommand> Commands => _commands.Values.Where(c => IsOwnerVisible(c.Owner)).Select(c => c.Command).ToArray();

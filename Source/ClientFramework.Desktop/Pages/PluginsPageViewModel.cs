@@ -40,6 +40,9 @@ public partial class PluginsPageViewModel : ViewModelBase
         _filter = filter;
     }
 
+    // Hosts opt in to version metadata and page shortcuts; generic feature toggles remain unchanged.
+    protected virtual PluginStatusRow CreateRow(PluginStatus status, Func<string, bool, Task> change) => new(status, change);
+
     public ObservableCollection<PluginStatusRow> Plugins { get; } = [];
 
     [ObservableProperty] private string _message = "";
@@ -51,7 +54,7 @@ public partial class PluginsPageViewModel : ViewModelBase
         foreach (var item in _getStatus())
         {
             if (_filter != null && !_filter(item)) continue;
-            Plugins.Add(new(item, ChangeFeatureAsync));
+            Plugins.Add(CreateRow(item, ChangeFeatureAsync));
         }
         Message = _getError() ?? _getRecoveryMessage()
             ?? "开关立即隐藏或恢复功能；正在运行的任务继续，关闭的插件重启后不再加载。";
@@ -108,6 +111,13 @@ public sealed partial class PluginStatusRow : ObservableObject
             if (_change != null) await _change(Id, enabled);
         });
     }
+
+    public string VersionText { get; init; } = "";
+    public bool HasVersion => !string.IsNullOrEmpty(VersionText);
+    public string PendingVersionText { get; init; } = "";
+    public bool HasPendingVersion => !string.IsNullOrEmpty(PendingVersionText);
+    public IRelayCommand? OpenCommand { get; init; }
+    public bool HasOpenCommand => OpenCommand != null;
 
     public string Id => _status.Id;
     public string Name => string.IsNullOrWhiteSpace(_status.DisplayName) ? _status.Id : _status.DisplayName;

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Heron.ClientFramework.Plugins;
 
 namespace Heron.ClientFramework.Runtime;
@@ -98,6 +98,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     public bool IsActivated => _runtime != null;
     private PluginVersionStore ActivationStore => _localStore ?? _store;
     public bool HasPendingUpdate => ActivationStore.ReadState().Pending != null;
+    public IReadOnlyList<PluginLockEntry> PendingLocalPlugins => _localStore?.ReadState().Pending ?? [];
 
     public IReadOnlyList<PluginStatus> Status => _runtime?.GetStatus().Select(s =>
     {
@@ -154,8 +155,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         if (_options.AllowLocalPlugins)
         {
             _localStore = new PluginVersionStore(Path.Combine(_options.PluginsRoot, edition.Name, "local"));
-            var bundledIds = builtin.Select(package => package.Manifest.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            _localPlugins = new ClientLocalPlugins(_localStore, selection, bundledIds, policy.HostApi, _options.Text);
+            _localPlugins = new ClientLocalPlugins(_localStore, selection, builtin.Select(package => package.Manifest.Id), policy.HostApi, _options.Text);
             selection = _localPlugins.SelectStartup();
         }
         var packages = selection.Packages;
