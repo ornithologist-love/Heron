@@ -67,3 +67,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## LobeHub Icons & Simple Icons
+
+The monochrome AI tool silhouettes packed into `Assets/Icons/AITools.png` (`AGY`, `ClaudeCode`,
+`Codex`, `Cursor`, `OpenAI`, `DeepSeek`) are derived from the SVG brand marks distributed under
+MIT (LobeHub Icons) and CC0 1.0 (Simple Icons), matching the web model logos in `Source/AI`.
