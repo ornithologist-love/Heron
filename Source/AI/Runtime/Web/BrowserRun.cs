@@ -50,6 +50,8 @@ internal sealed record WebItem(string Role, string Text, string? ID = null, stri
     long? Started = null, long? Ended = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceCommandId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WebAgent? Agent { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AppliedPatch? Patch { get; init; }

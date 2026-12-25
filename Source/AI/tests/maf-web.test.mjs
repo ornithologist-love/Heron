@@ -1964,8 +1964,13 @@ test('switching model during compression keeps the old request and resumes the c
   await send('old fruit')
   await send('recent fruit')
   const compact = call(chat + '/compact', {})
+  let commandId
   try {
     assert.equal(await Promise.race([started.promise, compact.then(r => r.status)]), 'gpt-mock')
+    const live = await until(s => Boolean(s.manualCompaction))
+    commandId = live.manualCompaction.commandId
+    assert.ok(commandId)
+    assert.equal(live.chat.active, null)
     assert.equal((await call(chat + '/configuration', { model })).status, 200)
   } finally { resume.resolve() }
   const response = await compact
@@ -1973,9 +1978,12 @@ test('switching model during compression keeps the old request and resumes the c
   const compacted = await response.json()
   assert.equal(compacted.model, model)
   assert.ok(compacted.contextTokens > 0)
+  const settled = await until(s => s.rounds.at(-1)?.items.some(i => i.sourceCommandId === commandId))
+  assert.equal(settled.manualCompaction ?? null, null)
   await restart()
   const markers = (await until(s => !s.chat.active)).rounds.at(-1).items.filter(i => i.role === 'compaction')
   assert.deepEqual(markers.map(i => i.text), ['orchard checkpoint'])
+  assert.equal(markers[0].sourceCommandId, commandId)
   await send('continue')
   assert.equal(seen.at(-1).model, 'claude-mock')
   const messages = JSON.stringify(seen.at(-1).messages)

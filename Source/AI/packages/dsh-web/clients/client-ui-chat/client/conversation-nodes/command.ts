@@ -132,17 +132,19 @@ function compactSummary(match: ConversationMatch | undefined, checkpoint: Conver
 
 function fallbackState(context: ConversationNodeContext<CommandState>): CommandState | undefined {
   const done = context.matches.find(match => match.event.type === 'command/done')
-  const checkpoint = context.matches.find(match => compactSource(match.event) !== undefined)
   const summary = context.matches.find(match => match.event.type === 'compaction/summary')
+  const checkpoint = context.matches.find(match => compactSource(match.event) !== undefined)
+    ?? (summary !== undefined && isCommittedCompaction(summary) ? summary : undefined)
   if (checkpoint === undefined) return done === undefined ? undefined : { command: commandFromDone(done) }
-  const source = compactSource(checkpoint.event)
-  if (source?.sourceCommandId === undefined) return done === undefined ? undefined : { command: commandFromDone(done) }
+  const commandId = compactSource(checkpoint.event)?.sourceCommandId
+    ?? (checkpoint.event.type === 'compaction/summary' ? checkpoint.event.data.sourceCommandId : undefined)
+  if (commandId === undefined) return done === undefined ? undefined : { command: commandFromDone(done) }
   const fallbackCommand = done === undefined
     ? {
       kind: 'command' as const,
       seq: checkpoint.event.seq,
       time: checkpoint.event.time,
-      commandId: source.sourceCommandId,
+      commandId,
       name: 'compact',
       args: null,
       outcome: null,
@@ -155,6 +157,11 @@ function fallbackState(context: ConversationNodeContext<CommandState>): CommandS
   }
 }
 
+/** Heron commits a summary without replacing any visible messages. */
+function isCommittedCompaction({ event }: ConversationMatch): boolean {
+  return event.type === 'compaction/summary' && 'committed' in event.data && event.data.committed === true
+}
+
 /**
  * Fold shared compaction evidence into a Definition-owned State.
  * @param state - current business State carrying optional compaction evidence.
@@ -165,7 +172,9 @@ export function updateCompactionState<State extends CompactionEvidence>(
   state: State,
   match: ConversationMatch,
 ): State {
-  if (match.event.type === 'compaction/summary') return { ...state, summary: match }
+  if (match.event.type === 'compaction/summary') {
+    return { ...state, summary: match, ...isCommittedCompaction(match) ? { checkpoint: match } : {} }
+  }
   if (compactSource(match.event) !== undefined) return { ...state, checkpoint: match }
   return state
 }

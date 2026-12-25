@@ -198,13 +198,35 @@ class Journal {
   }
 
   checkpoints = new Set()
+  manualCompaction = null
+
+  startManualCompaction({ commandId, started }) {
+    this.manualCompaction = commandId
+    this.event('command/run', { commandId, name: 'compact' }, started)
+    this.event('compaction/start', { compactionId: commandId, sourceCommandId: commandId, turn: null }, started)
+  }
+
+  endManualCompaction(commandId, status, time) {
+    this.event('compaction/end', { compactionId: commandId, sourceCommandId: commandId, status }, time)
+    this.event('command/done', { commandId, kind: status === 'completed' ? 'success' : 'error' }, time)
+    this.manualCompaction = null
+  }
+
   checkpoint(item) {
-    const compactionId = item.id
-    if (this.checkpoints.has(compactionId)) return
-    this.checkpoints.add(compactionId)
-    this.event('compaction/start', { compactionId, turn: item.status === 'manual' ? null : this.turn })
-    this.event('compaction/summary', { compactionId, committed: true, summary: [{ type: 'text', text: item.text }] })
-    this.event('compaction/end', { compactionId, status: 'completed' })
+    if (this.checkpoints.has(item.id)) return
+    this.checkpoints.add(item.id)
+    const commandId = item.sourceCommandId
+    const summary = [{ type: 'text', text: item.text }]
+    if (commandId) {
+      if (this.manualCompaction !== commandId) this.startManualCompaction({ commandId, started: item.started })
+      this.event('compaction/summary', { compactionId: commandId, sourceCommandId: commandId, committed: true, summary }, item.ended)
+      this.endManualCompaction(commandId, 'completed', item.ended)
+    } else {
+      const compactionId = item.id
+      this.event('compaction/start', { compactionId, turn: item.status === 'manual' ? null : this.turn })
+      this.event('compaction/summary', { compactionId, committed: true, summary })
+      this.event('compaction/end', { compactionId, status: 'completed' })
+    }
   }
 
   append(round, source) {
@@ -348,6 +370,11 @@ class Journal {
       this.append({ id: 'seed', started: data.rounds[0]?.started ?? data.chat.updated,
         items: data.seed, status: 'completed', seed: true }, source)
     }
+    const operation = data.manualCompaction
+    const pending = this.manualCompaction
+    const hasCheckpoint = pending !== null && data.rounds.some(round => round.items.some(item => item.sourceCommandId === pending))
+    if (pending !== null && pending !== operation?.commandId && !hasCheckpoint)
+      this.endManualCompaction(pending, 'failed', Date.now())
     for (const [offset, round] of data.rounds.entries()) {
       if (data.from + offset >= this.completed) {
         const selected = round.selection
@@ -356,6 +383,7 @@ class Journal {
       // A manual checkpoint can land after turn/end. Never replay the turn.
       for (const item of round.items) if (item.role === 'compaction' && item.status === 'manual') this.checkpoint(item)
     }
+    if (operation && this.manualCompaction !== operation.commandId) this.startManualCompaction(operation)
     if (first) {
       this.open = true
       if (this.todos) projections.values.todos = this.todos
@@ -650,12 +678,8 @@ export function installSessions(ctx, host) {
         await prompt({ requestId: commandId, sessionId, content: [{ type: 'text', text: line }, ...attachments] })
       } else if (name === 'compact') {
         if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')
-        const notices = scope?.get('conversation')?.input.for(scope).notices
-        notify('info', '正在压缩上下文…')
-        const progress = notices?.getSnapshot()
         try {
           publish(await api('chats/' + get(sessionId).id + '/compact', {}))
-          if (notices && notices.getSnapshot() === progress) notices.set(null)
         } catch (error) {
           notify('error', error.message)
           return { commandId, result: { kind: 'error', text: error.message } }

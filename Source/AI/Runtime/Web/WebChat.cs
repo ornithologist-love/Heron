@@ -116,6 +116,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
 
     private bool _compacting;
+    private (string CommandId, long Started)? _manualCompaction;
     internal WebChat? Continuation { get; set; }
     private string? _historySuggestion;
     private string SelectedModel(bool remote) => remote ? document.Model : _historySuggestion ?? document.Model;
@@ -222,6 +223,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         ChatDocument original;
         ChannelModel model;
         var id = Guid.NewGuid().ToString();
+        var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         lock (Sync)
         {
             // Capture the execution model once. The picker configures the next turn.
@@ -234,6 +236,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
             settings.ValidateChatScope(original, model);
             _compacting = true;
+            _manualCompaction = (id, started);
+            Changed();
         }
         try
         {
@@ -267,13 +271,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 store.Stage(store.Previous with { Session = updated, Model = model.Provider.Model });
                 store.Commit();
                 document.ContextTokens = pressure;
-                document.Rounds[^1].Items.Add(new("compaction", compactor.Summary!, store.ID, Status: "manual"));
+                document.Rounds[^1].Items.Add(new("compaction", compactor.Summary!, store.ID, Status: "manual", Started: started,
+                    Ended: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) { SourceCommandId = id });
                 Save();
-                Changed();
+                _manualCompaction = null;
                 return Summary();
             }
         }
-        finally { lock (Sync) _compacting = false; }
+        finally { lock (Sync) { _compacting = false; _manualCompaction = null; Changed(); } }
     }
 #pragma warning restore MAAI001
 
@@ -866,7 +871,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 {
                     images = document.Attachments.Keys.Where(projected.Add).ToDictionary(id => id, ImageReferences),
                     chat = Summary(remote: canView != null), from, rounds = document.Rounds.Skip(from), opens = _opens.ToArray(),
-                    seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets
+                    seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets,
+                    manualCompaction = _manualCompaction is { } operation ? new { operation.CommandId, operation.Started } : null
                 }, Bridge.Json);
                 _opens.Clear();
                 first = false;

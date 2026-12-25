@@ -1,4 +1,4 @@
-﻿// Anchor: Docs/architecture/HOST-INTEGRATION.md
+// Anchor: Docs/architecture/HOST-INTEGRATION.md
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import path from 'node:path'
@@ -258,6 +258,72 @@ test('a manual checkpoint arriving after turn end renders once without replaying
     ['compaction/start', 1234], ['compaction/summary', 1234], ['compaction/end', 1234],
   ])
   await fresh.cancel()
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
+test('live and replayed manual compaction settle the same native command node', async () => {
+  const { installSessions, commandDefinition, compactionDefinition } = await sidebarModule(`
+    export { installSessions } from '../../../bridge/session.js'
+    export { commandDefinition } from '../../client-ui-chat/client/conversation-nodes/command.ts'
+    export { compactionDefinition } from '../../client-ui-chat/client/conversation-nodes/compaction.ts'
+  `)
+  const chat = { id: 'orchard', updated: 100, model: 'sample' }
+  const round = { id: 'first', started: 100, ended: 200, status: 'completed', items: [{ role: 'user', text: 'fruit' }] }
+  let follow
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, accept) { follow = accept; follow({ chat, from: 0, rounds: [round] }); return () => {} },
+  }
+  installSessions({ provide() {} }, host)
+  const open = () => host.remote.session.follow({ address: { sessionId: chat.id } }, new AbortController().signal).getReader()
+  const live = open()
+  await live.read()
+  const accepts = operation => follow({ chat, from: 0, rounds: [round], manualCompaction: operation })
+  const matches = []
+  let state
+  async function readCommand(commandId, count) {
+    for (let i = 0; i < count; i++) {
+      const { event } = (await live.read()).value
+      const match = commandDefinition.match(event)
+      assert.equal(match?.id, commandId)
+      assert.equal(compactionDefinition.match(event), null)
+      const entry = { event }
+      matches.push(entry)
+      state = match.role === 'start' ? commandDefinition.start({}, entry) : commandDefinition.update({ state }, entry)
+    }
+    return commandDefinition.buildViewNode({ state, matches, id: commandId })
+  }
+  accepts({ commandId: 'failed', started: 300 })
+  assert.equal((await readCommand('failed', 2)).data.command.outcome, null)
+  accepts(null)
+  const rejected = await readCommand('failed', 2)
+  assert.equal(rejected.data.command.outcome.kind, 'error')
+  assert.equal(rejected.data.compaction, null)
+  accepts({ commandId: 'compact', started: 400 })
+  const pending = await readCommand('compact', 2)
+  assert.equal(pending.kind, 'manual-compaction')
+  assert.equal(pending.data.command.outcome, null)
+  round.items.push({ role: 'compaction', id: 'checkpoint', sourceCommandId: 'compact',
+    status: 'manual', started: 400, ended: 500, text: 'saved summary' })
+  accepts(null)
+  accepts(null)
+  const completed = await readCommand('compact', 3)
+  assert.equal(completed.data.command.commandId, pending.data.command.commandId)
+  assert.equal(completed.data.command.outcome.kind, 'success')
+  assert.equal(completed.data.compaction.summary, 'saved summary')
+  accepts({ commandId: 'another', started: 600 })
+  await readCommand('another', 2) // No duplicate settlement from the repeated snapshot.
+  await live.cancel()
+
+  const replay = open()
+  const { records } = (await replay.read()).value
+  await replay.cancel()
+  const replayMatches = records.filter(({ event }) => commandDefinition.match(event)?.id === 'compact')
+  const restored = commandDefinition.buildViewNode({ matches: replayMatches, id: 'compact' })
+  assert.equal(restored.data.compaction.summary, completed.data.compaction.summary)
+  assert.equal(restored.data.command.outcome.kind, 'success')
+  assert.ok(records.every(({ event }) => compactionDefinition.match(event) === null))
 })
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
