@@ -78,6 +78,8 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 `NodeGraphCanvas` 接收原生节点及以节点下标为端点的连线。`LayeredGraphLayout` 将无环依赖从左向右分层，同一层及不同连通分量的节点互不重叠，布局相同时按声明顺序排布。带回路的历史图也应能完成布局。条件边与普通边分别绘制，选中节点时突出与它直接相连的边。
 
+`GraphRowPacking.Pack` 是分层布局共用的单轴避让算法。传入按需保留的节点顺序、期望中心、实际尺寸和最小间距；它移动有碰撞的区间，保留顺序并满足最小间距，无碰撞时保留期望位置。调用方可用子树尺寸代替单节点尺寸。
+
 ## 窗口外壳控件
 
 `Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
