@@ -3,7 +3,7 @@ using Heron.ClientControls.Text;
 
 namespace Heron.Pregel.Avalonia.Views;
 
-/// <summary>Native read-only artifact source preview; no browser or additional grammar runtime.</summary>
+/// <summary>Native read-only artifact source preview using the shared text and syntax surface.</summary>
 public sealed class AutomationArtifactCodeView : TextCanvas
 {
     public static readonly StyledProperty<string?> SourceTextProperty =

@@ -45,17 +45,17 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
     [ObservableProperty] private string _directory = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private string _message = "";
     [ObservableProperty] private AutomationArtifactItem? _selectedFile;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText))] private string _previewText = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(HasJsonSource), nameof(CanToggleMarkdown), nameof(ShowMarkdownPreview), nameof(ShowTextPreview))] private string? _jsonSource;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(PreviewExtension), nameof(ShowMarkdownPreview), nameof(ShowTextPreview))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(MarkdownDocumentText))] private string _previewText = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(HasJsonSource), nameof(CanToggleMarkdown), nameof(ShowMarkdownSource), nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(ShowTextLineNumberOption))] private string? _jsonSource;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayText), nameof(PreviewExtension), nameof(ShowMarkdownDocument), nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(ShowCodePreview), nameof(ShowTextLineNumberOption))]
     private bool _showJsonSource;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(PreviewExtension))] private bool _isJsonString;
     [ObservableProperty] private bool _showLineNumbers;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private string _previewNotice = "";
     [ObservableProperty] private IImage? _previewImage;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(CanToggleMarkdown))] private bool _isMarkdown;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTextPreview))] private bool _isText;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(MarkdownButtonText))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(MarkdownDocumentText), nameof(ShowMarkdownDocument), nameof(ShowMarkdownSource), nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(ShowCodePreview), nameof(ShowTextLineNumberOption), nameof(CanToggleMarkdown))] private bool _isMarkdown;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTextPreview), nameof(ShowCodePreview), nameof(ShowTextLineNumberOption))] private bool _isText;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowMarkdownSource), nameof(ShowMarkdownPreview), nameof(ShowTextPreview), nameof(ShowTextLineNumberOption), nameof(MarkdownButtonText))]
     private bool _renderMarkdown = true;
     [ObservableProperty] private bool _isImage;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreviewStatus))] private bool _isPreviewLoading;
@@ -63,9 +63,14 @@ public sealed partial class AutomationArtifactsViewModel : ViewModelBase, IDispo
     public bool HasJsonSource => JsonSource != null;
     public bool CanToggleMarkdown => IsMarkdown && !HasJsonSource;
     public string DisplayText => ShowJsonSource && JsonSource != null ? JsonSource : PreviewText;
+    public string MarkdownDocumentText => IsMarkdown ? PreviewText : "";
     public string PreviewExtension => IsJsonString && !ShowJsonSource ? ".txt" : SelectedFile?.Extension ?? "";
-    public bool ShowMarkdownPreview => IsMarkdown && !ShowJsonSource && (HasJsonSource || RenderMarkdown);
+    public bool ShowMarkdownDocument => IsMarkdown && !ShowJsonSource;
+    public bool ShowMarkdownSource => CanToggleMarkdown && !RenderMarkdown;
+    public bool ShowMarkdownPreview => ShowMarkdownDocument && !ShowMarkdownSource;
     public bool ShowTextPreview => IsText || (IsMarkdown && !ShowMarkdownPreview);
+    public bool ShowCodePreview => ShowTextPreview && !ShowMarkdownDocument;
+    public bool ShowTextLineNumberOption => ShowCodePreview || ShowMarkdownSource;
     public string MarkdownButtonText => RenderMarkdown ? "原文" : "渲染";
 
     [RelayCommand]

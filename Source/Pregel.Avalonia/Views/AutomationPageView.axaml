@@ -6,6 +6,7 @@
              xmlns:buttons="using:Heron.ClientControls.Buttons"
              xmlns:dialogs="using:Heron.ClientControls.Dialogs"
              xmlns:views="using:Heron.Pregel.Avalonia.Views"
+             xmlns:markdownText="using:Heron.ClientControls.Text"
              xmlns:layout="using:Heron.ClientControls.Layout"
              x:Class="Heron.Pregel.Avalonia.Views.AutomationPageView"
              x:Name="AutomationPage"
@@ -984,9 +985,8 @@
                                 </ItemsControl>
                               </Expander>
                               <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="16">
-                                <ScrollViewer MaxHeight="480" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                  <views:AutomationArtifactMarkdownView Markdown="{Binding ReviewContent}" />
-                                </ScrollViewer>
+                                <markdownText:RenderAsEdit MaxHeight="480" IsReadOnly="True"
+                                                           Text="{Binding ReviewContent, Mode=OneWay}" AutomationProperties.Name="审核报告" />
                               </Border>
                             </StackPanel>
                             <StackPanel Spacing="10" DataContext="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext)}" x:DataType="vm:AutomationPageViewModel">
