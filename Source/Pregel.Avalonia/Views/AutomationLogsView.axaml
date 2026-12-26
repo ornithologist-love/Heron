@@ -1,17 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Heron.Pregel.Avalonia.ViewModels"
-             xmlns:views="using:Heron.Pregel.Avalonia.Views"
+             xmlns:text="using:Heron.ClientControls.Text"
              xmlns:fi="using:FluentIcons.Avalonia"
              x:Class="Heron.Pregel.Avalonia.Views.AutomationLogsView"
              x:DataType="vm:AutomationLogsViewModel">
-  <UserControl.Resources>
-    <ResourceDictionary>
-      <ResourceDictionary.MergedDictionaries>
-        <ResourceInclude Source="avares://AvaloniaEdit/Themes/Base.xaml" />
-      </ResourceDictionary.MergedDictionaries>
-    </ResourceDictionary>
-  </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="Button.logIcon">
       <Setter Property="Width" Value="28" />
@@ -45,9 +38,9 @@
       </Grid>
     </Border>
     <Grid Grid.Row="1" Margin="12,10,8,6">
-      <views:AutomationArtifactCodeView x:Name="LogEditor" Document="{Binding Document}"
-                                       ShowLineNumbers="False" WordWrap="False" FontSize="12"
-                                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+      <text:TextCanvas x:Name="LogEditor" Document="{Binding Document}"
+                       ShowLineNumbers="False" WordWrap="False" FontSize="12"
+                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
       <Button x:Name="BackToLatest" Classes="contentButton buttonSecondary buttonSmall" IsVisible="False"
               Content="↓ 回到最新" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,20"
               Click="BackToLatest_Click" ToolTip.Tip="回到底部，继续跟随新日志" />

@@ -5,14 +5,6 @@
              xmlns:text="using:Heron.ClientControls.Text"
              x:Class="Heron.Pregel.Avalonia.Views.AutomationArtifactsView"
              x:DataType="vm:AutomationArtifactsViewModel">
-  <UserControl.Resources>
-    <ResourceDictionary>
-      <!-- Use the editor's base templates with Semi's existing control theme. -->
-      <ResourceDictionary.MergedDictionaries>
-        <ResourceInclude Source="avares://AvaloniaEdit/Themes/Base.xaml" />
-      </ResourceDictionary.MergedDictionaries>
-    </ResourceDictionary>
-  </UserControl.Resources>
   <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource BgSurfaceBrush}">
     <Border Padding="20,12" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
       <Grid RowDefinitions="32,Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="16" RowSpacing="6">

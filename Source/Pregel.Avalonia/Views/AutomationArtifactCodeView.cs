@@ -32,7 +32,7 @@ public sealed class AutomationArtifactCodeView : TextCanvas
         }
         else if (change.Property == FileExtensionProperty)
         {
-            SetSyntax(FileExtension);
+            SyntaxFileName = FileExtension;
         }
     }
 }

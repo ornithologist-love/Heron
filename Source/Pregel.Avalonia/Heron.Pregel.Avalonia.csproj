@@ -16,7 +16,6 @@
     <PackageReference Include="Avalonia.AvaloniaEdit" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="FluentIcons.Avalonia" />
-    <PackageReference Include="Markdig" />
     <PackageReference Include="Serilog" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">

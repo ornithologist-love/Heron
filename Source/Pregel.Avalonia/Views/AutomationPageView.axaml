@@ -977,7 +977,7 @@
                                       <StackPanel Spacing="4">
                                         <TextBlock Classes="textMeta" Text="{Binding Caption}" />
                                         <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                          <views:AutomationArtifactMarkdownView Markdown="{Binding Content}" />
+                                          <markdownText:SelectableMarkdownTextBlock Markdown="{Binding Content}" Classes="textBody" />
                                         </ScrollViewer>
                                       </StackPanel>
                                     </DataTemplate>
