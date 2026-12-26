@@ -107,6 +107,10 @@ public sealed partial class P4NetTransport : IP4Transport
         CancellationToken token) =>
         ReadFilePathsAsync(context, "files", ["-e", "-m", maxResults.ToString(), fileSpec], token, false, "depotFile");
 
+    public Task<P4Query<IReadOnlyList<string>>> Dirs(P4CallContext context, string dirSpec, CancellationToken token,
+        bool clientMappedOnly = true) =>
+        ReadFilePathsAsync(context, "dirs", clientMappedOnly ? ["-C", dirSpec] : [dirSpec], token, true, "dir");
+
     public async Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token)
     {
         var preview = new P4SyncPreviewAccumulator();

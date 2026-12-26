@@ -105,6 +105,21 @@ public sealed class P4CliTransport : IP4Transport
         return P4Query<IReadOnlyList<string>>.Ok(files);
     }
 
+    public async Task<P4Query<IReadOnlyList<string>>> Dirs(P4CallContext context, string dirSpec, CancellationToken token,
+        bool clientMappedOnly = true)
+    {
+        IReadOnlyList<string> arguments = clientMappedOnly ? ["-ztag", "dirs", "-C", dirSpec] : ["-ztag", "dirs", dirSpec];
+        var result = await Run(context, arguments, token).ConfigureAwait(false);
+        if (result.ExitCode != 0 && !P4ProtocolTolerance.IsBenign(result))
+            return P4Query<IReadOnlyList<string>>.Fail(P4Failure.Classify(result), FirstError(result));
+        var dirs = P4CliRecords.Parse(result.StandardOutput)
+            .Select(record => P4CliRecords.Value(record, "dir"))
+            .Where(dir => !string.IsNullOrWhiteSpace(dir))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return P4Query<IReadOnlyList<string>>.Ok(dirs);
+    }
+
     public async Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token)
     {
         var preview = new P4SyncPreviewAccumulator();

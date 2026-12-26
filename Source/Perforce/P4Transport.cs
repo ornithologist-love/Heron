@@ -191,6 +191,10 @@ public interface IP4Transport : IDisposable
     /// <summary>文件存在性查询（等价 -ztag files -e -m N）。</summary>
     Task<P4Query<IReadOnlyList<string>>> Files(P4CallContext context, string fileSpec, int maxResults, CancellationToken token);
 
+    /// <summary>目录浏览（等价 -ztag dirs [-C] dirSpec）；无子目录（"no such file(s)"）视为空结果而非失败。</summary>
+    Task<P4Query<IReadOnlyList<string>>> Dirs(P4CallContext context, string dirSpec, CancellationToken token, bool clientMappedOnly = true) =>
+        Task.FromResult(P4Query<IReadOnlyList<string>>.Fail(P4FailureKind.Unknown, "当前传输不支持目录浏览。"));
+
     /// <summary>同步预估（等价 -ztag sync -n），返回文件数、字节数与逐文件大小。</summary>
     Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token);
 
