@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -487,5 +488,81 @@ public sealed class RenderAsEditTests
         const string yaml = "---\r\ntitle: 示例\r\n---\r\n";
         Assert.Equal(yaml.Length, RenderAsEdit.GetYamlFrontMatterLength(yaml + "# Title"));
         Assert.Equal(0, RenderAsEdit.GetYamlFrontMatterLength("---\ntitle: incomplete\n"));
+    }
+
+    [Fact]
+    public void TaskItemOmitsBulletAndBlockquoteClosesFencedCode()
+    {
+        var taskDoc = MarkdownLayout.ParseWithTables("- [ ] Task\n- Bullet\n", false);
+        Assert.Contains(taskDoc.Marks, m => m.Start == 0 && m.Replacement == "\u200B" && m.RevealOnCaret);
+        Assert.DoesNotContain(taskDoc.Marks, m => m.Start == 0 && m.Replacement == "•");
+        Assert.Contains(taskDoc.Marks, m => m.Start == 11 && m.Replacement == "•");
+
+        const string quotedFence = "> ```csharp\n> var x = 1;\n> ```\n";
+        var quoted = MarkdownLayout.ParseWithTables(quotedFence, false);
+        var fenceMark = Assert.Single(quoted.Marks, m => m.CodeFence is not null);
+        Assert.Equal(quotedFence.IndexOf("> ```\n", StringComparison.Ordinal), fenceMark.CodeFence!.BodyEnd);
+        Assert.Contains(quoted.Marks, m => m.Replacement == "\u200B" && quotedFence[m.Start..m.End].Trim() == "```");
+    }
+
+    [Fact]
+    public void TableCellTabAfterEditCommitsAndAdvancesToNextCell()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        const string markdown = "| A | B |\r\n| --- | --- |\r\n| one | two |\r\n";
+        var control = new RenderAsEdit { Text = markdown };
+        var window = new Window { Content = control, Width = 520, Height = 320 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var table = Assert.Single(control.GetVisualDescendants().OfType<MarkdownTableView.TableFrame>());
+            var cells = table.GetVisualDescendants()
+                .OfType<Border>()
+                .Select(c => ControlAutomationPeer.CreatePeerForElement(c) as IInvokeProvider)
+                .OfType<IInvokeProvider>()
+                .ToArray();
+            Assert.Equal(4, cells.Length);
+            cells[2].Invoke();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var editBox = Assert.Single(control.GetVisualDescendants().OfType<TextBox>());
+            Assert.Equal("one", editBox.Text);
+            editBox.Text = "edited";
+            editBox.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Tab });
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.Contains("| edited | two |", control.Text);
+            var nextBox = Assert.Single(control.GetVisualDescendants().OfType<TextBox>());
+            Assert.Equal("two", nextBox.Text);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    public void SelectableMarkdownTextBlockBindsThemeResourcesAndSupportsAutolinkAndStrike()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var block = new SelectableMarkdownTextBlock
+        {
+            Markdown = "> Quote\n\n- [x] Done\n- [ ] Todo\n\n`code` ~~old~~ https://example.com"
+        };
+        var window = new Window { Content = block, Width = 420, Height = 200 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var spans = block.Inlines!.OfType<Avalonia.Controls.Documents.Span>().ToArray();
+            var runs = block.Inlines!.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text).ToArray();
+            Assert.Contains("☑ ", runs);
+            Assert.Contains("☐ ", runs);
+            Assert.Contains(spans, s => s.TextDecorations == TextDecorations.Strikethrough);
+            Assert.Contains(spans, s => s.TextDecorations == TextDecorations.Underline);
+            Assert.DoesNotContain(spans, s => s.Background is ISolidColorBrush b && b.Color == Color.Parse("#172033"));
+            Assert.DoesNotContain(spans, s => s.Foreground is ISolidColorBrush b && b.Color == Color.Parse("#60A5FA"));
+        }
+        finally { window.Close(); }
     }
 }

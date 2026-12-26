@@ -10,7 +10,6 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -48,7 +47,7 @@ public sealed class RenderAsEdit : UserControl
     private int[] styledEndPrefix = [];
     private MarkdownLayout.Mark[] replacements = [];
     private MarkdownCodeBlock[] snippets = [];
-    private readonly Dictionary<(string Language, string Text), NativeSyntax.Span[]> codeCache = [];
+    private readonly Dictionary<(string Language, string Text), SyntaxSpan[]> codeCache = [];
     private int codeCacheWeight;
     private IReadOnlyList<MarkdownLayout.TableSpec> tableSpecs = [];
     private bool publishingText;
@@ -58,6 +57,7 @@ public sealed class RenderAsEdit : UserControl
     private Func<string, Bitmap?>? imageResolver;
     private Func<string, IImage?>? mediaResolver;
     private Action? commitPendingEdit;
+    private (int TableIndex, int CellIndex)? pendingTableCell;
     private int[] sectionStarts = [];
     private bool loadingSections;
     private int revealLine;
@@ -106,10 +106,6 @@ public sealed class RenderAsEdit : UserControl
 
     public RenderAsEdit()
     {
-        Resources.MergedDictionaries.Add(new ResourceInclude(new Uri("avares://AvaloniaEdit/"))
-        {
-            Source = new Uri("avares://AvaloniaEdit/Themes/Base.xaml")
-        });
         editor = new TextCanvas(useCodeFontFallback: false)
         {
             IsReadOnly = false,
@@ -197,7 +193,7 @@ public sealed class RenderAsEdit : UserControl
                 FindRequested?.Invoke();
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        ActualThemeVariantChanged += (_, _) => { CommitPendingEdit(); view.Redraw(); };
+        ActualThemeVariantChanged += (_, _) => { CommitPendingEdit(); pendingTableCell = null; tableViews.Clear(); view.Redraw(); };
         AttachedToVisualTree += (_, _) =>
         {
             lastLayoutWidth = Bounds.Width;
@@ -207,6 +203,7 @@ public sealed class RenderAsEdit : UserControl
         {
             revealLine = 0;
             commitPendingEdit = null;
+            pendingTableCell = null;
             revision++;
             ClearBlockCollapses();
             diagramCache.Clear();
@@ -230,6 +227,7 @@ public sealed class RenderAsEdit : UserControl
             var value = Text ?? "";
             if (editor.Text == value) return;
             commitPendingEdit = null;
+            pendingTableCell = null;
             editingDiagram = null;
             diagramCache.Clear();
             codeCache.Clear();
@@ -253,6 +251,7 @@ public sealed class RenderAsEdit : UserControl
         else if (change.Property == ShowSourceProperty || change.Property == IsReadOnlyProperty || change.Property == ShowYamlFrontMatterProperty || change.Property == CompactProperty)
         {
             CommitPendingEdit();
+            pendingTableCell = null;
             if (change.Property == IsReadOnlyProperty && IsReadOnly) editingDiagram = null;
             editor.Padding = Compact ? new Thickness(6, 4, 6, 6) : new Thickness(18, 12, 18, 20);
             editor.FontSize = Compact ? 13 : 14;
@@ -481,9 +480,9 @@ public sealed class RenderAsEdit : UserControl
         return lo;
     }
 
-    private NativeSyntax.Span[]? CachedCode(string language, string text) => codeCache.GetValueOrDefault((language, text));
+    private SyntaxSpan[]? CachedCode(string language, string text) => codeCache.GetValueOrDefault((language, text));
 
-    private void PublishCode(string language, string text, NativeSyntax.Span[] spans, int start, int end)
+    private void PublishCode(string language, string text, SyntaxSpan[] spans, int start, int end)
     {
         // Reuse unchanged snippet results after a Markdown reparse, with a bounded per-document cache.
         var weight = text.Length * sizeof(char) + spans.Length * 12;
@@ -657,16 +656,17 @@ public sealed class RenderAsEdit : UserControl
                 diagramCache.Add(source, preview);
             }
         }
-        var foreground = Brush("TextDefaultBrush", editor.Foreground ?? Brushes.Gray);
-        var secondary = Brush("TextSecondaryBrush", foreground);
+        var foreground = Brush("FgDefaultBrush", editor.Foreground ?? Brushes.Gray);
+        var secondary = Brush("FgSecondaryBrush", foreground);
         var border = Brush("BorderDefaultBrush", Brushes.Gray);
-        var surface = Brush("SubPanelBgBrush", editor.Background ?? Brushes.Transparent);
+        var surface = Brush("BgSurfaceBrush", editor.Background ?? Brushes.Transparent);
+        var groupFill = Brush("BgSurfaceSubtleBrush", surface);
         var accent = Brush("AccentBrush", Brushes.SteelBlue);
         Control body;
         if (preview.Graph is { } graph)
         {
             var canvas = new MarkdownMermaid.Canvas(preview, editor.FontFamily, foreground, secondary, surface,
-                Brush("SurfaceMutedBrush", surface), secondary, accent) { Width = graph.Width, Height = graph.Height };
+                groupFill, secondary, accent) { Width = graph.Width, Height = graph.Height };
             AutomationProperties.SetName(canvas, $"Mermaid {(preview.StateDiagram ? "状态图" : "流程图")}，{graph.Nodes.Count} 个节点，{graph.Edges.Count} 条连线");
             body = new ScrollViewer { Content = canvas, MaxHeight = 360, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -762,19 +762,30 @@ public sealed class RenderAsEdit : UserControl
             {
                 var width = owner.Bounds.Width > 0 ? owner.Bounds.Width : 520;
                 var revision = owner.revision;
-                if (!owner.tableViews.TryGetValue(marker.TableIndex, out var tableControl))
+                var initialEditCell = -1;
+                if (owner.pendingTableCell is { } pending && pending.TableIndex == marker.TableIndex)
+                {
+                    initialEditCell = pending.CellIndex;
+                    owner.pendingTableCell = null;
+                }
+                if (initialEditCell >= 0 || !owner.tableViews.TryGetValue(marker.TableIndex, out var tableControl))
                 {
                     tableControl = MarkdownTableView.Build(
                         owner.editor.Text,
                         owner.tableSpecs[marker.TableIndex],
                         Math.Max(1, width - owner.editor.Padding.Left - owner.editor.Padding.Right - 18),
                         owner.Compact,
-                        owner.IsReadOnly ? null : (start, end, text) =>
+                        owner.IsReadOnly ? null : (start, end, text, nextCell) =>
                         {
-                            if (owner.revision == revision) owner.editor.Document.Replace(start, end - start, text);
+                            if (owner.revision == revision)
+                            {
+                                if (nextCell >= 0) owner.pendingTableCell = (marker.TableIndex, nextCell);
+                                owner.editor.Document.Replace(start, end - start, text);
+                            }
                         },
                         commit => { if (owner.revision == revision) owner.commitPendingEdit = commit; },
-                        owner.CommitPendingEdit);
+                        owner.CommitPendingEdit,
+                        initialEditCell);
                     if (!owner.IsReadOnly) owner.tableViews[marker.TableIndex] = tableControl;
                 }
                 return new InlineObjectElement(marker.End - marker.Start, tableControl);
@@ -908,12 +919,12 @@ public sealed class RenderAsEdit : UserControl
                     if (mark.Heading > 0)
                     {
                         props.SetFontRenderingEmSize(mark.Heading switch { 1 => 24, 2 => 20, 3 => 17, _ => 15.5 });
-                        props.SetForegroundBrush(owner.Brush("TextPrimaryBrush", Brushes.Black));
+                        props.SetForegroundBrush(owner.Brush("FgPrimaryBrush", Brushes.Black));
                     }
-                    if (mark.Bold || mark.Italic || mark.Code || mark.CodeHeader)
+                    if (mark.Bold || mark.Italic || mark.Code)
                         props.SetTypeface(new Typeface(mark.Code ? CodeFonts.Mono : font.FontFamily,
                             mark.Italic ? FontStyle.Italic : font.Style,
-                            mark.Bold || mark.CodeHeader ? FontWeight.SemiBold : font.Weight,
+                            mark.Bold ? FontWeight.SemiBold : font.Weight,
                             font.Stretch));
                     if (mark.Quote)
                         props.SetForegroundBrush(owner.Brush("FgSecondaryBrush", Brushes.Gray));
@@ -924,11 +935,6 @@ public sealed class RenderAsEdit : UserControl
                     }
                     if (mark.HorizontalRule)
                         props.SetForegroundBrush(owner.Brush("DividerBrush", Brushes.Gray));
-                    if (mark.CodeHeader)
-                    {
-                        props.SetForegroundBrush(owner.Brush("FgLinkBrush", Brushes.Teal));
-                        props.SetFontRenderingEmSize(12);
-                    }
                     if (mark.Code && !mark.CodeBlock)
                         props.SetBackgroundBrush(owner.Brush("BgSurfaceSubtleBrush", Brushes.Transparent));
                     if (mark.Link)

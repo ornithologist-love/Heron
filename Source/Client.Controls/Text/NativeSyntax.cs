@@ -13,15 +13,6 @@ internal static class NativeSyntax
     private static readonly Lazy<bool> Available = new(() => Probe(() => Abi() == 1, false));
     private static readonly SemaphoreSlim Workers = new(2);
 
-    internal enum Kind : uint
-    {
-        Keyword = 1, String, StringSpecial, Escape, Comment, Number, Constant, Function,
-        Type, Parameter, Property, Operator, Punctuation, Tag, Attribute, Namespace, Label, Heading
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal readonly record struct Span(int Start, int End, Kind Kind);
-
     internal static bool IsAvailable => Available.Value;
 
     [DllImport(Library, EntryPoint = "heron_syntax_abi", CallingConvention = CallingConvention.Cdecl)]
@@ -38,11 +29,11 @@ internal static class NativeSyntax
 
     [DllImport(Library, EntryPoint = "heron_syntax_highlight", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
-    private static extern unsafe Span* Highlight(byte* language, nuint languageLength, byte* source, nuint sourceLength, out nuint count);
+    private static extern unsafe SyntaxSpan* Highlight(byte* language, nuint languageLength, byte* source, nuint sourceLength, out nuint count);
 
     [DllImport(Library, EntryPoint = "heron_syntax_free", CallingConvention = CallingConvention.Cdecl)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
-    private static extern unsafe void Free(Span* spans, nuint count);
+    private static extern unsafe void Free(SyntaxSpan* spans, nuint count);
 
     private static T Probe<T>(Func<T> action, T fallback)
     {
@@ -82,11 +73,11 @@ internal static class NativeSyntax
         }, null);
     }
 
-    internal static unsafe Span[]? Parse(string language, string source)
+    internal static unsafe SyntaxSpan[]? Parse(string language, string source)
     {
         if (source.Length == 0) return [];
         if (source.Length > MaxBytes || Encoding.UTF8.GetByteCount(source) > MaxBytes || !IsAvailable) return null;
-        return Probe<Span[]?>(() =>
+        return Probe<SyntaxSpan[]?>(() =>
         {
             var lang = Encoding.UTF8.GetBytes(language);
             var bytes = Encoding.UTF8.GetBytes(source);
@@ -97,12 +88,12 @@ internal static class NativeSyntax
                 try
                 {
                     if (count > (nuint)source.Length) return null;
-                    var spans = new ReadOnlySpan<Span>(result, (int)count).ToArray();
+                    var spans = new ReadOnlySpan<SyntaxSpan>(result, (int)count).ToArray();
                     var previous = 0;
                     foreach (var span in spans)
                     {
                         if (span.Start < previous || span.End <= span.Start || span.End > source.Length ||
-                            span.Kind is < Kind.Keyword or > Kind.Heading) return null;
+                            span.Kind is < SyntaxTokenKind.Keyword or > SyntaxTokenKind.Heading) return null;
                         previous = span.End;
                     }
                     return spans;
@@ -113,14 +104,14 @@ internal static class NativeSyntax
     }
 
     internal static async Task ParseInBackground(string language, string source, CancellationToken cancel,
-        Action<Span[]?> publish, int debounceMilliseconds = 0)
+        Action<SyntaxSpan[]?> publish, int debounceMilliseconds = 0)
     {
         // This method is the only worker entry point. No grammar compilation runs on Avalonia's UI thread.
         try
         {
             if (debounceMilliseconds > 0) await Task.Delay(debounceMilliseconds, cancel).ConfigureAwait(false);
             await Workers.WaitAsync(cancel).ConfigureAwait(false);
-            Span[]? spans;
+            SyntaxSpan[]? spans;
             try { spans = await Task.Run(() => Parse(language, source), cancel).ConfigureAwait(false); }
             finally { Workers.Release(); }
             if (!cancel.IsCancellationRequested)
@@ -129,7 +120,20 @@ internal static class NativeSyntax
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
     }
 
-    internal static IEnumerable<(int Start, int End, string Brush)> OnLine(Span[] spans, int start, int end)
+    internal static string? BrushKey(SyntaxTokenKind kind) => kind switch
+    {
+        SyntaxTokenKind.Keyword or SyntaxTokenKind.Constant or SyntaxTokenKind.Escape or SyntaxTokenKind.Namespace => "SyntaxKeywordBrush",
+        SyntaxTokenKind.Comment => "SyntaxCommentBrush",
+        SyntaxTokenKind.String or SyntaxTokenKind.StringSpecial => "SyntaxStringBrush",
+        SyntaxTokenKind.Number => "SyntaxNumberBrush",
+        SyntaxTokenKind.Function => "SyntaxCallableBrush",
+        SyntaxTokenKind.Type => "SyntaxTypeBrush",
+        SyntaxTokenKind.Property or SyntaxTokenKind.Tag or SyntaxTokenKind.Attribute => "SyntaxFieldBrush",
+        SyntaxTokenKind.Label or SyntaxTokenKind.Heading => "SyntaxFlowBrush",
+        _ => null
+    };
+
+    internal static IEnumerable<(int Start, int End, string Brush)> OnLine(SyntaxSpan[] spans, int start, int end)
     {
         var lo = 0;
         var hi = spans.Length;
@@ -142,19 +146,8 @@ internal static class NativeSyntax
         for (var i = lo; i < spans.Length && spans[i].Start < end; i++)
         {
             var token = spans[i];
-            var brush = token.Kind switch
-            {
-                Kind.Keyword or Kind.Constant or Kind.Escape => "SyntaxKeywordBrush",
-                Kind.Comment => "SyntaxCommentBrush",
-                Kind.String or Kind.StringSpecial => "SyntaxStringBrush",
-                Kind.Number => "SyntaxNumberBrush",
-                Kind.Function => "SyntaxCallableBrush",
-                Kind.Type => "SyntaxTypeBrush",
-                Kind.Property or Kind.Tag or Kind.Attribute => "SyntaxFieldBrush",
-                Kind.Label or Kind.Heading => "SyntaxFlowBrush",
-                _ => null
-            };
-            if (brush is not null) yield return (Math.Max(start, token.Start), Math.Min(end, token.End), brush);
+            if (BrushKey(token.Kind) is { } brush)
+                yield return (Math.Max(start, token.Start), Math.Min(end, token.End), brush);
         }
     }
 }

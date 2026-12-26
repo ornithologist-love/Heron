@@ -111,9 +111,9 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         "go" => Some("go"),
         "java" => Some("java"),
         "c" | "h" => Some("c"),
-        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "inl" | "ipp" | "tpp" | "hlsl" | "hlsli" | "usf" | "ush" => Some("cpp"),
         "cs" | "csx" => Some("csharp"),
-        "json" => Some("json"),
+        "json" | "jsonc" | "jsonl" | "ndjson" | "uproject" | "uplugin" => Some("json"),
         "html" | "htm" => Some("html"),
         "css" => Some("css"),
         "sh" | "bash" | "zsh" => Some("bash"),
@@ -128,18 +128,18 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
 pub fn canonical_language(language: &str) -> Option<&'static str> {
     Some(match language {
         "rs" | "rust" => "rust",
-        "js" | "javascript" | "node" => "javascript",
+        "js" | "javascript" | "mjs" | "cjs" | "node" => "javascript",
         "jsx" => "jsx",
-        "ts" | "typescript" => "typescript",
+        "ts" | "typescript" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
-        "py" | "python" => "python",
+        "py" | "python" | "pyi" => "python",
         "go" => "go",
         "java" => "java",
         "c" => "c",
-        "c++" | "cpp" | "cxx" => "cpp",
-        "c#" | "cs" | "csharp" => "csharp",
-        "json" => "json",
-        "html" => "html",
+        "c++" | "cpp" | "cxx" | "hlsl" | "usf" | "ush" => "cpp",
+        "c#" | "cs" | "csx" | "csharp" => "csharp",
+        "json" | "jsonc" | "json5" | "jsonl" => "json",
+        "html" | "htm" => "html",
         "css" => "css",
         "bash" | "shell" | "sh" | "zsh" | "shellscript" => "bash",
         "md" | "markdown" => "markdown",
@@ -471,6 +471,9 @@ mod tests {
             ("src/main.rs", Some("rust")),
             ("C:\\work\\App.TSX", Some("tsx")),
             ("include/foo.hpp", Some("cpp")),
+            ("Shaders/Private/Lighting.usf", Some("cpp")),
+            ("Engine/Core/Math.inl", Some("cpp")),
+            ("ProjectH.uproject", Some("json")),
             ("Cargo.lock", Some("toml")),
             ("docs/README.md", Some("markdown")),
             ("Makefile", None),
@@ -479,5 +482,8 @@ mod tests {
         for (path, expected) in cases {
             assert_eq!(language_for_path(path), expected, "{path}");
         }
+        assert_eq!(canonical_language("csx"), Some("csharp"));
+        assert_eq!(canonical_language("hlsl"), Some("cpp"));
+        assert_eq!(canonical_language("jsonc"), Some("json"));
     }
 }

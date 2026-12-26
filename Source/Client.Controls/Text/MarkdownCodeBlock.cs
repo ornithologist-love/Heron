@@ -12,7 +12,7 @@ internal sealed class MarkdownCodeBlock
     private CancellationTokenSource? nativeWork;
     private bool requested;
     private bool disposed;
-    private NativeSyntax.Span[]? spans;
+    private SyntaxSpan[]? spans;
     internal int Start { get; }
     internal int End { get; }
 
@@ -31,24 +31,15 @@ internal sealed class MarkdownCodeBlock
 
     internal static MarkdownCodeBlock? Create(string text, MarkdownLayout.Mark mark, bool allowNative = true)
     {
-        var language = mark.Language?.Trim().ToLowerInvariant();
+        var language = mark.Language?.Trim();
         if (mark.End - mark.Start > 128 * 1024) return null;
-        var extension = language switch
-        {
-            "csharp" or "cs" or "c#" => "cs", "c++" or "cpp" or "cxx" => "cpp",
-            "javascript" or "js" or "jsx" or "node" => "js", "typescript" or "ts" or "tsx" => "ts",
-            "shell" or "sh" or "bash" or "zsh" or "shellscript" => "sh", "powershell" or "ps" or "ps1" or "pwsh" => "ps1",
-            "python" or "py" => "py", "yml" or "yaml" => "yaml", "jsonc" or "json5" => "json",
-            "c" or "css" or "html" or "xml" or "json" or "ini" or "java" or "sql" or "go" or "rs" or "rust" => language,
-            _ => null
-        };
         var native = allowNative ? NativeSyntax.ForFence(language) : null;
-        var grammar = extension is not null ? TextSyntaxHighlighting.GetDefinition("snippet." + (extension == "rust" ? "rs" : extension)) : null;
+        var grammar = TextSyntaxHighlighting.GetDefinitionForFence(language);
         return native is null && grammar is null ? null : new(text[mark.Start..mark.End], mark.Start, mark.End, grammar, native);
     }
 
-    internal void RequestNative(Func<string, string, NativeSyntax.Span[]?> getCached,
-        Action<string, string, NativeSyntax.Span[], int, int> publish)
+    internal void RequestNative(Func<string, string, SyntaxSpan[]?> getCached,
+        Action<string, string, SyntaxSpan[], int, int> publish)
     {
         if (disposed || requested || nativeLanguage is not { } language) return;
         requested = true;

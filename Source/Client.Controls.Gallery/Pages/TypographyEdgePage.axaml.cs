@@ -43,7 +43,6 @@ public sealed partial class TypographyEdgePage : UserControl
 
             > Build 2026.11.29 完成后请核对预览文件。窄视口仍应显示完整引用内容，并允许选择文本。
             """;
-        GalleryCatalog.ApplyMarkdownPalette(MarkdownSample.Inlines);
     }
 
     private void AddLevel(string style, string value)

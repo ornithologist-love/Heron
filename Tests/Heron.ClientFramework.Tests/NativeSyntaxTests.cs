@@ -17,15 +17,18 @@ public sealed class NativeSyntaxTests
     {
         if (!RequireNativeWhenRequested()) return;
         const string source = "// 中文😀\r\nfn main() { let n = 42; }\r\n";
-        var file = Assert.IsType<string>(NativeSyntax.ForPath("src/main.RS"));
-        var fence = Assert.IsType<string>(NativeSyntax.ForFence("rs"));
-        var fileSpans = Assert.IsType<NativeSyntax.Span[]>(NativeSyntax.Parse(file, source));
-        Assert.Equal(fileSpans, NativeSyntax.Parse(fence, source));
-        Assert.Contains(fileSpans, s => s.Kind == NativeSyntax.Kind.Comment && source[s.Start..s.End].TrimEnd('\r') == "// 中文😀");
-        Assert.Contains(fileSpans, s => s.Kind == NativeSyntax.Kind.Function && source[s.Start..s.End] == "main");
-        Assert.Contains(fileSpans, s => s.Kind == NativeSyntax.Kind.Number && source[s.Start..s.End] == "42");
-        Assert.Null(NativeSyntax.ForFence("unknown"));
-        Assert.Null(NativeSyntax.Parse(fence, new string('中', 1024 * 1024)));
+        var file = Assert.IsType<string>(TextSyntax.LanguageForPath("src/main.RS"));
+        var fence = Assert.IsType<string>(TextSyntax.LanguageForFence("rs"));
+        var fileSpans = Assert.IsType<SyntaxSpan[]>(TextSyntax.Highlight(file, source));
+        Assert.Equal(fileSpans, TextSyntax.Highlight(fence, source));
+        Assert.Contains(fileSpans, s => s.Kind == SyntaxTokenKind.Comment && source[s.Start..s.End].TrimEnd('\r') == "// 中文😀");
+        Assert.Contains(fileSpans, s => s.Kind == SyntaxTokenKind.Function && source[s.Start..s.End] == "main");
+        Assert.Contains(fileSpans, s => s.Kind == SyntaxTokenKind.Number && source[s.Start..s.End] == "42");
+        Assert.Null(TextSyntax.LanguageForFence("unknown"));
+        Assert.Null(TextSyntax.Highlight(fence, new string('中', 1024 * 1024)));
+        Assert.Equal("cpp", TextSyntax.LanguageForPath("Shader.usf"));
+        Assert.Equal("json", TextSyntax.LanguageForPath("ProjectH.uproject"));
+        Assert.Equal("SyntaxKeywordBrush", TextSyntax.BrushKey(SyntaxTokenKind.Namespace));
     }
 
     [Fact]
@@ -34,14 +37,13 @@ public sealed class NativeSyntaxTests
         if (!RequireNativeWhenRequested()) return;
         HeadlessAppSupport.EnsureInitialized();
         const string code = "fn main() { let n = 42; }";
-        var file = new TextCanvas { Text = code };
+        var file = new TextCanvas { Text = code, SyntaxFileName = "main.rs" };
         var markdown = new RenderAsEdit { Text = $"```rust\n{code}\n```" };
         var fence = Assert.IsAssignableFrom<TextEditor>(markdown.Content);
         var ink = new SolidColorBrush(Color.Parse("#1048FA"));
         var pane = new StackPanel { Children = { file, markdown } };
         pane.Resources["SyntaxCallableBrush"] = ink;
         var window = new Window { Content = pane, Width = 620, Height = 500 };
-        file.SetDocumentSyntax("main.rs");
         window.Show();
         try
         {
@@ -69,6 +71,16 @@ public sealed class NativeSyntaxTests
             Assert.Equal($"```rust\n{code}\n```", markdown.Text);
             Assert.False(file.CanUndo);
             Assert.False(markdown.CanUndo);
+
+            file.Document = new AvaloniaEdit.Document.TextDocument("fn swapped() { let x = 9; }");
+            var swappedPassed = SpinWait.SpinUntil(() =>
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                return Runs(file, 1).Any(run => run.Start <= "fn ".Length &&
+                    run.End >= "fn swapped".Length && run.Color == ink.Color);
+            }, TimeSpan.FromSeconds(8));
+            Assert.True(swappedPassed, $"swapped: {string.Join(", ", Runs(file, 1))}");
         }
         finally { window.Close(); }
     }

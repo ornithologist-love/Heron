@@ -24,7 +24,11 @@ internal static class HeadlessAppSupport
         if (Application.Current != null) return;
         AppBuilder.Configure<Application>().UseHeadless(new AvaloniaHeadlessPlatformOptions())
             .SetupWithoutStarting();
-        Application.Current!.Styles.Add(new SemiTheme());
+        Application.Current!.Resources.MergedDictionaries.Add(new ResourceInclude(new Uri("avares://Heron.ClientControls/"))
+        {
+            Source = new Uri("avares://Heron.ClientControls/Themes/Controls.axaml")
+        });
+        Application.Current.Styles.Add(new SemiTheme());
         Application.Current.Styles.Add(new StyleInclude(new Uri("avares://Heron.ClientControls/"))
         {
             Source = new Uri("avares://Heron.ClientControls/Themes/HeronTheme.axaml")

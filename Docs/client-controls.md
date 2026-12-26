@@ -68,7 +68,7 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 `Source/Syntax.Native` 是独立的 Rust Tree-sitter 库。它只接收语言和源码，输出按原始文本定位的有序、互不重叠的 UTF-16 半开区间和语法类别，不访问文件、不返回颜色、不依赖 UI 或产品。路径识别只读取传入字符串。同一份源码可作为 Rust 库直接引用，也可经 `heron_syntax` C ABI 供 .NET 调用；ABI v1 用固定宽度的区间字段和明确的分配／释放接口。
 
-`TextCanvas` 与 `RenderAsEdit` 的围栏在原生库可用时使用同一语法后端和 Heron 主题角色。C# 保有文档与撤销历史；AvaloniaEdit 负责文字布局、输入与绘制。分词在后台进行，编辑或离开控件后过期结果不再应用，Markdown 只为进入视口的代码块发起分词。切换主题不重新分词。原生库不可用、语言不支持或文本超出限制时，有现成托管语法定义则使用它，否则保留纯文本。宿主可以继续使用自己的配色；例如源码差异视图可保留原有的主题和差异标记。
+`TextCanvas`（通过 `SyntaxFileName` 声明语法文件或扩展名）与 `RenderAsEdit` 的围栏在原生库可用时使用同一语法后端（公开入口 `TextSyntax`）和 Heron 主题角色；AvaloniaEdit 基础模板由 `Themes/Controls.axaml` 统一引入，调用方无需逐控件合并 `Base.xaml`。C# 保有文档与撤销历史；AvaloniaEdit 负责文字布局、输入与绘制。分词在后台进行，编辑、替换 `Document` 或离开控件后过期结果不再应用，Markdown 只为进入视口的代码块发起分词。切换主题不重新分词。原生库不可用、语言不支持或文本超出限制时，有现成托管语法定义则使用它，否则保留纯文本。宿主可以继续使用自己的配色；例如源码差异视图可通过 `TextSyntax` 复用同一份 `heron_syntax` 原生库并保留原有的主题和差异标记。
 
 源码构建可加 `-p:HeronBuildNativeSyntax=true` 开启 Cargo 编译；可用 `-p:HeronSyntaxCargo="cargo +stable"` 选择本机工具链。启用时原生库随对应 RID 的构建或发布输出；打包时进入 `runtimes/<rid>/native/`。未启用时普通 .NET 构建和包不要求 Rust。验证原生路径时设置 `HERON_REQUIRE_NATIVE_SYNTAX=1`，缺少兼容库即测试失败。
 

@@ -1,7 +1,5 @@
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Layout;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Heron.ClientControls.Text;
 
 namespace Heron.ClientControls.Gallery;
@@ -138,20 +136,5 @@ internal static class GalleryCatalog
         using var encoded = source.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
         using var stream = encoded.AsStream();
         return new Avalonia.Media.Imaging.Bitmap(stream);
-    }
-
-    // The renderer supplies inline brushes for code, quotes and links. Use Gallery's theme for those roles.
-    internal static void ApplyMarkdownPalette(InlineCollection? inlines)
-    {
-        if (inlines is null) return;
-        foreach (var span in inlines.OfType<Span>())
-        {
-            if (span.Background is not null)
-                span.Bind(TextElement.BackgroundProperty, new DynamicResourceExtension("BgSurfaceSubtleBrush"));
-            if (span.IsSet(TextElement.ForegroundProperty))
-                span.Bind(TextElement.ForegroundProperty,
-                    new DynamicResourceExtension(span.TextDecorations is null ? "FgSecondaryBrush" : "TextLinkBrush"));
-            ApplyMarkdownPalette(span.Inlines);
-        }
     }
 }

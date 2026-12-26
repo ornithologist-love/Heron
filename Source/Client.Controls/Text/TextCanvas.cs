@@ -16,12 +16,21 @@ namespace Heron.ClientControls.Text;
 /// <summary>Shared, virtualized read-only text surface. Consumers own documents, wrapping and custom gutters.</summary>
 public class TextCanvas : TextEditor
 {
+    public static readonly StyledProperty<string?> SyntaxFileNameProperty =
+        AvaloniaProperty.Register<TextCanvas, string?>(nameof(SyntaxFileName));
+
     private string? nativeLanguage;
     private IHighlightingDefinition? managedSyntax;
     private CancellationTokenSource? syntaxWork;
     private readonly SyntaxRuns syntaxRuns;
 
     protected override Type StyleKeyOverride => typeof(TextEditor);
+
+    public string? SyntaxFileName
+    {
+        get => GetValue(SyntaxFileNameProperty);
+        set => SetValue(SyntaxFileNameProperty, value);
+    }
 
     public TextCanvas() : this(useCodeFontFallback: true) { }
 
@@ -42,9 +51,9 @@ public class TextCanvas : TextEditor
         Options.EnableHyperlinks = false;
         Options.EnableEmailHyperlinks = false;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
-        this.Bind(ForegroundProperty, new DynamicResourceExtension("TextDefaultBrush"));
+        this.Bind(ForegroundProperty, new DynamicResourceExtension("FgDefaultBrush"));
         TextArea.Bind(EditorTextArea.SelectionBrushProperty, new DynamicResourceExtension("NavSelectedBgBrush"));
-        TextArea.Bind(EditorTextArea.SelectionForegroundProperty, new DynamicResourceExtension("TextDefaultBrush"));
+        TextArea.Bind(EditorTextArea.SelectionForegroundProperty, new DynamicResourceExtension("FgDefaultBrush"));
 
         if (useCodeFontFallback) TextArea.TextView.LineTransformers.Add(new ChineseFontTransformer());
         syntaxRuns = new SyntaxRuns(this);
@@ -55,13 +64,25 @@ public class TextCanvas : TextEditor
         ActualThemeVariantChanged += (_, _) => TextArea.TextView.Redraw();
     }
 
-    protected void SetSyntax(string? fileName) => SetDocumentSyntax(fileName);
+    protected void SetSyntax(string? fileName) => SyntaxFileName = fileName;
 
-    internal void SetDocumentSyntax(string? fileName)
+    internal void SetDocumentSyntax(string? fileName) => SyntaxFileName = fileName;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-        nativeLanguage = NativeSyntax.ForPath(fileName);
-        managedSyntax = TextSyntaxHighlighting.GetDefinition(fileName);
-        RefreshSyntax(debounce: false);
+        base.OnPropertyChanged(change);
+        if (syntaxRuns is null) return;
+        if (change.Property == SyntaxFileNameProperty)
+        {
+            var fileName = SyntaxFileName;
+            nativeLanguage = NativeSyntax.ForPath(fileName);
+            managedSyntax = TextSyntaxHighlighting.GetDefinition(fileName);
+            RefreshSyntax(debounce: false);
+        }
+        else if (change.Property == DocumentProperty && nativeLanguage is not null)
+        {
+            RefreshSyntax(debounce: false);
+        }
     }
 
     private void CancelSyntax()
@@ -77,11 +98,12 @@ public class TextCanvas : TextEditor
         syntaxRuns.Spans = [];
         SyntaxHighlighting = managedSyntax;
         TextArea.TextView.Redraw();
-        if (nativeLanguage is not { } language || !this.IsAttachedToVisualTree() || Document is not { TextLength: <= 2 * 1024 * 1024 }) return;
-        syntaxWork = new CancellationTokenSource();
-        _ = NativeSyntax.ParseInBackground(language, Text, syntaxWork.Token, spans =>
+        if (nativeLanguage is not { } language || !this.IsAttachedToVisualTree() || Document is not { TextLength: <= 2 * 1024 * 1024 } doc) return;
+        var current = new CancellationTokenSource();
+        syntaxWork = current;
+        _ = NativeSyntax.ParseInBackground(language, doc.Text, current.Token, spans =>
         {
-            if (spans is null) return;
+            if (!ReferenceEquals(syntaxWork, current) || spans is null) return;
             SyntaxHighlighting = null;
             syntaxRuns.Spans = spans;
             TextArea.TextView.Redraw();
@@ -90,7 +112,7 @@ public class TextCanvas : TextEditor
 
     private sealed class SyntaxRuns(TextCanvas owner) : DocumentColorizingTransformer
     {
-        internal NativeSyntax.Span[] Spans = [];
+        internal SyntaxSpan[] Spans = [];
         protected override void ColorizeLine(DocumentLine line)
         {
             foreach (var run in NativeSyntax.OnLine(Spans, line.Offset, line.EndOffset))
@@ -108,7 +130,7 @@ public class TextCanvas : TextEditor
         // The package installs its search panel with the editor. Supply the host's
         // resources directly rather than importing a second application's theme.
         SearchPanel.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
-        SearchPanel.Bind(ForegroundProperty, new DynamicResourceExtension("TextDefaultBrush"));
+        SearchPanel.Bind(ForegroundProperty, new DynamicResourceExtension("FgDefaultBrush"));
         SearchPanel.Bind(BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush"));
         SearchPanel.FontFamily = ChineseFontTransformer.ChineseTypeface.FontFamily;
         SearchPanel.FontSize = FontSize;

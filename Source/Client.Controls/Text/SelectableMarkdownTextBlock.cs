@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Markdig;
+using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 
@@ -20,6 +22,7 @@ public sealed class SelectableMarkdownTextBlock : SelectableTextBlock
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseEmphasisExtras()
         .UseAutoLinks()
+        .UseTaskLists()
         .Build();
 
     static SelectableMarkdownTextBlock()
@@ -79,24 +82,27 @@ public sealed class SelectableMarkdownTextBlock : SelectableTextBlock
                 foreach (var item in list.OfType<ListItemBlock>())
                 {
                     if (itemIndex++ > 0) target.Add(new LineBreak());
+                    var isTaskItem = item.FirstOrDefault() is ParagraphBlock { Inline.FirstChild: TaskList };
                     target.Add(new Run(new string(' ', depth * 2) +
-                                       (list.IsOrdered ? $"{number++}. " : "• ")));
+                                       (isTaskItem ? string.Empty : list.IsOrdered ? $"{number++}. " : "• ")));
                     AppendContainerBlocks(target, item, depth + 1);
                 }
                 break;
             case QuoteBlock quote:
-                var quoteSpan = new Span { Foreground = new SolidColorBrush(Color.Parse("#94A3B8")) };
+                var quoteSpan = new Span();
+                quoteSpan.Bind(TextElement.ForegroundProperty, new DynamicResourceExtension("FgSecondaryBrush"));
                 quoteSpan.Inlines.Add(new Run("│ "));
                 AppendContainerBlocks(quoteSpan.Inlines, quote, depth + 1);
                 target.Add(quoteSpan);
                 break;
             case CodeBlock code:
-                target.Add(new Span
+                var codeSpan = new Span
                 {
                     FontFamily = CodeFonts.Mono,
-                    Background = new SolidColorBrush(Color.Parse("#172033")),
                     Inlines = { new Run(code.Lines.ToString().TrimEnd('\r', '\n')) }
-                });
+                };
+                codeSpan.Bind(TextElement.BackgroundProperty, new DynamicResourceExtension("BgSurfaceSubtleBrush"));
+                target.Add(codeSpan);
                 break;
             case ThematicBreakBlock:
                 target.Add(new Run("────────────"));
@@ -131,30 +137,45 @@ public sealed class SelectableMarkdownTextBlock : SelectableTextBlock
     {
         switch (inline)
         {
+            case TaskList task:
+                target.Add(new Run(task.Checked ? "☑ " : "☐ "));
+                break;
             case LiteralInline literal:
                 target.Add(new Run(literal.Content.ToString()));
                 break;
             case CodeInline code:
-                target.Add(new Span
+                var codeSpan = new Span
                 {
-                FontFamily = CodeFonts.Mono,
-                    Background = new SolidColorBrush(Color.Parse("#172033")),
+                    FontFamily = CodeFonts.Mono,
                     Inlines = { new Run(code.Content) }
-                });
+                };
+                codeSpan.Bind(TextElement.BackgroundProperty, new DynamicResourceExtension("BgSurfaceSubtleBrush"));
+                target.Add(codeSpan);
                 break;
             case EmphasisInline emphasis:
-                Span emphasisSpan = emphasis.DelimiterCount >= 2 ? new Bold() : new Italic();
+                Span emphasisSpan = emphasis.DelimiterChar == '~'
+                    ? new Span { TextDecorations = Avalonia.Media.TextDecorations.Strikethrough }
+                    : emphasis.DelimiterCount >= 2 ? new Bold() : new Italic();
                 AppendInlineContainer(emphasisSpan.Inlines, emphasis);
                 target.Add(emphasisSpan);
                 break;
             case LinkInline link:
                 var linkSpan = new Span
                 {
-                    Foreground = new SolidColorBrush(Color.Parse("#60A5FA")),
                     TextDecorations = Avalonia.Media.TextDecorations.Underline
                 };
+                linkSpan.Bind(TextElement.ForegroundProperty, new DynamicResourceExtension("FgLinkBrush"));
                 AppendInlineContainer(linkSpan.Inlines, link);
                 target.Add(linkSpan);
+                break;
+            case AutolinkInline autolink:
+                var autolinkSpan = new Span
+                {
+                    TextDecorations = Avalonia.Media.TextDecorations.Underline,
+                    Inlines = { new Run(autolink.Url) }
+                };
+                autolinkSpan.Bind(TextElement.ForegroundProperty, new DynamicResourceExtension("FgLinkBrush"));
+                target.Add(autolinkSpan);
                 break;
             case LineBreakInline:
                 target.Add(new LineBreak());

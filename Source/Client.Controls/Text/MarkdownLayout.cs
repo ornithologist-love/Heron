@@ -15,8 +15,8 @@ internal sealed class MarkdownLayout
 
     internal record Mark(int Start, int End, string? Replacement = null, int Heading = 0,
         bool Bold = false, bool Italic = false, bool Code = false, bool Link = false, bool Strike = false,
-        bool Table = false, string? Language = null, bool CodeHeader = false, string? Image = null,
-        bool TableHeader = false, bool Quote = false, bool HorizontalRule = false,
+        string? Language = null, string? Image = null,
+        bool Quote = false, bool HorizontalRule = false,
         bool FrontMatter = false, bool FrontMatterKey = false, bool FrontMatterLabel = false,
         int TableIndex = -1, Alert? Callout = null, bool CalloutHeader = false, string? Alt = null, Fence? CodeFence = null, bool CodeBlock = false,
         bool RevealOnCaret = false, bool? TaskChecked = null);
@@ -137,10 +137,20 @@ internal sealed class MarkdownLayout
                     }
                     break;
                 case ListItemBlock item:
+                    var isTaskItem = item.FirstOrDefault() is ParagraphBlock { Inline.FirstChild: TaskList };
                     var p = a;
                     while (p < b && char.IsAsciiDigit(text[p])) p++;
                     if (p < b && text[p] is '.' or ')' or '-' or '*' or '+')
-                        Hide(a, p + 1, p == a ? "•" : text[a..p] + ".", revealOnCaret: true);
+                    {
+                        if (isTaskItem)
+                        {
+                            var markerEnd = p + 1;
+                            if (markerEnd < b && text[markerEnd] == ' ') markerEnd++;
+                            Hide(a, markerEnd, "\u200B", revealOnCaret: true);
+                        }
+                        else
+                            Hide(a, p + 1, p == a ? "•" : text[a..p] + ".", revealOnCaret: true);
+                    }
                     break;
                 case QuoteBlock:
                     var firstLineEnd = Math.Min(b, LineEnd(a));
@@ -177,7 +187,9 @@ internal sealed class MarkdownLayout
                         if (codeStart < b && text[codeStart] == '\r') codeStart++;
                         if (codeStart < b && text[codeStart] == '\n') codeStart++;
                         var lastLine = LineStart(b);
-                        var fenceCandidate = text.AsSpan(lastLine, b - lastLine).Trim();
+                        var fenceStart = lastLine;
+                        while (fenceStart < b && text[fenceStart] is ' ' or '\t' or '>') fenceStart++;
+                        var fenceCandidate = text.AsSpan(fenceStart, b - fenceStart).TrimEnd();
                         var closed = lastLine >= codeStart && lastLine > a && fenceCandidate.Length >= fence.OpeningFencedCharCount;
                         foreach (var c in fenceCandidate) closed &= c == fence.FencedChar;
                         var codeEnd = closed ? lastLine : b;
@@ -196,11 +208,10 @@ internal sealed class MarkdownLayout
                                 codeStart, codeEnd, language, diagramEnd)));
                         if (codeEnd > codeStart && !string.IsNullOrWhiteSpace(fence.Info))
                             marks.Add(new(codeStart, codeEnd, Language: fence.Info));
-                        if (closed) Hide(codeEnd, b);
+                        if (closed) Hide(fenceStart, b);
                     }
                     break;
                 case Table table:
-                    marks.Add(new(a, b, Table: true));
                     TableRows(a, b, table);
                     break;
             }
@@ -229,7 +240,6 @@ internal sealed class MarkdownLayout
                     pipes = [..pipes, row.End];
                 rows[r] = row with { Pipes = pipes };
             }
-            marks.Add(new(rows[0].Start, rows[0].End, TableHeader: true));
             var columns = rows[0].Pipes.Length - 1;
             if (columns <= 0 || rows.Any(r => r.Pipes.Length != columns + 1)) return;
             var tableIndex = tables.Count;

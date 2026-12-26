@@ -84,6 +84,29 @@ internal static class TextSyntaxHighlighting
         };
     }
 
+    internal static IHighlightingDefinition? GetDefinitionForFence(string? language)
+    {
+        var normalized = language?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(normalized)) return null;
+        var extension = normalized switch
+        {
+            "csharp" or "cs" or "csx" or "c#" => "cs",
+            "c++" or "cpp" or "cxx" or "hlsl" or "usf" or "ush" => "cpp",
+            "javascript" or "js" or "jsx" or "mjs" or "cjs" or "node" => "js",
+            "typescript" or "ts" or "tsx" or "mts" or "cts" => "ts",
+            "shell" or "sh" or "bash" or "zsh" or "shellscript" => "sh",
+            "powershell" or "ps" or "ps1" or "pwsh" => "ps1",
+            "python" or "py" or "pyi" => "py",
+            "yml" or "yaml" => "yaml",
+            "json" or "jsonc" or "json5" or "jsonl" => "json",
+            "html" or "htm" => "html",
+            "rust" or "rs" => "rs",
+            "c" or "css" or "xml" or "ini" or "java" or "sql" or "go" => normalized,
+            _ => null
+        };
+        return extension is null ? null : GetDefinition("snippet." + extension);
+    }
+
     internal static IVisualLineTransformer CreateColorizer(TextEditor editor, IHighlightingDefinition definition) =>
         new ThemedColorizer(editor, definition);
 
@@ -142,7 +165,7 @@ internal static class TextSyntaxHighlighting
                 currentVariant = variant;
                 palette.Clear();
             }
-            var key = BrushKey(color.Name) ?? "TextDefaultBrush";
+            var key = BrushKey(color.Name) ?? "FgDefaultBrush";
             if (!palette.TryGetValue(key, out var foreground))
                 palette[key] = foreground = FindBrush(editor, key, variant);
             if ((foreground ?? editor.Foreground) is { } brush) element.TextRunProperties.SetForegroundBrush(brush);

@@ -47,9 +47,10 @@ internal static class MarkdownTableView
         MarkdownLayout.TableSpec spec,
         double viewportWidth,
         bool compact,
-        Action<int, int, string>? commitCell,
+        Action<int, int, string, int>? commitCell,
         Action<Action?> setPendingEdit,
-        Action commitPendingEdit)
+        Action commitPendingEdit,
+        int initialEditCell = -1)
     {
         var cols = spec.ColumnCount;
         var dataRows = new List<(int SourceRowIndex, MarkdownLayout.TableRowSpec Spec, string[] Cells, bool IsHeader)>();
@@ -159,6 +160,8 @@ internal static class MarkdownTableView
                         if (finished) return;
                         finished = true;
                         setPendingEdit(null);
+                        var nextIdx = moveDelta != 0 ? cellIndex + moveDelta : -1;
+                        if (nextIdx < 0 || nextIdx >= cellLaunchers.Count) nextIdx = -1;
                         var nextText = EscapeCellText(editBox.Text ?? "");
                         if (save && nextText != rawCell)
                         {
@@ -167,17 +170,12 @@ internal static class MarkdownTableView
                             var original = documentText[cellStart..cellEnd];
                             var left = original.Length - original.TrimStart().Length;
                             var right = original.Length - original.TrimEnd().Length;
-                            commitCell?.Invoke(cellStart, cellEnd, original[..left] + nextText + original[Math.Max(left, original.Length - right)..]);
+                            commitCell?.Invoke(cellStart, cellEnd, original[..left] + nextText + original[Math.Max(left, original.Length - right)..], nextIdx);
                             return;
                         }
                         cellBorder.Child = display;
                         cellBorder.ClearValue(Layoutable.HeightProperty);
-                        if (moveDelta != 0)
-                        {
-                            var nextIdx = cellIndex + moveDelta;
-                            if (nextIdx >= 0 && nextIdx < cellLaunchers.Count)
-                                cellLaunchers[nextIdx]();
-                        }
+                        if (nextIdx >= 0) cellLaunchers[nextIdx]();
                     }
 
                     editBox.KeyDown += (_, e) =>
@@ -242,6 +240,11 @@ internal static class MarkdownTableView
         };
         frame.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush"));
         frame.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
+        if (initialEditCell >= 0 && initialEditCell < cellLaunchers.Count)
+        {
+            var launch = cellLaunchers[initialEditCell];
+            Avalonia.Threading.Dispatcher.UIThread.Post(launch, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
         return frame;
     }
 
@@ -267,7 +270,7 @@ internal static class MarkdownTableView
             FontWeight = isHeader ? FontWeight.SemiBold : FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
-        tb.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(isHeader ? "TextPrimaryBrush" : "FgDefaultBrush"));
+        tb.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(isHeader ? "FgPrimaryBrush" : "FgDefaultBrush"));
 
         if (string.IsNullOrEmpty(markdownCell)) return tb;
 
