@@ -47,14 +47,17 @@ public sealed class ClientFrameworkL2Tests
         Assert.Throws<JsonException>(() => InstallRootHolders.ParseFileLocksmithJson("{}", 0));
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("/updates/Setup.exe", "https://updates.example/updates/Setup.exe")]
+    [InlineData("updates/Setup.exe", "https://updates.example/updates/Setup.exe")]
+    [InlineData("https://cdn.example/Setup.exe?build=42", "https://cdn.example/Setup.exe?build=42")]
     [Anchor("Docs/client-framework.md")]
-    public async Task Velopack_updater_parses_versions_and_checks_http_fallback()
+    public async Task Velopack_updater_parses_versions_and_checks_http_fallback(string downloadUrl, string expectedUrl)
     {
         VelopackClientUpdater.TryParseVersion("v2.3.93-agent.1+abc", out var v).Should().BeTrue();
         v.Should().Be(new Version(2, 3, 93));
 
-        var payload = """{"version":"2.5.0","downloadUrl":"/updates/Setup.exe","fileSize":1024,"releaseNotes":"notes"}""";
+        var payload = JsonSerializer.Serialize(new { version = "2.5.0", downloadUrl, fileSize = 1024, releaseNotes = "notes" });
         using var http = new HttpClient(new StubHandler(payload)) { BaseAddress = new Uri("https://updates.example/") };
 
         using var skipped = new VelopackClientUpdater(new ClientUpdateOptions
@@ -79,7 +82,7 @@ public sealed class ClientFrameworkL2Tests
         var newer = await updater.CheckForUpdateAsync();
         newer.Should().NotBeNull();
         newer!.Version.Should().Be("2.5.0");
-        newer.DownloadUrl.Should().Be("https://updates.example/updates/Setup.exe");
+        newer.DownloadUrl.Should().Be(expectedUrl);
         newer.FileSize.Should().Be(1024);
         newer.IsAutomaticUpdate.Should().BeFalse();
 

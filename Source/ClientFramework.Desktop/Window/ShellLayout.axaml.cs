@@ -1,10 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Heron.ClientControls.Chrome;
 
 namespace Heron.ClientFramework.Shell;
@@ -36,7 +32,8 @@ public sealed partial class ShellLayout : UserControl
                 e.Property == ShellWindow.FooterTrailingContentProperty) UpdateChrome();
         };
         AttachState();
-        if (OperatingSystem.IsMacOS()) UseMacTitleBar();
+        window.ChromePolicy.Apply(window, TitleBar, TitleBarContent);
+        window.ChromePolicy.ConfigureActions(PinButton, ThemeButton, TitleActionsHost, BrandIcon, CollapsedBrandIcon);
     }
 
     internal Control UserChipAnchor => SidebarPanel.UserChipAnchor;
@@ -91,18 +88,4 @@ public sealed partial class ShellLayout : UserControl
         if (e.PropertyName == nameof(ShellState.IsSidebarPinnedExpanded) && !_window.State.IsSidebarPinnedExpanded) SidebarPanel.ResetDrag();
         if (e.PropertyName is nameof(ShellState.IsSidebarExpanded) or nameof(ShellState.SidebarContentMargin)) UpdateChrome();
     }
-
-    private void UseMacTitleBar()
-    {
-        // Native traffic lights stay in this row; reserve their area on the left instead of the right.
-        TitleBarContent.Margin = new Thickness(88, 0, 8, 0);
-        TitleBarContent.Background = Avalonia.Media.Brushes.Transparent;
-        WindowDecorationProperties.SetElementRole(TitleBarContent, WindowDecorationsElementRole.TitleBar);
-        TitleBarContent.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            foreach (var button in TitleBarContent.GetVisualDescendants().OfType<Button>())
-                WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
-        });
-    }
-
 }

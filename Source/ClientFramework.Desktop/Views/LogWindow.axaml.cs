@@ -1,10 +1,11 @@
 using Avalonia.Controls;
+using Heron.ClientFramework.Shell;
 
 namespace Heron.ClientFramework.Infrastructure;
 
-public partial class LogWindow : Window
+public partial class LogWindow : ShellToolWindow
 {
-    public LogWindow()
+    public LogWindow() : base(ShellWindowChrome.DetachedTool, detached: true)
     {
         InitializeComponent();
         Title = ClientHostProfile.DisplayName + " · 实时日志";

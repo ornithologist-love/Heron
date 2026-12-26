@@ -35,7 +35,7 @@ public sealed class PluginFileFilterTests
             // Filtering depends on a package path, not the compiler's symbol format.
             File.WriteAllText(Path.Combine(source, "excluded.pdb"), "isolated filter fixture");
             var package = PluginPackage.Read(Path.Combine(source, "plugin.json"));
-            var edition = new PluginEdition("fixture", [package.Manifest.Id]);
+            var edition = new PluginEdition("fixture", [package.Manifest.Id]) { PlatformAllowList = [PluginEdition.CurrentPlatform] };
             PluginEditionAssemblyCache.Assemble(edition, [package], output, new ExcludeSymbols("rules-a"));
             Assert.Empty(Directory.EnumerateFiles(output, "*.pdb", SearchOption.AllDirectories));
             var first = File.ReadAllText(stampPath);
@@ -45,6 +45,36 @@ public sealed class PluginFileFilterTests
 
             PluginEditionAssemblyCache.Assemble(edition, [package], output, new ExcludeSymbols("rules-b"));
             Assert.NotEqual(first, File.ReadAllText(stampPath));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Portable_package_excludes_nested_runtime_builds_but_preserves_native_assets()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "heron-rid-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var source = Path.Combine(root, "package");
+            var fixture = Path.Combine(AppContext.BaseDirectory, "plugins/Managed1");
+            Directory.CreateDirectory(source);
+            foreach (var file in Directory.EnumerateFiles(fixture))
+                File.Copy(file, Path.Combine(source, Path.GetFileName(file)));
+            var package = PluginPackage.Read(Path.Combine(source, "plugin.json"));
+            foreach (var rid in new[] { "win-x64", "osx-arm64", "linux-x64" })
+            {
+                var nested = Directory.CreateDirectory(Path.Combine(source, rid)).FullName;
+                File.Copy(Path.Combine(source, "plugin.json"), Path.Combine(nested, "plugin.json"));
+                File.WriteAllText(Path.Combine(nested, "build.dll"), "another build");
+            }
+            Directory.CreateDirectory(Path.Combine(source, "win-arm64"));
+            File.WriteAllText(Path.Combine(source, "win-arm64", "native.dll"), "required");
+            var output = Path.Combine(root, "output");
+            var edition = new PluginEdition("fixture", [package.Manifest.Id]) { PlatformAllowList = [PluginEdition.CurrentPlatform] };
+            PluginEditionAssemblyCache.Assemble(edition, [package], output);
+            Assert.Single(Directory.EnumerateFiles(output, "plugin.json", SearchOption.AllDirectories));
+            Assert.Empty(Directory.EnumerateFiles(output, "build.dll", SearchOption.AllDirectories));
+            Assert.Single(Directory.EnumerateFiles(output, "native.dll", SearchOption.AllDirectories));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }

@@ -6,6 +6,29 @@ import { build } from 'esbuild'
 import paths from '../packages/dsh-web/aliases.json' with { type: 'json' }
 import { installFacade } from '../packages/dsh-web/bridge/facade.js'
 
+test('desktop readiness and request replies use one available native transport', async t => {
+  t.after(() => { delete globalThis.window })
+  for (const mode of ['webkit', 'webview2', 'both', 'browser']) {
+    const messages = []
+    globalThis.window = new EventTarget()
+    if (mode === 'webkit' || mode === 'both')
+      window.invokeCSharpAction = raw => messages.push(['webkit', JSON.parse(raw)])
+    if (mode === 'webview2' || mode === 'both')
+      window.chrome = { webview: { postMessage: raw => messages.push(['webview2', JSON.parse(raw)]) } }
+    const dispose = installFacade({ effect: run => run(), get: () => undefined }, {})
+    try {
+      await window.heronAIPresentation.request({ id: 'capture', action: 'capture' })
+      const channel = mode === 'both' ? 'webview2' : mode
+      assert.deepEqual(messages, mode === 'browser' ? [] : [
+        [channel, { event: 'heron-ai-presentation-ready' }],
+        [channel, { event: 'heron-ai-chat-ready' }],
+        [channel, { event: 'heron-ai-presentation-result', id: 'capture', ok: true, value: { canRelease: false } }],
+      ])
+    } finally { dispose() }
+  }
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md
 test('native new session delegates once to workspace navigation without preselecting a workspace', async t => {
   const messages = [], calls = []
   globalThis.window = Object.assign(new EventTarget(), {
@@ -214,6 +237,66 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.equal(nested.parents.leaf, 'root')
   assert.equal(nested.folders.find(g => g.row.id === 'leaf').row.createTitle, 'actions.newSession')
   assert.equal(desktopCatalog({ ...input, presentation: { external: { hideLocalWorkspaces: true }, items: [] } }).catalog.hidden, true)
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md
+test('reader-only WebKit streams deliver history, live replies and cleanup', { timeout: 5000 }, async t => {
+  const { installSessions } = await sidebarModule("export * from '../../../bridge/session.js'")
+  const NativeStream = globalThis.ReadableStream
+  globalThis.ReadableStream = class extends NativeStream {
+    [Symbol.asyncIterator] = undefined
+    values = undefined
+  }
+  t.after(() => { globalThis.ReadableStream = NativeStream })
+
+  const chat = { id: 'sample', model: 'mock' }
+  let publish, stopped = 0
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, send) {
+      publish = round => send({ chat, from: 0, rounds: [round] })
+      send({ chat, from: 0, rounds: [] })
+      return () => { stopped++ }
+    },
+  }
+  installSessions({ provide() {} }, host)
+  const { session } = host.remote
+  const lifetime = new AbortController()
+  const history = session.follow({ address: { sessionId: chat.id }, assistantStream: true }, lifetime.signal)
+  const deltas = [], committed = []
+  const reply = { role: 'assistant', text: 'first' }
+  const round = { id: 'a', status: 'running', started: 1, items: [{ role: 'user', text: 'prompt' }, reply] }
+  for await (const frame of history) {
+    if (frame.type === 'snapshot') {
+      assert.equal(frame.assistantStream.revision, 0)
+      publish(round)
+    } else if (frame.type === 'assistant-stream' && frame.frame.type === 'chunk') {
+      deltas.push(frame.frame.chunk.text)
+      if (deltas.length === 1) {
+        reply.text += ' second'
+        publish(round)
+      } else {
+        publish({ ...round, status: 'completed', ended: 2 })
+      }
+    } else if (frame.event?.type === 'assistant/message') {
+      committed.push(frame.event.data.message.content[0].text)
+    } else if (frame.event?.type === 'turn/end') break
+  }
+  assert.deepEqual(deltas, ['first', ' second'])
+  assert.deepEqual(committed, ['first second'])
+  assert.equal(stopped, 1)
+  assert.equal(history.locked, false)
+
+  const control = session.control(lifetime.signal)
+  const frames = []
+  for await (const frame of control) {
+    frames.push(frame.type)
+    lifetime.abort()
+  }
+  assert.deepEqual(frames, ['baseline'])
+  assert.equal(control.locked, false)
+  assert.equal(stopped, 1)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

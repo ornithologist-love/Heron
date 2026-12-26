@@ -56,12 +56,15 @@ public sealed class FrameworkUiPitfallContractTests
         });
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Anchor("Docs/client-framework.md#shell-window")]
-    public void CustomShellTitleHidesSemiTitleAndKeepsStandardCaptionButtons()
+    public void CustomShellTitleHidesSemiTitleAndKeepsStandardCaptionButtons(bool mac)
     {
         var customTitle = new TextBlock { Text = "Sample title" };
-        WithThemedWindow(() => new ShellWindow { Title = customTitle.Text, TitleContent = customTitle }, window =>
+        var chrome = mac ? ShellWindowChrome.MacOS : ShellWindowChrome.Windows;
+        WithThemedWindow(() => new ShellWindow(chrome) { Title = customTitle.Text, TitleContent = customTitle }, window =>
         {
             Assert.True(window.ExtendClientAreaToDecorationsHint);
             var root = window.GetVisualAncestors().LastOrDefault() ?? window;

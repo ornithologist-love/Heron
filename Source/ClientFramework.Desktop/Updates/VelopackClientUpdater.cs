@@ -187,7 +187,8 @@ public sealed class VelopackClientUpdater : IDisposable
 
     private string ResolveUrl(string value)
     {
-        if (Uri.TryCreate(value, UriKind.Absolute, out var absolute))
+        // Unix treats a leading slash as an absolute file URI. Here it denotes a server path.
+        if (!value.StartsWith('/') && Uri.TryCreate(value, UriKind.Absolute, out var absolute))
             return absolute.ToString();
         var relative = value.TrimStart('/');
         return _httpClient.BaseAddress == null

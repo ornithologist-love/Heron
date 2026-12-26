@@ -1,3 +1,4 @@
+import { iterableStream } from './readable-stream.js'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { attachment } from './api.js'
 import { childTranscript } from './child-transcript.js'
@@ -56,7 +57,7 @@ function installUploads(ctx) {
 
 function stream(signal, subscribe) {
   let cleanup
-  return new ReadableStream({
+  return iterableStream(new ReadableStream({
     start(controller) {
       if (signal.aborted) return controller.close()
       const stop = subscribe(value => controller.enqueue(value))
@@ -68,7 +69,7 @@ function stream(signal, subscribe) {
       signal.addEventListener('abort', close, { once: true })
     },
     cancel() { cleanup?.() },
-  })
+  }))
 }
 
 function endReason(round) {

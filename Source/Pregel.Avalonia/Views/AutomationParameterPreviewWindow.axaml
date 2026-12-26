@@ -1,4 +1,5 @@
-<Window xmlns="https://github.com/avaloniaui"
+<dialogs:ShellDialog xmlns="https://github.com/avaloniaui"
+        xmlns:dialogs="using:Heron.ClientControls.Dialogs"
         xmlns:fonts="using:Heron.ClientControls.Text"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Heron.Pregel.Avalonia.ViewModels"
@@ -6,7 +7,7 @@
         x:DataType="vm:AutomationEditorViewModel"
         Title="全参数渲染列表"
         Width="1100" Height="700" MinWidth="560" MinHeight="360"
-        CanResize="True" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        CanResize="True" ShowInTaskbar="False"
         Background="{DynamicResource BgContentBrush}">
   <Grid Margin="16" RowDefinitions="Auto,*" RowSpacing="12">
     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
@@ -20,4 +21,4 @@
              VerticalContentAlignment="Top" HorizontalContentAlignment="Left"
              ScrollViewer.VerticalScrollBarVisibility="Auto" />
   </Grid>
-</Window>
+</dialogs:ShellDialog>

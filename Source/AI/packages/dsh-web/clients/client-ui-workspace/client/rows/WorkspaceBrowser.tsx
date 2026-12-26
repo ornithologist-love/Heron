@@ -1313,7 +1313,10 @@ export function WorkspaceBrowser({
     })
     const payload = JSON.stringify({ event: 'heron-ai-sidebar', catalog })
     if (payload !== lastDesktopRows.current) {
-      Reflect.get(window, 'chrome')?.webview?.postMessage(payload)
+      const webview = Reflect.get(window, 'chrome')?.webview
+      const send = Reflect.get(window, 'invokeCSharpAction')
+      if (typeof webview?.postMessage === 'function') webview.postMessage(payload)
+      else if (typeof send === 'function') send.call(window, payload)
       lastDesktopRows.current = payload
     }
     const toggle = (event: Event) => {

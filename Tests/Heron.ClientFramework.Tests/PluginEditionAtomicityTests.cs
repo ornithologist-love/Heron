@@ -84,7 +84,7 @@ public sealed class PluginEditionAtomicityTests
         Assert.NotEqual(hostIdentity.Version, pluginIdentity.Version);
 
         var error = Assert.Throws<InvalidDataException>(() => PluginEditionPackaging.Copy(
-            new PluginEdition("shared", [package.Manifest.Id]), [package], Path.Combine(fixture.Path, "delivery"),
+            new PluginEdition("shared", [package.Manifest.Id]).ForPlatform("Win64"), [package], Path.Combine(fixture.Path, "delivery"),
             hostDirectory: host));
         Assert.Contains(pluginIdentity.FullName, error.Message, StringComparison.Ordinal);
         Assert.Contains(hostIdentity.FullName, error.Message, StringComparison.Ordinal);
@@ -104,7 +104,7 @@ public sealed class PluginEditionAtomicityTests
         var package = WritePackage(fixture.Path, "fixture.fingerprint", original);
         var host = CreateHost(fixture.Path);
         var destination = Path.Combine(fixture.Path, "delivery");
-        var edition = new PluginEdition("fingerprint", [package.Manifest.Id]);
+        var edition = new PluginEdition("fingerprint", [package.Manifest.Id]).ForPlatform("Win64");
         var sourcePayload = package.ResolveFile(Payload);
         var installedPayload = InstalledPayload(destination, package);
         // Fix the source timestamp before the first assembly so both cases are independent of wall-clock time.

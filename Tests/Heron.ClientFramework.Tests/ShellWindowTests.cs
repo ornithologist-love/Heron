@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml.Styling;
@@ -8,6 +10,8 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using FluentAssertions;
+using Heron.ClientControls.Chrome;
+using Heron.ClientControls.Dialogs;
 using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Infrastructure;
 using Heron.ClientFramework.Runtime;
@@ -40,6 +44,88 @@ internal static class HeadlessAppSupport
 [Collection(nameof(ShellWindowTests))]
 public sealed class ShellWindowTests
 {
+    [Theory]
+    [InlineData(true, false, 28, 88, 8, 24)]
+    [InlineData(true, true, 28, 88, 8, 24)]
+    [InlineData(false, false, 40, 8, 150, 32)]
+    [InlineData(false, true, 40, 12, 150, 32)]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void CaptionPolicyKeepsSystemButtonsClearAndActionsClickable(
+        bool mac, bool secondary, double height, double left, double right, double sidebarButtonSize)
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var chrome = mac ? ShellWindowChrome.MacOS : ShellWindowChrome.Windows;
+        var window = new Window();
+        var action = new TitleBarButton();
+        var content = new Grid { Children = { action } };
+        var titleBar = new Border { Child = content };
+        try
+        {
+            chrome.ConfigureWindow(window);
+            chrome.Apply(window, titleBar, content, secondary);
+
+            chrome.UseNativeTitleBar.Should().BeFalse();
+            chrome.SidebarButtonSize.Should().Be(sidebarButtonSize);
+            window.WindowDecorations.Should().Be(WindowDecorations.Full);
+            window.ExtendClientAreaToDecorationsHint.Should().BeTrue();
+            titleBar.Height.Should().Be(height);
+            window.ExtendClientAreaTitleBarHeightHint.Should().Be(height);
+            content.Margin.Should().Be(new Thickness(left, 0, right, 0));
+            ShellWindowChrome.IsDragSurface(action, titleBar).Should().BeFalse();
+            if (mac)
+            {
+                WindowDecorationProperties.GetElementRole(titleBar).Should().Be(WindowDecorationsElementRole.TitleBar);
+                WindowDecorationProperties.GetElementRole(content).Should().Be(WindowDecorationsElementRole.TitleBar);
+            }
+            else
+            {
+                Win32Properties.GetNonClientHitTestResult(titleBar).Should().Be(Win32Properties.Win32HitTestValue.Caption);
+                Win32Properties.GetNonClientHitTestResult(action).Should().Be(Win32Properties.Win32HitTestValue.Client);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void NativeCaptionKeepsTheMainToolbarInTheClientArea()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var chrome = ShellWindowChrome.Native;
+        var window = new Window();
+        var content = new Grid();
+        var toolbar = new Border { Child = content };
+        try
+        {
+            chrome.ConfigureWindow(window);
+            chrome.Apply(window, toolbar, content);
+
+            chrome.UseNativeTitleBar.Should().BeTrue();
+            window.ExtendClientAreaToDecorationsHint.Should().BeFalse();
+            window.WindowDecorations.Should().Be(WindowDecorations.Full);
+            toolbar.Height.Should().Be(40);
+            content.Margin.Should().Be(new Thickness(8, 0, 8, 0));
+            WindowDecorationProperties.GetElementRole(toolbar).Should().NotBe(WindowDecorationsElementRole.TitleBar);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void ConfirmationDialogUsesNativeOwnerCenteredDecorations()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        ShellDialog dialog = new ConfirmDialog();
+        try
+        {
+            dialog.Should().BeAssignableTo<ShellWindowBase>();
+            dialog.WindowStartupLocation.Should().Be(WindowStartupLocation.CenterOwner);
+            dialog.WindowDecorations.Should().Be(WindowDecorations.Full);
+            dialog.ExtendClientAreaToDecorationsHint.Should().BeFalse();
+        }
+        finally { dialog.Close(); }
+    }
+
     [Fact]
     [Anchor("Docs/client-framework.md")]
     public void MinimalShellGivesUnusedSideAndFooterSpaceBackToThePage()
@@ -56,7 +142,7 @@ public sealed class ShellWindowTests
             window.UpdateLayout();
             var available = body.Bounds.Size;
             Assert.Equal(window.ClientSize.Width, available.Width);
-            Assert.Equal(window.ClientSize.Height - 40, available.Height);
+            Assert.Equal(window.ClientSize.Height - (OperatingSystem.IsMacOS() ? 28 : 40), available.Height);
             items.Add(new() { PageKey = "sample", Title = "Sample" });
             window.FooterContent = new TextBlock();
             window.UpdateLayout();
@@ -265,6 +351,252 @@ public sealed class ShellWindowTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void CaptionButtonsKeepTheirSizeAndCenterWhenSidebarToggles(bool mac)
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var action = new TitleBarButton { Content = "Action" };
+        var window = new ShellWindow(mac ? ShellWindowChrome.MacOS : ShellWindowChrome.Windows)
+        {
+            Width = 900, Height = 600, SidebarContent = new Border(), TitleBarActions = action,
+        };
+        window.Show();
+        try
+        {
+            var layout = (ShellLayout)window.Content!;
+            var header = layout.FindControl<Border>("TitleBar")!;
+            var pin = layout.FindControl<Button>("PinButton")!;
+            var theme = layout.FindControl<Button>("ThemeButton")!;
+            var slot = layout.FindControl<ContentPresenter>("TitleActionsHost")!;
+            header.Bounds.Height.Should().Be(mac ? 28 : 40);
+            pin.Classes.Contains("iconOnly").Should().Be(!mac);
+            pin.Margin.Left.Should().Be(mac ? 0 : 6);
+            if (mac)
+                WindowDecorationProperties.GetElementRole(slot).Should().Be(WindowDecorationsElementRole.User);
+            else
+                Win32Properties.GetNonClientHitTestResult(header).Should().Be(Win32Properties.Win32HitTestValue.Caption);
+
+            foreach (var expanded in new[] { true, false, true })
+            {
+                window.State.IsSidebarPinnedExpanded = expanded;
+                window.UpdateLayout();
+                pin.Bounds.Size.Should().Be(mac ? new Size(24, 24) : new Size(32, 32));
+                var mark = layout.FindControl<Image>(expanded ? "BrandIcon" : "CollapsedBrandIcon")!;
+                var size = mac ? 20 : expanded ? 22 : 24;
+                mark.Width.Should().Be(size);
+                mark.Height.Should().Be(size);
+                if (!mac)
+                {
+                    pin.CornerRadius.Should().Be(new CornerRadius(6));
+                    Win32Properties.GetNonClientHitTestResult(pin).Should().Be(Win32Properties.Win32HitTestValue.Client);
+                    continue;
+                }
+                pin.Bounds.Left.Should().Be(0);
+                foreach (var button in new[] { pin, theme, action })
+                {
+                    button.Bounds.Height.Should().Be(24);
+                    button.CornerRadius.Should().Be(new CornerRadius(12));
+                    var center = button.TranslatePoint(new Point(0, button.Bounds.Height / 2), header);
+                    center!.Value.Y.Should().Be(14);
+                    center.Value.X.Should().BeGreaterThanOrEqualTo(88);
+                    ShellWindowChrome.IsDragSurface(button, header).Should().BeFalse();
+                }
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void TitleBarDragIgnoresButtonsAndUserRegions()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var captionText = new TextBlock { Text = "Caption" };
+        var button = new Button { Content = "Action" };
+        var userText = new TextBlock { Text = "Interactive" };
+        var userRegion = new Border { Child = userText };
+        WindowDecorationProperties.SetElementRole(userRegion, WindowDecorationsElementRole.User);
+        var header = new StackPanel { Children = { captionText, button, userRegion } };
+
+        ShellWindowChrome.IsDragSurface(header, header).Should().BeTrue();
+        ShellWindowChrome.IsDragSurface(captionText, header).Should().BeTrue();
+        ShellWindowChrome.IsDragSurface(button, header).Should().BeFalse();
+        ShellWindowChrome.IsDragSurface(userText, header).Should().BeFalse();
+        ShellWindowChrome.IsDragSurface(new Border(), header).Should().BeFalse();
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public async Task SecondaryShellWindowsUseTheSharedTitleBarMetrics()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var owner = new Window();
+        var settings = new ShellSettingsWindow();
+        var diagnostics = new ShellDiagnosticsWindow(new FakeDiagnosticsWindow(), owner);
+        try
+        {
+            var expectedHeight = OperatingSystem.IsMacOS() ? 28 : 40;
+            var expectedLeft = OperatingSystem.IsMacOS() ? 88 : 12;
+            foreach (var window in new ShellToolWindow[] { settings, diagnostics })
+            {
+                window.Should().BeAssignableTo<ShellWindowBase>();
+                if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
+                {
+                    window.ExtendClientAreaToDecorationsHint.Should().BeFalse();
+                    window.Content.Should().BeAssignableTo<ContentControl>();
+                    continue;
+                }
+                window.ExtendClientAreaTitleBarHeightHint.Should().Be(expectedHeight);
+                var header = (Border)((Grid)window.Content!).Children[0];
+                header.Height.Should().Be(expectedHeight);
+                var row = (Grid)header.Child!;
+                row.Margin.Left.Should().Be(expectedLeft);
+                row.ColumnSpacing.Should().Be(8);
+                var icon = row.Children.OfType<Image>().Single();
+                icon.Width.Should().Be(20);
+                icon.Height.Should().Be(20);
+                row.Children.OfType<TextBlock>().Single().FontWeight.Should().Be(FontWeight.SemiBold);
+                if (OperatingSystem.IsMacOS()) header.BorderThickness.Should().Be(default(Thickness));
+            }
+        }
+        finally
+        {
+            settings.CloseForExit();
+            diagnostics.CloseForExit();
+            await diagnostics.ReleaseAsync();
+            owner.Close();
+        }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void ToolWindowKeepsBodyAndFollowsTitleUnlessHeaderIsOverridden()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var body = new Border();
+        var window = new ShellToolWindow { Title = "Initial", Body = body, Width = 640, Height = 400 };
+        window.Show();
+        try
+        {
+            var native = !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS();
+            var shell = window.Content;
+            void CheckTitle(string title)
+            {
+                window.UpdateLayout();
+                window.Content.Should().BeSameAs(shell);
+                TopLevel.GetTopLevel(body).Should().BeSameAs(window);
+                if (native)
+                {
+                    ((ContentControl)window.Content!).Content.Should().BeSameAs(body);
+                    return;
+                }
+                var root = (Grid)window.Content!;
+                var header = (Border)root.Children[0];
+                ((Grid)header.Child!).Children.OfType<TextBlock>().Single().Text.Should().Be(title);
+            }
+
+            CheckTitle("Initial");
+            window.Title = "New";
+            CheckTitle("New");
+            window.HeaderTitle = "Header";
+            window.Title = "External";
+            window.Title.Should().Be("External");
+            CheckTitle("Header");
+            window.HeaderTitle = null;
+            CheckTitle("External");
+
+            var replacement = new Border();
+            window.Body = replacement;
+            window.UpdateLayout();
+            TopLevel.GetTopLevel(body).Should().BeNull();
+            TopLevel.GetTopLevel(replacement).Should().BeSameAs(window);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void DetachedLogXamlKeepsTheFrameAndReleasesThePanel()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var log = new LogWindow();
+        var panel = new Border();
+        try
+        {
+            log.Body.Should().BeOfType<Border>();
+            log.ShowInTaskbar.Should().BeTrue();
+            log.ExtendClientAreaToDecorationsHint.Should().Be(OperatingSystem.IsMacOS());
+            log.AttachLogPanel(panel);
+            log.Show();
+            TopLevel.GetTopLevel(panel).Should().BeSameAs(log);
+            Control? returned = null;
+            log.Closed += (_, _) => returned = log.DetachLogPanel();
+            log.Close();
+            returned.Should().BeSameAs(panel);
+            var originalHost = new Border { Child = returned };
+            originalHost.Child.Should().BeSameAs(panel);
+        }
+        finally { log.Close(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Anchor("Docs/client-framework.md#shell-title-bar")]
+    public void ToolOverlayCoversTheWholeWindowWithoutReplacingItsBody(bool native)
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var body = new Border();
+        var window = new ShellToolWindow(native ? ShellWindowChrome.Native : ShellWindowChrome.MacOS)
+            { Body = body, Width = 640, Height = 400 };
+        var overlay = new Border();
+        window.Show();
+        try
+        {
+            window.OverlayContent = overlay;
+            window.UpdateLayout();
+            Grid.GetRowSpan(overlay).Should().Be(native ? 1 : 2);
+            overlay.Bounds.Size.Should().Be(window.ClientSize);
+            window.OverlayContent = null;
+            window.UpdateLayout();
+            TopLevel.GetTopLevel(overlay).Should().BeNull();
+            TopLevel.GetTopLevel(body).Should().BeSameAs(window);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-window")]
+    public void SettingsCloseHidesAndReopensTheSameBodyUntilExit()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var owner = new ShellWindow();
+        var body = new Border();
+        var settings = new ShellSettingsWindow(body: body);
+        var closed = 0;
+        settings.Closed += (_, _) => closed++;
+        owner.Show();
+        try
+        {
+            settings.Show(owner);
+            settings.Close();
+            settings.IsVisible.Should().BeFalse();
+            closed.Should().Be(0);
+            settings.Show(owner);
+            settings.IsVisible.Should().BeTrue();
+            TopLevel.GetTopLevel(body).Should().BeSameAs(settings);
+        }
+        finally
+        {
+            settings.CloseForExit();
+            owner.Close();
+        }
+        closed.Should().Be(1);
+    }
+
     [Fact]
     [Anchor("Docs/client-framework.md")]
     public async Task DiagnosticsManagerDeduplicatesWindowsAndReleasesPanelsOnShutdown()
@@ -279,6 +611,12 @@ public sealed class ShellWindowTests
             var first = manager.OpenOrShow("ai", source, owner);
             var second = manager.OpenOrShow("ai", source, owner);
             first.Should().BeSameAs(second);
+            first.Close();
+            first.IsVisible.Should().BeFalse();
+            source.ClosedCount.Should().Be(0);
+            var reopened = manager.OpenOrShow("ai", source, owner);
+            reopened.Should().BeSameAs(first);
+            reopened.IsVisible.Should().BeTrue();
             source.OpenCount.Should().Be(1);
             source.ClosedCount.Should().Be(0);
 

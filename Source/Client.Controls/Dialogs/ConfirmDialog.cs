@@ -9,7 +9,7 @@ namespace Heron.ClientControls.Dialogs;
 /// A lightweight confirmation <see cref="Window"/> with configurable title, message,
 /// confirm/cancel labels and danger styling. Callers own all display copy.
 /// </summary>
-public class ConfirmDialog : Window
+public class ConfirmDialog : ShellDialog
 {
     private readonly SelectableTextBlock _messageText;
     private readonly Button _okButton;
@@ -22,8 +22,6 @@ public class ConfirmDialog : Window
         Width = 420;
         Height = 180;
         CanResize = false;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        WindowDecorations = WindowDecorations.Full;
 
         _okButton = new Button
         {

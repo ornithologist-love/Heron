@@ -9,7 +9,10 @@ public sealed record PluginBuildPlan(PluginEditionLock Lock, string[] Projects)
 
     public static PluginPackage[] ExternalPackages(PluginEdition edition, IEnumerable<string>? additional = null) =>
         edition.GetExternalPackageDirectories(additional)
-            .Select(path => PluginPackage.Read(Path.Combine(path, "plugin.json"))).ToArray();
+            .Select(directory => Path.Combine(directory, "plugin.json"))
+            .Select(path => (Path: path, Manifest: PluginPackage.ReadManifest(path)))
+            .Where(p => edition.SupportsPlugin(p.Manifest.Id, edition.TargetPlatform ?? PluginEdition.CurrentPlatform))
+            .Select(p => PluginPackage.Open(p.Path, p.Manifest)).ToArray();
 
     public static PluginBuildPlan Resolve(PluginEdition edition, string hostApi, IEnumerable<string> directories,
         IEnumerable<PluginPackage> external)

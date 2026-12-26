@@ -1,12 +1,12 @@
-using global::Avalonia.Controls;
 using global::Avalonia.Input;
 using global::Avalonia.Input.Platform;
 using global::Avalonia.Interactivity;
+using Heron.ClientControls.Dialogs;
 using Heron.Pregel.Avalonia.ViewModels;
 
 namespace Heron.Pregel.Avalonia.Views;
 
-public partial class AutomationParameterPreviewWindow : Window
+public partial class AutomationParameterPreviewWindow : ShellDialog
 {
     public AutomationParameterPreviewWindow() => InitializeComponent();
 

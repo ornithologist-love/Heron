@@ -64,6 +64,35 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## ShellWindow 主窗口外壳
 
+<a id="shell-title-bar"></a>
+
+### 窗口类型与标题栏
+
+| 用途 | 基类 | 宿主提供的内容 |
+| --- | --- | --- |
+| 主工作台 | `ShellWindow` | 标题、操作、侧栏、正文与底栏插槽。由 `ShellLayout` 排版 |
+| 设置、诊断、反馈和独立日志 | `ShellToolWindow` | `Title`、正文及可选的图标、短标题和遮罩 |
+| 确认、配对、参数预览等原生对话框 | `Heron.ClientControls.Dialogs.ShellDialog` | 尺寸、内容、所有者、模态和返回值 |
+| 需要独立管理原生句柄的窗口 | `Heron.ClientControls.Chrome.ShellWindowBase` | 系统装饰及专属窗口行为 |
+
+工具窗默认以 `Body` 接收 XAML 子内容。代码中替换正文时赋值给 `Body`，框架保留 `Window.Content` 来承载标题和正文。`HeaderTitle` 留空值（`null`）时跟随 `Title`，可用短标题保留系统菜单中的完整窗口名。`TitleIcon` 默认使用品牌图标。`OverlayContent` 覆盖整个客户区，适合文件拖入提示。
+
+```xml
+<shell:ShellToolWindow xmlns="https://github.com/avaloniaui"
+                       xmlns:shell="using:Heron.ClientFramework.Shell"
+                       Title="日志 · 示例应用" HeaderTitle="日志" Width="800" Height="500">
+    <Border Margin="16"><TextBlock Text="日志内容" /></Border>
+</shell:ShellToolWindow>
+```
+
+默认关闭会销毁工具窗。需要保留草稿或复用面板的派生类将退出判断传给 `base(isExiting)`，应用运行时关闭仅隐藏，退出时调用 `CloseForExit()`。独立日志窗关闭后将面板交还原页面。无边框启动屏、桌面通知及页面内遮罩保留自己的布局。
+
+`ShellWindowChrome` 统一设置窗口装饰、标题栏高度、安全边距、拖动和按钮命中区域。布局使用 DIP，随 Avalonia 缩放，扩展客户区的窗口绑定 `OffScreenMargin`。宿主无需按平台设置标题栏尺寸或实现拖动。
+
+- macOS 保留原生红黄绿。标题栏高 28 DIP，左右留 88 和 8 DIP，品牌图标为 20 DIP。侧栏按钮为 24 DIP 正方形，与主题和操作按钮共用 12 DIP 圆角，垂直中心位于 14 DIP。折叠侧栏不移动点击区域。按钮和操作插槽排除在拖动区域之外，双击交给系统。
+- Windows 标题栏高 40 DIP，主窗和工具窗左边距分别为 8 和 12 DIP，右侧预留 150 DIP。折叠按钮保持 32 DIP 的纯图标样式，展开和收起时品牌图标分别为 22 和 24 DIP。标题栏为 Win32 `Caption`，按钮为 `Client`。独立日志窗沿用系统标题栏和任务栏入口。
+- 其他平台使用系统装饰。主窗口操作区保留为普通工具栏，工具窗直接展示正文。
+
 `ShellWindow` 在 Windows 上隐藏时保留正常或最大化状态。宿主可通过 `EnableTraySleep` 设置隐藏后的休眠延迟和页面挂起、恢复回调。重新显示会取消等待，关闭会解除计时器。只有所有窗口都隐藏时才回收工作集。
 
 最小窗口只需 `new ShellWindow { Title = "Example", PageContent = view }`。未设置 `TitleContent` 时显示窗口标题。没有导航项、侧栏内容、主操作或用户信息时，侧栏和折叠按钮隐藏，正文不预留左边距。没有状态项和底栏内容时，底栏不占高度。集合由空变为非空时布局同步更新。
@@ -74,7 +103,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 - **右侧面板**：通过 `RegisterAIChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
-- **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindow` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
+- **消除双标题栏（`:has-titlebar` 状态样式）**：启用自绘标题栏时，Semi.Avalonia 窗口装饰模板中的默认标题面板（`PART_TitleTextPanel`）受模板绑定控制，直接设置属性无法隐藏。`ShellWindowChrome` 通过 `:has-titlebar` 装饰状态样式将其隐藏，同时完整保留自定义标题内容与系统标准最小化、最大化、关闭按钮。
 - **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
 - **侧栏折叠**：标题栏按钮切换并持久化展开状态。折叠时只显示导航图标，悬停品牌图标或用键盘聚焦时显示展开按钮，悬停不改变布局。所有页面左边界随侧栏宽度同步变化。展开时支持长按拖拽调整导航顺序并持久化。
 - **三态主题与插槽 DataContext 继承**：`ThemeService` 维护跟随系统（System）、浅色（Light）、深色（Dark）三态，显式选择优先于系统上报并通过宿主回调落盘。标题栏与底栏插槽的宿主内容直接通过窗口视觉树自然继承 `DataContext`；切勿在承载插槽的 `ContentPresenter` 上显式绑定 `DataContext`（哪怕绑回窗口自身），否则插槽内 XAML 声明的子绑定会在元素填充阶段失源并退回默认可见态。
@@ -147,6 +176,8 @@ Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原�
 `ProjectBuildInputs` 使用已安装的 .NET SDK 评估条件、导入的项目引用与链接文件，遍历依赖时不执行编译。`ComponentBuildCache`、插件组装与整包组装统一校验输入和输出内容指纹。记录损坏或输出被修改时重新生成，组件构建过程中输入内容变化时拒绝写入记录。`PluginAssemblyPlan` 在一次组装中固定目标平台、宿主 API、依赖顺序与选定包，供交付检查、缓存及复制共用。
 
 `PluginBuildPlan` 依照版型、目标平台与必需依赖选择源码项目，外部包优先于同 ID 源码。并行编译时可通过 `SourceProjects` 暂缓解析版型声明的外部插件，最终交付仍须用实际包解析完整依赖图。显式指定宿主与包清单时，组装器不扫描本地编译输出。
+
+组装通用插件包时，根目录下带有独立 `plugin.json` 的 `win-*`、`osx-*` 和 `linux-*` 子目录属于其他运行时的构建输出。复制时跳过这些目录，保留普通资源目录及按平台筛选的 `runtimes/` 依赖。
 
 `PluginEditionPackaging` 在交付暂存目录中共享子进程依赖，移动入口前先核对所有入口和依赖内容，冲突时保留原文件。未声明文件检查合并同一插件各模块的依赖清单，子进程使用独立清单，动态加载例外按相对路径指定。
 

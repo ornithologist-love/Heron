@@ -8,6 +8,14 @@ external: [AIHost/, Resources/, Web/]
 
 本文定义公共 Facade、独立 App 与其他 WebView 或浏览器宿主之间的进程和页面协议。具体产品的宿主适配器消费这些接口，并在自己的交付边界维护兼容性。
 
+### 桌面页面就绪与消息
+
+页面初始化后向宿主各发送一次 `heron-ai-presentation-ready` 和 `heron-ai-chat-ready`。就绪通知、请求结果和侧栏目录使用 JSON 字符串。WebView2 通过 `window.chrome.webview.postMessage` 发送，macOS 通过 Avalonia 的 `window.invokeCSharpAction` 发送。两者同时存在时只发送一次。普通浏览器不需要原生消息通道。导航结束本身不能代表会话界面已就绪。
+
+### 会话流兼容性
+
+部分 WKWebView 的 `ReadableStream` 提供 `getReader()`，却不支持直接异步迭代。桥接层只为缺少相关方法的流实例补齐迭代能力，保留原有读取接口。会话历史与实时回复共用同一条订阅。消费方提前退出时应取消订阅，正常结束、读取失败或主动中止均需释放读锁。显式指定 `preventCancel` 时保留底层流。
+
 ### 原生会话归档选择器
 
 Windows Ksf WebView 的 `/archived` 是本地命令。页面发出 `heron-ai-pick-archive`，原生宿主只受理自身受信来源的请求；用户确认后返回同一个请求 ID 与 Markdown 附件，取消不返回附件。页面只为发起请求时的同一会话绑定添加草稿附件，不能发送消息。普通浏览器、远端入口不注册此命令。

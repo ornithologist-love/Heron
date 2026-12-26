@@ -2,11 +2,10 @@ using System.Collections;
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Media;
-using Avalonia.Styling;
+using Heron.ClientControls.Chrome;
 using Heron.ClientFramework.Abstractions;
 
 namespace Heron.ClientFramework.Shell;
@@ -17,7 +16,7 @@ namespace Heron.ClientFramework.Shell;
 ///     banner, user menu entries, chip accessories, footer items and overlays. Sign-in, product copy and brand
 ///     stay in the host; plugins add footer statuses through <c>ClientPluginStatus</c>.
 /// </summary>
-public partial class ShellWindow : Window
+public partial class ShellWindow : ShellWindowBase
 {
     public static readonly StyledProperty<ShellState> StateProperty =
         // HotAvalonia unsets the previous binding before installing its replacement.
@@ -93,15 +92,17 @@ public partial class ShellWindow : Window
     private readonly ShellLayout _layout;
     private readonly ShellState _defaultState = new();
 
-    public ShellWindow()
+    internal ShellWindowChrome ChromePolicy { get; }
+
+    public ShellWindow() : this(ShellWindowChrome.Current) { }
+
+    internal ShellWindow(ShellWindowChrome chrome)
     {
+        ChromePolicy = chrome;
         SetCurrentValue(StateProperty, _defaultState);
         if (ShellBranding.WindowIcon != null) Icon = ShellBranding.WindowIcon;
         if (ShellBranding.TitleIcon != null) SetCurrentValue(TitleIconProperty, ShellBranding.TitleIcon);
-        ExtendClientAreaToDecorationsHint = true;
-        WindowDecorations = WindowDecorations.Full;
-        ExtendClientAreaTitleBarHeightHint = 40;
-        WindowDecorationsTheme = CreateDecorationsTheme();
+        ChromePolicy.ConfigureWindow(this);
         Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Heron.ClientFramework.Infrastructure/"))
         {
             Source = new Uri("avares://Heron.ClientFramework.Infrastructure/Themes/ShellStyles.axaml"),
@@ -109,8 +110,6 @@ public partial class ShellWindow : Window
         _layout = new ShellLayout(this);
         Content = _layout;
     }
-
-    protected override Type StyleKeyOverride => typeof(Window);
 
     /// <summary>
     ///     Sidebar and theme state; replace it to supply host text and pin persistence. A supplied state belongs to
@@ -230,24 +229,5 @@ public partial class ShellWindow : Window
         base.OnClosed(e);
         _layout.ClearCachedPages();
         _defaultState.Dispose();
-    }
-
-    /// <summary>The application draws its own title; keep the standard caption buttons and drop full screen.</summary>
-    internal static ControlTheme CreateDecorationsTheme()
-    {
-        var theme = new ControlTheme(typeof(WindowDrawnDecorations))
-        {
-            BasedOn = Application.Current?.TryFindResource(typeof(WindowDrawnDecorations), out var basedOn) == true
-                ? basedOn as ControlTheme : null,
-        };
-        theme.Children.Add(new Style(x => x.Nesting().Class(":has-titlebar").Template().OfType<Panel>().Name("PART_TitleTextPanel"))
-        {
-            Setters = { new Setter(IsVisibleProperty, false) },
-        });
-        theme.Children.Add(new Style(x => x.Nesting().Template().OfType<Button>().Name("PART_FullScreenButton"))
-        {
-            Setters = { new Setter(IsVisibleProperty, false) },
-        });
-        return theme;
     }
 }

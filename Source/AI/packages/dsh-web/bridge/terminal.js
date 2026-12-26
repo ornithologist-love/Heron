@@ -1,3 +1,4 @@
+import { iterableStream } from './readable-stream.js'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 
 const rpc = fn => async (...args) => {
@@ -33,7 +34,7 @@ function stream(parent, pull, input) {
   }, { highWaterMark: 0 })
   return {
     async *[Symbol.asyncIterator]() {
-      try { yield* frames.values({ preventCancel: true }) }
+      try { yield* iterableStream(frames).values({ preventCancel: true }) }
       finally { dispose() }
     },
     send(item) {

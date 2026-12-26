@@ -184,26 +184,36 @@ public sealed record PluginEdition(string Name, string[] Plugins)
         }
         if (edition.TargetPlatform != null) NormalizePlatform(edition.TargetPlatform);
         var directory = Path.GetDirectoryName(editionPath)!;
+        string PackageDirectory(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, directory));
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var pathRules = externalRules.ToDictionary(pair => PackageDirectory(pair.Key), pair => pair.Value, comparer);
+        // Keep legacy path rules even after ForPlatform removes an excluded package.
+        foreach (var package in edition.ExternalPackages)
+            pathRules.TryAdd(PackageDirectory(package), new());
         foreach (var pair in packagePaths)
-            externalRules[Path.GetFullPath(pair.Value, directory)] = pluginRules.GetValueOrDefault(pair.Key) ?? new();
+            pathRules[PackageDirectory(pair.Value)] = pluginRules.GetValueOrDefault(pair.Key) ?? new();
         return edition with
         {
-            ExternalPackages = edition.ExternalPackages.Concat(packagePaths.Values).Select(package => Path.GetFullPath(package, directory)).Distinct().ToArray(),
-            PluginPackagePaths = packagePaths.ToDictionary(pair => pair.Key, pair => Path.GetFullPath(pair.Value, directory), StringComparer.OrdinalIgnoreCase),
+            ExternalPackages = edition.ExternalPackages.Concat(packagePaths.Values).Select(PackageDirectory).Distinct(comparer).ToArray(),
+            PluginPackagePaths = packagePaths.ToDictionary(pair => pair.Key, pair => PackageDirectory(pair.Value), StringComparer.OrdinalIgnoreCase),
             PluginPlatforms = new(edition.PluginPlatforms, StringComparer.OrdinalIgnoreCase),
-            ExternalPackagePlatforms = edition.ExternalPackagePlatforms.ToDictionary(
-                pair => Path.GetFullPath(pair.Key, directory), pair => pair.Value,
-                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            ExternalPackagePlatforms = pathRules
         };
     }
 
-    public string[] GetExternalPackageDirectories(IEnumerable<string>? additionalPackages = null) =>
-        ForPlatform(TargetPlatform ?? CurrentPlatform).ExternalPackages.Concat((additionalPackages ?? []).Where(path =>
-            (ExternalPackagePlatforms.GetValueOrDefault(Path.GetFullPath(path)) ?? new()).Allows(
-                TargetPlatform ?? CurrentPlatform, PlatformAllowList, PlatformDenyList)))
-            .Select(package => Path.TrimEndingDirectorySeparator(Path.GetFullPath(package)))
+    public string[] GetExternalPackageDirectories(IEnumerable<string>? additionalPackages = null)
+    {
+        var platform = TargetPlatform ?? CurrentPlatform;
+        // CLI candidates can be built-in outputs. A path without its own rule is
+        // filtered by plugin ID once PluginBuildPlan reads the manifest.
+        var candidates = (additionalPackages ?? [])
+            .Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)))
+            .Where(path => !ExternalPackagePlatforms.TryGetValue(path, out var rule) ||
+                rule.Allows(platform, PlatformAllowList, PlatformDenyList));
+        return ForPlatform(platform).ExternalPackages.Concat(candidates)
             .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             .ToArray();
+    }
 
     // Package locations are build inputs, not paths required on the installed user's machine.
     public string ToJson() => Serialize(includeBuildInputs: false);

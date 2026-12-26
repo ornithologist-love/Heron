@@ -1,6 +1,12 @@
 // Desktop presentation contract, using DSH's existing selection and editor services.
 export function installFacade(ctx, host) {
-  const post = value => window.chrome?.webview?.postMessage(JSON.stringify(value))
+  // WebView2 and Avalonia's WKWebView expose different native message ports.
+  const post = value => {
+    const payload = JSON.stringify(value)
+    const webview = window.chrome?.webview
+    if (typeof webview?.postMessage === 'function') webview.postMessage(payload)
+    else window.invokeCSharpAction?.(payload)
+  }
   const lifetime = new AbortController()
   function waitFor(check, sources, signal = lifetime.signal) {
     return new Promise((resolve, reject) => {

@@ -32,9 +32,18 @@ public static partial class PluginEditionPackaging
         foreach (var package in plan.Selected)
         {
             var target = Path.Combine(pluginRoot, package.Manifest.Id, package.Manifest.Version);
+            // A RID-specific dotnet build under bin/<configuration>/<tfm> is a separate package.
+            // Keep ordinary native asset directories that do not contain their own manifest.
+            var nestedBuilds = Directory.EnumerateDirectories(package.Directory)
+                .Where(path => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
+                .Where(path => Path.GetFileName(path).Split('-', 2) is ["win" or "osx" or "linux", _]
+                    && File.Exists(Path.Combine(path, "plugin.json")))
+                .Select(path => path + Path.DirectorySeparatorChar)
+                .ToArray();
             foreach (var file in Directory.EnumerateFiles(package.Directory, "*", SearchOption.AllDirectories))
             {
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Plugin source links are not supported.");
+                if (nestedBuilds.Any(prefix => file.StartsWith(prefix, StringComparison.Ordinal))) continue;
                 var hostFile = Path.Combine(hostRoot, Path.GetFileName(file));
                 if (Path.GetDirectoryName(file) == package.Directory && policy?.IsShared(file) == true && File.Exists(hostFile)
                     && CanUseHostFile(file, hostFile)) continue;

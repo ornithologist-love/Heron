@@ -41,6 +41,31 @@ public sealed class PluginEditionPlatformTests : IDisposable
         Assert.Empty(edition.ForPlatform("Mac").GetExternalPackageDirectories());
     }
 
+    [Theory]
+    [InlineData("Mac")]
+    [InlineData("Linux")]
+    public void Explicit_built_packages_follow_plugin_rules_and_cannot_restore_denied_paths(string target)
+    {
+        var edition = Read("""
+            {"name":"local","plugins":[
+              {"id":"app","platform_allow_list":["Mac","Linux"]},
+              {"id":"blocked","platform_allow_list":["Mac","Linux"],"platform_deny_list":["Mac","Linux"]},
+              "legacy"
+            ],"external_packages":["legacy-dir/",{"path":"denied","platform_allow_list":[]}]}
+            """).ForPlatform(target);
+        var app = Package(Manifest("app"));
+        var blocked = Package(Manifest("blocked"));
+        var legacy = Package(Manifest("legacy"));
+        var candidates = PluginBuildPlan.ExternalPackages(edition, [
+            app.Directory, app.Directory + Path.DirectorySeparatorChar, blocked.Directory, legacy.Directory,
+            Path.Combine(_root, "legacy-dir"), Path.Combine(_root, "denied") + Path.DirectorySeparatorChar
+        ]);
+
+        Assert.Equal("app", Assert.Single(candidates).Manifest.Id);
+        var plan = PluginBuildPlan.Resolve(edition, "1", [], candidates);
+        Assert.Equal("app", Assert.Single(plan.Lock.Plugins).Id);
+    }
+
     [Fact]
     public void Same_items_select_allow_deny_and_empty_allow_with_deny_winning()
     {

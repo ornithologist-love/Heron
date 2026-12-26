@@ -82,6 +82,8 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## 窗口外壳控件
 
+`Chrome/ShellWindowBase` 让派生窗口沿用 Avalonia 的 `Window` 主题。`Dialogs/ShellDialog` 在此基础上使用完整系统装饰，并默认相对所有者居中。调用方仍负责指定所有者、模态、尺寸和返回值。插件对话框只需引用 ClientControls。主工作台和工具窗由桌面框架提供，接入方式见[窗口类型与标题栏](client-framework.md#shell-title-bar)。
+
 `Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
 
 - **控件组成**：标题栏按钮（`TitleBarButton`，支持胶囊态与纯图标态 `iconOnly`，在标题栏按下时不触发窗口拖拽）、三态主题切换菜单（`ThemeModeFlyout`）、头像控件（`Avatar`，支持位图或首字母缩写）、弹出卡片（`PopupCard`）、菜单卡片项（`MenuCardItem`）以及带呼吸光点的状态徽标（`StatusBadge`）。

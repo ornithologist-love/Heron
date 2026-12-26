@@ -1,3 +1,4 @@
+import { iterableStream } from './readable-stream.js'
 const url = new URL(location.href)
 const mounted = /\/machines\/[a-f0-9]{32}\/$/.test(url.pathname)
 export const remoteHost = !mounted && window.parent !== window ? url.searchParams.get('remoteHost') : null
@@ -44,7 +45,7 @@ export async function* directoryChanges(id, paths, signal) {
   const close = () => socket.close()
   signal.addEventListener('abort', close, { once: true })
   try {
-    for await (const frame of frames) {
+    for await (const frame of iterableStream(frames)) {
       if (signal.aborted) return
       yield frame
     }
@@ -111,7 +112,7 @@ export function follow(id, update, offline) {
     const res = await fetch(base + 'chats/' + id + '/events', { headers, signal })
     if (!res.ok) throw Error('会话不可用')
     let text = ''
-    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+    for await (const chunk of iterableStream(res.body.pipeThrough(new TextDecoderStream()))) {
       if (signal.aborted) return
       text += chunk
       const events = text.split('\n\n')

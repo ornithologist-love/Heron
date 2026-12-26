@@ -10,11 +10,10 @@
     <!-- DataContext stays the host's: slot content binds to the host model. Shell parts bind to the window.
          Slot presenters must inherit DataContext; binding it on them leaves bindings declared in XAML slot content
          without a source. -->
-    <Grid RowDefinitions="40,*" Margin="{Binding $parent[shell:ShellWindow].OffScreenMargin}">
-        <Border Grid.Row="0" Background="{DynamicResource NavBgBrush}" Win32Properties.NonClientHitTestResult="Caption">
-            <Grid x:Name="TitleBarContent" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="8,0,150,0">
-                <chrome:TitleBarButton x:Name="PinButton" Grid.Column="0" Classes="iconOnly"
-                                       Width="32" Height="32" Margin="6,0,0,0"
+    <Grid RowDefinitions="Auto,*" Margin="{Binding $parent[shell:ShellWindow].OffScreenMargin}">
+        <Border x:Name="TitleBar" Grid.Row="0" Background="{DynamicResource NavBgBrush}">
+            <Grid x:Name="TitleBarContent" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <chrome:TitleBarButton x:Name="PinButton" Grid.Column="0"
                                        Classes.collapsed="{Binding !$parent[shell:ShellWindow].State.IsSidebarExpanded}"
                                        Classes.branded="{Binding $parent[shell:ShellWindow].TitleIcon, Converter={x:Static ObjectConverters.IsNotNull}}"
                                        Command="{Binding $parent[shell:ShellWindow].State.ToggleSidebarPinnedCommand}"
@@ -32,7 +31,7 @@
                         </Style>
                     </chrome:TitleBarButton.Styles>
                     <Panel IsHitTestVisible="False">
-                        <Image Classes="brand" Source="{Binding $parent[shell:ShellWindow].TitleIcon}" Width="24" Height="24" />
+                        <Image x:Name="CollapsedBrandIcon" Classes="brand" Source="{Binding $parent[shell:ShellWindow].TitleIcon}" />
                         <!-- Same 16px panel-left-outline as the Web sidebar. -->
                         <Border Classes="panel-left" Width="16" Height="16" Background="{Binding $parent[Button].Foreground}">
                             <Border.OpacityMask>
@@ -42,9 +41,9 @@
                     </Panel>
                 </chrome:TitleBarButton>
                 <Grid x:Name="Brand" Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
-                    <Image Grid.Column="0"
+                    <Image x:Name="BrandIcon" Grid.Column="0"
                            Source="{Binding $parent[shell:ShellWindow].TitleIcon}"
-                           Width="22" Height="22" Stretch="Uniform"
+                           Stretch="Uniform"
                            Margin="0,0,8,0"
                            VerticalAlignment="Center"
                            IsHitTestVisible="False"
@@ -65,7 +64,7 @@
                         <TextBlock Text="{Binding $parent[shell:ShellWindow].State.ThemeText}" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </chrome:TitleBarButton>
-                <ContentPresenter Grid.Column="3" Content="{Binding $parent[shell:ShellWindow].TitleBarActions}"
+                <ContentPresenter x:Name="TitleActionsHost" Grid.Column="3" Content="{Binding $parent[shell:ShellWindow].TitleBarActions}"
                                   VerticalAlignment="Center" />
             </Grid>
         </Border>
