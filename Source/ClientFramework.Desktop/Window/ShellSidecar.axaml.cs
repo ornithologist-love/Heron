@@ -26,6 +26,12 @@ public sealed partial class ShellSidecar : Border
         _window = window;
         UserMenuHeader.DataContext = window;
         UserMenuButton.Click += (_, _) => ToggleUserMenu();
+        if (window.ChromePolicy == ShellWindowChrome.MacOS)
+        {
+            KeyboardNavigation.SetTabNavigation(UserMenuEntries, KeyboardNavigationMode.Cycle);
+            UserMenuPopup.Opened += (_, _) => Dispatcher.UIThread.Post(FocusUserMenu, DispatcherPriority.Input);
+            UserMenuEntries.AddHandler(KeyDownEvent, UserMenuKeyDown, RoutingStrategies.Tunnel);
+        }
         UserMenuPopup.Closed += (_, _) => _userMenuClosedAt = DateTime.UtcNow;
         UserMenuEntries.AddHandler(Button.ClickEvent, (_, e) =>
         {
@@ -58,6 +64,25 @@ public sealed partial class ShellSidecar : Border
         _themeEntry = entries.OfType<ShellThemeMenuItem>().First();
         _themeEntry.Attach(_window.State);
         UserMenuEntries.Children.AddRange(entries);
+    }
+
+    private void FocusUserMenu()
+    {
+        // The native macOS popup leaves keyboard focus on the account button.
+        if (!UserMenuPopup.IsOpen || UserMenuEntries.IsKeyboardFocusWithin) return;
+        foreach (var control in UserMenuEntries.GetVisualDescendants().OfType<Control>())
+        {
+            if (control is MenuCardItem { ClosesMenu: false } || !control.IsTabStop) continue;
+            if (control.Focus(NavigationMethod.Tab)) break;
+        }
+    }
+
+    private void UserMenuKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        UserMenuPopup.IsOpen = false;
+        UserMenuButton.Focus(NavigationMethod.Tab);
+        e.Handled = true;
     }
 
     private void ToggleUserMenu()

@@ -308,6 +308,41 @@ public sealed class ShellWindowTests
     }
 
     [Fact]
+    [Anchor("Docs/client-framework.md#shell-window")]
+    public void MacAccountMenuFocusesFirstAvailableActionAndEscapeReturnsToAccount()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var action = new MenuCardItem { Text = "Open report" };
+        var window = new ShellWindow(ShellWindowChrome.MacOS)
+        {
+            Width = 900, Height = 600, SidebarContent = new Border(), User = new ShellUser(),
+            UserMenuItems =
+            {
+                new ShellThemeMenuItem { IsVisible = false },
+                new MenuCardItem { Trailing = new Button { IsEnabled = false } },
+                new MenuCardItem { IsEnabled = false },
+                action,
+                new MenuCardItem { Text = "Another action" }
+            }
+        };
+        window.Show();
+        try
+        {
+            var sidebar = ((ShellLayout)window.Content!).FindControl<ShellSidecar>("SidebarPanel")!;
+            var account = sidebar.FindControl<Button>("UserMenuButton")!;
+            account.Focus();
+            window.IsUserMenuOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            action.IsFocused.Should().BeTrue();
+
+            action.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            window.IsUserMenuOpen.Should().BeFalse();
+            account.IsFocused.Should().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
     [Anchor("Docs/client-framework.md")]
     public void UserMenuKeepsHostOrderAndAddsTheThemeEntryOnlyWhenTheHostDidNotPlaceIt()
     {
