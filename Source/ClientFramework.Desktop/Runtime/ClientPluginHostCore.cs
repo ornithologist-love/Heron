@@ -112,15 +112,21 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         };
     }).ToArray() ?? [];
 
-    public async Task InitializeAsync()
+    public IReadOnlyList<StartupTimingEntry> PluginTimings { get; private set; } = [];
+
+    public Task InitializeAsync() => InitializeAsync(null);
+
+    public async Task InitializeAsync(IStartupProgress? progress)
     {
         if (_runtime != null) return;
-        try { await InitializeCoreAsync(); }
+        try { await InitializeCoreAsync(progress); }
         catch (Exception error) { Error = error.Message; Log("startup failed: " + error); }
     }
 
-    private async Task InitializeCoreAsync()
+    private async Task InitializeCoreAsync(IStartupProgress? progress)
     {
+        var discoverSw = System.Diagnostics.Stopwatch.StartNew();
+        await progress.ReportAndYieldAsync("正在解析插件清单与版本策略…", 0.14);
         var root = Path.Combine(_options.BaseDirectory, "plugins", "builtin");
         var builtin = Directory.Exists(root)
             ? Directory.EnumerateFiles(root, "plugin.json", SearchOption.AllDirectories).Select(PluginPackage.Read).ToArray()
@@ -169,14 +175,59 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         _registry.SetHiddenOwners(_disabled);
         Log($"startup edition={edition.Name} disabled=[{string.Join(",", _disabled)}] base={_options.BaseDirectory}");
         _selected = resolution.LoadOrder.Select(m => packages.Single(p => p.Manifest.Id == m.Id)).ToArray();
+        discoverSw.Stop();
+        progress?.RecordTiming(new StartupTimingEntry("stage", "plugin-resolve", "解析插件清单", discoverSw.ElapsedMilliseconds));
+
+        await progress.ReportAndYieldAsync("正在加载共享运行时程序集…", 0.22);
+        var sharedSw = System.Diagnostics.Stopwatch.StartNew();
         var shared = policy.LoadSharedAssemblies(_options.BaseDirectory, _options.HostAssemblyPath);
+        sharedSw.Stop();
+        progress?.RecordTiming(new StartupTimingEntry("stage", "shared-assemblies", "加载共享程序集", sharedSw.ElapsedMilliseconds));
+
         _runtime = new PluginLifecycle(resolution, manifest => new ClientPluginInstance(
             packages.Single(p => p.Manifest.Id == manifest.Id), shared, _registry, _services(manifest), Log,
             policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions), _disabled);
-        foreach (var manifest in resolution.LoadOrder.Where(m => !_disabled.Contains(m.Id) && m.Modules.Any(module => module.Load == "startup")))
+
+        var startupPlugins = resolution.LoadOrder
+            .Where(m => !_disabled.Contains(m.Id) && m.Modules.Any(module => module.Load == "startup"))
+            .ToArray();
+        var timings = new List<StartupTimingEntry>(startupPlugins.Length);
+        for (var i = 0; i < startupPlugins.Length; i++)
         {
-            try { await _runtime.EnableAsync(manifest.Id); Log("started " + manifest.Id); }
-            catch (Exception error) { Error = error.Message; Log("start failed " + manifest.Id + ": " + error); }
+            var manifest = startupPlugins[i];
+            var displayName = edition.PluginMetadata.GetValueOrDefault(manifest.Id)?.Title
+                ?? (string.IsNullOrWhiteSpace(manifest.DisplayName) ? manifest.Id : manifest.DisplayName);
+            var ratio = startupPlugins.Length == 0 ? 0.80 : 0.26 + 0.54 * i / startupPlugins.Length;
+            await progress.ReportAndYieldAsync(
+                $"正在加载插件：{displayName}",
+                ratio,
+                $"{manifest.Id} · {i + 1}/{startupPlugins.Length}");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                await _runtime.EnableAsync(manifest.Id);
+                sw.Stop();
+                var entry = new StartupTimingEntry("plugin", manifest.Id, displayName, sw.ElapsedMilliseconds, Succeeded: true);
+                timings.Add(entry);
+                progress?.RecordTiming(entry);
+                Log($"started {manifest.Id} ({sw.ElapsedMilliseconds} ms)");
+            }
+            catch (Exception error)
+            {
+                sw.Stop();
+                Error = error.Message;
+                var entry = new StartupTimingEntry("plugin", manifest.Id, displayName, sw.ElapsedMilliseconds, Succeeded: false, error.Message);
+                timings.Add(entry);
+                progress?.RecordTiming(entry);
+                Log($"start failed {manifest.Id} ({sw.ElapsedMilliseconds} ms): {error}");
+            }
+        }
+        PluginTimings = timings;
+        if (timings.Count > 0)
+        {
+            var ordered = string.Join(", ", timings.OrderByDescending(t => t.ElapsedMs)
+                .Select(t => t.Succeeded ? $"{t.Id}={t.ElapsedMs}ms" : $"{t.Id}={t.ElapsedMs}ms(failed)"));
+            Log($"startup plugin timings: total={timings.Sum(t => t.ElapsedMs)}ms [{ordered}]");
         }
         if (Error == null)
         {
