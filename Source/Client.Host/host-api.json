@@ -15,6 +15,9 @@
     "Semi.",
     "Microsoft.Extensions."
   ],
+  "shared_native_libraries": [
+    "heron_syntax"
+  ],
   "compatible_patch_prefixes": [
     "Avalonia"
   ],

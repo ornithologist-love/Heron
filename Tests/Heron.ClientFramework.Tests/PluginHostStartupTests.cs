@@ -258,4 +258,28 @@ public sealed class PluginHostStartupTests : IDisposable
         return host;
     }
 
+    [Fact]
+    public void HostPolicySharesNativeLibrariesWithoutLoadingThemAsManagedAssemblies()
+    {
+        var dir = Path.Combine(_root, "native-policy");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "heron_syntax.dll"), [1, 2, 3, 4]);
+        var policyPath = Path.Combine(dir, "host-api.json");
+        File.WriteAllText(policyPath, """
+            {
+              "host_api": "4.3",
+              "shared_assemblies": ["Heron.ClientControls"],
+              "shared_prefixes": ["Avalonia"],
+              "shared_native_libraries": ["heron_syntax"]
+            }
+            """);
+
+        var policy = PluginHostPolicy.Read(policyPath);
+
+        Assert.True(policy.IsShared("heron_syntax.dll"));
+        Assert.True(policy.IsShared("libheron_syntax.dylib"));
+        Assert.True(policy.IsShared("libheron_syntax.so"));
+        Assert.False(policy.IsShared("other_native.dll"));
+        Assert.Empty(policy.LoadSharedAssemblies(dir));
+    }
 }

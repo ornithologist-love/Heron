@@ -11,6 +11,8 @@ public sealed record PluginHostPolicy(
     string[]? CompatiblePatchPrefixes = null,
     Dictionary<string, string>? CompatibleAssemblyVersions = null)
 {
+    public string[]? SharedNativeLibraries { get; init; }
+
     public static PluginHostPolicy Read(string path)
     {
         var policy = JsonSerializer.Deserialize<PluginHostPolicy>(File.ReadAllText(path),
@@ -27,7 +29,7 @@ public sealed record PluginHostPolicy(
         // this directory. Only the host's dependency closure is shared by the host.
         var hostResolver = hostAssemblyPath == null ? null : new AssemblyDependencyResolver(hostAssemblyPath);
         var assemblies = new List<Assembly>();
-        foreach (var file in Directory.EnumerateFiles(directory, "*.dll").Where(IsShared))
+        foreach (var file in Directory.EnumerateFiles(directory, "*.dll").Where(IsSharedManaged))
         {
             AssemblyName name;
             try { name = AssemblyName.GetAssemblyName(file); }
@@ -38,10 +40,21 @@ public sealed record PluginHostPolicy(
         return assemblies.ToArray();
     }
 
-    public bool IsShared(string filename)
+    private bool IsSharedManaged(string filename)
     {
         var name = Path.GetFileNameWithoutExtension(filename);
         return SharedAssemblies.Contains(name, StringComparer.OrdinalIgnoreCase)
             || SharedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool IsShared(string filename)
+    {
+        if (IsSharedManaged(filename)) return true;
+        if (SharedNativeLibraries is not { Length: > 0 } native) return false;
+        var name = Path.GetFileNameWithoutExtension(filename);
+        var trimmed = name.StartsWith("lib", StringComparison.OrdinalIgnoreCase) ? name[3..] : name;
+        return Array.Exists(native, entry =>
+            string.Equals(entry, name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry, trimmed, StringComparison.OrdinalIgnoreCase));
     }
 }
