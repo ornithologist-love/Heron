@@ -83,7 +83,7 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
     public IDisposable RegisterPage(ClientPluginPage page)
     {
         if (!_accepting) throw new InvalidOperationException("Plugin is stopping.");
-        var registration = _registry.RegisterPage(_package.Manifest.Id, page);
+        var registration = _registry.RegisterPage(_package.Manifest.Id, page, _package.Directory);
         _registrations.Add(registration);
         return registration;
     }

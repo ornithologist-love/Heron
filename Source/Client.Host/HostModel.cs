@@ -194,11 +194,15 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         foreach (var item in NavigationItems.Where(n => n.PageKey != AutomationPageKey && n.PageKey != AIPageKey && visible.All(p => p.Id != n.PageKey)).ToArray())
             NavigationItems.Remove(item);
         foreach (var page in visible.Where(p => NavigationItems.All(n => n.PageKey != p.Id)))
+        {
+            var masks = _registry.GetNavigationIcons(page.Id);
             NavigationItems.Add(new NavigationItemViewModel
             {
                 PageKey = page.Id, Title = page.Title, Order = page.Order,
                 Icon = Enum.TryParse<Icon>(page.Icon, out var icon) ? icon : Icon.Apps,
+                IconMask = masks?.Regular, SelectedIconMask = masks?.Filled,
             });
+        }
         SidebarOrder.Apply(NavigationItems, _navigationOrder);
         if (SelectedNavigationItem == null || !NavigationItems.Contains(SelectedNavigationItem))
             SelectedNavigationItem = NavigationItems.FirstOrDefault(item => item.IsListed);

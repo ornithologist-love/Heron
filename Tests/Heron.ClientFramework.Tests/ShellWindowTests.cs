@@ -234,6 +234,42 @@ public sealed class ShellWindowTests
     }
 
     [Fact]
+    [Anchor("Docs/client-plugins.md#侧栏图标")]
+    public void PackageNavigationMasksBelongToTheRegisteredPageAndAreOptional()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var registry = new ClientPluginRegistry();
+        var page = new ClientPluginPage("sample", "Sample", "Home", 1, () => new Border());
+        var directory = Directory.CreateTempSubdirectory("heron-navigation-");
+        var path = Path.Combine(directory.FullName, "navigation.png");
+        try
+        {
+            using (registry.RegisterPage("sample.plugin", page, directory.FullName))
+            {
+                Assert.Null(registry.GetNavigationIcons(page.Id));
+                File.WriteAllText(path, "invalid image");
+                Assert.Null(registry.GetNavigationIcons(page.Id));
+
+                // Synthetic 2 x 4 RGBA PNG.
+                var png = Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAECAYAAACk7+45AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUA" +
+                    "AAAJcEhZcwAADsMAAA7DAcdvqGQAAAASSURBVBhXY2DACv7///8fzgEALfYD/dKmbKAAAAAASUVORK5CYII=");
+                File.WriteAllBytes(path, png);
+                var masks = registry.GetNavigationIcons(page.Id);
+                Assert.NotNull(masks);
+                Assert.Equal(new RelativeRect(0, 0, 1, 0.5, RelativeUnit.Relative), masks.Value.Regular.SourceRect);
+                Assert.Equal(new RelativeRect(0, 0.5, 1, 0.5, RelativeUnit.Relative), masks.Value.Filled.SourceRect);
+            }
+            Assert.Null(registry.GetNavigationIcons(page.Id));
+        }
+        finally
+        {
+            File.Delete(path);
+            directory.Delete();
+        }
+    }
+
+    [Fact]
     [Anchor("Docs/client-framework.md")]
     public void ShellWindowAppliesBuiltInDefaultAndOverriddenShellBranding()
     {

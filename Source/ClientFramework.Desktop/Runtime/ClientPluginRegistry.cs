@@ -1,4 +1,9 @@
+using System.Buffers.Binary;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Heron.ClientFramework.Abstractions;
+
 namespace Heron.ClientFramework.Runtime;
 
 /// <summary>All access occurs on the desktop dispatcher. Removal is synchronous so the shell detaches views before stop.</summary>
@@ -43,7 +48,7 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog
         public T? Value => registry._exports.TryGetValue((owner, typeof(T)), out var export)
             && range.Contains(Heron.ClientFramework.Plugins.PluginVersion.Parse(export.Version)) ? (T)export.Service : null;
     }
-    private readonly Dictionary<string, (string Owner, ClientPluginPage Page)> _pages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Owner, ClientPluginPage Page, string? Directory)> _pages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Owner, ClientPluginCommand Command)> _commands = new(StringComparer.OrdinalIgnoreCase);
     public event Action? Changed;
     public ClientPluginPage? FirstVisiblePage(string owner) => !IsOwnerVisible(owner) ? null : _pages.Values
@@ -54,10 +59,47 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog
     public IReadOnlyList<ClientPluginPage> Pages => _pages.Values.Where(p => IsOwnerVisible(p.Owner)).Select(p => p.Page).OrderBy(p => p.Order).ThenBy(p => p.Id).ToArray();
     public IReadOnlyList<ClientPluginCommand> Commands => _commands.Values.Where(c => IsOwnerVisible(c.Owner)).Select(c => c.Command).ToArray();
 
-    public IDisposable RegisterPage(string owner, ClientPluginPage page)
+    /// <summary>Optional package-owned sidebar masks. The upper square is regular, the lower one selected.</summary>
+    public (ImageBrush Regular, ImageBrush Filled)? GetNavigationIcons(string pageId)
+    {
+        if (!_pages.TryGetValue(pageId, out var entry) || entry.Directory == null) return null;
+        var path = Path.Combine(entry.Directory, "navigation.png");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            // Bound both the file and the decoded texture before the UI thread allocates it.
+            if (stream.Length is < 24 or > 128 * 1024) return null;
+            Span<byte> header = stackalloc byte[24];
+            stream.ReadExactly(header);
+            if (BinaryPrimitives.ReadUInt64BigEndian(header) != 0x89504E470D0A1A0AUL ||
+                !header[12..16].SequenceEqual("IHDR"u8)) return null;
+            var width = BinaryPrimitives.ReadUInt32BigEndian(header[16..]);
+            if (width is 0 or > 512 || BinaryPrimitives.ReadUInt32BigEndian(header[20..]) != 2 * width) return null;
+
+            stream.Position = 0;
+            var atlas = new Bitmap(stream);
+            ImageBrush Mask(double top) => new(atlas)
+            {
+                SourceRect = new RelativeRect(0, top, 1, 0.5, RelativeUnit.Relative),
+                Stretch = Stretch.Uniform
+            };
+            return (Mask(0), Mask(0.5));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Missing or malformed optional artwork must not prevent a page from registering.
+            System.Diagnostics.Trace.TraceWarning("Cannot load navigation icon for {0}: {1}", pageId, error.Message);
+            return null;
+        }
+    }
+
+    public IDisposable RegisterPage(string owner, ClientPluginPage page) => RegisterPage(owner, page, null);
+
+    internal IDisposable RegisterPage(string owner, ClientPluginPage page, string? packageDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(page.Id);
-        if (!_pages.TryAdd(page.Id, (owner, page))) throw new InvalidOperationException($"Duplicate page '{page.Id}'.");
+        if (!_pages.TryAdd(page.Id, (owner, page, packageDirectory))) throw new InvalidOperationException($"Duplicate page '{page.Id}'.");
         try { Changed?.Invoke(); }
         catch { _pages.Remove(page.Id); throw; }
         return new Registration(() => { _pages.Remove(page.Id); Changed?.Invoke(); });

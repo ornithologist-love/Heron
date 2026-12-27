@@ -1,6 +1,6 @@
 ---
 type: guide
-covers: [Source/Client.Controls.Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework.Abstractions/IClientPluginModule.cs]
+covers: [Source/Client.Controls.Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework.Abstractions/IClientPluginModule.cs, Source/ClientFramework.Desktop/Runtime/ClientPluginRegistry.cs]
 ---
 
 # 客户端插件：规则、写法与装配
@@ -25,6 +25,12 @@ covers: [Source/Client.Controls.Gallery.Plugin/**, Source/Client.Host/**, Source
 - **`ConfigureServices`**：向插件私有的 `IServiceCollection` 注册内部服务，该容器与其他插件完全隔离。
 - **`StartAsync` / `StopAsync`**：在 `StartAsync` 中调用 `context.RegisterPage(...)` 注册页面（指定图标名、排序权重 `Order`；若包含原生 WebView 等不可重建视图，可设 `KeepMounted: true`），并在 `StopAsync` 中释放注册句柄。完整代码可直接参考 `Source/Client.Controls.Gallery.Plugin/GalleryModule.cs`。
 - **工程配置与打包输出**：包目录根部的 `plugin.json` 声明 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode`（如 `hot_reload` 或 `restart_required`）及 `modules` 入口列表。项目文件（参考 `Heron.Plugin.Gallery.csproj`）开启 `EnableDynamicLoading`、将共享引用设为不复制，并在构建后自动生成 `plugin.json`。执行 `dotnet build Source/Client.Controls.Gallery.Plugin -c Release` 即可将完整插件包输出至 `Binaries/Heron/Plugins/<id>/<version>/`。
+
+## 侧栏图标
+
+插件可以在 `plugin.json` 同目录提供 `navigation.png`，供包内页面共用。把两个等大的正方形上下排列，上半为常态，下半为选中态。宿主用透明度作为蒙版，按当前主题着色。图片宽度最多 512 像素，高度为宽度的两倍，文件最多 128 KiB。
+
+页面注销后，宿主不再从原包读取图标。图片缺失、格式错误或超出限制时，宿主沿用原有的图标选择逻辑。请继续填写页面的 `Icon` 字段，以便未支持蒙版的宿主也能显示入口。
 
 ## 装配与独立运行
 
