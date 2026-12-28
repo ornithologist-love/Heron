@@ -9,17 +9,14 @@
  * with the same reload. The type's controls, viewer choice, wrap and reload, sit at the end of
  * the path row; the Sidebar's strip carries none of them.
  *
- * Every state renders inside `PreviewFrame`, which places the workspace
- * navigator and its header toggle from the files Factories, in docked and
- * floating panes. Both render empty when unregistered and stay mounted across
- * loading states. A document layer handling Escape calls `preventDefault()` to
- * keep the navigator from also closing.
+ * Every state renders inside `PreviewFrame` so the path and file handoff stay
+ * in the same place in docked and floating panes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   FileTypeIcon, IconNowrapFillRegular, IconPauseOutlineRegular, IconPlayOutlineRegular,
   IconRefreshOutlineRegular, IconWrapFillRegular, Menu, Tooltip, classifyFileType,
@@ -54,7 +51,6 @@ export type TextPreviewProps =
     | 'sidebar.right.tab.document' | 'sidebar.right.tab.document.action' | 'sidebar.right.tab.document.actions'
     | 'sidebar.right.tab.document.unpreviewable'
   >
-  & PropsRenderFactories
   & PropsStore<TextStore>
   & InjectFace<TextPreviewInjected>
   & PropsLocale<'sidebarDocumentPreview'>
@@ -66,7 +62,7 @@ export type TextPreviewProps =
  */
 export function TextPreview({
   useTabInfo, useResource, useStore, actions, loadPage, reloadPages,
-  loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, renderFactorySlot, t,
+  loadAll, reloadAll, prepareRenderer, useDocumentPreviews, renderSlot, t,
   addResource, setResources, useContextMenu, sessionId,
 }: TextPreviewProps): ReactNode {
   const { tab, panel } = useTabInfo()
@@ -219,8 +215,6 @@ export function TextPreview({
   const frame = {
     path: displayPath,
     pathTrigger: getTriggerProps({ kind: 'file', value: { sessionId, path: displayPath, paneId: panel.id, ...(line === undefined ? {} : { line }) } }),
-    useTabInfo,
-    renderFactorySlot,
   }
   const handoff = fileOwner !== undefined && renderSlot('sidebar.right.tab.document.actions', fileOwner)
 

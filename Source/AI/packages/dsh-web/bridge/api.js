@@ -1,9 +1,12 @@
 const url = new URL(location.href)
 const mounted = /\/machines\/[a-f0-9]{32}\/$/.test(url.pathname)
-export const remoteHost = !mounted && window.parent !== window ? url.searchParams.get('remoteHost') : null
-if (remoteHost !== null && !/^[a-zA-Z0-9_-]{1,64}$/.test(remoteHost)) throw Error('无效的远程机器。')
+const embedded = !mounted && window.parent !== window ? globalThis.__HERON_AI_EMBEDDED__ : null
+export const remoteHost = embedded?.id ?? null
 export const remoteWorkspace = mounted || remoteHost !== null
-const base = mounted ? './api/' : remoteHost ? '/api/team/ksf-remotes/' + remoteHost + '/native/' : '/api/'
+const localPath = path => typeof path === 'string' && /^\/(?!\/)[a-zA-Z0-9_/-]+$/.test(path)
+if (remoteHost !== null && (!localPath(embedded.apiBase) || !embedded.apiBase.endsWith('/') ||
+    (embedded.controlPath != null && !localPath(embedded.controlPath)))) throw Error('Invalid embedded host routes')
+const base = mounted ? './api/' : remoteHost !== null ? embedded.apiBase : '/api/'
 const key = !mounted && (url.searchParams.get('auth') || sessionStorage.getItem('heron-key'))
 if (key) sessionStorage.setItem('heron-key', key)
 url.searchParams.delete('auth')
@@ -18,10 +21,25 @@ export async function api(path, data, method = data ? 'POST' : 'GET', signal) {
   const r = await fetch(base + path, data instanceof Blob
     ? { method, headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: data, signal }
     : { method, headers, body: JSON.stringify(data), signal })
-  if (!r.ok) throw Error((await r.json().catch(() => null))?.error ||
-    (r.status === 401 ? '请通过宿主重新打开会话。' : '操作未完成，请刷新后重试。'))
+  if (!r.ok) {
+    const body = await r.json().catch(() => null)
+    throw Object.assign(Error(body?.error ||
+      (r.status === 401 ? '请通过宿主重新打开会话。' : '操作未完成，请刷新后重试。')), { code: body?.code })
+  }
   if (r.headers.get('content-type') === 'application/octet-stream') return r.blob()
   return r.status !== 204 ? r.json() : undefined
+}
+
+export async function* accountChanges(signal) {
+  const response = await fetch(base + 'account/watch', { headers, signal })
+  if (!response.ok || !response.body) throw Error('Account stream unavailable')
+  let text = ''
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    text += chunk
+    const events = text.split('\n\n')
+    text = events.pop()
+    for (const event of events) if (event.startsWith('data: ')) yield JSON.parse(event.slice(6))
+  }
 }
 
 const frame = remoteHost || mounted ? new AbortController() : undefined
@@ -103,8 +121,8 @@ export function follow(id, update, offline) {
   async function remoteStream(retry) {
     // The host can close the stream before the parent's next catalog
     // refresh removes the frame. Check the local switch before reopening.
-    if (retry && remoteHost) {
-      const control = await fetch('/api/team/ksf-remotes/control', { headers, signal })
+    if (retry && embedded?.controlPath) {
+      const control = await fetch(embedded.controlPath, { headers, signal })
       if (!control.ok) throw Error('无法确认远程连接状态。')
       if (!(await control.json()).enabled) return stop.abort()
     }

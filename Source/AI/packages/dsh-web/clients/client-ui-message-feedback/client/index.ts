@@ -26,7 +26,7 @@ import { FeedbackDialog } from './FeedbackDialog.tsx'
 import { MessageFeedbackActions } from './MessageFeedbackActions.tsx'
 import type { FeedbackDialogInjected, MessageFeedbackInjected } from './slots.ts'
 import { FeedbackSurface } from './surface.ts'
-import { en, zh } from './locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
 export type {
   MessageFeedbackActionFailure, MessageFeedbackActionResult, MessageFeedbackStatus,
@@ -40,6 +40,7 @@ export type { MessageFeedbackKey } from './locales.ts'
 
 /** Opens the existing Session feedback form without submitting feedback. */
 export interface FeedbackUi {
+  available(sessionId: SessionId): boolean
   /**
    * Open the Session feedback draft without recording feedback.
    * @param sessionId - Session whose feedback draft to open.
@@ -57,7 +58,7 @@ declare module '@deepseek-ai/cordis' {
 const NS = 'feedback'
 
 /** Required services: the slot registry, the two Remote namespaces, and the copy. */
-export const inject = ['slots', 'remote', 'remote.messageFeedback', 'remote.sessionFeedback', 'locale']
+export const inject = ['slots', 'remote', 'remote.messageFeedback', 'remote.sessionFeedback', 'locale', 'managedHost']
 
 /**
  * Client plugin body: the per-message feedback entry, the Session's dialog
@@ -66,7 +67,9 @@ export const inject = ['slots', 'remote', 'remote.messageFeedback', 'remote.sess
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-message-feedback: dictionaries')
+  const host = ctx.get('managedHost') as { feedbackAvailable(sessionId: SessionId): boolean }
+  const available = (id: SessionId) => host.feedbackAvailable(id)
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-message-feedback: dictionaries')
 
   const surfaces = new Map<SessionId, FeedbackSurface>()
   const surfaceFor = (sessionId: SessionId): FeedbackSurface => {
@@ -83,7 +86,8 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-message-feedback: per-session surfaces')
 
   const feedbackUi: FeedbackUi = {
-    openSession: (sessionId) => { surfaceFor(sessionId).dialog.open({ kind: 'session' }) },
+    available,
+    openSession: (sessionId) => { if (available(sessionId)) surfaceFor(sessionId).dialog.open({ kind: 'session' }) },
   }
   ctx.provide('feedbackUi', feedbackUi)
 
@@ -104,6 +108,7 @@ export function apply(ctx: ClientContext): void {
       const { feedback, dialog } = surfaceFor(sessionId)
       return {
         hooks: { feedback },
+        available: () => available(sessionId),
         ensure: () => feedback.ensure(),
         current: messageId => feedback.getSnapshot().items.get(messageId),
         retract: (messageId, rating) => feedback.retract(messageId, rating),
@@ -135,7 +140,7 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['commandUi'], (scope: ClientContext) => {
     scope.effect(() => scope.commandUi.decorate({
       name: 'feedback',
-      available: () => true,
+      available: ({ sessionId }) => available(sessionId),
       ui: { kind: 'action', run: (session) => { feedbackUi.openSession(session.sessionId) } },
     }), 'ui-message-feedback: /feedback decoration')
   })

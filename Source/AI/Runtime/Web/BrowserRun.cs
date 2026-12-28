@@ -568,6 +568,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     }
 
     public ExternalAgent? Agent => connection.Agent;
+    public IReadOnlyDictionary<string, JsonElement>? AgentOptions { get; init; }
     public string Answer { get { lock (chat.Sync) return WebItem.Answer(round.Items); } }
     public JsonElement? ForkHistory() => chat.ForkHistory();
     private CancellationTokenSource? _foregroundStop;
@@ -626,7 +627,10 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         {
             var replay = chat.Document.InitialMessages().Select(i => (i.Role, Input: chat.Replay(i))).ToArray();
             var history = string.Join("\n", replay.Select(i => $"{i.Role}: {i.Input.Text}"));
-            uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
+            if (connection.Agent!.Protocol == "ag-ui")
+                history = string.Join("\n", replay.Select(i => $"{i.Role}: {i.Input.Text}" + string.Concat(Files(i.Input.Files)
+                    .OfType<TextContent>().Select(f => "\n\n" + f.Text))));
+            else uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
             context = $"Previous conversation for reference:\n{history}" + (context == null ? "" : "\n\n" + context);
         }
         var permission = !writable ? "read-only" : FullAccess ? WebChat.FullAccess : prompt.Schedule == null ? chat.Permission :
@@ -646,7 +650,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                         chat.Save();
                     }
                 }, round.Selection?.ReasoningEffort, round.Selection?.Fast == true, uploads, workflow, AdditionalRoots, context,
-                scopedWorkspaceTools: scopedWorkspaceTools);
+                scopedWorkspaceTools: scopedWorkspaceTools, options: AgentOptions);
             lock (chat.Sync)
             {
                 if (chat.Document.ExternalSession is { } activeSession)
@@ -741,6 +745,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 var item = error switch
                 {
                     ExternalAgentException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
+                    Heron.AI.MAF.AGUIProviderException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
                     System.ClientModel.ClientResultException response => Failure($"模型服务返回错误（HTTP {response.Status}），请检查渠道设置。", response.Status > 0 ? $"HTTP_{response.Status}" : "MODEL_SERVICE"),
                     HttpRequestException { StatusCode: { } statusCode } => Failure($"服务返回错误（HTTP {(int)statusCode}）。", $"HTTP_{(int)statusCode}"),
                     HttpRequestException => Failure("无法连接模型或工具服务。", "TRANSPORT"),

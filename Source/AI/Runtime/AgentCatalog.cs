@@ -45,7 +45,7 @@ internal sealed class AgentCatalog
         {
             if (role.Execution is not { } execution || execution.Provider == null && execution.External == null) continue;
             var matches = channels.Where(c => !c.Gateway && (execution.External != null
-                ? c.Agent is { Protocol: "acp" or "codex" } peer && peer.ID == execution.External
+                ? c.Agent is { Delegatable: true } peer && peer.ID == execution.External
                 : c.Agent == null && c.Provider.ID == execution.Provider && c.Provider.Model == role.Model)).Take(2).ToArray();
             if (matches.Length == 1) result.Add(role.Name, matches[0]);
         }

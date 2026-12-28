@@ -487,9 +487,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  /* The product-wide 2px scrollbar offset (ui-workspace WorkspaceBrowser
-     `.list`, ui-sidebar-files FilesBody `.body`): the bar sits 2px clear of
-     the column's edge instead of flush against it. */
+  /* The product-wide scrollbar offset: the bar sits 2px clear of the column's edge. */
   margin-right: 2px;
   overflow-y: auto;
   /* Reserved unconditionally: the composer seat rides this box's content box in

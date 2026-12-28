@@ -50,7 +50,7 @@ public sealed class AIToolGlyph
 }
 
 /// <summary>
-/// Shared monochrome alpha-mask atlas for AI tool icons across Heron, Ksf, and plugins.
+/// Shared monochrome alpha-mask atlas for AI tool icons across the host and its plugins.
 /// Use <c>AIToolIcons.AGY</c>, <c>AIToolIcons.ClaudeCode</c>, <c>AIToolIcons.Codex</c>,
 /// <c>AIToolIcons.Heron</c>, <c>AIToolIcons.HeronFilled</c>, etc. to guarantee consistent iconography.
 /// </summary>
@@ -75,7 +75,7 @@ public static class AIToolIcons
 
     /// <summary>
     /// Resolves a human-facing tool or agent label (e.g. "Codex", "Claude Code", "Antigravity (AGY)",
-    /// "Cursor · ksf-team", "Heron", "KsfAI", "CodeBuddy Code", "通用 .agents") to its atlas glyph.
+    /// "Cursor · team", "Heron", "CodeBuddy Code", "通用 .agents") to its atlas glyph.
     /// </summary>
     public static AIToolGlyph? TryResolve(string? nameOrId, bool filledHeron = false)
     {
@@ -86,7 +86,7 @@ public static class AIToolIcons
         if (key.Contains("codex")) return Codex;
         if (key.Contains("cursor")) return Cursor;
         if (key.Contains("codebuddy")) return CodeBuddy;
-        if (key.Contains("heron") || key.Contains("ksfai")) return filledHeron ? HeronFilled : Heron;
+        if (key.Contains("heron")) return filledHeron ? HeronFilled : Heron;
         if (key.Contains("openai")) return OpenAI;
         if (key.Contains("deepseek")) return DeepSeek;
         if (key.Contains("agents") || key.Contains(".agents")) return Agents;

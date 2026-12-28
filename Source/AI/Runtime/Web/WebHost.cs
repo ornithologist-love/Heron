@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -96,7 +96,8 @@ internal static class WebHost
         if (!settings.IsWorkspace(settings.Workspace)) throw new ArgumentException("Keep the workspace separate from runtime state.");
         var chatsPath = Directory.CreateDirectory(Path.Combine(settings.WebState, "chats")).FullName;
         using var lease = new FileStream(Path.Combine(settings.WebState, "owner"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        var models = new WebModels(settings);
+        var productAgents = new ProductAGUICatalog();
+        var models = new WebModels(settings, productAgents);
         await models.LoadAsync();
         var workspaces = new Workspaces(settings);
         var old = new HistoryImport(settings);
@@ -172,7 +173,7 @@ internal static class WebHost
                 var assignment = membership[entry.Title];
                 var owner = workspaces.ByPath(assignment.Path);
                 if (owner == null && (remote != null || settings.ShellToken == null)) continue;
-                yield return new { id, title = old.PendingTitle(entry), model = selected, dshHistory = true,
+                yield return new { id, title = old.PendingTitle(entry), model = selected, dshHistory = true, feedbackSupported = remote == null,
                     workspace = owner?.Path ?? assignment.Path, readOnly = true, entry.Updated, assignment.Archived, blank = false };
             }
         }
@@ -216,7 +217,8 @@ internal static class WebHost
         using var hmr = settings.DevelopmentHmr ? DevelopmentHmr.Start(root) : null;
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         app.UseWebSockets();
-        using var product = Heron.AI.MAF.WebProduct.Attach(app, settings);
+        using var product = Heron.AI.MAF.WebProduct.Attach(app, settings, productAgents);
+        models.RestoreDefault();
         static bool Same(string a, string b) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
         app.Use(async (context, next) =>
         {
@@ -251,6 +253,11 @@ internal static class WebHost
             { res.StatusCode = 401; return; }
             try { await next(context); }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+            catch (DeepSeekAPIError error) when (!res.HasStarted)
+            {
+                res.StatusCode = error.Status;
+                await res.WriteAsJsonAsync(new { error = error.Message, error.Code });
+            }
             catch (Exception error) when (!res.HasStarted)
             {
                 res.StatusCode = error switch
@@ -338,9 +345,11 @@ internal static class WebHost
             var selected = remote ? available.FirstOrDefault()?.ID : catalog.Default;
             return new
             {
+                deepSeekAccount = !gatewayOnly && WorkspaceFiles.IsLocal(ctx),
                 pendingLocalModels = pending,
                 pendingHistory = !remote && !historyImport.IsCompleted,
                 runtime = "maf", hmr = !remote && hmr?.Active == true,
+                feedbackSupported = !gatewayOnly && WorkspaceFiles.IsLocal(ctx),
                 localPicker = settings.ShellToken != null && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
                 models = remote ? available.Select(m => (m with { Gateway = m.Agent == null, Login = null })
                     .Describe(false, remote: true)).ToArray() : catalog.List(),
@@ -364,7 +373,7 @@ internal static class WebHost
             try
             {
                 settings.Plugins.Enable(name, action == "enable");
-                var next = new WebModels(settings);
+                var next = new WebModels(settings, productAgents);
                 await next.LoadAsync(token);
                 models = next;
                 return Results.NoContent();
@@ -395,6 +404,7 @@ internal static class WebHost
                 model = model?.ID, workspace = workspace?.ID };
         });
         var defaultPermission = ModelSettings.Register(app, settings, OpenChat, () => models);
+        DeepSeekAccount.Register(app, settings, () => models);
         app.MapPost("/api/chats", (CreateChat input, HttpRequest request) =>
         {
             if (Remote(request.HttpContext) && (input.History != null || input.Automation != null))
@@ -431,7 +441,7 @@ internal static class WebHost
             var readOnly = preset switch { "workspace-write" => false, "read-only" or WebChat.FullAccess => true, _ => input.ReadOnly };
             var doc = new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, seed, [])
                 { Effort = string.IsNullOrWhiteSpace(input.Effort) ? null : input.Effort, Orchestrate = input.Orchestrate,
-                    ConfirmedFullAccess = fullAccess, DSHSource = input.History };
+                    ConfirmedFullAccess = fullAccess, DSHSource = input.History, LocalExternal = model.Agent?.Protocol == "ag-ui" };
             var chat = new WebChat(doc, settings, input.Preview && (input.Automation != null || input.History != null));
             chat.Save();
             chats[id] = chat;
@@ -443,13 +453,14 @@ internal static class WebHost
             await pluginGate.WaitAsync(token);
             try
             {
-                var next = new WebModels(settings);
+                var next = new WebModels(settings, productAgents);
                 await next.LoadAsync(token);
                 models = next;
             }
             finally { pluginGate.Release(); }
         });
         if (!settings.GatewayOnly) WorkspaceFiles.Register(app, settings, workspaces, chats);
+        if (!settings.GatewayOnly) WebFeedback.Register(app, OpenChat);
         // Only the desktop control token can supply a task identity. Keep user batches intact.
         if (settings.Desktop != null)
             app.MapPost("/heron-ai-host/scheduled-turn", async (ScheduledPrompt input, HttpRequest request, CancellationToken token) =>
@@ -521,7 +532,8 @@ internal static class WebHost
                         .Where(key => key != null && doc.Attachments.ContainsKey(key))
                         .Select(key => key!).Distinct().ToDictionary(key => key, key => doc.Attachments[key]),
                     Title = doc.Title, ForkRounds = count, Effort = doc.Effort, Fast = doc.Fast,
-                    Orchestrate = doc.Orchestrate, ConfirmedFullAccess = fullAccess
+                    Orchestrate = doc.Orchestrate, ConfirmedFullAccess = fullAccess,
+                    LocalExternal = doc.LocalExternal, AgentOptions = doc.AgentOptions
                 };
             }
             var chat = new WebChat(child, settings);

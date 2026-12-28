@@ -6,7 +6,7 @@
  * the onboarding plugin's shared modal, so the key is entered once.
  */
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
@@ -45,7 +45,7 @@ export interface DeepSeekOnboardingInjected {
 
 /** Slot owner props plus the feature's injected dependencies. */
 export type DeepSeekOnboardingDialogProps =
-  PropsRuntime<'settings.onboarding'> & PropsRenderSlots<'settings.models.sign-in' | 'settings.models.credential-prompt'>
+  PropsRuntime<'settings.onboarding'> & PropsRenderSlots<'settings.models.credential-prompt'>
     & InjectFace<DeepSeekOnboardingInjected>
 
 /* v8 ignore next 3 -- closed-union defaults only defend future source widening */
@@ -64,12 +64,11 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
     complete, controller, useModels, operations, schema, t, renderSlot, automatic, explicit = false,
     providerEditorLayouts,
   } = props
-  const [apiKey, setApiKey] = useState(explicit)
   const state = useModels(snapshot => snapshot)
   const readiness = onboardingReadiness(state)
   // A deployment whose default provider is another route has nothing to ask
   // this step for; the prompt belongs to the route it can store a key for.
-  const otherProvider = state.defaultProvider !== undefined && state.defaultProvider !== 'deepseek-official'
+  const otherProvider = !!state.defaultProvider && state.defaultProvider !== 'deepseek'
 
   useEffect(() => {
     if ((automatic || explicit) && state.status === 'idle') void controller.load()
@@ -102,10 +101,8 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
   }
 
   const row = state.rows.find(candidate =>
-    candidate.entry.provider === 'deepseek-official'
-    && candidate.entry.settingsNs === 'llm-deepseek'
-    && candidate.entry.settingsPath.length === 0)
-  const namespace = state.namespaces.get('llm-deepseek')
+    candidate.entry.provider === 'deepseek' && candidate.entry.settingsNs === 'llm-pi-ai')
+  const namespace = state.namespaces.get('llm-pi-ai')
   /* v8 ignore next 2 -- credential-missing is derived only from this exact joined row. */
   if (row === undefined || namespace === undefined) return null
 
@@ -179,5 +176,5 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
       </OnboardingModal>
     ),
   })
-  return apiKey ? editor : renderSlot('settings.models.sign-in', { complete, useApiKey: () => { setApiKey(true) } }, { fallback: editor })
+  return editor
 }

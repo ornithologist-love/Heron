@@ -27,7 +27,8 @@ public sealed partial class AIProductView
         using var stream = typeof(AIProductView).Assembly.GetManifestResourceStream("HeronAI.NativeBrowserBridge.js")!;
         using var reader = new StreamReader(stream);
         var script = reader.ReadToEnd();
-        _nativeBrowserScriptId = await browser.AddScriptToExecuteOnDocumentCreatedAsync(script.TrimEnd() + $"({JsonSerializer.Serialize(origin)});");
+        _nativeBrowserScriptId = await browser.AddScriptToExecuteOnDocumentCreatedAsync(script.TrimEnd() +
+            $"({JsonSerializer.Serialize(origin)}, {JsonSerializer.Serialize(_runtime.PickArchivedSession != null)});");
         _nativeBrowserOrigin = new Uri(origin);
     }
 

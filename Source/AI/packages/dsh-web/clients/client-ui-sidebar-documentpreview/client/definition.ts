@@ -8,7 +8,7 @@
  * refuses an address `parseFileAddress` rejects or that has no Session at claim time, where an
  * unclaimed address is the documented wiring error.
  */
-import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SidebarRightTabDefinition } from '../../docking/client/compat/sidebar-right-contract.ts'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 
 /** The tab kind this package owns. */

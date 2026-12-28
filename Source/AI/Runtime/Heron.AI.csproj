@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Heron.AI.Tests" />
+    <EmbeddedResource Include="Providers/codebuddy-models.json" LogicalName="Heron.AI.CodeBuddy.Models" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

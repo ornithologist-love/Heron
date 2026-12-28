@@ -14,6 +14,7 @@
  */
 import type { EditLimitReason } from '../editor-limits.ts'
 import type { FileViewerDescriptor } from './service.ts'
+import { isWordOrPowerPointPath } from '../../client-ui-sidebar-documentpreview/client/document/unviewable.ts'
 
 /**
  * Whether one `fs.read` failure means the target is a DIRECTORY.
@@ -79,8 +80,10 @@ export function decodeHead(headBase64: string): Uint8Array {
 export function planFirstMatch(
   viewer: FileViewerDescriptor | undefined,
   mediaUrlOf: () => string,
+  path: string,
 ): EditorLoadAction {
   if (viewer === undefined || viewer.fetchStrategy === 'binary-download') return { kind: 'binary' }
+  if (viewer.fetchStrategy === 'fsRead' && viewer.exts.length === 0 && isWordOrPowerPointPath(path)) return { kind: 'binary' }
   switch (viewer.fetchStrategy) {
     case 'mediaUrl':
     case 'none':

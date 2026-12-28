@@ -27,13 +27,25 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 通用改动保持最小范围，一事一提交。提交说明写清用途，保持简短，不附 `Upstream-PR` 尾注。源码升级时按 [Git 工作流](../guides/git-workflow.md) 核对上游已提供的接口。
 
+### 会话与消息反馈
+
+`/feedback`（或 `/反馈`）及会话菜单打开反馈表单；命令附带纯文本时直接记录备注。助手回复下方可点赞、点踩、附加分类和说明，重按当前评价即撤回。只有本机浏览器会话可以访问；远程与网关不提供这些入口。反馈保存在 `<stateDir>/maf/web/chats/<id>.json`，不外发、不进入消息流或模型上下文，删除会话时清除，分叉不复制。
+
+已认证的 `/api/chats/{id}/feedback` 接收 `POST` 追加 `{ text?, category? }`。`/messages` 用 `GET` 列出评价，用 `PUT` 按 `{ messageId, rating, note?, category?, ifVersion }` 写入；`/messages/retract` 用 `POST` 按 `{ messageId, ifVersion }` 撤回。消息目标必须是该会话已落盘的助手回复。相同内容重试不改变版本，已撤回时重复撤回成功；其余版本冲突返回当前项、不覆盖它。业务结果用 `{ ok, value | error }`，说明文字限制为 4096 UTF-8 字节。
+
+### 会话定时任务
+
+旧 DSH Schedule 的目录、规则和投递历史没有 Web Remote；旧记录不恢复调度。会话定时任务由[原生 Pregel 自动化](../../../../Docs/pregel-avalonia.md)管理，Web 只消费宿主的会话计划投影并保留归档拦截，不运行第二套时钟。
+
 ## 薄替换
 
 已退役，不再新增。复制整份上游组件会让同一个修复需要维护两份。禁止在构建后改写产物，或依赖 DOM 结构和内部样式类名实现定制。
 
 ## 仓内组件
 
-Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页使用 `packages/dsh-web/clients/mcp-manager` 和 `packages/dsh-web/clients/skill-manager` 的原有组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
+Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。工作台的 `compat` 持有右侧页签服务和插槽契约，文件树由 docking 的 `FileTree` 渲染。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页由 `capabilities` 注册并访问 MAF 管理目录；`mcp-manager` 和 `skill-manager` 仅提供展示组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
+
+文档预览保留 PDF 渲染；未注册渲染器的 Word（`.doc`、`.docx`）和 PowerPoint（`.ppt`、`.pptx`）按二进制处理，不回退为纯文本。可用的外部打开动作由宿主提供。
 
 同一分栏内切换页签时，已打开的内容保持挂载与原有视口尺寸。未选中页签不可见、不可聚焦；切回来保留滚动位置。左右分栏之间切换焦点不改变正文和输入框的横向留白。拖动分栏仍按实际尺寸更新视口。
 

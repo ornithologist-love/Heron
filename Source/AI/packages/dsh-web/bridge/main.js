@@ -3,6 +3,7 @@
 import { RemoteStream } from '@gateway/remote-stream.ts'
 import { remoteErrorOf, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { api, directoryChanges, follow, remoteHost } from './api.js'
+import { installAccount } from './account.js'
 import { installSessions } from './session.js'
 import { installSettings } from './settings.js'
 import { installWorkspaces } from './workspaces.js'
@@ -143,8 +144,10 @@ export async function apply(ctx) {
   installFiles(ctx, host)
   await installSessions(ctx, host)
   await installSettings(ctx, host)
+  installAccount(host)
   ctx.provide('managedHost', { api, directoryChanges, unboundWorkspaceId: host.unboundWorkspaceId,
-    toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh, get info() { return host.info } })
+    toolEvents: host.toolEvents, credentialsChanged: host.credentialsChanged, refresh: host.refresh,
+    feedbackAvailable: host.feedbackAvailable, get info() { return host.info } })
   installCapabilities(ctx, host)
   installSkillPicker(ctx, host)
   if (host.info.terminalSupported) installTerminal(ctx, host)

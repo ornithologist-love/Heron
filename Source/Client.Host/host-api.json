@@ -1,8 +1,9 @@
 {
-  "host_api": "4.1",
+  "host_api": "5.0",
   "shared_assemblies": [
     "Heron.ClientFramework.Abstractions",
     "Heron.ClientFramework.Infrastructure",
+    "Heron.ClientFramework.Desktop.AI",
     "HeronAI.Facade",
     "Heron.ClientFramework.Plugins",
     "Heron.ClientControls",

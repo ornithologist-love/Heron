@@ -14,6 +14,11 @@ public sealed partial class PluginPageViewModel(ClientPluginPage page) : ViewMod
     internal event Action<PluginPageViewModel>? ViewReleased;
     private Control? _view;
     private IDisposable? _activity;
+    internal bool HasReleasePolicy => !KeepMounted && _view != null &&
+        (page.TryReleaseView != null || NativePageDeck.GetReleaseGuard(_view) != null);
+    internal bool CanCacheRelease => !KeepMounted && page.TryReleaseView == null && _view != null &&
+        NativePageDeck.CanReleaseCachedView(_view);
+    internal bool ReleasesOnDeactivation => page.TryReleaseView != null;
     public Control View
     {
         get
@@ -26,20 +31,31 @@ public sealed partial class PluginPageViewModel(ClientPluginPage page) : ViewMod
             return _view;
         }
     }
-    private void ReleaseInactiveView()
+    // Legacy plugin callbacks still release eagerly. An explicitly rebuildable native view can instead
+    // be kept warm by the deck. Unknown factories may return a singleton and must not be reset by the host.
+    internal bool TryReleaseInactiveView(bool fromCache = false)
     {
-        if (KeepMounted || _view is not { } view || page.TryReleaseView == null) return;
-        if (!page.TryReleaseView(view)) return;
+        if (KeepMounted || IsActive || _view is not { } view) return false;
+        if (page.TryReleaseView is { } release)
+        {
+            if (!release(view)) return false;
+        }
+        else if (!fromCache || !NativePageDeck.CanReleaseCachedView(view)) return false;
         _activity?.Dispose();
         _activity = null;
         _view = null;
         ViewReleased?.Invoke(this);
+        if (page.TryReleaseView == null) view.ClearValue(Control.DataContextProperty);
+        return true;
     }
     public void Dispose()
     {
-        ReleaseInactiveView();
+        TryReleaseInactiveView();
         _activity?.Dispose();
         _activity = null;
+        if (_view != null && NativePageDeck.GetReleaseGuard(_view) != null)
+            _view.ClearValue(Control.DataContextProperty);
+        _view = null;
     }
     public Control CreateView() => View;
     [ObservableProperty]
@@ -47,7 +63,7 @@ public sealed partial class PluginPageViewModel(ClientPluginPage page) : ViewMod
     private bool _isActive;
     partial void OnIsActiveChanged(bool value)
     {
-        if (!value) ReleaseInactiveView();
+        if (!value) TryReleaseInactiveView();
     }
     public double HostMaxWidth => IsActive ? double.PositiveInfinity : 1;
     public double HostMaxHeight => IsActive ? double.PositiveInfinity : 50;

@@ -1,7 +1,7 @@
-﻿const replyEvent = 'heron-ai-archive-picked'
+const replyEvent = 'heron-ai-archive-picked'
 
-export function installArchivedPicker(ctx, host, webview = globalThis.chrome?.webview) {
-  if (!webview?.postMessage || !host.info.localPicker || host.info.hostIntegration !== 'ksf') return
+export function installArchivedPicker(ctx, host, webview = globalThis.chrome?.webview, enabled = globalThis.dshDesktop?.archivePicker) {
+  if (!webview?.postMessage || !host.info.localPicker || !enabled) return
   ctx.inject(['commandUi', 'conversation', 'sessions'], scope => {
     const { commandUi, conversation, sessions } = scope
     let pending

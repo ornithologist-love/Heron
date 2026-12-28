@@ -670,7 +670,7 @@ export function EditorHost(props: {
           return
       }
     }
-    apply(planFirstMatch(ctx.get('betterSidebar')?.matchFileViewer(path), mediaUrlOf))
+    apply(planFirstMatch(ctx.get('betterSidebar')?.matchFileViewer(path), mediaUrlOf, path))
     return () => { cancelled = true; controller.abort() }
     // Granular deps: only these two fields gate the (re)fetch (see
     // session-scope.ts for why the object itself is no longer a signal).

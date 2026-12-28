@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 
-internal sealed record LoginConfig(string Endpoint, string Label, Dictionary<string, string> Headers);
+internal sealed record LoginConfig(string Endpoint, string Label, Dictionary<string, string> Headers,
+    Dictionary<string, string?>? StateQuery = null, Dictionary<string, string>? BrowserQuery = null,
+    string? OwnerEmailDomain = null);
 
 // Browser sign-in for the bundled enterprise channel. Only a login URL and the
 // completion status cross the bridge. Manual keys remain separate from SSO.
@@ -24,7 +26,7 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
     public bool? StoredGrantUsable => _store.Read<Grant>() is { } grant ? Usable(grant) : null;
     // Only inspect an SSO grant obtained from the pinned login endpoint and
     // saved in ProtectedStore. Display names and pasted keys are not identities.
-    private static bool Matches(Grant grant, string owner)
+    private bool Matches(Grant grant, string owner)
     {
         if (grant.AccessToken?.Split('.') is not [_, var payload, { Length: > 0 }]) return false;
         try
@@ -35,7 +37,8 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
             var account = Read(claims, "preferred_username");
             var email = Read(claims, "email");
             bool Same(string value) => string.Equals(value, owner, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, owner + "@tencent.com", StringComparison.OrdinalIgnoreCase);
+                config.OwnerEmailDomain is { Length: > 0 } domain &&
+                string.Equals(value, owner + "@" + domain, StringComparison.OrdinalIgnoreCase);
             if (email != null && !Same(email)) return false;
             if (account != null) return Same(account);
             return email != null && claims.TryGetProperty("email_verified", out var verified) &&
@@ -102,7 +105,7 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
 
     private async Task<object> Start(CancellationToken token)
     {
-        var data = await Request("state?platform=CLI&ioa=1", token);
+        var data = await Request(QueryHelpers.AddQueryString("state", config.StateQuery ?? new() { ["platform"] = "CLI" }), token);
         var state = Read(data, "state");
         if (string.IsNullOrEmpty(state)) throw new InvalidOperationException("暂时无法发起登录。");
         var url = Read(data, "authUrl")?.Replace("&amp;", "&") ??
@@ -111,8 +114,8 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
             login.GetLeftPart(UriPartial.Authority) != _endpoint.GetLeftPart(UriPartial.Authority))
             throw new InvalidOperationException("登录地址不属于当前渠道。");
         var query = QueryHelpers.ParseQuery(login.Query);
-        query["ioa"] = "1";
-        query["force_login_type"] = "ioa";
+        if (config.BrowserQuery != null)
+            foreach (var (name, value) in config.BrowserQuery) query[name] = value;
         var attempt = new Attempt(Guid.NewGuid().ToString("N"), state, DateTimeOffset.UtcNow.AddMinutes(10));
         Interlocked.Exchange(ref _attempt, attempt);
         return new { attempt.ID, url = QueryHelpers.AddQueryString(login.GetLeftPart(UriPartial.Path), query) + login.Fragment };

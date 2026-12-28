@@ -9,5 +9,6 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <ProjectReference Include="../../Source/AI/Runtime/Heron.AI.csproj" />
     <Compile Include="../Support/Anchor.cs" Link="Support/Anchor.cs" />
+    <None Update="plugins.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

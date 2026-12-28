@@ -11,8 +11,10 @@
     <ProjectReference Include="../../Source/ClientFramework/Plugins/Heron.ClientFramework.Plugins.csproj" />
     <ProjectReference Include="../../Source/ClientFramework/Packaging/Heron.ClientFramework.Packaging.csproj" />
     <ProjectReference Include="../../Source/ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
+    <ProjectReference Include="../../Source/ClientFramework/Desktop.AI/Heron.ClientFramework.Desktop.AI.csproj" />
     <ProjectReference Include="../../Source/AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />
     <Compile Include="../Support/Anchor.cs" Link="Support/Anchor.cs" />
+    <None Include="../../Source/Client.Host/host-api.json" Link="host-api.json" CopyToOutputDirectory="PreserveNewest" />
 
     <ProjectReference Include="../PluginFixtures/Contracts/Heron.ClientFramework.PluginProbe.Contracts.csproj" />
     <ProjectReference Include="../PluginFixtures/Managed1/Managed1.csproj" ReferenceOutputAssembly="false" />

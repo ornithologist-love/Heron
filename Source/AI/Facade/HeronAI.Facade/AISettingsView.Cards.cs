@@ -1,4 +1,4 @@
-using System.Xml.Linq;
+﻿using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -13,7 +13,7 @@ public partial class AISettingsView
 {
     public Func<string, Control?>? ProviderIcon { get; init; }
 
-    private Control? Mark(string id)
+    protected Control? Mark(string id)
     {
         var mark = ProviderIcon?.Invoke(id);
         if (mark == null && id == "deepseek") mark = AIQuotaFooter.DeepSeekMark();
@@ -21,13 +21,13 @@ public partial class AISettingsView
         return mark;
     }
 
-    private static TextBlock NameLabel(string title) => new()
+    protected static TextBlock NameLabel(string title) => new()
     {
         Text = title, FontWeight = FontWeight.SemiBold, FontSize = 14, LineHeight = 22,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
     };
 
-    private static TextBlock Hint(string text)
+    protected static TextBlock Hint(string text)
     {
         var label = new TextBlock { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center };
@@ -42,7 +42,7 @@ public partial class AISettingsView
         return dot;
     }
 
-    private static Border Card(Control child, Thickness padding)
+    protected static Border Card(Control child, Thickness padding)
     {
         var card = new Border { Child = child, Padding = padding, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1) };
         card.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));

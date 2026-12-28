@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Heron.ClientControls.Buttons;
+using Heron.ClientFramework.AI;
 using Heron.ClientFramework.Plugins;
 using Heron.ClientFramework.Runtime;
+using HeronAI.Facade;
+using HeronAI.Sidebar;
 using Xunit;
 
 namespace Heron.ClientFramework.Tests;
@@ -49,6 +52,42 @@ public sealed class PluginHostApiTests
     {
         Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([Manifest(value)], ["fixture"], "7.2"));
         Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([], [], value));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostApiIsRequiredInBothManifests(bool hostPolicy)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, hostPolicy
+                ? """{"shared_assemblies":[],"shared_prefixes":[]}"""
+                : """{"id":"fixture","version":"1.0.0","modules":[{"name":"main","assembly":"main.dll","entry_type":"Fixture"}]}""");
+            var error = Assert.Throws<InvalidDataException>(() =>
+            {
+                if (hostPolicy) PluginHostPolicy.Read(path);
+                else PluginPackage.Read(path);
+            });
+            Assert.Contains("host_api", error.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#shared-assembly-compatibility")]
+    public void DesktopAIPluginContractsResolveFromTheHostsSharedAssemblies()
+    {
+        var policy = PluginHostPolicy.Read(Path.Combine(AppContext.BaseDirectory, "host-api.json"));
+        var shared = policy.LoadSharedAssemblies(AppContext.BaseDirectory);
+        Type[] contracts = [typeof(AIChatTemplate), typeof(AIChatWorkspace), typeof(AISettingsGroup),
+            typeof(AISidebar), typeof(SidebarCommands), typeof(AIDiagnosticsPanelHost), typeof(WorkspaceSidebarView)];
+        foreach (var contract in contracts)
+        {
+            var assembly = Assert.Single(shared, assembly => assembly.GetName().Name == contract.Assembly.GetName().Name);
+            Assert.Same(contract, assembly.GetType(contract.FullName!, throwOnError: true));
+        }
     }
 
     [Fact]

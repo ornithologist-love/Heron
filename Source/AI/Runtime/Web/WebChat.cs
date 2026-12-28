@@ -17,6 +17,8 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public WebPrompt[] Queue { get; set; } = [];
     public WebPrompt[] NextStep { get; set; } = [];
     public string[] Withdrawn { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ChatFeedback? Feedback { get; set; }
     public string Title { get; set; } = "新会话";
     // The transcript keeps its turn boundaries. Only the first model request replays the inherited text.
     public int? ForkRounds { get; init; }
@@ -65,6 +67,8 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         return Rounds.Take(count).ToDictionary(r => r.ID, r => ForkSessions.GetValueOrDefault(r.ID, session));
     }
     public string? ExternalSession { get; set; }
+    public bool LocalExternal { get; init; }
+    public Dictionary<string, JsonElement>? AgentOptions { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ExternalContextKey { get; set; }
     public string? Effort { get; set; }
@@ -114,6 +118,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private BrowserRun? _active;
     private TaskCompletionSource? _change;
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
+    internal bool CanRecordFeedback => !Deleted && document.ParentSessionId == null && (!preview || document.Rounds.Count > 0);
+
+    internal void SaveFeedback(ChatFeedback feedback)
+    {
+        // Caller holds Sync. Publish only after the durable replacement succeeds.
+        TurnStore.Write(FileName, document with { Feedback = feedback });
+        document.Feedback = feedback;
+    }
 
     private bool _compacting;
     private (string CommandId, long Started)? _manualCompaction;
@@ -295,7 +307,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             runningSelection = _active == null ? null : document.Rounds[^1].Selection,
             orchestrate = settings.AllowAgentOrchestration && document.Orchestrate,
             document.Updated, document.Archived, active = _active?.ID, canSteer = _active?.CanSteer,
-            blank = document.Blank };
+            blank = document.Blank, feedbackSupported = !remote && !settings.GatewayOnly && CanRecordFeedback };
     }
 
     public object Edit(EditChat edit, bool remote = false)
@@ -327,14 +339,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (Deleted) return;
             if (!document.Archived || _active != null) throw new InvalidOperationException("请先归档会话。");
             // Retain the ID so an original DSH transcript stays hidden after restart.
-            var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Seed = [], Rounds = [], ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [] };
+            var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Seed = [], Rounds = [], ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [], Feedback = null };
             if (!preview || document.Rounds.Count > 0) TurnStore.Write(FileName, removed);
             document = removed;
             Changed();
         }
     }
 
-    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null)
+    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null, bool? localExternal = null)
     {
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
@@ -345,6 +357,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             ConfirmedFullAccess = fullAccess,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
+            LocalExternal = localExternal ?? previous.LocalExternal,
+            AgentOptions = model == previous.Model ? previous.AgentOptions : null,
             Orchestrate = orchestrate ?? previous.Orchestrate,
             InitialReadOnly = reset ? null : previous.InitialReadOnly ?? previous.ReadOnly,
             InitialModel = reset ? null : previous.InitialModel ?? initialModel,
@@ -354,6 +368,17 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         _historySuggestion = null;
         if (fullAccess) _fullAccess = true;
         else if (_fullAccess) RevokeFullAccess();
+        Changed();
+    }
+
+    public void SetAgentOption(string option, JsonElement value)
+    {
+        if (Deleted) throw new KeyNotFoundException();
+        if (document.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+        var previous = document;
+        document = previous with { AgentOptions = new(previous.AgentOptions ?? []) { [option] = value.Clone() } };
+        try { Save(); }
+        catch { document = previous; throw; }
         Changed();
     }
 
@@ -606,7 +631,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var original = document;
         var item = models.Get(original.Model);
         if (item.Agent != null && request?.Headers.ContainsKey("x-heron-workspace") == true) throw new UnauthorizedAccessException();
-        if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Length > 0) throw new ArgumentException("AG-UI 仅支持文本。");
+        if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Any(f => f.MediaType != "text/plain") == true)
+            throw new ArgumentException("AG-UI 仅支持文本附件。");
         var provider = item.Provider;
         var (window, output) = provider.Limits();
         if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException("工作区不可用。");
@@ -626,7 +652,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 if (document.Rounds.LastOrDefault() is not { Status: "running" or "completed" } last ||
                     last.ID != fallbackTurn || incoming?.Permission != permission)
                     throw new InvalidOperationException("会话已切换回合或权限，请核对后重新发送。");
-                if (!last.SupportsSteering)
+                if (!last.SupportsSteering && item.Agent?.Protocol != "ag-ui")
                     throw new InvalidOperationException("当前外部 Agent 未声明插话能力，请使用排队发送。");
             }
             // Deferred execution may never retain a request, bearer token or remote model grant.
@@ -660,6 +686,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             };
             if (prompt.Text.Length > 500_000) throw new ArgumentException("本轮消息过长。");
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
+            if (item.Agent?.Protocol == "ag-ui" && prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
+                throw new ArgumentException("AG-UI 仅支持文本附件。");
             var fullAccess = prompt.Schedule == null && permission == FullAccess;
             var readOnly = prompt.Schedule != null ? document.ReadOnly || prompt.Permission != "workspace-write" : document.ReadOnly && !fullAccess;
             var localSkills = prompt.Schedule == null && !item.Gateway && !settings.GatewayOnly && batch.All(p => p.LocalSkills);
@@ -712,6 +740,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     ? models.Options : [],
                 SharedFullAccess = fullAccess && !_fullAccess,
                 AdditionalRoots = members,
+                AgentOptions = document.AgentOptions,
                 DesktopTools = localAgents && item.Agent == null ? settings.DesktopTools : null,
                 Desktop = local && localRequest && item.Agent == null && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null

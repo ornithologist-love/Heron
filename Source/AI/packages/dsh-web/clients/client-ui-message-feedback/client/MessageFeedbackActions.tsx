@@ -24,7 +24,8 @@ import css from './MessageFeedbackActions.module.css'
  * @returns the rating buttons with any failure notice beside them, or nothing without access.
  */
 export function MessageFeedbackActions(props: MessageFeedbackActionProps) {
-  return props.useAccess('messageFeedback/put') ? <FeedbackRatingButtons {...props} /> : null
+  const permitted = props.useAccess('messageFeedback/put')
+  return permitted && props.available() ? <FeedbackRatingButtons {...props} /> : null
 }
 
 function FeedbackRatingButtons({
@@ -46,7 +47,7 @@ function FeedbackRatingButtons({
   }, [ensure])
 
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
   const errorCopy = useCallback((result: MessageFeedbackActionFailure) => {
     return result.error.code === 'version-conflict' ? t('error.conflict') : t('error.generic')

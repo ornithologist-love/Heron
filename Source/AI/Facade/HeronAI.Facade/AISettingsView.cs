@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+﻿using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Avalonia;
@@ -41,6 +41,8 @@ public sealed partial class AIProductRuntime
 public partial class AISettingsView : Grid
 {
     public bool UseHostTextFonts { get; init; }
+    /// <summary>Host product name used in appearance copy. Empty falls back to a generic host label.</summary>
+    public string HostDisplayName { get; init; } = "";
     private readonly AIProductRuntime _runtime;
     private readonly string _id;
     private readonly Func<string, Task> _openSession;
@@ -315,15 +317,27 @@ public partial class AISettingsView : Grid
         if (_rows.Children.Count == 0) Row("暂无已归档的会话");
     }
 
+    // The product may own a configuration card even before that provider has any model rows.
+    protected virtual string? ConfigurableAgentProvider(JsonNode catalog) => null;
+    protected virtual Task AddAgentProviderCardAsync(JsonNode catalog, JsonNode? workspace, CancellationToken token) => Task.CompletedTask;
+
+    protected async Task NewAgentSessionAsync(string workspace, string model)
+    {
+        var chat = await Request("chats", new { workspace, model, useDefaultPermission = true });
+        _runtime.NotifySessionsChanged();
+        await _openSession(Text(chat, "id"));
+    }
+
     private async Task Agents(JsonNode data, CancellationToken token)
     {
-        var agents = Items(data, "models").Where(m => m["externalProtocol"] != null).ToArray();
+        var configurable = ConfigurableAgentProvider(data);
+        var agents = Items(data, "models").Where(m => m["externalProtocol"] != null && Text(m, "provider") != configurable).ToArray();
         var quota = await _runtime.ReadQuotaAsync(token, fast: true);
         token.ThrowIfCancellationRequested();
         var spaces = Items(data, "workspaces").ToArray();
         var picker = new ComboBox { ItemsSource = spaces.Select(s => Text(s, "name")).ToArray(), MinWidth = 160,
             SelectedIndex = Math.Max(0, Array.FindIndex(spaces, s => Text(s, "id") == _agentWorkspace)) };
-        if (agents.Length > 0) Row("工作区", right: picker);
+        if (agents.Length > 0 || configurable != null) Row("工作区", right: picker);
         picker.SelectionChanged += async (_, _) =>
         {
             if (picker.SelectedIndex < 0 || _busy) return;
@@ -347,18 +361,13 @@ public partial class AISettingsView : Grid
                 var recent = Items(data, "chats").Where(c => !Flag(c, "archived") && ids.Contains(Text(c, "model"))
                     && Text(c, "workspace") == Text(target, "path")).MaxBy(c => c["updated"]?.GetValue<long>());
                 if (recent != null) tools.Children.Add(ActionButton("继续最近会话", () => _openSession(Text(recent, "id"))));
-                tools.Children.Add(ActionButton("新建会话", async () =>
-                {
-                    var chat = await Request("chats", new { workspace = Text(target, "id"), model = Text(first, "id"),
-                        useDefaultPermission = true });
-                    _runtime.NotifySessionsChanged();
-                    await _openSession(Text(chat, "id"));
-                }));
+                tools.Children.Add(ActionButton("新建会话", () => NewAgentSessionAsync(Text(target, "id"), Text(first, "id"))));
             }
             Row(Text(first, "providerName"), Text(first, "modelName") + (summary.Length > 0 ? "\n" + summary : ""), tools, Mark(group.Key));
         }
         var pending = data["pendingLocalModels"]?.GetValue<int>() ?? 0;
-        if (agents.Length == 0) Row(pending > 0 ? "正在检测本机 Agent…" : "未检测到本机 Agent");
+        if (configurable != null) await AddAgentProviderCardAsync(data, target, token);
+        if (agents.Length == 0 && configurable == null) Row(pending > 0 ? "正在检测本机 Agent…" : "未检测到本机 Agent");
         if (pending > 0) _ = WatchAgents(pending, token);
     }
 
@@ -369,7 +378,7 @@ public partial class AISettingsView : Grid
             while (!token.IsCancellationRequested)
             {
                 await Task.Delay(500, token);
-                if ((await _runtime.SettingsAsync("models/pending", token)).GetValue<int>() == pending || _busy) continue;
+                if ((await _runtime.SettingsAsync("models/pending", token)).GetValue<int>() == pending || _busy || _rows.IsKeyboardFocusWithin) continue;
                 await Run(Refresh);
                 return;
             }

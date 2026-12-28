@@ -35,9 +35,8 @@ flowchart TB
 | docking、markdown-editor、browser | 原版工作台、编辑器与浏览器 Tab | `Web/Docking*.cs`、`Web/WebTerminals.cs`，原生浏览器由桌面 Facade 提供 |
 | capabilities、mcp-manager、skill-manager | 连接器、技能与导入面板 | `Web/WebCapabilities.cs`、`Plugins/` 和 `MCPHost.cs` 处理来源、启停、凭据和调用 |
 | runtime | `project-workspaces`、`providers` 及 `dsh-web/bridge/` | `Web/Workspaces.cs`、`Web/WebModels.cs`、`Providers/` 和 MAF 回合执行 |
-| google-connector | 独立连接器自带界面 | `connectors/google/` 保留原宿主接口，未随 MAF 启用 |
 
 ## 构建与验证
 
 - 产品只装配 `packages/dsh-web`、`Runtime`、`packages/agent-plugins` 和宿主显式选择的内容。稳定的浏览器模块 ID 供原组件互相查找，见[扩展架构](extensions.md#5-稳定标识)。
-- `tools/` 下的 Agent 迁移、身份迁移与内容包转换只在显式调用时运行。`npm test` 先通过标准构建校验并复用或更新产物，再运行现行测试。直接运行 MAF 测试时，缺失运行时会使测试失败。
+- `tools/` 下的内容包转换只在显式调用时运行。`npm test` 先通过标准构建校验并复用或更新产物，再运行现行测试。直接运行 MAF 测试时，缺失运行时会使测试失败。

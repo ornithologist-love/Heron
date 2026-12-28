@@ -19,7 +19,7 @@ covers: [Source/Pregel/Core/**, Source/Pregel/Automation/**, Source/Pregel/Cli/*
   - 框架采用单值流（Single-Value Flow）DSL；宿主升级时应同步更新脚本与共享依赖（`Shared`），升级前处于暂停态的旧拓扑运行需用新图重新发起。
   - 框架程序集的 `AssemblyVersion` 固定为 `1.0.0.0`，但修改程序集名或命名空间仍会改变持久化类型身份（影响图指纹、节点 ID 与序列化编码器）。因此 `Tooling` 与 `Scripting` 中的公共类型在计算图指纹、节点 ID 与默认 JSON 编码器身份时，继续保持合并前的逻辑程序集身份（含泛型参数与数组元素类型）。
 - **宿主注入的旧名称兼容映射**：
-  - 内核提供持久化名称映射入口，脚本层提供 Roslyn 语法树级的旧命名空间与类型名改写入口。
+  - 内核提供持久化名称映射入口。脚本装载仍保留 `PregelScript.SourceTransform` 钩子，供嵌入方在编译前改写脚本。
   - 需要兼容历史产品名称的嵌入方宿主，在构图和装载脚本前显式注册自己的旧名称映射表；框架自身不硬编码任何产品的历史品牌名，也不会篡改磁盘上的用户源文件内容、字符串字面量、注释或内容哈希（revision）。
 - **API 源码随包分发**：
   - `Heron.Pregel` 与 `Heron.Pregel.Automation` 在 NuGet 包内附带各自的公开 API 源码清单，采用源码引用时从 `Heron/Source` 提取；两种形态从同一权威来源提取，公开签名与 `///` 摘要保持一致，不会因目录迁移而遗漏接口。

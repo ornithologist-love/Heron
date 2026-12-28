@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../AutomationTenants/DotNet/Heron.AutomationTenants.csproj" />
+    <ProjectReference Include="../Automation/Heron.Pregel.Automation.csproj" />
     <ProjectReference Include="../../ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
     <ProjectReference Include="../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <PackageReference Include="Avalonia" />

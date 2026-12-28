@@ -92,6 +92,7 @@ function HistoryBar({ history, renderSlot, continueHistory, t, disabled, useAcce
   }
   return (
     <div className={css.root} data-dsh-history>
+      {renderSlot('conversation.input.overlay', {})}
       <div className={css.history}>
         <span className={css.historyHint} role="status">
           {archived ? t('history.archived') : history.continued ? t('history.saved') : t('history.hint')}

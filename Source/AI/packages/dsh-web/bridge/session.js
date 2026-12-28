@@ -5,6 +5,7 @@ import { skillRequest } from './skill-picker.js'
 import { ProcessActivity } from './process-activity.js'
 import { isSurfaceEligibleType } from '../wire/session/surface.ts'
 import { planItems } from '../clients/client-ui-tool/client/tool/toolviews/plan-summary.ts'
+import { feedbackCommand, installFeedback } from './feedback.js'
 
 const imageLimits = {
   maxImageBytes: 8 * 1024 * 1024, maxImagesPerMessage: 8, maxMessageImageBytes: 9 * 1024 * 1024,
@@ -423,6 +424,7 @@ export function installSessions(ctx, host) {
     })
   }
   const chats = new Map(info.chats.map(chat => [chat.id, chat]))
+  installFeedback(host, chats, rpc)
   const imageIndex = new Map()
   function get(id) {
     const chat = chats.get(id)
@@ -478,13 +480,13 @@ export function installSessions(ctx, host) {
       old.contextTokens === chat.contextTokens && old.active === chat.active && old.canSteer === chat.canSteer &&
       old.title === chat.title && old.model === chat.model &&
       old.dshHistory === chat.dshHistory && old.compactingHistory === chat.compactingHistory &&
-      old.hasContinuation === chat.hasContinuation &&
+      old.hasContinuation === chat.hasContinuation && old.feedbackSupported === chat.feedbackSupported &&
       old.effort === chat.effort && old.fast === chat.fast && old.orchestrate === chat.orchestrate &&
       JSON.stringify(old.subagentCatalog) === JSON.stringify(chat.subagentCatalog) &&
       old.permission === chat.permission && old.readOnly === chat.readOnly && old.archived === chat.archived))) return
     revisions.set(chat.id, Math.max(chat.updated, (revisions.get(chat.id) ?? old?.updated ?? -1) + 1))
     chats.set(chat.id, chat)
-    if (old && (old.model !== chat.model || modelChanged)) emit('commands/change', chat.id)
+    if (old && (old.model !== chat.model || modelChanged || old.feedbackSupported !== chat.feedbackSupported)) emit('commands/change', chat.id)
     const i = info.chats.findIndex(c => c.id === chat.id)
     if (i >= 0) info.chats[i] = chat
     const row = summary(chat)
@@ -643,10 +645,11 @@ export function installSessions(ctx, host) {
   async function commands(sessionId, signal) {
     const chat = get(sessionId)
     const model = info.models.find(m => m.id === chat.model)
-    if (model?.agentCommands) return [{ name: 'skills', description: '查看当前执行器的技能与命令' },
-      ...await agentCommands(chat).catch(() => [])]
-    if (model?.externalProtocol) return []
-    const rows = [
+    const feedback = host.feedbackAvailable(sessionId) ? [feedbackCommand] : []
+    if (model?.agentCommands) return [...feedback, { name: 'skills', description: '查看当前执行器的技能与命令' },
+      ...(await agentCommands(chat).catch(() => [])).filter(row => !feedback.length || row.name !== feedbackCommand.name)]
+    if (model?.externalProtocol) return feedback
+    const rows = [...feedback,
       { name: 'compact', description: '压缩当前会话上下文' },
       { name: 'permission', description: '切换权限' },
     ]
@@ -672,6 +675,15 @@ export function installSessions(ctx, host) {
       const scope = ctx.get('sessions')?.scope(sessionId)
       const notify = (level, text) => scope?.get('conversation')?.input.for(scope).notify(level, text)
       const model = info.models.find(m => m.id === get(sessionId).model)
+      if (name === 'feedback' && info.feedbackSupported) {
+        if (attachments.length) throw Error('/feedback 不接受附件。')
+        const text = line.trim().slice(name.length + 1).trim()
+        const carried = await host.remote.sessionFeedback.record({ sessionId, text })
+        if (!carried.ok) throw carried.error
+        if (!carried.value.ok) throw Error('反馈保存失败，请检查内容长度或会话状态。')
+        notify('info', '反馈已保存在本机。')
+        return { commandId, result: { kind: 'success' } }
+      }
       if (name === 'skills') {
         return undefined // The local command decoration owns the searchable picker.
       } else if (model?.agentCommands) {

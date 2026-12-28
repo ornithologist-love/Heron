@@ -22,11 +22,11 @@ function fixture({ localPicker = true, phase = 'plain', accept = true } = {}) {
     effect: run => run(),
   }
   installArchivedPicker({ inject: (_names, apply) => apply(scope) }, {
-    info: { localPicker, hostIntegration: 'ksf', chats: [{ id: 'original' }, { id: 'other' }] },
+    info: { localPicker, chats: [{ id: 'original' }, { id: 'other' }] },
   }, {
     postMessage: msg => requests.push(msg),
     addEventListener: (_event, listener) => { receive = listener },
-  })
+  }, true)
   return { command, requests, added, created, released, errors,
     start: () => command.ui.run({ sessionId: 'original' }),
     replaceBinding: () => { binding = { ctx: {} } },

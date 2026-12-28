@@ -1,50 +1,18 @@
-/** Account state and presentation extension points shared with client plugins. */
-import type { AccountClientMetadata, AccountView } from '@deepseek-ai/dsh-deepseek-account/types';
-/** Latest account-stream availability, without notification state. */
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { AccountState } from '@deepseek-ai/dsh-deepseek-account/types'
+
 export interface AccountUiState {
-    readonly view: AccountView | undefined;
-    readonly failed: boolean;
+  readonly state?: AccountState
+  readonly failed: boolean
 }
-/** Read the account stream already owned by the account settings plugin. */
-export interface AccountUi {
-    /** Read the current state from the existing account snapshot.
-     * @returns the latest account state.
-     */
-    getSnapshot(): AccountUiState;
-    /** Build metadata for one account request.
-     * @param locale - requested language.
-     * @returns this client's version, language, and timezone.
-     */
-    clientMetadata(locale: string): AccountClientMetadata;
-}
-/** Account-menu presentation facts supplied to its notification extension. */
-export interface AccountNotificationsOwnerProps {
-    /** Whether the account menu can display notifications outside onboarding. */
-    active: boolean;
-    /** Open the account section in the existing settings shell. */
-    openAccount: () => void;
-}
+export interface AccountUi { state: HostObservable<AccountUiState> }
+export interface AccountNotificationsOwnerProps { openAccount: () => void }
+
 declare module '@deepseek-ai/cordis' {
-    interface Context {
-        accountUi: AccountUi;
-    }
-    interface Events {
-        /** Account stream update or loss of access. @mode parallel
-         * @param state - latest account state.
-         * @param reset - whether account availability, credentials, or the connection lifetime changed.
-         */
-        'account-ui/change'(state: AccountUiState, reset: boolean): void;
-        /** Explicit account refresh from Settings or a returned Platform page. @mode parallel */
-        'account-ui/refresh'(): Promise<void>;
-    }
+  interface Context { accountUi: AccountUi }
 }
 declare module '@deepseek-ai/dsh-client-ui-slots' {
-    interface SlotMap {
-        /** Notifications anchored at the account menu; the contribution owns its markup and lifecycle. */
-        'settings.launcher.notifications': {
-            kind: 'single';
-            scope: 'root';
-            owner: AccountNotificationsOwnerProps;
-        };
-    }
+  interface SlotMap {
+    'settings.launcher.notifications': { kind: 'single'; scope: 'root'; owner: AccountNotificationsOwnerProps }
+  }
 }

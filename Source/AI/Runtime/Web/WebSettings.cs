@@ -9,6 +9,7 @@ internal sealed record WebSettings
     public string? McpConfigFile { get; init; }
     public string[] ReservedMcpEndpoints { get; init; } = [];
     public string? ProviderCatalogUrl { get; init; }
+    public CodeBuddyConfig? CodeBuddy { get; init; }
     public string? ServerUrl { get; init; }
     public string? IdentityFile { get; init; }
     public string? LocalRoot { get; init; }

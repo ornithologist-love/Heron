@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@common/agents',
   factory: require => {
     const React = require('react')
@@ -79,10 +79,11 @@ window.__ModuleLoader__.load({
     function AgentTools({ host, sessions, uiWorkspace, text, renderSlot, close }) {
       const { models, workspaces, chats } = host.info
       const externalModels = models.filter(model => model.externalProtocol)
+      const group = model => model.externalRoute || ['codex', 'cursor', 'agy'].includes(model.provider) ? model.provider : model.model
       const agents = []
       const seenAgents = new Set()
       for (const model of externalModels) {
-        const key = ['codex', 'cursor', 'agy'].includes(model.provider) ? model.provider : model.model
+        const key = group(model)
         if (seenAgents.has(key)) continue
         seenAgents.add(key)
         agents.push({ key, model })
@@ -113,7 +114,7 @@ window.__ModuleLoader__.load({
         h(AgentQuota, {
           agents: agents.map(({ key, model }) => ({
             id: key,
-            name: names[key] ?? model.modelName ?? model.model,
+            name: names[key] ?? (model.externalRoute ? model.providerName : model.modelName) ?? model.model,
             icon: Logo(key) ?? h(IconAgentPresetOutlineRegular, { size: 16 }),
           })),
           headerAction: h('div', { className: 'actions' },
@@ -128,7 +129,7 @@ window.__ModuleLoader__.load({
           renderControls: id => {
             const entry = agents.find(row => row.key === id)
             const agent = entry.model
-            const matchingIds = new Set(externalModels.filter(m => (['codex', 'cursor', 'agy'].includes(m.provider) ? m.provider : m.model) === id).map(m => m.id))
+            const matchingIds = new Set(externalModels.filter(m => group(m) === id).map(m => m.id))
             const recent = chats.filter(chat => matchingIds.has(chat.model) && chat.workspace === workspace?.path && !chat.archived)
               .sort((a, b) => b.updated - a.updated)[0]
             return h(React.Fragment, null,

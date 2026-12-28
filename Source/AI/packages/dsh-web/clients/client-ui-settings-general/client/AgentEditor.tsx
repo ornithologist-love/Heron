@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import css from './AgentEditor.module.css'
 
-type Model = { id: string; provider: string; providerName: string; model: string; modelName: string; gateway: boolean; externalProtocol?: string }
+type Model = { id: string; provider: string; providerName: string; model: string; modelName: string; gateway: boolean; externalProtocol?: string; externalRoute?: string }
 export type AgentHost = {
   info: { models: Model[]; gatewayOnly: boolean; allowAgentOrchestration: boolean }
   api<T>(path: string, data?: unknown): Promise<T>
@@ -67,12 +67,13 @@ export function createAgentEditor(host: AgentHost) {
       setMessage('')
       setError('')
     }
-    const models = host.info.models.filter(m => !m.gateway && (!m.externalProtocol || ['acp', 'codex'].includes(m.externalProtocol)))
+    const models = host.info.models.filter(m => !m.gateway && (!m.externalProtocol || m.externalRoute || ['acp', 'codex'].includes(m.externalProtocol)))
     const rows = catalog?.agents.filter(({ definition: d }) =>
       [d.name, d.displayName, d.description].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     const external = draft?.execution?.external
-    const selected = models.findIndex(m => external ? m.externalProtocol && m.model === external :
+    const selected = models.findIndex(m => external ? m.externalProtocol && (m.externalRoute ?? m.model) === external :
       !m.externalProtocol && m.provider === draft?.execution?.provider && m.model === draft?.model)
+    const modelLabel = (m: Model) => `${(m.externalRoute ? m.providerName : m.externalProtocol) || m.providerName || m.provider} / ${m.modelName || m.model}`
     const patch = (change: Partial<Definition>) => setDraft(d => d && { ...d, ...change })
     return <div className={css.editor}>
       <header>
@@ -88,7 +89,7 @@ export function createAgentEditor(host: AgentHost) {
             <option value="">跟随主会话</option>
             {catalog.defaults.modelID && !models.some(m => m.id === catalog.defaults.modelID) &&
               <option value={catalog.defaults.modelID}>原模型不可用，请重新选择</option>}
-            {models.map(m => <option key={m.id} value={m.id}>{m.externalProtocol || m.providerName || m.provider} / {m.modelName || m.model}</option>)}
+            {models.map(m => <option key={m.id} value={m.id}>{modelLabel(m)}</option>)}
           </select></label>
           <div className={css.row}>
             <label>最大并行请求数<select value={catalog.defaults.parallelism} onChange={e => saveDefaults({ parallelism: Number(e.target.value) })}>
@@ -147,11 +148,11 @@ export function createAgentEditor(host: AgentHost) {
             }
             setError('')
             patch({ model: m && !m.externalProtocol ? m.model : undefined,
-              execution: m?.externalProtocol ? { external: m.model } : { provider: m?.provider } })
+              execution: m?.externalProtocol ? { external: m.externalRoute ?? m.model } : { provider: m?.provider } })
           }}>
             <option value="">跟随主会话</option>
             {selected < 0 && (draft.model || external) && <option value="saved">{route(draft)}（保留原配置）</option>}
-            {models.map((m, i) => <option key={i} value={i}>{m.externalProtocol || m.providerName || m.provider} / {m.modelName || m.model}</option>)}
+            {models.map((m, i) => <option key={m.id} value={i}>{modelLabel(m)}</option>)}
           </select></label>
           <div className={css.row}>
             <label>权限上限<select value={draft.access} onChange={e => patch({ access: e.target.value })}>

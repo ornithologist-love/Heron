@@ -1,7 +1,7 @@
 import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
 import type {
   SidebarRightGuideBox, SidebarRightTabClaim, SidebarRightTabDefinition, SidebarRightTabPriority,
-} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+} from './sidebar-right-contract.ts'
 import picomatch from 'picomatch/posix'
 
 const ranks = { extension: 3, builtin: 2, fallback: 1 }

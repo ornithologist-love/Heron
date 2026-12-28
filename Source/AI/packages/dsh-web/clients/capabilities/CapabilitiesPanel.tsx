@@ -6,9 +6,9 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { McpManagerSection, NS, type McpServerView, type CustomMcpServer } from '../mcp-manager/client/index.tsx'
 import { zh as mcpZh, en as mcpEn, type LocaleKey } from '../mcp-manager/client/locales.ts'
-import { SkillManagerPanel, type SkillManagerInjected } from '../skill-manager/client/skill-manager-panel.tsx'
+import { SkillManagerPanel, type SkillManagerPanelProps } from '../skill-manager/client/skill-manager-panel.tsx'
 import { zh as skillZh, en as skillEn, type SkillManagerKey } from '../skill-manager/client/locales.ts'
-import { createSkillManagerStore, groupByTier, groupByProvider, type SkillManagerEntry } from '../skill-manager/client/store.ts'
+import { initialSkillCatalog, groupByTier, groupByProvider, type SkillManagerEntry } from '../skill-manager/client/store.ts'
 import { ConnectorsPanelIcon } from '../mcp-manager/client/ConnectorsPanelIcon.tsx'
 import css from './CapabilitiesPanel.module.css'
 
@@ -74,14 +74,13 @@ interface Props {
   compact: boolean
   t: (key: keyof typeof zh) => string
   mcp: (key: LocaleKey) => string
-  skill: SkillManagerInjected['t']
+  skill: SkillManagerPanelProps['t']
 }
 
 type CustomInput = { name: string, transport?: string, url?: string, oauth?: boolean }
 type Change = 'add' | 'enable' | 'disable' | 'remove'
 type Group = { title: string, zh?: string, en?: string, icon?: string, servers: Server[] }
 
-const initialSkills = createSkillManagerStore().getSnapshot()
 
 function ToolEditor({ name, inventory, controller, t }: Pick<Props, 'controller' | 't'> & {
   name: string, inventory: ToolInventory
@@ -316,14 +315,13 @@ function Panel({ controller, compact, language, t, mcp, skill }: Props) {
       tier: row.personal ? 'user' : row.package ? 'plugin' : 'system', readOnly: true, modelInvocable: true, userInvocable: true,
     }))
     const catalog = {
-      ...initialSkills, loading: data === undefined, error: data !== undefined && !data?.skills ? t('failed') : null,
+      ...initialSkillCatalog, loading: data === undefined, error: data !== undefined && !data?.skills ? t('failed') : null,
       byTier: groupByTier(entries), pluginGroups: groupByProvider(entries),
     }
     return <McpManagerSection t={mcp} language={() => language() === 'zh' ? 'zh' : 'en'}
-      skillsSlot={{ subscribe: controller.subscribe, getSnapshot: () => true }}
       managed={{
         compact, servers, customServers, refresh, loading: data === undefined,
-        skills: <SkillManagerPanel t={skill} refresh={refresh} manageProvider={manage} usePanel={select => select(catalog)} />,
+        skills: <SkillManagerPanel t={skill} refresh={refresh} manageProvider={manage} state={catalog} />,
         toolbar: <>
           <Button size="sm" variant="outline" onClick={() => showInstalled(true)}>{t('plugins')}</Button>
           <Button size="sm" aria-label={t('search')} icon={<IconSearchOutlineRegular size={16} />}

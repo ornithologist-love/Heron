@@ -156,6 +156,8 @@ public sealed partial class AIQuotaFooter : StackPanel
     }
 
     private static readonly Bitmap DeepSeek = Logo("deepseek");
+    public static Stream OpenCodeBuddyIcon() => typeof(AIQuotaFooter).Assembly.GetManifestResourceStream("Quota.codebuddy.ico")!;
+    private static readonly Lazy<Bitmap?> CodeBuddy = new(() => Load(OpenCodeBuddyIcon));
     internal static Control DeepSeekMark() => Mark(DeepSeek);
 
     private static Control Mark(Bitmap bitmap, IBrush? ink = null, double size = double.NaN)
@@ -169,8 +171,7 @@ public sealed partial class AIQuotaFooter : StackPanel
 
     public Control? ProviderIcon(string? id) => id switch
     {
-        "ksf" or "ksf-enterprise" => new Image { Source = _brand },
-        "codebuddy" => new Image { Source = _billingIcon },
+        "codebuddy" => new Image { Source = CodeBuddy.Value },
         // The sidebar's centered content slot does not stretch a childless mask.
         "codex" or "codex-native" => Mark(Logos["codex"], size: 16),
         "cursor" or "acp-cursor" => Mark(Logos["cursor"], size: 16),

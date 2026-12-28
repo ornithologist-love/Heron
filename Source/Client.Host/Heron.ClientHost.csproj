@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
+    <ProjectReference Include="../ClientFramework/Desktop.AI/Heron.ClientFramework.Desktop.AI.csproj" />
     <ProjectReference Include="../ClientFramework/Packaging/Heron.ClientFramework.Packaging.csproj" />
     <ProjectReference Include="../Pregel/Avalonia/Heron.Pregel.Avalonia.csproj" />
     <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />

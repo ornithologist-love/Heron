@@ -11,8 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 export type FeedbackCategory = 'task-result' | 'instruction-following' | 'product-interaction' | 'service-stability' | 'resource-cost' | 'security-privacy-permission' | 'other';
 /**
  * One recorded human remark about a Session. Both members are optional: a
- * submission with neither still records that the human asked for the
- * Session to be reviewed, which is what authorizes log delivery.
+ * submission with neither still records that the human filed feedback.
  */
 export interface FeedbackRecord {
     /** Free-text remark with surrounding whitespace removed; never empty when present. */
@@ -40,7 +39,7 @@ export interface SessionFeedbackRecordRequest {
 }
 /** Stable postcondition of a recorded remark. */
 export interface SessionFeedbackRecordValue {
-    /** The remark is appended to the Session log; flushing follows the Session's own schedule. */
+    /** The remark has been saved for this Session. */
     readonly recorded: true;
 }
 /** No live Session carries the requested id. */

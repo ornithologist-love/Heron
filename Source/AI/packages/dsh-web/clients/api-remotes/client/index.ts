@@ -12,10 +12,7 @@ import accountRemote from '@deepseek-ai/dsh-deepseek-account/remote'
 import settingsControllerRemote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import officeKitRemote from '@deepseek-ai/dsh-office-kit/remote'
 import goalsRemote from '@deepseek-ai/dsh-goal/remote'
-import scheduleRemote from '@deepseek-ai/dsh-schedule/remote'
 import llmRemote from '@deepseek-ai/dsh-llm/remote'
-import dynamicRemote from '@deepseek-ai/dsh-cordis-host-runner/remote'
-import mcpManagerRemote from '@deepseek-ai/dsh-mcp-manager/remote'
 import toolResultsRemote from '@deepseek-ai/dsh-client-ui-trajectory/remote'
 import pluginInventoryRemote from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 import messageFeedbackRemote from '@deepseek-ai/dsh-message-feedback/remote'
@@ -33,8 +30,6 @@ import webRemote from '@deepseek-ai/dsh-web/remote'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
 
 export type { ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
-export type { McpManagedServerStatus, McpManagedServerView } from '@deepseek-ai/dsh-mcp-manager/types'
-export type {} from '@deepseek-ai/dsh-mcp-manager/remote'
 export type {} from '@deepseek-ai/dsh-client-ui-trajectory/remote'
 export type { PluginInventorySnapshot } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 export type {} from '@deepseek-ai/dsh-agent-preset-registry/remote'
@@ -44,13 +39,12 @@ export type {} from '@deepseek-ai/dsh-web/remote'
 export type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 export type {} from '@deepseek-ai/dsh-deepseek-account/remote'
 export type {} from '@deepseek-ai/dsh-goal/remote'
-export type {} from '@deepseek-ai/dsh-schedule/remote'
 export type {} from '@deepseek-ai/dsh-office-kit/remote'
 export type {} from '@deepseek-ai/dsh-llm/remote'
 export type {} from '@deepseek-ai/dsh-host-plugin-inventory/remote'
-export type {} from '@deepseek-ai/dsh-message-feedback/remote'
 export type {} from '@deepseek-ai/dsh-permission-presets/remote'
 export type {} from '@deepseek-ai/dsh-command-feedback/remote'
+export type {} from '@deepseek-ai/dsh-message-feedback/remote'
 export type {} from '@deepseek-ai/dsh-client-file-upload/remote'
 export type {} from '@deepseek-ai/dsh-session-reference/remote'
 export type {} from '@deepseek-ai/dsh-subagent/remote'
@@ -73,7 +67,6 @@ export type { ApiRemoteForwardedEvent } from '../types.ts'
 // declaration the Host emits rather than a flattened restatement of it.
 export type {} from '@deepseek-ai/dsh-commands/types'
 export type {} from '@deepseek-ai/dsh-web/types'
-export type {} from '@deepseek-ai/dsh-cordis-host-runner/types'
 export type {} from '@deepseek-ai/dsh-credentials/types'
 export type {} from '@deepseek-ai/dsh-llm/types'
 export type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
@@ -95,45 +88,6 @@ export type {
   StreamChunk,
 } from '@deepseek-ai/dsh-client-connection/client'
 export type {} from '@deepseek-ai/dsh-api-gateway/client'
-export type {} from '@deepseek-ai/dsh-cordis-host-runner/remote'
-
-// The payload vocabulary of the selected namespaces, re-exported so a Client
-// contribution can name what it sends and receives without importing a Host
-// package: this assembly is the one place both planes legitimately meet.
-export type {
-  ApprovalRequestId,
-  CordisHalfState,
-  CordisDynamicPackageId,
-  CordisDynamicPluginId,
-  CordisDynamicPluginRunId,
-  CordisDynamicRunMode,
-  CordisInspectMethodManifest,
-  CordisInspectPlatform,
-  CordisInspectProviderManifest,
-  CordisInspectProviderView,
-  CordisInspectQueryRequest,
-  CordisInspectQueryResolution,
-  CordisInspectQueryResolved,
-  CordisInspectRequestId,
-  CordisInspectResolveAck,
-  CordisRunDiagnostic,
-  CordisRunStatus,
-  DynamicCordisClientSource,
-  DynamicCordisHostHalfResult,
-  DynamicCordisInventoryRow,
-  DynamicCordisInvokeResult,
-  DynamicCordisPackage,
-  DynamicCordisRequestResolved,
-  DynamicCordisResolveAck,
-  DynamicCordisRetracted,
-  DynamicCordisRunRequest,
-  DynamicCordisRunResolution,
-  DynamicCordisRunAttempt,
-  DynamicCordisRunResponse,
-  DynamicCordisStopResponse,
-  DynamicCordisUndefineReceipt,
-  RequestRunOutcome,
-} from '@deepseek-ai/dsh-cordis-host-runner/types'
 // Credential state vocabulary for the credentials namespace (values never ride it).
 export type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
 // Redacted namespace vocabulary for the settings namespace (secrets never ride
@@ -168,7 +122,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /** Required service: the typed Client Remote contribution mount. */
-export const inject = ['remote']
+export const inject = ['remote', 'managedHost']
 
 /**
  * Mount the Host capabilities explicitly selected for this Client assembly.
@@ -176,14 +130,15 @@ export const inject = ['remote']
  * @returns disposer after every selected Remote namespace is ready.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const host = ctx.get('managedHost') as { info?: { feedbackSupported?: boolean } } | undefined
   const disposers: Array<() => Promise<void>> = []
   try {
     for (const contribution of [
       productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote, accountRemote,
-      goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
-      pluginInventoryRemote, mcpManagerRemote,
+      goalsRemote, llmRemote,
+      pluginInventoryRemote,
       toolResultsRemote,
-      messageFeedbackRemote, sessionFeedbackRemote,
+      ...(host?.info?.feedbackSupported ? [sessionFeedbackRemote, messageFeedbackRemote] : []),
       fileUploadsRemote, sessionReferencesRemote,
       permissionPresetsRemote, subagentsRemote, sessionRemote, jobRemote, workspaceRemote, workspaceFilesRemote, terminalRemote,
       officeKitRemote, userQuestionsRemote, webRemote,

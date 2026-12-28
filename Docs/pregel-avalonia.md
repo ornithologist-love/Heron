@@ -7,7 +7,7 @@ covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 
 `Heron.Pregel.Avalonia` 提供可复用的原生 Avalonia 自动化工作台界面，涵盖任务与模板选择、基于 Schema 的动态参数表单、定时触发器管理、图拓扑导航、运行历史、实时日志、产物浏览、人工审核（Review）以及从断点继续/从节点重跑交互。
 
-工作台纯粹作为 `AutomationHost` 的视图投影层运行，自身不引入第二套执行引擎或状态存储。包仅依赖 `Heron.ClientControls`、`Heron.ClientFramework.Desktop` 与 `Heron.AutomationTenants` 的展示模型，不耦合任何具体业务宿主、登录鉴权或内部服务地址。底层图契约见 [Heron Pregel](pregel.md)，远程派发协议见 [AutomationTenants](automation-tenants.md)。
+工作台纯粹作为 `AutomationHost` 的视图投影层运行，自身不引入第二套执行引擎或状态存储。包依赖 `Heron.Pregel.Automation`、`Heron.ClientControls`、`Heron.ClientFramework.Desktop` 与 `Heron.AutomationTenants` 的展示模型，不耦合任何具体业务宿主、登录鉴权或内部服务地址。底层图契约见 [Heron Pregel](pregel.md)，远程派发协议见 [AutomationTenants](automation-tenants.md)。
 
 ## 宿主扩展贡献（Host Contributions）
 

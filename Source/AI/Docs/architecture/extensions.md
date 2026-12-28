@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugins/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, Runtime/MCPHost.cs, packages/agent-plugins/**, scripts/plugin-bundles.mjs, scripts/pack-dsh-web.mjs, tools/agent-plugins/**, tools/agent-migration/**, connectors/google/**]
+covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugins/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, Runtime/MCPHost.cs, packages/agent-plugins/**, scripts/plugin-bundles.mjs, scripts/pack-dsh-web.mjs, tools/agent-plugins/**]
 ---
 
 # Heron.AI 扩展架构
@@ -48,8 +48,6 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 ### 本机 Agent
 
 `Runtime/ACP/` 发现和运行本机 Codex、Cursor 及显式配置的进程。`Runtime/AGUI/` 调用宿主登记的 HTTP Agent。浏览器通过 `externalProtocol` 区分三种协议，用户可在模型选择器或「设置 → Agent 工具」新建会话或继续最近会话。会话保留远端线程标识，工具活动和助手文本分别展示。登录、安装和更新本机 CLI 由用户所在环境管理。配置、插话与续接限制见[宿主契约](HOST-INTEGRATION.md#h10-acp)。
-
-跨 CLI 的技能和 MCP 迁移由离线模块 `tools/agent-migration/migration.mjs` 提供。预览按技能目录内最新文件时间或 MCP 配置文件时间比较，应用前复核版本。技能复制保留文件时间。MCP 仅迁移可移植的命令与端点，目标客户端自行认证。
 
 ### 技能与工具
 
@@ -107,10 +105,6 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 运行时 `--agent-plugin export <id> --output <新文件.zip>` 或 `--agent-plugin export --directory <目录> --output <新文件.zip>` 输出标准 ZIP。导出只读标准包内容，不读取宿主合并后的 MCP 配置或凭据库。接收者在目标环境完成授权。
 
 离线工具 `node tools/agent-plugins/cli.mjs export` 另支持 `claude-code`、`codex` 和 `antigravity` 格式。它从指定目录读取材料，检查链接和可能的凭据。显式携带部署认证的随包服务可能生成含认证材料的产物，分发范围受相应部署策略约束。
-
-### Google Connector
-
-[Google Connector](../../connectors/google/README.md) 保留为独立源码，依赖其宿主接口。MAF 产品不会自动加载它。接入该连接器的宿主通过系统浏览器、回环回调和 PKCE 完成 OAuth，按启用服务申请权限。工具只接受已认证的本机浏览器回合，写操作需要当前会话审批。Docs 替换可先只读预览，预览不授予写入权限。
 
 ## 3. 工作区数据流
 

@@ -82,7 +82,7 @@ if (@($packages.Id | Sort-Object -Unique).Count -ne $packages.Count) {
 }
 $feedPackageIds = @(
     'Heron.AutomationTenants', 'Heron.ClientControls', 'Heron.ClientFramework.Abstractions',
-    'Heron.ClientFramework.Desktop', 'Heron.ClientFramework.Packaging', 'Heron.ClientFramework.Plugins', 'Heron.Core',
+    'Heron.ClientFramework.Desktop', 'Heron.ClientFramework.Desktop.AI', 'Heron.ClientFramework.Packaging', 'Heron.ClientFramework.Plugins', 'Heron.Core',
     'Heron.Perforce', 'Heron.Pregel', 'Heron.Pregel.Automation', 'Heron.Pregel.Avalonia'
 )
 foreach ($id in $feedPackageIds) {
@@ -124,9 +124,13 @@ foreach ($archive in $archives) {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archive.Source)
     try {
         if ($archive.Id -eq 'Heron.ClientFramework.Desktop') {
-            foreach ($required in @('lib/net8.0/HeronAI.Facade.dll', 'lib/net8.0/Microsoft.Web.WebView2.Core.dll', 'licenses/Microsoft.Web.WebView2.LICENSE.txt')) {
+            foreach ($required in @('lib/net8.0/Microsoft.Web.WebView2.Core.dll', 'licenses/Microsoft.Web.WebView2.LICENSE.txt')) {
                 if ($null -eq $zip.GetEntry($required)) { throw "Missing runtime dependency or license in $($archive.Name): $required" }
             }
+            if ($null -ne $zip.GetEntry('lib/net8.0/HeronAI.Facade.dll')) { throw "Desktop shell package must not carry HeronAI.Facade: $($archive.Name)" }
+        }
+        if ($archive.Id -eq 'Heron.ClientFramework.Desktop.AI') {
+            if ($null -eq $zip.GetEntry('lib/net8.0/HeronAI.Facade.dll')) { throw "Missing runtime dependency in $($archive.Name): lib/net8.0/HeronAI.Facade.dll" }
         }
         foreach ($entry in $zip.Entries) {
             if ($entry.FullName -notmatch '(^|/)Heron\.[^/]+\.dll$') { continue }

@@ -202,8 +202,8 @@ try {
   const icons = {}
   const logos = path.join(web, 'assets/model-logos')
   for (const file of (await fs.readdir(logos)).sort()) {
-    if (!/^[a-z0-9-]+\.svg$/.test(file)) continue
-    const id = path.basename(file, '.svg')
+    if (!/^[a-z0-9-]+\.(?:svg|ico)$/.test(file)) continue
+    const id = path.basename(file, path.extname(file))
     if (!providerAssets.has(id)) providerAssets.set(id, path.join(logos, file))
   }
   for (const [id, file] of providerAssets) {

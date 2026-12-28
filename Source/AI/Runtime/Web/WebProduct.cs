@@ -1,4 +1,4 @@
-using System.Runtime.Loader;
+﻿using System.Runtime.Loader;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -9,7 +9,20 @@ using Microsoft.AspNetCore.Routing;
 namespace Heron.AI.MAF;
 
 public sealed record WebProductContext(string StateDir, string? Integration, string? IdentityFile,
-    string? ConfigurationFile, string? LocalRoot, string? Edition, CancellationToken Stopping);
+    string? ConfigurationFile, string? LocalRoot, string? Edition, CancellationToken Stopping)
+{
+    public Action<string, string, IReadOnlyList<AGUIModel>> PublishAGUIModels { get; internal init; } = (_, _, _) => { };
+    public Func<string, bool> IsEnabledContent { get; internal init; } = _ => false;
+    public ProductCredential Credential(string name) => new(StateDir, name);
+}
+
+public sealed class ProductCredential
+{
+    private readonly ProtectedStore _store;
+    internal ProductCredential(string state, string name) => _store = new("web-product", TurnStore.Hash(new { state, name }));
+    public T? Read<T>() where T : class => _store.Read<T>();
+    public Task WriteAsync<T>(T value, CancellationToken token) => _store.WriteAsync(value, token);
+}
 
 public delegate Task<string> ProductTool(string server, string tool, object arguments);
 
@@ -69,7 +82,7 @@ internal static class WebProduct
         return (IWebProduct)Activator.CreateInstance(type)!;
     }
 
-    public static IWebProduct? Attach(WebApplication app, WebSettings settings)
+    public static IWebProduct? Attach(WebApplication app, WebSettings settings, ProductAGUICatalog catalog)
     {
         var product = Load(settings);
         if (product == null) return null;
@@ -80,7 +93,8 @@ internal static class WebProduct
             return await next(context);
         });
         product.Register(group, new(settings.StateDir, settings.HostIntegration, settings.IdentityFile,
-            settings.ConfigurationFile, settings.LocalRoot, settings.HostEdition, app.Lifetime.ApplicationStopping));
+            settings.ConfigurationFile, settings.LocalRoot, settings.HostEdition, app.Lifetime.ApplicationStopping)
+            { PublishAGUIModels = catalog.Publish, IsEnabledContent = settings.Plugins.IsActiveContent });
         return product;
     }
 }

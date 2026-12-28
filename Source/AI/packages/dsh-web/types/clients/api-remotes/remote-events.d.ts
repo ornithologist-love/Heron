@@ -69,24 +69,6 @@ export declare const API_REMOTE_FORWARDED_EVENTS: readonly [{
     readonly event: "goal/activation-changed";
     readonly mode: "emit";
 }, {
-    readonly event: "cordis/request-run";
-    readonly mode: "emit";
-}, {
-    readonly event: "cordis/request-run-resolved";
-    readonly mode: "emit";
-}, {
-    readonly event: "cordis/dynamic-package";
-    readonly mode: "emit";
-}, {
-    readonly event: "cordis/dynamic-retract";
-    readonly mode: "emit";
-}, {
-    readonly event: "cordis/inspect-query";
-    readonly mode: "emit";
-}, {
-    readonly event: "cordis/inspect-query-resolved";
-    readonly mode: "emit";
-}, {
     readonly event: "llm/adapters-updated";
     readonly mode: "emit";
 }, {
@@ -100,9 +82,6 @@ export declare const API_REMOTE_FORWARDED_EVENTS: readonly [{
     readonly mode: "emit";
 }, {
     readonly event: "settings/document-updated";
-    readonly mode: "emit";
-}, {
-    readonly event: "schedule/changed";
     readonly mode: "emit";
 }, {
     readonly event: "user-questions/request";

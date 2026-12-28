@@ -1,10 +1,10 @@
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
-  FloatRect, ISidebarRight, PaneId, SidebarRightCloseHandler, SidebarRightNavigationParams, SidebarRightOpenResourceOptions,
+  FloatRect, PaneId, SidebarRightCloseHandler, SidebarRightNavigationParams, SidebarRightOpenResourceOptions,
   SidebarRightOpenTab, SidebarRightOpenTabOptions, SidebarRightPlacement, SidebarRightTabActions, SidebarRightTabClaim,
   SidebarRightTabNavigation, SidebarRightTabPlacement, SidebarRightTarget, TabId, TabOccurrence, TabRecord,
-} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+} from './sidebar-right-contract.ts'
 import { resolveAddressPath } from '../address-base.ts'
 import { firstPane } from '../dock/dock-tree.ts'
 import { NATIVE_TAB_TYPE } from '../dock/layout-persistence.ts'
@@ -16,13 +16,6 @@ import {
   type SidebarLeaf, type SidebarState, type SidebarStore, type SidebarTab,
 } from '../state.ts'
 import type { SidebarRightTabs } from './sidebar-right-tabs.ts'
-
-// The host augments this map in the preview plugin.
-declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
-  interface SidebarRightResourceParamsMap {
-    file: { readonly line?: number }
-  }
-}
 
 type DockCommands = Pick<BetterSidebarService, 'openFile' | 'closeTab'> & Partial<Pick<BetterSidebarService, 'openTab'>>
 
@@ -69,7 +62,7 @@ function freshId(): string {
 }
 
 /** Own native occurrences and expose a projection of their placement in BSB's DockTree. */
-export class SidebarRight implements ISidebarRight {
+export class SidebarRight {
   private readonly mountedState = createSnapshotStore<SessionId | undefined>(undefined)
   private readonly inventory = createSnapshotStore<readonly SidebarRightOpenTab[]>([])
   private readonly surfaces = createSnapshotStore<ReadonlyMap<SessionId, SidebarRightSurfaceSnapshot>>(new Map())

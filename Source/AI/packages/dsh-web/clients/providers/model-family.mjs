@@ -37,7 +37,7 @@ const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
  */
 export function sortModelsByFamily(models) {
   const rank = model => {
-    const brand = modelBrand(model.id)
+    const brand = modelBrand(model.id) ?? modelBrand(model.name)
     const index = FAMILY_ORDER.indexOf(brand)
     return index >= 0 ? [index, ''] : [FAMILY_ORDER.length, brand ?? model.name]
   }

@@ -8,14 +8,7 @@ import type { SidebarStore } from '../state.ts'
 import { SidebarRight } from './sidebar-right.ts'
 import { SidebarRightTabs } from './sidebar-right-tabs.ts'
 
-const NATIVE_RIGHTBAR = '@deepseek-ai/dsh-client-ui-sidebar-right'
-
 export function createSidebarRightCompatibility(ctx: Context, service: BetterSidebarService, store: SidebarStore) {
-  const { manifest } = ctx.modules as Context['modules'] & {
-    manifest?: { plugins: readonly { id: string }[] }
-  }
-  if (manifest?.plugins.some(plugin => plugin.id === NATIVE_RIGHTBAR)) return undefined
-
   const selection = ctx.get('uiSession') as {
     adapter: { current: ObservableSnapshot<{ key: SessionId | undefined }> }
   }

@@ -10,7 +10,7 @@ external: [AIHost/, Resources/, Web/]
 
 ### 原生会话归档选择器
 
-Windows Ksf WebView 的 `/archived` 是本地命令。页面发出 `heron-ai-pick-archive`，原生宿主只受理自身受信来源的请求；用户确认后返回同一个请求 ID 与 Markdown 附件，取消不返回附件。页面只为发起请求时的同一会话绑定添加草稿附件，不能发送消息。普通浏览器、远端入口不注册此命令。
+Windows 桌面 WebView 的 `/archived` 是本地命令，仅在原生宿主声明已提供归档选择器时注册。页面发出 `heron-ai-pick-archive`，原生宿主只受理自身受信来源的请求；用户确认后返回同一个请求 ID 与 Markdown 附件，取消不返回附件。页面只为发起请求时的同一会话绑定添加草稿附件，不能发送消息。普通浏览器、远端入口不注册此命令。
 
 [Heron.App](../../../../Docs/client-framework.md) 通过 `AIProductOptions.DesktopAutomation` 显式启用本地自动化。MAF 通过标准输入输出桥发送 `desktopAutomation` 请求，桌面按请求 ID 返回结果或错误。其他宿主默认关闭该能力。
 
@@ -115,7 +115,7 @@ Heron.AI 的 C# 运行时在收到 `ready` 时会做以下校验，任何一项�
 - `url.UserInfo` 必须为空；
 - `url.Host` 必须是 loopback。
 
-超时建议 30 秒（当前宿主实现值）；`HeronAI.App` 的 UI 加载态上限是 45 秒。
+超时建议 30 秒（当前宿主实现值）；桌面 Facade 的 UI 加载态上限是 45 秒。
 
 ### H3.3 外部浏览器与授权窗口
 
@@ -217,7 +217,7 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
-ClientFramework.Desktop 内置 `WorkspaceSidebarView`、`AISidebar` 和 `SidebarCommands`。宿主提供页面导航与可选的来源图标映射。插件启动时调用 `Attach` 订阅目录和会话状态，卸载时调用 `Detach` 释放订阅和时钟。AI 会话模板由同一框架注册到宿主提供的 Pregel 自动化实例。
+ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `SidebarCommands`。宿主提供页面导航与可选的来源图标映射。插件启动时调用 `Attach` 订阅目录和会话状态，卸载时调用 `Detach` 释放订阅和时钟。AI 会话模板由同一框架注册到宿主提供的 Pregel 自动化实例。
 
 原生侧栏的会话行和搜索结果保留同一个来源图标键。Codex、Cursor 和 Antigravity 的遮罩图标提供 16 DIP 的固有尺寸，可在居中的图标槽内绘制。
 
@@ -288,7 +288,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 
 ### Web 调用本机 Agent
 
-非独占网关模式在模型选择器和「设置 → Agent 工具」列出已安装的 Codex、Cursor 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。
+非独占网关模式在模型选择器和「设置 → Agent 工具」列出已安装的 Codex、Cursor 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。Cursor 与 Codex 的选择器默认只列出推荐模型；搜索或关闭该过滤后才展开其余路由。
 
 远程请求由宿主通过 `IWebProduct.CanUseRemoteAgents` 逐次授权，默认拒绝。授权后，远程模型列表和发现进度包含目标机的 Codex 与 ACP，允许查看和操作其会话。AG-UI 仅本机可用。浏览器按模型 ID 选择已登记的 Agent，启动命令、登录和凭据保留在目标机，远程选择不会修改本机默认 Agent 或推理强度。
 
@@ -303,7 +303,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 Codex 和 ACP 的网页搜索、网页访问复用 API 工具的展示。仅在有明确网页标识时将搜索归为 `web_search`，普通文件搜索仍归为 `grep`。可展示查询词和上游提供的结构化来源摘要，来源地址去掉查询参数和片段。未返回详情时不生成占位结果。工具按每次调用独立计时，补充详情不重置时间，缺少开始事件时不从整轮开始时间推算。
 
 - Codex 使用原生 app-server，默认模型为 `gpt-6-luna`，推理强度为 `low`。只读会话拒绝越权请求，工作区修改模式下由当前父会话接收本线程和已登记子线程的审批。插话按当前 threadId 和 turnId 发送，收到同一回合的回执才确认送达。
-- Cursor 使用 ACP，默认选择 `grok-4.7`。每次新建或加载会话都从服务端选项目录解析模型值。无法唯一匹配时停止发送。审批只允许本次操作，外部进程自行执行权限策略。
+- Cursor 使用 ACP，默认选择 `grok-4.7`。每次新建或加载会话都从服务端选项目录解析模型值。无法唯一匹配时停止发送。审批只允许本次操作，外部进程自行执行权限策略。Cursor 路由 ID 带方括号参数，宿主可能把它改写成受限本地 ID；推荐匹配按显示名中的模型家族进行，不依赖改写后的路由 ID。
 - ACP 优先使用初始化明确声明且空闲行为为 `promptRequired` 的 `_session/steering` 扩展。Antigravity ACP Server 还支持用同一会话的 `session/prompt` 追加消息。收到前一个请求的 `end_turn` 后切换到新请求的回复 ID，保持当前回合和模型。其余 Agent 在回合结束后用 `session/load` 处理队列。运行期间选中的新模型在下次加载会话时协商。只读 ACP 不借用父会话的 shell 或写权限；只读子 Agent 通过独立的工作区 MCP 读文件、列目录，不获得父 Agent 的编排工具。权限拒绝导致无正文时，向编排调用方透出拒绝原因。
 - 宿主在可信的 `--config` 文件中用 `discoverLocalAgents: false` 关闭发现。显式 `externalAgents` 条目优先于同名安装项。进程型条目提供 `id`、可执行文件绝对路径 `command` 和可选的 `args`、`env`、`model`。默认协议为 `acp`。原生 Codex 使用 `protocol: "codex"`、`args: ["app-server", "--stdio"]` 和明确的 `model`，可指定 `effort`。浏览器只能选择已登记的入口。
 
@@ -329,4 +329,12 @@ Codex 和 ACP 的网页搜索、网页访问复用 API 工具的展示。仅在�
 
 宿主向端点 POST 本轮文本，通过 `forwardedProps.model` 指定模型。每轮生成新的 `runId`，首次运行生成 `threadId` 并接受服务端分配的线程标识。后续请求沿用保存的线程标识，服务端需要自行保留上下文。已绑定的线程或当前回合标识不匹配时终止处理。
 
-SSE 文本增量进入助手消息，工具事件只展示活动。宿主不执行远端工具，不转交本机工作区权限，也不把推理事件、工具原始参数或结果写进会话。服务端须发送 `RUN_FINISHED` 或 `[DONE]` 确认成功。`RUN_ERROR` 和提前断流使回合失败。取消会断开请求，不会自动重发。运行中追加的输入可排队到下一轮，AG-UI 暂无实时插话。
+SSE 文本增量进入助手消息；`REASONING_MESSAGE_*` 和旧版 `THINKING_TEXT_MESSAGE_*` 的可见文本增量进入独立推理块，不并入正文或续接输入。开始／结束标记不产生内容，加密推理、`CUSTOM` 和 `HEARTBEAT` 不展示。工具事件只展示活动：宿主不执行远端工具、不转交本机工作区权限，也不把工具原始参数或结果写进会话。服务端须发送 `RUN_FINISHED` 或 `[DONE]` 确认成功。`RUN_ERROR` 和提前断流使回合失败。取消会断开请求，不会自动重发。运行中追加的输入可排队到下一轮，AG-UI 暂无实时插话。
+
+#### 随包 AG-UI 适配器
+
+可信的 `IWebProduct` 通过 `WebProductContext.PublishAGUIModels` 原子替换一个渠道的本机目录；目录仅在所属随包内容启用时可用，不从在线目录、用户插件或浏览器加载可执行协议适配器。适配器可用 `Credential` 存取本机保护凭据，并在 `IAGUIProtocol` 中映射已登记端点的请求和响应。宿主保留 HTTPS／回环检查、禁用重定向、终止校验和取消机制。适配器路由、账户范围及线程绑定必须稳定；宿主不替适配器生成服务端会话 ID，不接受已绑定 ID 变化。可按协议需要在完成标志后继续读取到 EOF，晚到的错误仍使回合失败。
+
+浏览器只能选择公开的目录项，不能覆盖端点、认证或能力。适配器的推荐项可作为新建会话的默认模型，不会在模型选择器中隐藏同渠道的其他可用模型。适配器可通过 `PickerOrder` 指定渠道内的展示顺序，通过 `AccessBadge` 在倍率位置显示文本徽标；两者都不影响路由或授权。会话选项只接受当前模型声明的开关和枚举值，本轮开始时冻结；文本附件通过输入校验后拼入本轮消息，图片拒绝。主 Agent 可在本机交互编排中按目录调度此类子 Agent，持久子任务使用相同路由的远端线程；AG-UI 本身不运行宿主编排或本机工具。取消或失败不自动消费排队输入。
+
+启用尾读时，首个完成标记启动独立的短期限；到期即关闭连接，用户取消仍优先。声明 `RequiresThreadID` 的适配器若既无已有线程也未得到远端 ID，保留已收到的回复并报告失败，不自动发送队列。工具结果的状态优先于结束标记。用量按回合汇总优先、步骤汇总次之，否则按工具调用或消息 ID 去重；有实测值时，子 Agent 的配额以实测值结算。

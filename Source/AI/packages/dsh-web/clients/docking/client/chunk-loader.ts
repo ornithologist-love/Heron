@@ -3,9 +3,7 @@
  * (CodeMirror's editor stack, mermaid — several MB) live in separate
  * build-time bundles (`lib/client-<name>.js`) fetched only on first use of
  * the feature that needs them, so startup downloads/parses only the ~1MB
- * core bundle. (The office stack — Univer / docx-preview /
- * pptx-renderer — is no longer bundled here: Office previews moved to the
- * recommended office plugin, see plugins-viewers.ts.)
+ * core bundle.
  *
  * How a chunk script works (see tsdown.config.ts chunkBundle):
  *

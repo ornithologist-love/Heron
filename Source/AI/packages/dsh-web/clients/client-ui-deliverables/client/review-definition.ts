@@ -6,7 +6,7 @@
  * in the address identify the content, and the turn they carry names the tab.
  * A row opens the tab with the file's index as its navigation parameter.
  */
-import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SidebarRightTabDefinition } from '../../docking/client/compat/sidebar-right-contract.ts'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { parseChangesReviewAddress } from '../changes.ts'
 import type { NS } from './locales.ts'
@@ -23,7 +23,7 @@ export interface ChangesReviewParams {
   index?: number
 }
 
-declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+declare module '../../docking/client/compat/sidebar-right-params.ts' {
   interface SidebarRightResourceParamsMap {
     /** The file a review tab opens on. */
     'changes-review': ChangesReviewParams

@@ -7,14 +7,12 @@ using Avalonia.Media;
 namespace Heron.ClientFramework.Shell;
 
 /// <summary>
-///     Secondary hide-on-close settings window with a 40px self-drawn title bar matching <see cref="ShellWindow" />.
-///     Closing hides the window until <see cref="CloseForExit" /> is called or the host exit predicate returns true.
+///     Secondary settings window with a 40px self-drawn title bar matching <see cref="ShellWindow" />.
+///     Closing destroys the render target. Hosts must create a new window on reopen.
 /// </summary>
 public class ShellSettingsWindow : Window
 {
-    private readonly Func<bool> _isExiting;
     private readonly ContentControl _bodyHost = new();
-    private bool _closingForExit;
 
     public ShellSettingsWindow(
         string windowTitle = "设置",
@@ -24,7 +22,7 @@ public class ShellSettingsWindow : Window
         IImage? titleIcon = null,
         WindowIcon? windowIcon = null)
     {
-        _isExiting = isExiting ?? (static () => false);
+        // Keep the original constructor signature for desktop consumers compiled against it.
         Title = windowTitle;
         Width = 900;
         Height = 700;
@@ -45,23 +43,15 @@ public class ShellSettingsWindow : Window
 
     public void SetBody(Control? body) => _bodyHost.Content = body;
 
-    public void CloseForExit()
-    {
-        _closingForExit = true;
-        Close();
-        DataContext = null;
-        Content = null;
-    }
+    public void CloseForExit() => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
+    protected override void OnClosed(EventArgs e)
     {
-        if (!_closingForExit && !_isExiting())
-        {
-            e.Cancel = true;
-            Hide();
-            return;
-        }
-        base.OnClosing(e);
+        // Drop DataContext subscriptions while the content is still connected logically.
+        DataContext = null;
+        _bodyHost.Content = null;
+        Content = null;
+        base.OnClosed(e);
     }
 
     private Control BuildLayout(string title, IImage? titleIcon)

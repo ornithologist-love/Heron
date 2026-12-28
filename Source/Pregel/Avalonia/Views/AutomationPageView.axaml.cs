@@ -20,6 +20,8 @@ public partial class AutomationPageView : UserControl
     private bool _compactLayout;
     private bool _initialized;
     private string? _parameterTaskId;
+    public bool CanReleaseView => !GlobalSettingsDialog.IsOpen && !HistoryDialog.IsOpen &&
+        _viewModel is not ({ HasUnsavedChanges: true } or { IsScriptBusy: true });
 
     public AutomationPageView()
     {

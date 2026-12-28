@@ -35,8 +35,8 @@ export async function installWorkspaces(ctx, host) {
     return next
   }
   host.workspaceId = path => info.workspaces.find(w => w.path === path)?.id
-  host.unboundWorkspaceId = info.hostIntegration === 'ksf' && info.workspaces.some(w => w.id === 'default')
-    ? 'default' : undefined
+  const unbound = globalThis.__HERON_AI_UNBOUND_WORKSPACE__
+  host.unboundWorkspaceId = info.workspaces.some(w => w.id === unbound) ? unbound : undefined
   host.defaultWorkspace = () => info.chats.filter(c => !c.archived && host.workspaceId(c.workspace))
     .sort((a, b) => b.updated - a.updated).map(c => host.workspaceId(c.workspace))[0] ?? 'default'
   const row = id => {

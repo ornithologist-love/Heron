@@ -4,7 +4,6 @@ import type { SessionActivity } from '@deepseek-ai/dsh-api-workspace-controller/
 // Type-only: the family keys each provider merges; a key this program did not compile takes the generic line.
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type {} from '@deepseek-ai/dsh-jobs/view'
-import type {} from '@deepseek-ai/dsh-schedule/client'
 import type {} from '@deepseek-ai/dsh-subagent/client'
 import {
   Button, IconArchiveOutlineRegular, IconUnarchiveOutlineRegular, Modal, Tooltip,
@@ -15,6 +14,13 @@ import type {
 } from '../contract/slots.ts'
 import css from '../rows/Rows.module.css'
 import browserCss from '../rows/WorkspaceBrowser.module.css'
+
+declare module '@deepseek-ai/dsh-workspace/types' {
+  interface SessionActivityKindMap {
+    /** A desktop automation task still targets this session. */
+    schedule: true
+  }
+}
 
 /**
  * Hover button (order 100): archive, or restore an archived row. Absent while the Session's access

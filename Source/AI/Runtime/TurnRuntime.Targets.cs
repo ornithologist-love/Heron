@@ -11,6 +11,7 @@ internal sealed partial class TurnRuntime
     private static bool AvailableTarget(ChannelModel route) => !route.Gateway && (route.Agent switch
     {
         { Protocol: "codex" or "acp", Command: { } command } => File.Exists(command),
+        { Adapter: not null } => true,
         not null => false,
         _ => route.Identity?.Available ?? (route.Login?.SignedIn == true || route.Provider.Endpoint.IsLoopback ||
             !string.IsNullOrWhiteSpace(route.Provider.Key()))

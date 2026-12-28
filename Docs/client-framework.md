@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**, Source/ClientFramework/Abstractions/**, Source/ClientFramework/Desktop/**, Source/Client.Host/**]
+covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**, Source/ClientFramework/Abstractions/**, Source/ClientFramework/Desktop/**, Source/ClientFramework/Desktop.AI/**, Source/Client.Host/**]
 ---
 
 <a id="clientframework-plugin-model"></a>
@@ -13,7 +13,7 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**,
 
 ## 分层与职责边界
 
-框架按职责拆分为四个核心库：
+框架按职责拆分为五个核心库：
 
 - **`Heron.ClientFramework.Plugins`（纯 BCL 运行时插件内核）**：
   - 仅依赖 .NET 基础类库，负责解析插件清单（`plugin.json`）、计算依赖拓扑、按版型（Edition）校验、管理 `AssemblyLoadContext`（ALC）隔离加载、维护版本库与启停状态。
@@ -28,6 +28,8 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**,
   - **模块生命周期与原子回滚**：运行时为每个插件创建独立的私有 DI 容器，管理模块启停、可撤销的 UI 贡献注册、基于句柄的可选跨插件服务解析（`ImportOptional<T>` / `ImportVisible<T>`），并通过 `ClientSmokeRun` 写出 `--smoke-result` 原子启动回执。若插件在激活过程中（`StartAsync`）抛出异常，运行时会立即逆序停止该插件内已启动的前置模块，并悉数撤销其已注册的命令、页面、状态项与服务导出，确保注册表零残留。声明为 `restart_required` 的插件在停用后进入待重启状态，禁止在同一进程内重新启用。
   - **桌面基础设施**：涵盖运行日志、诊断窗口、实时日志查看器、原生 WebView 环境与生命周期、字体回退、Velopack 更新与安装目录占用检查、桌面通知、主题切换、开机自启与单实例激活。宿主在使用日志或 WebView 存储前通过 `ClientHostProfile.Configure` 注入显示名称、日志前缀、目录路径及主题持久化回调。包内随附 WebView2 Core 互操作程序集及许可证，确保源码构建与 NuGet 消费获得一致的运行时文件。日志默认级别为 `Information`（`Microsoft` 类别为 `Warning`），可通过环境变量 `HERON_LOG_LEVEL`、`HERON_LOG_OVERRIDES` 或 `ClientLogging.Levels` 覆盖。
   - **页面承载与隐藏保活**：`PluginPageHost` 将声明常驻的页面（如原生 WebView）叠放在同一布局格内，切换导航或隐藏插件时保持挂载状态与后台任务生命周期，仅当前激活页面可见且可接收命中测试（Hit Test）。常规原生页由 `NativePageDeck` 承载：首次访问时懒创建并常驻于视觉树，切页仅切换 `IsVisible` 而不卸载视觉树或重建控件，同时通过 `NativePageActivity` 响应可见性变化暂停/恢复页内刷新；插件通过 `TryReleaseView` 成功释放视图时，宿主同步移除对应缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时可显式清理对应缓存视图。
+- **`Heron.ClientFramework.Desktop.AI`（桌面 AI 工作区）**：
+  - 依赖 Desktop 壳、`HeronAI.Facade` 与 `Heron.Pregel.Automation`，提供 AI 侧栏、`AIChatWorkspace`、设置分组与会话自动化模板。不需要 AI 的桌面宿主只引用 Desktop。
 
 <a id="bitmap-lifetime"></a>
 
@@ -92,7 +94,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## Heron.App（Client.Host）
 
-ClientFramework.Desktop 直接依赖 Pregel.Automation，随框架提供 HeronAI.Facade、AI 会话自动化模板、工作区与侧窗、通知、诊断和设置。插件通过宿主 SDK 使用同一份程序集。宿主提供状态目录、品牌、字体、页面导航和工作区来源。AI 运行包由应用统一装配。
+ClientFramework.Desktop 提供插件运行时、`ShellWindow`、主题、WebView、更新、通知、诊断和设置。AI 侧栏、工作区与会话自动化模板在 `Heron.ClientFramework.Desktop.AI`。插件通过宿主 SDK 使用同一份程序集。宿主提供状态目录、品牌、字体、页面导航和工作区来源。AI 运行包由应用统一装配。
 
 Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原有 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面不会关闭会话或停止调度。Debug 默认读取 `Source/AI/dist/app`，缺少 AI 运行包时启动失败并提示构建或指定目录。发布包内置 `AIHost`。可用 `--ai-root` 指定包含 `AIHost` 的目录，用 `--ai-config` 指定配置。默认沿用 `~/.heron-ai`，指定 `--data` 后 AI 与自动化分别使用该目录下的 `ai` 和 `automation`。
 
@@ -129,8 +131,8 @@ Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原�
 
 `host_api` 由宿主应用在 `host-api.json` 中声明，采用 `major.minor` 格式（旧版单整数视为 `major.0`），独立于 NuGet 包版本与程序集版本：
 
-- **主次版本匹配规则**：插件在 `plugin.json` 中声明其所需的最低 `host_api`。仅当**宿主与插件的 `major` 完全相同，且宿主的 `minor` 不低于插件声明的 `minor`** 时才允许加载；格式非法、主版本不同或宿主次版本过低均在激活前被拒绝，并明确报告所需版本与当前版本。
-- **何时升 minor vs 何时升 major**：新增可选能力、新增共享程序集或带默认实现的接口成员属于向后兼容演进，递增 `minor`，已有插件无需重编；删除或重命名公开类型/成员、修改方法签名、新增抽象接口成员或改变契约语义属于破坏性变更，必须递增 `major`。
+- **主次版本匹配规则**：插件在 `plugin.json` 中声明其所需的最低 `host_api`。宿主和插件都必须声明此字段。仅当**宿主与插件的 `major` 完全相同，且宿主的 `minor` 不低于插件声明的 `minor`** 时才允许加载；格式非法、主版本不同或宿主次版本过低均在激活前被拒绝，版本不匹配时报告所需版本与当前版本。
+- **何时升 minor vs 何时升 major**：新增可选能力、新增共享程序集或带默认实现的接口成员属于向后兼容演进，递增 `minor`，已有插件无需重编；删除或重命名公开类型/成员、迁移公开类型且未保留类型转发、修改方法签名、新增抽象接口成员或改变契约语义属于破坏性变更，必须递增 `major`。
 - **锁文件与缓存失效**：组装锁文件统一写入规范化的 `major.minor`；组装缓存指纹同时纳入规范化后的 `host_api` 与依赖解析器实现版本，确保宿主升级接口版本后不会误复用旧版组装缓存。
 - **打包期 API 基线校验门禁**：在执行 `Pack.ps1` 打包时，`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 会强制对比 `Compatibility/` 中已提交的发布基线包。**在相同 `host_api` 主版本（major）内严禁使用 `ApiCompatSuppressionFile` 抑制兼容性报错**；确需引入破坏性变更时，必须先提升 `host_api` 主版本并逐条审查抑制项，在该主版本发布后更新基线包。
 

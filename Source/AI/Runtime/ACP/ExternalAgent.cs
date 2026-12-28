@@ -1,15 +1,22 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 // Browser requests select a registered route, never a URL, process or credential.
 internal sealed class ExternalAgentException(string message) : Exception(message);
-internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child) : ITurnChannel
+internal sealed class ExternalChild(ITurnChannel parent, TargetAgent child, bool meterUsage) : ITurnChannel
 {
     private readonly StringBuilder _answer = new();
     private readonly List<WebItem> _messages = [];
     public string Answer => _messages.Count == 0 ? _answer.ToString() : WebItem.Answer(_messages);
+    public long? ReportedTokens { get; private set; }
+    public void Account(UsageDetails usage)
+    {
+        if (!meterUsage || usage.TotalTokenCount == null && usage.InputTokenCount == null && usage.OutputTokenCount == null) return;
+        ReportedTokens = (ReportedTokens ?? 0) + (usage.TotalTokenCount ?? (usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0));
+        parent.Account(usage);
+    }
     public void AssistantMessage(WebItem item)
     {
         item.UpsertAssistant(_messages);
@@ -40,6 +47,8 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 {
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool Installed { get; init; }
+    internal Heron.AI.MAF.AGUIModel? Adapter { get; init; }
+    internal bool Delegatable => Adapter != null || Protocol is "acp" or "codex";
     internal sealed class SessionCatalog(string file)
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object[]> _commands = new();
@@ -59,6 +68,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
     internal SessionCatalog? AgyCatalog { get; init; }
     // Launcher paths contain the installed version. Keep the same logical CLI thread across updates.
     public string SessionKey => Installed ? TurnStore.Hash(new { ID, Protocol, ProviderGroup, Model, Effort, Installed })
+        : Adapter != null ? TurnStore.Hash(new { ID, Protocol, ProviderGroup, Model, Endpoint, Adapter.ThreadScope })
         : Protocol == "ag-ui" ? TurnStore.Hash(new { ID, Protocol, Model, Endpoint, Credential })
         : Protocol == "acp" && Model == null ? TurnStore.Hash(new { ID, Command, Args })
         : TurnStore.Hash(new { ID, Protocol, Command, Args, Model, Effort });
@@ -313,15 +323,22 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
 
     private sealed record FollowUp(int ID, TaskCompletionSource<bool> Receipt, Task Recorded);
 
-    public async Task<string> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
+    public async Task<string?> RunAsync(string workspace, string? resumeID, string text, ITurnChannel channel,
         CancellationToken token, string permission, Action<Func<WebPrompt, CancellationToken, Task<bool>>?> registerSteer,
         Action<string> checkpoint, string? effortOverride = null, bool fast = false, Upload[]? files = null,
-        WorkflowMCP? workflow = null, string[]? additionalRoots = null, string? context = null, bool scopedWorkspaceTools = false)
+        WorkflowMCP? workflow = null, string[]? additionalRoots = null, string? context = null, bool scopedWorkspaceTools = false,
+        IReadOnlyDictionary<string, JsonElement>? options = null)
     {
         token.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(ID);
         if (Protocol == "ag-ui")
-            return await AGUIAgent.RunAsync(this, resumeID, PromptWithContext(text, context), channel, checkpoint, token);
+        {
+            var documents = BrowserRun.Files(files).Select(part => part is TextContent document ? document.Text :
+                throw new ExternalAgentException("AG-UI 仅支持文本附件。"));
+            var message = string.Join("\n\n", new[] { text }.Concat(documents).Where(part => part.Length != 0));
+            return await AGUIAgent.RunAsync(this, workspace, resumeID, message, context, effortOverride, options,
+                channel, checkpoint, token);
+        }
         var cwd = Path.GetFullPath(workspace);
         var start = StartInfo(cwd, permission, additionalRoots);
 

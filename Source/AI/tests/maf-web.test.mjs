@@ -1,4 +1,4 @@
-﻿// Anchor: Docs/architecture/ARCHITECTURE.md
+// Anchor: Docs/architecture/ARCHITECTURE.md
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -197,6 +197,60 @@ async function legacyChat(dir, id, { parentSession, interactive = true, version 
   const data = Buffer.from(lines.map((item, seq) => JSON.stringify({ ...item, seq })).join('\n'))
   await writeFile(path.join(folder, 'session.v' + version + '.jsonl.zstd'), zstdCompressSync(data))
 }
+
+// Anchor: Docs/architecture/dsh-customization.md#会话与消息反馈
+test('local feedback is durable and session-scoped, with versioned rating mutations', webOptions, async t => {
+  const { call, chat, restart, until, seen } = await webFixture(t, () => 'feedback fixture')
+  const turn = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id: turn, text: 'first prompt' })).status, 202)
+  const { rounds } = await until(state => !state.chat.active && state.rounds.length > 0)
+  const assistant = rounds[0].items.findIndex(item => item.role === 'assistant')
+  assert.ok(assistant >= 0)
+  const root = chat + '/feedback', messages = root + '/messages'
+  const get = async (route, body, method) => {
+    const response = await call(route, body, method)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const note = 'private feedback remark'
+  assert.equal((await call(messages, undefined, 'GET', { 'X-Forwarded-For': '192.0.2.1' })).status, 403)
+  assert.equal((await get(root, { text: '  ' + note + '  ' })).value.recorded, true)
+  const put = { messageId: `${turn}/${assistant}`, rating: 'positive', ifVersion: null, note }
+  assert.equal((await get(messages, { ...put, messageId: `${turn}/0` }, 'PUT')).error.code, 'target-not-found')
+  assert.equal((await get(messages, { ...put, note: '界'.repeat(1500) }, 'PUT')).error.code, 'note-too-large')
+  const first = (await get(messages, put, 'PUT')).value
+  assert.equal((await get(messages, put, 'PUT')).value.version, first.version)
+  const race = { ...put, rating: 'negative' }
+  assert.equal((await get(messages, race, 'PUT')).error.current.version, first.version)
+  const second = (await get(messages, { ...race, ifVersion: first.version }, 'PUT')).value
+  assert.notEqual(second.version, first.version)
+  assert.equal(second.createdAt, first.createdAt)
+  const fork = (await (await call(chat + '/fork', {})).json()).id
+  assert.ok(fork)
+  assert.deepEqual((await get('chats/' + fork + '/feedback/messages')).value.items, [])
+  await restart(async dir => {
+    const file = path.join(dir, 'maf', 'web', chat + '.json')
+    const saved = JSON.parse(await readFile(file, 'utf8')).feedback
+    assert.equal(saved.remarks[0].text, note)
+  })
+  assert.deepEqual((await get(messages)).value.items, [second])
+  const secondTurn = crypto.randomUUID()
+  assert.equal((await call(chat + '/turns', { id: secondTurn, text: 'second prompt' })).status, 202)
+  const updated = await until(state => !state.chat.active && state.rounds.at(-1)?.id === secondTurn)
+  assert.ok(!JSON.stringify(updated).includes(note))
+  assert.ok(!JSON.stringify(seen).includes(note))
+  const retract = version => get(messages + '/retract', { messageId: put.messageId, ifVersion: version })
+  assert.equal((await retract(first.version)).error.current.version, second.version)
+  assert.equal((await retract(second.version)).value.absent, true)
+  assert.equal((await retract(second.version)).value.absent, true)
+  assert.ok((await call(chat, { archived: true }, 'PATCH')).ok)
+  assert.ok((await call(chat, undefined, 'DELETE')).ok)
+  assert.equal((await get(messages)).error.code, 'session-not-found')
+  await restart(async dir => {
+    const file = path.join(dir, 'maf', 'web', chat + '.json')
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).feedback, undefined)
+  })
+})
 
 // Anchor: Docs/architecture/extensions.md#技能与工具
 test('local skill inventory and loading use the same personal sources without exposing them to unattended turns', webOptions, async t => {

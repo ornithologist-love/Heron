@@ -2,7 +2,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PlanDocument } from './plan.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+declare module '../../docking/client/compat/sidebar-right-params.ts' {
   interface SidebarRightResourceParamsMap {
     /** Review text without a logged invocation; never persisted in sidebar layout. */
     'plan-review': { planReview: PlanDocument }

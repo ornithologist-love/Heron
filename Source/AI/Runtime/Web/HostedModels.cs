@@ -8,7 +8,8 @@ internal sealed record ModelBinding(string Auth, string? Path = null, string? Id
     string? Header = null, string? Field = null, string[]? HostIntegrations = null,
     string[]? MachineEditions = null, string? EditionHeader = null, string? MachineHeader = null,
     string? LoginHint = null, string? Offer = null, LoginConfig? Login = null,
-    string? Name = null, string? Discover = null, string? HelpUrl = null, string? QuotaPath = null, string? WebPath = null);
+    string? Name = null, string? Discover = null, string? HelpUrl = null, string? QuotaPath = null, string? WebPath = null,
+    string? ChatAuth = null);
 
 internal sealed class HostedIdentity
 {

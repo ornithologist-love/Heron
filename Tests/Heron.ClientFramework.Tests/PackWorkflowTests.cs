@@ -78,7 +78,7 @@ public sealed class PackWorkflowTests
         private static readonly string[] PackageIds =
         [
             "Heron.AutomationTenants", "Heron.ClientControls", "Heron.ClientFramework.Abstractions",
-            "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Packaging", "Heron.ClientFramework.Plugins", "Heron.Core",
+            "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Desktop.AI", "Heron.ClientFramework.Packaging", "Heron.ClientFramework.Plugins", "Heron.Core",
             "Heron.Perforce", "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
         ];
         private readonly FrameworkTestDirectory _fixture = new();
@@ -149,20 +149,21 @@ public sealed class PackWorkflowTests
             return PackageIds.Select(id =>
             {
                 var path = Path.Combine(Input, $"{id}.{Version}.nupkg");
-                WriteArchive(path, "incoming payload", desktop: id == "Heron.ClientFramework.Desktop");
+                WriteArchive(path, "incoming payload", desktop: id == "Heron.ClientFramework.Desktop",
+                    desktopAI: id == "Heron.ClientFramework.Desktop.AI");
                 return path;
             }).ToArray();
         }
 
-        public static void WriteArchive(string path, string payload, bool desktop = false)
+        public static void WriteArchive(string path, string payload, bool desktop = false, bool desktopAI = false)
         {
             using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
             if (desktop)
             {
-                CreateEntry("lib/net8.0/HeronAI.Facade.dll");
                 CreateEntry("lib/net8.0/Microsoft.Web.WebView2.Core.dll");
                 CreateEntry("licenses/Microsoft.Web.WebView2.LICENSE.txt");
             }
+            if (desktopAI) CreateEntry("lib/net8.0/HeronAI.Facade.dll");
             using var writer = new StreamWriter(CreateEntry("payload.txt").Open());
             writer.Write(payload);
 

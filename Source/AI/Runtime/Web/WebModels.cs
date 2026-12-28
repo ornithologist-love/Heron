@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Heron.AI.MAF;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 
@@ -11,7 +12,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
     HostedIdentity? Identity = null, string? ProviderName = null, string? ModelName = null,
     string? KeyLabel = null, string? HelpUrl = null, bool Picked = false, string? Offer = null, ProviderLogin? Login = null,
     decimal? Credits = null, CodexAgent.CodexEffort[]? Efforts = null, string? DefaultEffort = null, bool ExplicitOffEffort = false,
-    bool SupportsRemoteGateway = false)
+    bool SupportsRemoteGateway = false, string? Description = null, string? CodeBuddyAuth = null)
 {
     public string ID => Agent?.SessionKey ?? Provider.RouteID();
     // API history belongs to MAF. Native threads belong to the CLI that opened them.
@@ -23,6 +24,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
             Provider.ID, agent.Protocol, agent.Command, Args = agent.Args ?? [],
             Entry = agent.Installed ? null : agent.ID
         }),
+        { Adapter: { ThreadScope: not null } adapter } => TurnStore.Hash(new { adapter.Provider, adapter.ThreadScope, adapter.Endpoint }),
         _ => ID
     };
     public bool Personal => !Gateway && Agent == null && Identity == null;
@@ -54,10 +56,12 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
-            executor = Executor, externalProtocol = Agent?.Protocol, agentCommands = !remote && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
+            executor = Executor, externalProtocol = Agent?.Protocol, externalRoute = Agent?.Adapter == null ? null : Agent.ID,
+            accessBadge = Agent?.Adapter?.AccessBadge, pickerOrder = Agent?.Adapter?.PickerOrder,
+            agentCommands = !remote && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
             Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,
             Custom, Gateway, hasKey,
-            providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, KeyLabel, HelpUrl, Picked, Credits, Offer,
+            providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, Description, KeyLabel, HelpUrl, Picked, Credits, Offer,
             loginLabel = Login?.Label, signedIn = Login?.SignedIn == true,
             hosted = Identity != null, notice = Identity is { Available: false } ? Identity.Hint : null,
             needsKey = Personal && !Provider.Endpoint.IsLoopback && !hasKey,
@@ -74,21 +78,65 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         var key = Provider.Key();
         if (string.IsNullOrWhiteSpace(key) && !Provider.Endpoint.IsLoopback)
             throw new InvalidOperationException("请在设置中配置此渠道的 API Key。");
+        if (CodeBuddyAuth != null)
+            return new(Provider, "configured", CodeBuddyProvider.Connect(Provider.Endpoint, CodeBuddyAuth, key))
+                { Web = key == null ? null : Login?.Web(null, key) };
         return new(Provider, key, null) { Web = key == null ? null : Login?.Web(null, key) };
     }
 }
 
-internal sealed class WebModels(WebSettings settings)
+internal sealed class ProductAGUICatalog
+{
+    private sealed record Entry(string Package, Dictionary<string, ChannelModel> Rows);
+    private readonly ConcurrentDictionary<string, Entry> _providers = new();
+    private IEnumerable<Entry> Active(WebSettings settings) => _providers.Values.Where(entry => settings.Plugins.IsActiveContent(entry.Package));
+    internal IEnumerable<ChannelModel> Options(WebSettings settings) => Active(settings).SelectMany(entry => entry.Rows.Values);
+    internal ChannelModel? Find(WebSettings settings, string id) => Active(settings).Select(entry => entry.Rows.GetValueOrDefault(id)).FirstOrDefault(row => row != null);
+
+    internal void Publish(string package, string provider, IReadOnlyList<AGUIModel> models)
+    {
+        if (!Regex.IsMatch(provider, @"\A[a-z][a-z0-9-]{0,63}\z")) throw new ArgumentException("Invalid AG-UI provider.");
+        var rows = new Dictionary<string, ChannelModel>();
+        foreach (var model in models)
+        {
+            if (model.Provider != provider || !Regex.IsMatch(model.Route, @"\A[a-zA-Z0-9_.-]{1,128}\z") ||
+                string.IsNullOrWhiteSpace(model.Model) || model.Window is < 2 ||
+                model.Options?.Any(o => !o.Accepts(o.Default)) == true)
+                throw new ArgumentException("Invalid AG-UI model.");
+            var endpoint = ModelProvider.Server(model.Endpoint.AbsoluteUri);
+            var agent = new ExternalAgent(model.Route, Protocol: "ag-ui", Model: model.Model,
+                Endpoint: endpoint.AbsoluteUri, DisplayLabel: model.ModelName, ProviderGroup: provider) { Adapter = model };
+            var row = new ChannelModel(new(provider, endpoint, "ag-ui", model.Model, model.Window), false, false, agent,
+                ProviderName: model.ProviderName, ModelName: model.ModelName, Picked: model.Recommended,
+                Credits: model.Credits, Efforts: model.Efforts?.Select(e => new CodexAgent.CodexEffort(e.ID, e.Name, e.Description)).ToArray(),
+                Description: model.Description);
+            rows.Add(row.ID, row);
+        }
+        _providers[provider] = new(package, rows);
+    }
+}
+
+internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? product = null)
 {
     private readonly ConcurrentDictionary<string, ChannelModel> _models = new();
     private readonly SemaphoreSlim _edit = new(1);
     private string PathName => Path.Combine(settings.WebState, "models.json");
-    public string? Default { get; private set; }
+    public string? Default { get => Find(_default) != null ? _default : null; private set => _default = value; }
+    private string? _default;
     public string? MachineDefault { get; private set; }
     public string? DefaultEffort { get; private set; }
     public string? Notice { get; private set; }
-    public ChannelModel[] Options => _models.Values.OrderBy(m => m.ID != Default).ThenBy(m => m.Agent != null).ThenBy(m => m.Provider.ID)
-        .ThenBy(m => m.Provider.Model).ToArray();
+    public ChannelModel[] Options
+    {
+        get
+        {
+            var selected = Default;
+            return _models.Values.Concat(product?.Options(settings) ?? []).OrderBy(m => m.ID != selected)
+                .ThenBy(m => m.Agent != null).ThenBy(m => m.Provider.ID).ThenByDescending(m => m.Agent?.Adapter != null && m.Picked)
+                .ThenBy(m => m.Agent?.Adapter?.PickerOrder ?? int.MaxValue)
+                .ThenBy(m => m.Provider.Model).ToArray();
+        }
+    }
     public object[] List()
     {
         var credentials = new Dictionary<(string, Uri, string), bool>();
@@ -101,13 +149,14 @@ internal sealed class WebModels(WebSettings settings)
             return row.Describe(configured);
         }).ToArray();
     }
-    public ChannelModel Get(string id) => _models.TryGetValue(id, out var value) ? value :
+    private ChannelModel? Find(string? id) => id == null ? null : product?.Find(settings, id) ?? _models.GetValueOrDefault(id);
+    public ChannelModel Get(string id) => Find(id) ??
         throw new InvalidOperationException("请先选择可用模型。");
 
     public bool CanViewRemote(ChatDocument chat, HttpContext context) =>
-        _models.TryGetValue(chat.Model, out var model)
+        !chat.LocalExternal && (Find(chat.Model) is { } model
             ? model.Agent == null || model.RemoteAvailable(context, settings)
-            : chat.ExternalSession == null || WebHost.RemoteAgents(context);
+            : chat.ExternalSession == null || WebHost.RemoteAgents(context));
 
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
         Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels,
@@ -154,7 +203,7 @@ internal sealed class WebModels(WebSettings settings)
     private static string? Value(JsonElement item, string field) =>
         item.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private void AddCatalog(JsonElement root, Product? product, string? packageName)
+    private void AddCatalog(JsonElement root, Product? product, string? packageName, string? codeBuddyAuth = null)
     {
         var preferred = Value(root, "default_provider");
         var preferredPublic = Value(root, "public_default_provider");
@@ -193,7 +242,7 @@ internal sealed class WebModels(WebSettings settings)
                 bool Flag(string field, JsonValueKind expected = JsonValueKind.True)
                 {
                     var aliased = product?.ModelFieldAliases?.GetValueOrDefault(field);
-                    foreach (var name in new[] { aliased, field, field.Replace("heron_ai_", "ksfai_") }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                    foreach (var name in new[] { aliased, field }.OfType<string>().Distinct())
                         if (row.TryGetProperty(name!, out var value) && value.ValueKind == expected) return true;
                     return false;
                 }
@@ -207,7 +256,7 @@ internal sealed class WebModels(WebSettings settings)
                         foreach (var logical in new[] { "heron_ai_wire_effort", "heron_ai_effort" })
                         {
                             var aliased = product?.ModelFieldAliases?.GetValueOrDefault(logical);
-                            foreach (var name in new[] { aliased, logical, logical.Replace("heron_ai_", "ksfai_") }.Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                            foreach (var name in new[] { aliased, logical }.OfType<string>().Distinct())
                             {
                                 if (row.TryGetProperty(name!, out var arr) && arr.ValueKind == JsonValueKind.Array)
                                 {
@@ -236,7 +285,8 @@ internal sealed class WebModels(WebSettings settings)
                         Offer: binding?.Offer, Login: login,
                         Credits: row.TryGetProperty("credits", out var amount) && amount.ValueKind == JsonValueKind.Number &&
                             amount.TryGetDecimal(out var rate) && rate >= 0 ? rate : null,
-                        Efforts: efforts, ExplicitOffEffort: explicitOff);
+                        Efforts: efforts, ExplicitOffEffort: explicitOff, CodeBuddyAuth: codeBuddyAuth ??
+                            (entry.Name == CodeBuddyProvider.ID && binding?.ChatAuth is "bearer" or "x-api-key" ? binding.ChatAuth : null));
                     _models[item.ID] = item;
                     if (Value(channel, "default_model") != id) continue;
                     if (identity?.UsesMachineIdentity == true && entry.Name == preferredPublic) MachineDefault = item.ID;
@@ -288,12 +338,12 @@ internal sealed class WebModels(WebSettings settings)
             var folder = Path.GetDirectoryName(bundled)!;
             var product = TurnStore.Read<Product>(Path.Combine(folder, "product.json"));
             using var catalog = JsonDocument.Parse(await File.ReadAllBytesAsync(bundled, token));
-            var directory = catalog.RootElement;
+            var directory = CodeBuddyProvider.ExpandProductCatalog(catalog.RootElement);
             if (Uri.TryCreate(product?.ProviderCatalogUrl, UriKind.Absolute, out var url) &&
                 url.Scheme is "http" or "https" && url.UserInfo == "" && (source == null || source == url.AbsoluteUri))
             {
                 source = null;
-                try { directory = await ProductDirectory(directory, url, token); }
+                try { directory = CodeBuddyProvider.ExpandProductCatalog(await ProductDirectory(directory, url, token)); }
                 catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or TaskCanceledException
                     or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
                 {
@@ -308,7 +358,7 @@ internal sealed class WebModels(WebSettings settings)
                     $"{m.Provider.ID}/{m.Provider.Model}" == route)).OfType<ChannelModel>().ToArray();
             if (!settings.GatewayOnly && product?.ProviderBindings != null)
                 foreach (var (id, binding) in product.ProviderBindings)
-                    if (binding is { Auth: "api-key", Discover: not null } && Regex.IsMatch(id, @"\A[a-z0-9-]{1,64}\z"))
+                    if (id != DeepSeekAPI.ID && binding is { Auth: "api-key", Discover: not null } && Regex.IsMatch(id, @"\A[a-z0-9-]{1,64}\z"))
                     {
                         var endpoint = ModelProvider.Server(binding.Discover);
                         _channels[id] = (endpoint, binding);
@@ -333,11 +383,21 @@ internal sealed class WebModels(WebSettings settings)
             }
         }
         if (!settings.GatewayOnly)
+        {
+            if (settings.CodeBuddy is { } codeBuddy && !_models.Values.Any(row => row.Provider.ID == CodeBuddyProvider.ID))
+                AddCatalog(CodeBuddyProvider.PublicCatalog(codeBuddy), null, null, codeBuddy.Auth);
+            _channels[DeepSeekAPI.ID] = (DeepSeekAPI.Endpoint, new("api-key", Name: "DeepSeek", HelpUrl: DeepSeekAPI.KeysUrl));
+            foreach (var name in TurnStore.Read<string[]>(CatalogFile(DeepSeekAPI.ID, DeepSeekAPI.Endpoint)) ?? [])
+            {
+                var model = Discovered(DeepSeekAPI.ID, name);
+                _models.TryAdd(model.ID, model);
+            }
             foreach (var provider in TurnStore.Read<ModelProvider[]>(PathName) ?? [])
             {
                 var item = new ChannelModel(provider with { Endpoint = ModelProvider.Server(provider.Endpoint.AbsoluteUri) }, false, true);
                 _models.TryAdd(item.ID, item);
             }
+        }
         if (!settings.GatewayOnly)
             foreach (var candidate in settings.ExternalAgents)
             {
@@ -436,7 +496,7 @@ internal sealed class WebModels(WebSettings settings)
                 _models.TryRemove(row.ID, out _);
     }
 
-    private void RestoreDefault()
+    internal void RestoreDefault()
     {
         var defaultPath = Path.Combine(settings.WebState, "default-model.json");
         if (File.Exists(defaultPath))
@@ -444,12 +504,12 @@ internal sealed class WebModels(WebSettings settings)
             try
             {
                 using var savedDoc = JsonDocument.Parse(File.ReadAllBytes(defaultPath));
-                if (savedDoc.RootElement.ValueKind == JsonValueKind.String && savedDoc.RootElement.GetString() is { } sid && _models.ContainsKey(sid))
+                if (savedDoc.RootElement.ValueKind == JsonValueKind.String && savedDoc.RootElement.GetString() is { } sid && Find(sid) != null)
                     Default = sid;
                 else if (savedDoc.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     var sid2 = Value(savedDoc.RootElement, "model");
-                    if (sid2 != null && _models.ContainsKey(sid2))
+                    if (sid2 != null && Find(sid2) != null)
                     {
                         Default = sid2;
                         DefaultEffort = Value(savedDoc.RootElement, "effort");
@@ -467,7 +527,7 @@ internal sealed class WebModels(WebSettings settings)
 
     private void SaveSelection(string modelId, string? effort)
     {
-        if (!_models.ContainsKey(modelId)) return;
+        if (Find(modelId) == null) return;
         Default = modelId;
         DefaultEffort = string.IsNullOrWhiteSpace(effort) ? null : effort;
         try { TurnStore.Write(Path.Combine(settings.WebState, "default-model.json"), new { model = Default, effort = DefaultEffort }); }
@@ -496,7 +556,8 @@ internal sealed class WebModels(WebSettings settings)
         if (!_channels.TryGetValue(provider, out var channel)) throw new KeyNotFoundException();
         if (string.IsNullOrWhiteSpace(key) || key.Length > 16384 || key.Any(char.IsControl))
             throw new ArgumentException("凭据无效。");
-        var names = await ModelSettings.Discover(new(channel.Endpoint.AbsoluteUri, key), token);
+        var names = provider == DeepSeekAPI.ID ? await DeepSeekAPI.Official.Models(key.Trim(), token)
+            : await ModelSettings.Discover(new(channel.Endpoint.AbsoluteUri, key), token);
         if (names.Length == 0) throw new InvalidOperationException("账号没有可用模型。");
         var rows = names.Select(name => Discovered(provider, name)).ToArray();
         await _edit.WaitAsync(token);
@@ -514,12 +575,26 @@ internal sealed class WebModels(WebSettings settings)
         finally { _edit.Release(); }
     }
 
+    internal async Task ClearDeepSeekKey(CancellationToken token)
+    {
+        await _edit.WaitAsync(token);
+        try { DeepSeekAPI.Provider.ClearKey(); }
+        finally { _edit.Release(); }
+    }
+
     public async Task CredentialAsync(string id, string? value, CancellationToken token)
     {
         if (settings.GatewayOnly || Get(id) is not { Personal: true } item)
             throw new UnauthorizedAccessException();
         if (value != null && (string.IsNullOrWhiteSpace(value) || value.Length > 16384 || value.Any(char.IsControl)))
             throw new ArgumentException("凭据无效。");
+        if (item.Provider.ID == DeepSeekAPI.ID && item.Provider.Endpoint == DeepSeekAPI.Endpoint &&
+            item.Provider.API == DeepSeekAPI.Provider.API)
+        {
+            if (value == null) await ClearDeepSeekKey(token);
+            else await ConfigureChannel(DeepSeekAPI.ID, value, token);
+            return;
+        }
         await _edit.WaitAsync(token);
         try
         {
@@ -543,7 +618,7 @@ internal sealed class WebModels(WebSettings settings)
         await _edit.WaitAsync(token);
         try
         {
-            foreach (var row in _models.Values.Where(row => row.Provider.ID == input.Provider))
+            foreach (var row in Options.Where(row => row.Provider.ID == input.Provider))
             {
                 if (!row.Custom) throw new InvalidOperationException("内置渠道由宿主提供，请通过独立渠道添加模型。");
                 if (row.Provider.Endpoint != model.Endpoint || row.Provider.API != model.API)
@@ -565,6 +640,12 @@ internal sealed class WebModels(WebSettings settings)
 
     public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
     {
+        if (model.Agent?.Protocol == "ag-ui")
+        {
+            HostFeatures.Local(settings, request);
+            WorkspaceFiles.Local(request.HttpContext);
+            return model.Local();
+        }
         var grant = request.Headers["x-dsh-model-grant"].ToString();
         if (!settings.GatewayOnly && !WebHost.Remote(request.HttpContext) && !request.Headers.ContainsKey("x-dsh-model-remote") &&
             !request.Headers.ContainsKey("x-dsh-model-grant"))
@@ -592,7 +673,7 @@ internal sealed class WebModels(WebSettings settings)
             !request.Headers.ContainsKey("x-dsh-model-grant"))
         {
             if (model.RemoteOwner(request.HttpContext) is not { } owner)
-                throw new InvalidOperationException("无法确认当前账号与构建机 CodeBuddy 登录一致，请切换到康师傅。");
+                throw new InvalidOperationException("无法确认当前账号与构建机登录一致，请切换到宿主应用后重试。");
             return model.Login!.Connect(model.Provider, owner);
         }
         if (WebHost.Remote(request.HttpContext) && model.SupportsRemoteGateway && grant.Length == 0)

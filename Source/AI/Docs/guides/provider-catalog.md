@@ -47,6 +47,16 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 `modelFieldAliases` 可把 `heron_ai_picked` 和 `heron_ai_agent_unsupported` 映射到部署目录中的布尔字段名。未映射时读取原字段。标记为 Agent 不支持的模型不进入选择器。
 
+### DeepSeek 账号
+
+「设置 → DeepSeek 账号」和模型设置共用 `deepseek` 渠道的保护存储。不提供浏览器 OAuth 或账号资料。运行时只向 `https://api.deepseek.com` 发送 Bearer 密钥：`GET /models` 校验新密钥并提供模型 ID，`GET /user/balance` 读取可用性和按币种拆分的总额、赠送与充值余额。金额保留十进制字符串。401 为密钥无效，402 或 `is_available: false` 为余额不足，429 为限流；限流和服务异常不视为余额不足或密钥失效。无效的新密钥不会覆盖已保存的密钥。`account/watch` 只向本机界面流送无凭据的快照，通知根据当前状态生成，可在当前页面生命周期内关闭。
+
+### CodeBuddy
+
+独立部署在可信的 `--config` 中设置 `codeBuddy`：`endpoint` 为 Chat Completions 基址（不带 `/chat/completions`），`models` 为该端点启用的模型 ID，`defaultModel` 可选。`auth` 为 `x-api-key`（默认，见 [官方认证文档](https://www.codebuddy.ai/docs/cli/iam)）或 `bearer`（适用于明确支持该方式的网关）。然后在「设置 → 模型 → CodeBuddy」填写密钥。不设置默认地址：官方文档介绍客户端认证和覆盖方式，但没有确认供本集成直连的公共 API 基址。请求使用 OpenAI Chat Completions 格式，密钥只发送到配置的聊天端点，不跟随重定向。
+
+可信随包目录可声明 `template: "codebuddy"` 复用公共协议和模型元数据，并覆盖每个已列出模型的字段。目录不自动加入公共模板里的其他模型。企业的模型清单、端点、登录查询参数、账号域和请求头由随包配置提供；已加载的发行渠道优先于独立配置。在线目录更新模型清单和默认模型，不得改变该端点或认证配置。
+
 ## 模型网关
 
 Web 宿主从配置 `modelGatewayUrl` 或环境变量 `HERON_AI_MODEL_GATEWAY_URL` 读取网关地址。地址限制与普通模型相同，路径须以 `/api/model-gateway/` 结尾。默认使用独占网关，设置 `modelGatewayMode: "remote"` 后仅远程回合使用网关，本机保留普通模型、账号渠道和外部 Agent。

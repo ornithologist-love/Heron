@@ -1,4 +1,4 @@
-using Heron.AI.Workflow;
+﻿using Heron.AI.Workflow;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -65,7 +65,7 @@ internal sealed class RunBudget : IDisposable
     // External CLIs manage their own process lifetime; do not hold MAF inference slots
     // across external tool/approval waits, or parallel external spawns will starve the root manager.
     public async Task<string> ExternalAsync(AgentDefinition role, string scope, string child, string task,
-        Func<CancellationToken, Task<string>> execute, CancellationToken token)
+        Func<CancellationToken, Task<string>> execute, CancellationToken token, Func<long?>? reported = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         await _externalSlots.WaitAsync(linked.Token);
@@ -83,8 +83,9 @@ internal sealed class RunBudget : IDisposable
             catch { failed = true; throw; }
             finally
             {
-                if (failed) SettleQuiet(role, scope, child, held, cost, true);
-                else Settle(role, scope, child, held, cost, true);
+                var measured = reported?.Invoke();
+                if (failed) SettleQuiet(role, scope, child, held, measured ?? cost, measured == null);
+                else Settle(role, scope, child, held, measured ?? cost, measured == null);
             }
         }
         finally { _externalSlots.Release(); }

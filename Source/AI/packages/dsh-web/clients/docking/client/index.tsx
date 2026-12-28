@@ -14,7 +14,6 @@ import type { Context } from '../context-types.ts'
 import { closeEmptyPane, createSidebarStore } from './state.ts'
 import { createBetterSidebarService, matchUrlTarget } from './service.ts'
 import { createSidebarRightCompatibility } from './compat/index.ts'
-import { registerNativeTabSlots } from './compat/NativeTabSlotHost.tsx'
 import { revalidateChunksOnReactivate, setChunkModuleSystem } from './chunk-loader.ts'
 import { registerBuiltins } from './builtins/index.ts'
 import { Sidebar } from './Sidebar.tsx'
@@ -135,17 +134,15 @@ export function apply(ctx: Context): void {
   const service = createBetterSidebarService(sidebarStore, (sessionId, tabId) =>
     compatibility?.right.closeDockTab(sessionId, tabId) ?? false, resolveFileOpen)
   const compatibility = createSidebarRightCompatibility(ctx, service, sidebarStore)
-  const workbenchMount = compatibility?.mount ?? registerNativeTabSlots(ctx, false)
+  const workbenchMount = compatibility.mount
   ctx.provide('betterSidebar', service)
   // Chat-only views need the service contracts but must never mount docks,
   // restore workspace panels or register their shortcuts.
   if ((window.parent !== window && '__HERON_AI_EMBEDDED__' in window)
     || (Reflect.get(window, '__HERON_AI_SESSION_VIEW__') === true
       && new URLSearchParams(window.location.search).get('sidePanel') === '1')) {
-    if (compatibility !== undefined) {
-      ctx.provide('sidebarRightTabs', compatibility.tabs)
-      ctx.provide('sidebarRight', compatibility.right)
-    }
+    ctx.provide('sidebarRightTabs', compatibility.tabs)
+    ctx.provide('sidebarRight', compatibility.right)
     return
   }
   const sessionWorkbench = createSessionWorkbench(ctx, sidebarStore)
@@ -172,10 +169,8 @@ export function apply(ctx: Context): void {
     () => registerBuiltins(ctx, service),
     'dsh-better-sidebar: register built-in tabs and viewers',
   )
-  if (compatibility !== undefined) {
-    ctx.provide('sidebarRightTabs', compatibility.tabs)
-    ctx.provide('sidebarRight', compatibility.right)
-  }
+  ctx.provide('sidebarRightTabs', compatibility.tabs)
+  ctx.provide('sidebarRight', compatibility.right)
   // The quote chip's input-trigger source ("add selection to conversation"):
   // it answers chip clicks (open the quoted lines) and send-time
   // serialization. Waits briefly for the host's input-trigger service; without
@@ -313,11 +308,9 @@ export function apply(ctx: Context): void {
           const closeShortcut = installWorkbenchCloseShortcut(host, service,
             paneId => { sidebarStore.reduce(state => closeEmptyPane(state, paneId)) })
           offCloseShortcut = closeShortcut.dispose
-          if (compatibility !== undefined) {
-            const seat = ctx.inject(['shortcuts'], (injected) =>
-              closeShortcut.register(injected.get('shortcuts') as WorkbenchShortcuts))
-            offCloseShortcut = () => { closeShortcut.dispose(); void seat.dispose() }
-          }
+          const seat = ctx.inject(['shortcuts'], (injected) =>
+            closeShortcut.register(injected.get('shortcuts') as WorkbenchShortcuts))
+          offCloseShortcut = () => { closeShortcut.dispose(); void seat.dispose() }
           guardAnchor()
           scheduleHostCheck()
         } catch (error) {

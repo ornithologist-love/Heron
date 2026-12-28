@@ -1,6 +1,6 @@
 /** Document renderer slot: the owner supplies shared file state, renderers own their presentation. */
 import type { PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots'
-import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { UseSidebarRightTabInfo } from '../../../docking/client/compat/sidebar-right-contract.ts'
 import type { RefCallback } from 'react'
 
 /** One loaded text window, retaining source line positions. */
@@ -29,7 +29,7 @@ export type DocumentContent =
     readonly reload: () => void
   }
 
-/** Content and viewing inputs shared by document bodies and nested PDF presentation. */
+/** Content and viewing inputs shared by document bodies. */
 export interface DocumentBodyOwner {
   /** Observe a file read by this renderer. @param address - complete file resource address. */
   readonly addResource: (address: string) => void

@@ -38,15 +38,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
             scope: 'root';
             owner: ProviderCardExtrasOwnerProps;
         };
-        /** Optional account login choice before the credential editor. */
-        'settings.models.sign-in': {
-            kind: 'single';
-            scope: 'root';
-            owner: {
-                complete: () => void;
-                useApiKey: () => void;
-            };
-        };
         /** Replace the onboarding credential editor while this plugin keeps credential storage. */
         'settings.models.credential-prompt': {
             kind: 'single';

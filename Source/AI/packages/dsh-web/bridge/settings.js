@@ -128,7 +128,13 @@ function installModelDirectory(host) {
     })
   })
   host.remote.llm = {
-    listProviders: remote(() => Array.from(groups(host), ([id, rows]) => ({ id, name: rows[0].providerName || id }))),
+    listProviders: remote(() => {
+      const registered = groups(host)
+      for (const channel of host.info.channels ?? []) {
+        if (!registered.has(channel.provider)) registered.set(channel.provider, [channel])
+      }
+      return Array.from(registered, ([id, rows]) => ({ id, name: rows[0].providerName || id }))
+    }),
     listConfigurableProviders: remote(() => Array.from(Map.groupBy(options(host), m => m.provider), ([provider, rows]) => {
       const first = rows[0]
       return { provider, displayName: first.providerName ?? provider, declared: first.custom,
@@ -269,7 +275,7 @@ export async function installSettings(ctx, host) {
   const { remote: services } = host
   globalThis.__DSH_MODELS_ONBOARDING__ = {
     providerIcons: globalThis.__HERON_PROVIDER_ICONS__,
-    credentialOnboarding: !host.info.gatewayOnly, welcomeNotice: false, hiddenProviders: ['acp', 'codex', 'cursor', 'agy', 'ag-ui'],
+    credentialOnboarding: !!host.info.deepSeekAccount, welcomeNotice: false, hiddenProviders: ['acp', 'codex', 'cursor', 'agy', 'ag-ui'],
     credentialOnlyProviders: [...new Set(options(host).filter(m => !m.custom).map(m => m.provider))]
   }
   let preferences = await host.api('preferences')

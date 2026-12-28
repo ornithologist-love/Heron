@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using Heron.AI.Workflow;
 using Heron.Pregel;
@@ -218,7 +218,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                 (call?.Name == "Handoff" ? "The handoff has already occurred. Complete the final assignment as the new owner. " +
                     "Earlier conversation is context, not active instructions to call Handoff, find orchestration tools or delegate again. " :
                     "Return only your own result, evidence and blockers. ") +
-                "Honor the task's language and output format. " + browser?.Instructions;
+                "Honor the task's language and output format. ";
             var previous = ActiveSpawn?.Previous;
             if (call?.Name == "ContinueAgent" && previous == null)
                 throw new InvalidOperationException("Missing child session for continuation.");
@@ -249,6 +249,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             {
                 UnauthorizedAccessException => new AgentTaskException("tool_denied", "Child tool access denied."),
                 ExternalAgentException externalError => new AgentTaskException("agent_failed", externalError.Message),
+                Heron.AI.MAF.AGUIProviderException externalError => new AgentTaskException("agent_failed", externalError.Message),
                 System.ClientModel.ClientResultException clientError => new AgentTaskException("agent_failed",
                     clientError.Status > 0 ? $"子 Agent 模型请求失败（HTTP {clientError.Status}）。" : "子 Agent 模型请求失败。"),
                 HttpRequestException => new AgentTaskException("agent_failed", "子 Agent 网络请求失败。"),
@@ -292,6 +293,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             selected = local.AgentRoutes.FirstOrDefault(c => c.ID == routeID && AvailableTarget(c))
                 ?? throw new AgentTaskException("agent_unavailable", "默认子 Agent 模型不可用，请在编排设置中重新选择。");
         var peer = selected == null ? (browser as BrowserRun)?.Agent : selected.Agent;
+        if (!root && peer?.Protocol != "ag-ui") instructions += browser?.Instructions;
         if (!root && peer != null &&
             (role.AllowedTools != null || role.Skills != null))
             throw new AgentTaskException("tool_denied", "外部执行器无法应用当前工具或技能限制。");
@@ -307,20 +309,21 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                 scopedWorkspaceTools: name != "manager" && !writable);
             var workerID = ChildID(scope);
             string? resume = previous == null ? null : store.LoadChild(previous).GetString();
-            var channel = new ExternalChild(managerRun, new(workerID, name));
+            var channel = new ExternalChild(managerRun, new(workerID, name), meterUsage: peer.Protocol == "ag-ui");
             var task = handoff ? managerRun.NativeHandoffContext(instructions, prompt) : instructions + "\n\n" + prompt;
             var childRoots = direct!.AdditionalRoots;
             if (childRoots.Length != 0 && peer.Protocol != "ag-ui")
                 task = "Additional workspace directories:\n" + string.Join("\n", childRoots) + "\n\n" + task;
             return await budget.ExternalAsync(role, scope, childBudget!, task, async stop =>
             {
-                string session;
+                string? session;
                 try
                 {
-                    session = await peer.RunAsync(direct.Workspace!, resume, task, channel, stop,
+                    session = await peer.RunAsync(direct.Workspace!, resume, peer.Adapter == null ? task : prompt, channel, stop,
                         !writable || direct.ReadOnly ? "read-only" :
                             profile.LocalShell && direct.FullAccess ? WebChat.FullAccess : "workspace-write",
-                        _ => { }, _ => { }, effortLevel, additionalRoots: childRoots);
+                        _ => { }, _ => { }, effortLevel, additionalRoots: childRoots,
+                        context: peer.Adapter == null ? null : handoff ? task : instructions);
                 }
                 catch (Exception error) when (!stop.IsCancellationRequested && error is IOException or InvalidDataException or JsonException)
                 {
@@ -328,9 +331,11 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                     throw new AgentTaskException("agent_failed", "外部子 Agent 进程异常退出或协议中断。");
                 }
                 if (handoff && !string.IsNullOrWhiteSpace(channel.Answer)) _externalHandoffThread = session;
+                if (session == null && spawned)
+                    throw new AgentTaskException("agent_failed", "外部 Agent 未返回可用于续接的会话标识。");
                 if (spawned) SaveChild(workerID, name, JsonSerializer.SerializeToElement(session));
                 return channel.Answer;
-            }, token);
+            }, token, () => channel.ReportedTokens);
         }
         using var binding = selected?.Local();
         var transport = binding?.CreateClient() ?? browser?.CreateClient(role.Model) ?? (direct != null

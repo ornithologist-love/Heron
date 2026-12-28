@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -171,7 +171,7 @@ internal static class ModelSettings
                 var effort = input.Effort is "" ? null : input.Effort;
                 var clearEffort = input.Effort == "" || (modelChanged && input.Effort == null);
                 chat.Configure(model.ID, sharedFull ? doc.ReadOnly : readOnly, scope, full && !sharedFull, effort, input.Fast, clearEffort,
-                    previousModel.Provider.Model, previousModel.ID, input.Orchestrate);
+                    previousModel.Provider.Model, previousModel.ID, input.Orchestrate, model.Agent?.Protocol == "ag-ui");
                 if (input.Permission != null) chat.SetSharedTab(tab);
                 if (doc.DSHSource == null && (input.Model != null || input.Effort != null) &&
                     !(model.Agent != null && WebHost.Remote(request.HttpContext)))
@@ -183,37 +183,59 @@ internal static class ModelSettings
         object SessionOptionsReply(string session, string provider, string modelId)
         {
             var chat = openChat(session);
-            var matched = models().Options.FirstOrDefault(m => m.Provider.ID == provider && m.Provider.Model == modelId);
+            var document = chat.Document;
+            var matched = models().Options.FirstOrDefault(m => m.ID == document.Model && m.Provider.ID == provider && m.Provider.Model == modelId);
+            if (matched is { Agent.Adapter.Options: { } options })
+            {
+                var saved = document.AgentOptions;
+                var values = options.ToDictionary(o => o.ID, o => saved?.TryGetValue(o.ID, out var value) == true &&
+                    o.Accepts(value) ? value : o.Default);
+                return new { session, provider, model = modelId, options, values };
+            }
             if (matched?.Agent?.FastServiceTier != null)
             {
                 return new
                 {
                     session, provider, model = modelId,
                     options = new object[] { new { id = "serviceTier", label = "Fast", kind = "toggle", @default = false, icon = "lightning" } },
-                    values = new Dictionary<string, object> { ["serviceTier"] = chat.Document.Fast }
+                    values = new Dictionary<string, object> { ["serviceTier"] = document.Fast }
                 };
             }
             return new { session, provider, model = modelId, options = Array.Empty<object>(), values = new Dictionary<string, object>() };
         }
 
-        app.MapGet("/api/session-options", (string? session, string? provider, string? model) =>
+        app.MapGet("/api/session-options", (string? session, string? provider, string? model, HttpRequest request) =>
         {
+            HostFeatures.Local(settings, request);
+            WorkspaceFiles.Local(request.HttpContext);
             if (string.IsNullOrWhiteSpace(session) || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
                 return Results.BadRequest(new { error = "缺少会话或模型参数。" });
             try { return Results.Ok(SessionOptionsReply(session, provider, model)); }
             catch (KeyNotFoundException) { return Results.Ok(new { session, provider, model, options = Array.Empty<object>(), values = new Dictionary<string, object>() }); }
         });
 
-        app.MapPost("/api/session-options", (SessionOptionUpdate input) =>
+        app.MapPost("/api/session-options", (SessionOptionUpdate input, HttpRequest request) =>
         {
+            HostFeatures.Local(settings, request);
+            WorkspaceFiles.Local(request.HttpContext);
             if (string.IsNullOrWhiteSpace(input.Session) || string.IsNullOrWhiteSpace(input.Provider) || string.IsNullOrWhiteSpace(input.Model))
                 return Results.BadRequest(new { error = "缺少会话或模型参数。" });
             var chat = openChat(input.Session);
             lock (chat.Sync)
             {
-                if (input.Option == "serviceTier" && input.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                var doc = chat.Document;
+                var model = models().Get(doc.Model);
+                if (input.Provider != model.Provider.ID || input.Model != model.Provider.Model)
+                    throw new InvalidOperationException("会话模型已变更，请刷新后重试。");
+                if (model.Agent?.Adapter != null)
                 {
-                    var doc = chat.Document;
+                    var option = model.Agent.Adapter.Options?.FirstOrDefault(o => o.ID == input.Option);
+                    if (option == null || !option.Accepts(input.Value)) throw new ArgumentException("无效的会话选项。");
+                    chat.SetAgentOption(option.ID, input.Value);
+                }
+                else if (model.Agent?.FastServiceTier != null && input.Option == "serviceTier" &&
+                    input.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
                     var full = chat.Permission == WebChat.FullAccess;
                     chat.Configure(doc.Model, doc.ReadOnly, doc.MigratedScope ?? doc.Scope, full, fast: input.Value.GetBoolean());
                 }

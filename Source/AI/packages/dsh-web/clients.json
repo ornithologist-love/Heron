@@ -16,6 +16,19 @@
     ]
   },
   {
+    "id": "@deepseek-ai/dsh-client-ui-message-feedback",
+    "entry": "client-ui-message-feedback/client/index.ts",
+    "inject": [
+      "heron-maf-bridge",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-commands",
+      "@deepseek-ai/dsh-client-ui-renderer"
+    ]
+  },
+  {
     "id": "@deepseek-ai/dsh-session-log-export",
     "entry": "session-log-export/client/index.ts",
     "inject": [

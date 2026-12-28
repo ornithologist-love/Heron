@@ -30,6 +30,6 @@ export function assertPublicPayload(host) {
     }
   }
   if (managed) walk(content)
-  else for (const scope of ['@common', '@heron-ai', '@host', 'dsh-google-connector']) walk(path.join(host, 'node_modules', scope))
+  else for (const scope of ['@common', '@heron-ai', '@host']) walk(path.join(host, 'node_modules', scope))
   console.log('[public-payload] No optional deployment content, credentials or certificates')
 }

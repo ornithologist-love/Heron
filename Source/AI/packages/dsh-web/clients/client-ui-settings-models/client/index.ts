@@ -79,7 +79,7 @@ export function apply(ctx: ClientContext): void {
   const page = globalThis as Partial<Record<typeof ONBOARDING_CONFIG_GLOBAL, unknown>>
   const payload = page[ONBOARDING_CONFIG_GLOBAL]
   const configured = Config(payload === undefined ? {} : payload)
-  const credentialOnboarding = configured.credentialOnboarding && !('dshDesktop' in globalThis)
+  const credentialOnboarding = configured.credentialOnboarding
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-settings-models: copy dictionaries')
 
   const schema = createSettingsSchemaOperations(ctx.settingsSchema)
@@ -160,7 +160,6 @@ export function apply(ctx: ClientContext): void {
     name: 'settings.onboarding',
     id: 'deepseek-official',
     children: {
-      'settings.models.sign-in': { kind: 'single', scope: 'root' },
       'settings.models.credential-prompt': { kind: 'single', scope: 'root' },
     },
     order: 0,

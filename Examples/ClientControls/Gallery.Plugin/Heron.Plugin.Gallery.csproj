@@ -9,7 +9,7 @@
     <RootNamespace>Heron.Plugins.Gallery</RootNamespace>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <PluginId>heron.gallery</PluginId>
-    <PluginHostApi>4</PluginHostApi>
+    <PluginHostApi>5.0</PluginHostApi>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Plugins/$(PluginId)/$(Version)/</OutputPath>
   </PropertyGroup>

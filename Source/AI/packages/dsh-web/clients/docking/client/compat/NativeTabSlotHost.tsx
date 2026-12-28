@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useState, useSyncExternalSt
 import { createPortal } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PaneId, SidebarRightTabInfo, TabId, UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { PaneId, SidebarRightTabInfo, TabId, UseSidebarRightTabInfo } from './sidebar-right-contract.ts'
 import type { PropsRenderSlots, RenderOpts, SessionAreaProps, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Context } from '../../context-types.ts'
 import { NATIVE_TAB_TYPE } from '../dock/layout-persistence.ts'
@@ -41,7 +41,7 @@ const SessionContext = createContext<{
 } | undefined>(undefined)
 
 /** Mount the workbench in the host renderer so its portals share the native slot and Session contexts. */
-export function registerNativeTabSlots(ctx: Context, ownsRightSidebar = true) {
+export function registerNativeTabSlots(ctx: Context) {
   const mount = createSnapshotStore<{ host: HTMLElement; content: ReactNode } | undefined>(undefined)
   const tabInfo = (_standard: unknown, useTabInfo: UseSidebarRightTabInfo) => useTabInfo
   const hooks = { tabInfo }
@@ -62,10 +62,8 @@ export function registerNativeTabSlots(ctx: Context, ownsRightSidebar = true) {
     id: 'better-sidebar.workbench',
     children: {
       [SIDECHAT_CONVERSATION]: { kind: 'single', scope: 'session' },
-      ...(ownsRightSidebar ? {
-        [bodySeat]: { kind: 'keyed', scope: 'session', inject: { hooks } },
-        [titleSeat]: { kind: 'keyed', scope: 'session', inline: true, inject: { hooks } },
-      } : {}),
+      [bodySeat]: { kind: 'keyed', scope: 'session', inject: { hooks } },
+      [titleSeat]: { kind: 'keyed', scope: 'session', inline: true, inject: { hooks } },
     },
   }, NativeSlotOwner)), 'better-sidebar: native tab slots')
   ctx.effect(() => ctx.slots.inject(SIDECHAT_CONVERSATION, () => ctx.slots.register({
@@ -146,7 +144,7 @@ function NativeTabSlot({ owner, reference, types, right, state, sessionId, tab, 
   const active = loc.leaf.active ?? loc.leaf.tabs.at(-1)?.id
   const visible = mounted === sessionId && (expanded || isFloating) && (title || active === tab.id)
   const definition = definitions.find(type => type.kind === record.kind)
-  function useTabInfo(): SidebarRightTabInfo & { tab: { address: string } } {
+  function useTabInfo(): SidebarRightTabInfo {
     const navigation = useSyncExternalStore(occurrence.navigation.subscribe, occurrence.navigation.getSnapshot)
     return {
       sidebar: { expanded, fullscreen },
