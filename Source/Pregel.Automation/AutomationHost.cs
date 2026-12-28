@@ -718,52 +718,50 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 && CanScheduleTemplate(t)).ToList();
             UpdateBackgroundExecutionLocked();
         }
-        foreach (var task in tasks)
-        {
-            if (task.ValidateSchedules() != null) continue;
-            Track(RunScheduleAsync(task, schedule, scheduleToken));
-        }
+        // Reloading a script while one of its tasks is running is forbidden. Share the load for each due time.
+        foreach (var group in tasks.Where(t => t.ValidateSchedules() == null).GroupBy(t => t.TemplateId))
+            Track(RunScheduleAsync(group.ToArray(), schedule, scheduleToken));
         Changed?.Invoke();
     }
 
-    private async Task RunScheduleAsync(AutomationTask task, CancellationTokenSource schedule, CancellationToken token)
+    private async Task RunScheduleAsync(AutomationTask[] tasks, CancellationTokenSource schedule, CancellationToken token)
     {
+        var templateId = tasks[0].TemplateId;
+        bool StillScheduled(AutomationTask task) => EffectiveTasksLocked().Any(current =>
+            current.Id == task.Id && current.TemplateId == templateId && Schedules(current) && current.SameSchedules(task));
         try
         {
             while (!token.IsCancellationRequested)
             {
-                var occurrence = task.NextScheduleOccurrence(new DateTimeOffset(_now()));
-                if (occurrence == DateTimeOffset.MaxValue)
-                {
-                    lock (_gate)
-                    {
-                        if (_schedule != schedule) return;
-                        _scheduledTimes.Remove(task.Id);
-                        UpdateBackgroundExecutionLocked();
-                    }
-                    Changed?.Invoke();
-                    return;
-                }
-                var due = occurrence.LocalDateTime;
+                var now = new DateTimeOffset(_now());
+                var next = tasks.Select(task => (Task: task, At: task.NextScheduleOccurrence(now))).ToArray();
+                var occurrence = next.Min(item => item.At);
                 lock (_gate)
                 {
                     if (_schedule != schedule || _stopped) return;
-                    _scheduledTimes[task.Id] = due;
+                    foreach (var (task, at) in next)
+                    {
+                        if (at == DateTimeOffset.MaxValue) _scheduledTimes.Remove(task.Id);
+                        else _scheduledTimes[task.Id] = at.LocalDateTime;
+                    }
+                    if (occurrence == DateTimeOffset.MaxValue) UpdateBackgroundExecutionLocked();
                 }
                 Changed?.Invoke();
+                if (occurrence == DateTimeOffset.MaxValue) return;
                 // Short bounded waits also respond to wall clock changes and avoid long-delay limits.
                 while (new DateTimeOffset(_now()) < occurrence)
                     await Task.Delay(TimeSpan.FromSeconds(Math.Clamp((occurrence - new DateTimeOffset(_now())).TotalSeconds, 0.1, 30)), token).ConfigureAwait(false);
+                AutomationTask[] due;
                 lock (_gate)
                 {
                     if (_schedule != schedule || token.IsCancellationRequested || _stopped) return;
                     // A file edit can arrive between the last refresh and this timer waking up.
-                    var current = EffectiveTasksLocked().FirstOrDefault(t => t.Id == task.Id);
-                    if (current == null || !Schedules(current) || !current.SameSchedules(task)) return;
-                    if (ClaimsSchedule(task.Id, occurrence)) continue;
+                    due = next.Where(item => item.At == occurrence).Select(item => item.Task)
+                        .Where(task => StillScheduled(task) && !ClaimsSchedule(task.Id, occurrence)).ToArray();
+                    if (due.Length == 0) continue;
                 }
                 // Resolve/download/freeze afresh at the due time; a daemon must not keep a stale compiled template.
-                if (Scripts.SavedScriptPath(task.TemplateId) is { } script)
+                if (Scripts.SavedScriptPath(templateId) is { } script)
                 {
                     try { await Scripts.LoadAsync(script, _lifetime.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
@@ -773,8 +771,9 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                         lock (_gate)
                         {
                             using var update = _store.BeginUpdate();
-                            if (!_store.HistorySummaries(task.Id).Any(record => record.ScheduledFor == occurrence))
+                            foreach (var task in due)
                             {
+                                if (_store.HistorySummaries(task.Id).Any(record => record.ScheduledFor == occurrence)) continue;
                                 AutomationExecutionVersion? version = null;
                                 try { version = AutomationRuntime.ScriptVersion?.Invoke(script); }
                                 catch (Exception metadataError) when (metadataError is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
@@ -800,21 +799,23 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                             }
                         }
                         Changed?.Invoke();
-                        Serilog.Log.Warning(error, "[Automation] 本次定时未执行，保留本地修改：{Task}", task.Id);
+                        Serilog.Log.Warning(error, "[Automation] 本次定时未执行，保留本地修改：{Template}", templateId);
                         continue;
                     }
                 }
                 lock (_gate)
                 {
                     if (_stopped || _lifetime.IsCancellationRequested) return;
-                    var current = EffectiveTasksLocked().FirstOrDefault(t => t.Id == task.Id);
-                    if (current == null || !Schedules(current) || !current.SameSchedules(task)) return;
-                    StartRunCore(task.Id, "schedule", null, null, null, scheduledFor: occurrence);
+                    foreach (var task in due)
+                    {
+                        if (!StillScheduled(task)) continue;
+                        StartRunCore(task.Id, "schedule", null, null, null, scheduledFor: occurrence);
+                    }
                 }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || _lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { Serilog.Log.Error(ex, "[Automation] schedule failed: {Task}", task.Id); }
+        catch (Exception ex) { Serilog.Log.Error(ex, "[Automation] schedule failed: {Template}", templateId); }
     }
 
     // The desktop supplies the OS lease; this runtime stays independent of Windows and Avalonia.
