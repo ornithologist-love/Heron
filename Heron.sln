@@ -9,7 +9,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Client.Controls", "Client.C
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls", "Source\ClientControls\Controls\Heron.ClientControls.csproj", "{3963AC34-58B6-4DE9-8990-CAF2A1DFE109}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls.Gallery", "Source\ClientControls\Gallery\Heron.ClientControls.Gallery.csproj", "{66E3145A-7E71-4326-835E-353F3FDB9533}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls.Gallery", "Examples\ClientControls\Gallery\Heron.ClientControls.Gallery.csproj", "{66E3145A-7E71-4326-835E-353F3FDB9533}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Pregel", "Pregel", "{2B4C33A6-1D24-725C-C74E-09E09A0DBB03}"
 EndProject
@@ -57,7 +57,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Client.Host", "Client.Host"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientHost", "Source\Client.Host\Heron.ClientHost.csproj", "{9CCCFB3D-3640-451D-ADC5-11E92A162353}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Plugin.Gallery", "Source\ClientControls\Gallery.Plugin\Heron.Plugin.Gallery.csproj", "{DA8507C6-0DD4-4DFC-844B-2F786F060EFE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Plugin.Gallery", "Examples\ClientControls\Gallery.Plugin\Heron.Plugin.Gallery.csproj", "{DA8507C6-0DD4-4DFC-844B-2F786F060EFE}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Avalonia", "Source\Pregel\Avalonia\Heron.Pregel.Avalonia.csproj", "{DE560628-FEF7-4072-BFA8-823A4385ADF1}"
 EndProject

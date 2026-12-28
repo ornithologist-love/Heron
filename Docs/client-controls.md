@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/ClientControls/Controls/**, Source/ClientControls/Gallery/**, Source/ClientControls/Gallery.Plugin/**, Source/ClientControls/Syntax.Native/**]
+covers: [Source/ClientControls/Controls/**, Examples/ClientControls/Gallery/**, Examples/ClientControls/Gallery.Plugin/**, Source/ClientControls/Syntax.Native/**]
 ---
 
 <a id="clientcontrols-与控件-gallery"></a>
@@ -110,15 +110,15 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## Gallery 边界
 
-`Source/ClientControls/Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
+`Examples/ClientControls/Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
 
 - **按需实例化与内存隔离**：工作台按两级 Tab 组织，切换分类时仅创建当前展示页；离开 Toast 演示页时自动清理已弹出的通知。唯一的综合布局演示页为纯内存驱动的自动化工作台 Mock，不加载真实脚本、参数编辑器、插件或自动化引擎。
 - **双形态交付（独立应用 + 插件包）**：
   - 本地直接启动独立 Gallery（输出至 `Binaries/Heron/Gallery/`）：
     ```powershell
-    dotnet run --project Source/ClientControls/Gallery --configuration Debug
+    dotnet run --project Examples/ClientControls/Gallery --configuration Debug
     ```
-  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Source/ClientControls/Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
+  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Examples/ClientControls/Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
 - **热重载门控**：`Debug` 构建启用原生 AXAML 热重载；`Release` 构建完全剥离 `HotAvalonia` 与运行时 XAML Loader 依赖。
 
 ## 包交付与源码引用

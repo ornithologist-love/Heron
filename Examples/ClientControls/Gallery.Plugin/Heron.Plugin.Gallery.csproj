@@ -14,9 +14,9 @@
     <OutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Plugins/$(PluginId)/$(Version)/</OutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../ClientFramework/Abstractions/Heron.ClientFramework.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../../ClientFramework/Plugins/Heron.ClientFramework.Plugins.csproj" Private="false" />
-    <ProjectReference Include="../Controls/Heron.ClientControls.csproj" Private="false" />
+    <ProjectReference Include="../../../Source/ClientFramework/Abstractions/Heron.ClientFramework.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../../Source/ClientFramework/Plugins/Heron.ClientFramework.Plugins.csproj" Private="false" />
+    <ProjectReference Include="../../../Source/ClientControls/Controls/Heron.ClientControls.csproj" Private="false" />
     <PackageReference Include="CommunityToolkit.Mvvm" ExcludeAssets="runtime" />
     <PackageReference Include="Avalonia" ExcludeAssets="runtime" />
     <PackageReference Include="Avalonia.Controls.DataGrid" ExcludeAssets="runtime" />

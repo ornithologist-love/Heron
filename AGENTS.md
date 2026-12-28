@@ -2,7 +2,7 @@
 
 - 保持本仓的命名、分层、开发和文档规范；源码使用 `Source`，构建交付物使用 `Binaries`，NuGet 与服务端发布包使用 `Publish/Heron`（不进入 Git）。
 - 修改构建或交付流程前先读 [package workflow](Docs/package-workflow.md)；新增目录按已有约定命名。
-- 控件、主题与 Gallery 先读 [ClientControls](Docs/client-controls.md)；Gallery 使用 `dotnet run --project Source/ClientControls/Gallery --configuration Debug`，输出到工作区 `Binaries`；消费方的标准开发入口继续有效。
+- 控件、主题与 Gallery 先读 [ClientControls](Docs/client-controls.md)；Gallery 使用 `dotnet run --project Examples/ClientControls/Gallery --configuration Debug`，输出到工作区 `Binaries`；消费方的标准开发入口继续有效。
 - Pregel 内核、脚本层、独立自动化和 CLI 先读 [Pregel](Docs/pregel.md) 与 [引擎设计](Docs/pregel-engine.md)；继续使用标准 `Pack.ps1` 构建，NuGet 发布包位于工作区 `Publish/Heron`。
 - 自动化原生页面、宿主贡献面板与独立启动先读 [Pregel Avalonia](Docs/pregel-avalonia.md)；页面生命周期不拥有后台执行。
 - 公共 AI 先读 [Source/AI/AGENTS.md](Source/AI/AGENTS.md)。在 `Source/AI` 依次执行 `pnpm install --frozen-lockfile` 和 `npm run build`，AI 运行包与框架 NuGet 包分别交付。

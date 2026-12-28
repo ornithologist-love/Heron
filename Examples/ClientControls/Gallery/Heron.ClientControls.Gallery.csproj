@@ -8,7 +8,7 @@
     <HotAvaloniaInitialPatching>false</HotAvaloniaInitialPatching>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Controls/Heron.ClientControls.csproj" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="../../../Source/ClientControls/Controls/Heron.ClientControls.csproj" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Avalonia.Fonts.Inter" />

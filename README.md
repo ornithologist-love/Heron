@@ -27,7 +27,7 @@ Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可�
   ```
 - **启动控件 Gallery 工作台**：
   ```powershell
-  dotnet run --project Source/ClientControls/Gallery --configuration Debug
+  dotnet run --project Examples/ClientControls/Gallery --configuration Debug
   ```
 - **使用独立宿主打开真实自动化工作台并装载示例脚本**：
   ```powershell
