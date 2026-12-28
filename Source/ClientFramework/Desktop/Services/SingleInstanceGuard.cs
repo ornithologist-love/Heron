@@ -7,7 +7,7 @@ namespace Heron.ClientFramework.Infrastructure;
 
 /// <summary>
 ///     Single-instance lock with cross-process foreground activation.
-///     Acquires the primary mutex (and optional legacy aliases), tracks a PID file, listens on a named
+///     Acquires the process mutex, tracks a PID file, listens on a named
 ///     <see cref="EventWaitHandle" /> on Windows, and signals/activates the existing instance when already running.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
@@ -16,14 +16,14 @@ public sealed class SingleInstanceGuard : IDisposable
     private const int SwShow = 5;
 
     private readonly SingleInstanceOptions _options;
-    private readonly List<Mutex> _mutexes;
+    private readonly Mutex _mutex;
     private readonly ActivationChannel? _channel;
     private int _disposed;
 
-    private SingleInstanceGuard(SingleInstanceOptions options, List<Mutex> mutexes, ActivationChannel? channel)
+    private SingleInstanceGuard(SingleInstanceOptions options, Mutex mutex, ActivationChannel? channel)
     {
         _options = options;
-        _mutexes = mutexes;
+        _mutex = mutex;
         _channel = channel;
     }
 
@@ -31,34 +31,20 @@ public sealed class SingleInstanceGuard : IDisposable
 
     /// <summary>
     ///     Attempts to become the single running instance for <paramref name="options" />.
-    ///     When another instance holds the primary or any legacy mutex, signals it to come to the front and returns false.
+    ///     When another instance already holds the mutex, signals it to come to the front and returns false.
     /// </summary>
     public static bool TryAcquire(SingleInstanceOptions options, out SingleInstanceGuard? guard)
     {
         ArgumentNullException.ThrowIfNull(options);
         guard = null;
-        var held = new List<Mutex>();
+        var primary = new Mutex(true, options.MutexName, out var createdPrimary);
         try
         {
-            var primary = new Mutex(true, options.MutexName, out var createdPrimary);
-            held.Add(primary);
             if (!createdPrimary)
             {
                 BringExistingInstanceToFront(options, options.ActivationEventName);
-                ReleaseAll(held);
+                DisposeQuietly(primary);
                 return false;
-            }
-
-            foreach (var alias in options.LegacyAliases)
-            {
-                var aliasMutex = new Mutex(true, alias.MutexName, out var createdAlias);
-                held.Add(aliasMutex);
-                if (!createdAlias)
-                {
-                    BringExistingInstanceToFront(options, alias.ActivationEventName);
-                    ReleaseAll(held);
-                    return false;
-                }
             }
 
             WritePidFile(options.PidFilePath);
@@ -72,12 +58,12 @@ public sealed class SingleInstanceGuard : IDisposable
                 }
             }
 
-            guard = new SingleInstanceGuard(options, held, channel);
+            guard = new SingleInstanceGuard(options, primary, channel);
             return true;
         }
         catch
         {
-            ReleaseAll(held);
+            DisposeQuietly(primary);
             throw;
         }
     }
@@ -108,17 +94,13 @@ public sealed class SingleInstanceGuard : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _channel?.Dispose();
         CleanupPidFile(_options.PidFilePath);
-        ReleaseAll(_mutexes);
+        DisposeQuietly(_mutex);
     }
 
-    private static void ReleaseAll(List<Mutex> mutexes)
+    private static void DisposeQuietly(Mutex mutex)
     {
-        foreach (var mutex in mutexes)
-        {
-            try { mutex.Dispose(); }
-            catch { /* Best-effort cleanup */ }
-        }
-        mutexes.Clear();
+        try { mutex.Dispose(); }
+        catch { /* Best-effort cleanup */ }
     }
 
     private static void WritePidFile(string? pidFilePath)

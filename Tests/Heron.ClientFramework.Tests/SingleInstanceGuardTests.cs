@@ -34,7 +34,7 @@ public sealed class SingleInstanceGuardTests
 
     [Fact]
     [Anchor("Docs/client-framework.md")]
-    public void TryAcquireRejectsDuplicatesAndLegacyAliasesAndCleansUpPidFileOnDispose()
+    public void TryAcquireRejectsDuplicatesAndCleansUpPidFileOnDispose()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-guard-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -42,7 +42,6 @@ public sealed class SingleInstanceGuardTests
         {
             var id = Guid.NewGuid().ToString("N");
             var pidFile = Path.Combine(root, "host.pid");
-            var legacy = new SingleInstanceAlias($"Local\\HeronTestLegacy_{id}", $"Local\\HeronTestLegacyAct_{id}");
             var options = new SingleInstanceOptions(
                 "test",
                 $"Local\\HeronTestPrimary_{id}",
@@ -50,8 +49,7 @@ public sealed class SingleInstanceGuardTests
                 Environment.ProcessPath ?? Path.Combine(root, "Test.exe"),
                 pidFile,
                 "TestHost",
-                false,
-                [legacy]);
+                false);
 
             SingleInstanceGuard.TryAcquire(options, out var guard).Should().BeTrue();
             guard.Should().NotBeNull();
@@ -61,15 +59,6 @@ public sealed class SingleInstanceGuardTests
             SingleInstanceGuard.TryAcquire(options, out var duplicate).Should().BeFalse();
             duplicate.Should().BeNull();
             File.Exists(pidFile).Should().BeTrue();
-
-            // Another instance holding only the legacy alias also blocks acquisition.
-            var reversed = options with
-            {
-                MutexName = $"Local\\HeronTestOther_{id}",
-                LegacyAliases = [new SingleInstanceAlias(options.MutexName, options.ActivationEventName)],
-            };
-            SingleInstanceGuard.TryAcquire(reversed, out var legacyBlocked).Should().BeFalse();
-            legacyBlocked.Should().BeNull();
 
             guard!.Dispose();
             File.Exists(pidFile).Should().BeFalse();

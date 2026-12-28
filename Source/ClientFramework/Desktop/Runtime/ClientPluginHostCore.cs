@@ -10,9 +10,6 @@ public sealed record ClientPluginHostText
     public string InvalidEmptyPlatformEdition { get; init; } = "The empty platform edition contains unfiltered plugins or lacks its platform marker.";
     public string RecoveredPrefix { get; init; } = "Restored the plugins bundled with the client: ";
     public string StartupErrorPending { get; init; } = "Resolve the current plugin startup error first.";
-    public string UpdatePending { get; init; } = "An update is already pending; restart or cancel it first.";
-    public string EmptyUpdateManifest { get; init; } = "The update manifest is empty.";
-    public string EmptyUpdateGroup { get; init; } = "The update manifest contains no plugin packages.";
     public string FeaturesNotInitialized { get; init; } = "Features are not initialized yet.";
     public string PluginsNotInitialized { get; init; } = "Plugins are not initialized yet.";
     public string LocalPluginsUnavailable { get; init; } = "Local plugin import is unavailable.";
@@ -50,9 +47,6 @@ public sealed record ClientPluginHostOptions
     public ClientPluginHostText Text { get; init; } = new();
     public Action<string> Log { get; init; } = static _ => { };
 }
-
-/// <summary>Archive and expected SHA-256 of one plugin package in an update group.</summary>
-public sealed record ClientPluginArchive(string Archive, string Sha256);
 
 /// <summary>Packages and resolution chosen at startup, plus the recovery note when an override was rejected.</summary>
 public sealed record ClientPluginStartupSelection(PluginPackage[] Packages, PluginResolution Resolution, string? RecoveryMessage);
@@ -294,27 +288,6 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         if (Error != null) throw new InvalidOperationException(_options.Text.StartupErrorPending);
         if (_localPlugins == null) throw new InvalidOperationException(_options.Text.PluginsNotInitialized);
         return _localPlugins.ImportAsync(archivePath);
-    }
-
-    public async Task InstallUpdateManifestAsync(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        var entries = JsonSerializer.Deserialize<ClientPluginArchive[]>(await File.ReadAllTextAsync(fullPath),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-            ?? throw new InvalidDataException(_options.Text.EmptyUpdateManifest);
-        await InstallAndStageGroupAsync(entries.Select(e => e with
-        {
-            Archive = Path.GetFullPath(e.Archive, Path.GetDirectoryName(fullPath)!),
-        }).ToArray());
-    }
-
-    public async Task InstallAndStageGroupAsync(IReadOnlyList<ClientPluginArchive> archives)
-    {
-        if (_options.AllowLocalPlugins) throw new InvalidOperationException(_options.Text.LocalPluginsUnavailable);
-        if (Error != null) throw new InvalidOperationException(_options.Text.StartupErrorPending);
-        if (HasPendingUpdate) throw new InvalidOperationException(_options.Text.UpdatePending);
-        if (archives.Count == 0) throw new InvalidDataException(_options.Text.EmptyUpdateGroup);
-        await _store.InstallAndStageAsync(archives.Select(a => new PluginArchiveSource(a.Archive, a.Sha256)).ToArray(), _selected, HostApi);
     }
 
     public void CancelPendingUpdate() => ActivationStore.RejectPending();

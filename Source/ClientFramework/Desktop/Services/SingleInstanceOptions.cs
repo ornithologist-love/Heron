@@ -3,9 +3,6 @@ using System.Text;
 
 namespace Heron.ClientFramework.Infrastructure;
 
-/// <summary>Alternative mutex and activation event names held alongside the primary identity for upgrade compatibility.</summary>
-public sealed record SingleInstanceAlias(string MutexName, string ActivationEventName);
-
 /// <summary>Process-wide single-instance lock and activation identity.</summary>
 public sealed record SingleInstanceOptions(
     string InstanceId,
@@ -14,19 +11,15 @@ public sealed record SingleInstanceOptions(
     string ExecutablePath,
     string? PidFilePath,
     string? MainWindowTitle,
-    bool IsDebugScoped,
-    IReadOnlyList<SingleInstanceAlias>? LegacyAliases = null)
+    bool IsDebugScoped)
 {
-    public IReadOnlyList<SingleInstanceAlias> LegacyAliases { get; init; } = LegacyAliases ?? [];
-
     public static SingleInstanceOptions Create(
         string mutexPrefix,
         string executablePath,
         string dataRoot,
         bool isolateDebug,
         string? pidFileName = null,
-        string? mainWindowTitle = null,
-        IReadOnlyList<SingleInstanceAlias>? legacyAliases = null)
+        string? mainWindowTitle = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mutexPrefix);
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
@@ -41,8 +34,7 @@ public sealed record SingleInstanceOptions(
                 normalizedPath,
                 pidFileName != null ? Path.Combine(dataRoot, pidFileName) : null,
                 mainWindowTitle,
-                false,
-                legacyAliases);
+                false);
         }
 
         var hashInput = OperatingSystem.IsWindows() ? normalizedPath.ToUpperInvariant() : normalizedPath;
@@ -55,8 +47,7 @@ public sealed record SingleInstanceOptions(
             normalizedPath,
             pidFileName != null ? Path.Combine(dataRoot, "debug-instances", instanceId, pidFileName) : null,
             mainWindowTitle,
-            true,
-            legacyAliases);
+            true);
     }
 
     public static string NormalizeExecutablePath(string executablePath) =>

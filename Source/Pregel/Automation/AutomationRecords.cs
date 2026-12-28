@@ -188,7 +188,6 @@ public sealed partial class AutomationStore(string root)
     internal int CancellationCount(string taskId, string runId)
     {
         var path = CancellationFile(taskId, runId);
-        if (!File.Exists(path)) path = HistoryFile(taskId) + ".cancel"; // legacy stop requests
         if (!File.Exists(path)) return 0;
         var parts = ReadShared(path).Split('\n');
         return parts.Length == 2 && parts[0] == runId && int.TryParse(parts[1], out var count) ? count : 0;

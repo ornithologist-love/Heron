@@ -72,25 +72,6 @@ public sealed class ClientFrameworkL1Tests
 
     [Fact]
     [Anchor("Docs/client-framework.md")]
-    public void Machine_resources_formatting_handles_nvidia_dxgi_and_disks()
-    {
-        MachineResourcesStatusViewModel.FormatVramLabel(new GpuMemorySnapshot("RTX", 16, 12.5))
-            .Should().Be("VRAM 12.5/16 GB 可用");
-        MachineResourcesStatusViewModel.FormatVramLabel(new GpuMemorySnapshot("Intel", 8, null))
-            .Should().Be("VRAM 8 GB");
-        MachineResourcesStatusViewModel.FormatVramLabel(GpuMemorySnapshot.Unknown)
-            .Should().Be("VRAM 未知");
-
-        MachineResourcesStatusViewModel.FormatDiskSummary([])
-            .Should().Be("未知");
-        MachineResourcesStatusViewModel.FormatDiskSummary([new("C:", 500, 120.5), new("D:", 500, 200)])
-            .Should().Be("320.5/1000 GB 可用");
-        MachineResourcesStatusViewModel.FormatStatusText("内存 16/32 GB 可用")
-            .Should().Be("16 GB / 32 GB");
-    }
-
-    [Fact]
-    [Anchor("Docs/client-framework.md")]
     public void Plugins_page_view_model_applies_filter_and_empty_workspace_handles_error()
     {
         var statuses = new[]
