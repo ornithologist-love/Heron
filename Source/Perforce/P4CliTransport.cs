@@ -1,4 +1,4 @@
-namespace Heron.Perforce;
+﻿namespace Heron.Perforce;
 
 /// <summary>
 ///     CLI 传输：用 p4.exe 实现 <see cref="IP4Transport"/>。所有文本解析（tagged 记录、同步输出、
@@ -285,6 +285,8 @@ public sealed class P4CliTransport : IP4Transport
 
     public async Task<P4Outcome> Sync(P4SyncRequest request, CancellationToken token)
     {
+        if (request.RequireExistingFiles)
+            return P4Outcome.Fail(P4FailureKind.Unknown, "精确文件清单需要 P4.NET 批量传输。");
         var arguments = new List<string> { "sync" };
         if (request.Mode == P4SyncMode.Safe) arguments.Add("-s");
         else if (request.Mode == P4SyncMode.Force) arguments.Add("-f");
@@ -335,10 +337,17 @@ public sealed class P4CliTransport : IP4Transport
 
     // ---- 工作区 ----
 
-    public async Task<P4Query<IReadOnlyList<P4ClientRecord>>> Clients(P4CallContext context, string? exactName,
-        int? maxResults, CancellationToken token)
+    public Task<P4Query<IReadOnlyList<P4ClientRecord>>> Clients(P4CallContext context, string? exactName,
+        int? maxResults, CancellationToken token) => QueryClientsAsync(context, exactName, maxResults, null, token);
+
+    public Task<P4Query<IReadOnlyList<P4ClientRecord>>> ClientsOwnedBy(P4CallContext context, string owner,
+        string? nameFilter, CancellationToken token) => QueryClientsAsync(context, nameFilter, null, owner, token);
+
+    private async Task<P4Query<IReadOnlyList<P4ClientRecord>>> QueryClientsAsync(P4CallContext context, string? exactName,
+        int? maxResults, string? owner, CancellationToken token)
     {
         var arguments = new List<string> { "-ztag", "clients" };
+        if (owner is not null) arguments.AddRange(["-u", owner]);
         if (exactName is { } name) arguments.AddRange(["-e", name]);
         if (maxResults is { } limit) arguments.AddRange(["-m", limit.ToString()]);
         var result = await Run(context, arguments, token).ConfigureAwait(false);

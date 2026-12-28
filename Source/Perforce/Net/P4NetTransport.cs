@@ -1,4 +1,4 @@
-using Heron.Perforce;
+﻿using Heron.Perforce;
 using Microsoft.Extensions.Logging;
 using Perforce.P4;
 using PerforceException = Perforce.P4.P4Exception;
@@ -107,17 +107,66 @@ public sealed partial class P4NetTransport : IP4Transport
         CancellationToken token) =>
         ReadFilePathsAsync(context, "files", ["-e", "-m", maxResults.ToString(), fileSpec], token, false, "depotFile");
 
+    public Task<P4Query<IReadOnlyList<string>>> LiveClientFiles(P4CallContext context,
+        IReadOnlyList<string> fileSpecs, CancellationToken token) =>
+        RetryQueryAsync(context, token, () => QueryLiveClientFilesAsync(context, fileSpecs, token));
+
+    private async Task<P4Query<IReadOnlyList<string>>> QueryLiveClientFilesAsync(P4CallContext context,
+        IReadOnlyList<string> fileSpecs, CancellationToken token)
+    {
+        if (fileSpecs.Count == 0) return P4Query<IReadOnlyList<string>>.Ok([]);
+        // A mixed batch can return valid tagged records and diagnostics for paths
+        // outside the view. Retain those records even if the command reports failure.
+        var files = new List<string>();
+        var run = await RunAsync(context, "fstat",
+            ["-Op", "-T", "clientFile,isMapped,headAction", .. fileSpecs], token, onTagged: record =>
+            {
+                if (record.ContainsKey("isMapped") && Value(record, "headAction") is not ("" or "delete" or "move/delete" or "purge" or "archive"))
+                    files.Add(Value(record, "clientFile"));
+            }).ConfigureAwait(false);
+        return CompleteLiveFileQuery(run, files);
+    }
+
+    internal static P4Query<IReadOnlyList<string>> CompleteLiveFileQuery(P4NetRun run, IReadOnlyList<string> files)
+    {
+        if (!run.Success)
+        {
+            var diagnostics = P4NetRun.Split(run.Detail);
+            if (diagnostics.Count == 0 || diagnostics.Any(line =>
+                !line.EndsWith(" - file(s) not in client view.", StringComparison.OrdinalIgnoreCase) &&
+                !line.EndsWith(" - no such file(s).", StringComparison.OrdinalIgnoreCase)))
+                return P4Query<IReadOnlyList<string>>.Fail(run.Kind, run.Detail);
+        }
+        return P4Query<IReadOnlyList<string>>.Ok(files.ToArray());
+    }
+
     public Task<P4Query<IReadOnlyList<string>>> Dirs(P4CallContext context, string dirSpec, CancellationToken token,
         bool clientMappedOnly = true) =>
-        ReadFilePathsAsync(context, "dirs", clientMappedOnly ? ["-C", dirSpec] : [dirSpec], token, true, "dir");
+        RetryQueryAsync(context, token, () =>
+            ReadFilePathsAsync(context, "dirs", clientMappedOnly ? ["-C", dirSpec] : [dirSpec], token, true, "dir"));
 
-    public async Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token)
+    public Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token) =>
+        PreviewSyncCore(context, [fileSpec], token, requireExistingFiles: false);
+
+    public Task<P4Query<P4SyncEstimate>> PreviewSyncBatch(P4CallContext context, IReadOnlyList<string> fileSpecs, CancellationToken token) =>
+        PreviewSyncCore(context, fileSpecs, token, requireExistingFiles: true);
+
+    private Task<P4Query<P4SyncEstimate>> PreviewSyncCore(P4CallContext context, IReadOnlyList<string> fileSpecs,
+        CancellationToken token, bool requireExistingFiles)
     {
-        var preview = new P4SyncPreviewAccumulator();
-        var run = await RunAsync(context, "sync", ["-n", fileSpec], token,
-            onTagged: record => preview.Accept(record), captureResults: false).ConfigureAwait(false);
-        if (!run.Success) return P4Query<P4SyncEstimate>.Fail(run.Kind, run.Detail);
-        return P4Query<P4SyncEstimate>.Ok(new(preview.ResolvedFileCount, preview.ResolvedTotalBytes, preview.FileSizes));
+        if (fileSpecs.Count == 0 || fileSpecs.Any(spec => string.IsNullOrWhiteSpace(spec) || spec.StartsWith('-')))
+            throw new ArgumentException("同步预估必须明确指定文件范围。", nameof(fileSpecs));
+        return RetryQueryAsync(context, token, async () =>
+        {
+            // A queued sync can outlive the connection used during discovery.
+            // Discard the failed attempt's partial stream before repeating sync -n.
+            var preview = new P4SyncPreviewAccumulator();
+            var run = await RunAsync(context, "sync", ["-n", .. fileSpecs], token,
+                onTagged: record => preview.Accept(record), captureResults: false, requireExistingFiles: requireExistingFiles).ConfigureAwait(false);
+            if (run.Success)
+                return P4Query<P4SyncEstimate>.Ok(new(preview.ResolvedFileCount, preview.ResolvedTotalBytes, preview.FileSizes));
+            return P4Query<P4SyncEstimate>.Fail(run.Kind, run.Detail);
+        });
     }
 
     public Task<P4Query<IReadOnlyList<string>>> SyncPreview(P4CallContext context, string fileSpec,
@@ -240,6 +289,8 @@ public sealed partial class P4NetTransport : IP4Transport
 
     public async Task<P4Outcome> Sync(P4SyncRequest request, CancellationToken token)
     {
+        if (request.RequireExistingFiles && request.FileSpecs.Count == 0)
+            throw new ArgumentException("文件清单不能为空。", nameof(request));
         var arguments = new List<string>();
         if (request.Mode == P4SyncMode.Safe) arguments.Add("-s");
         else if (request.Mode == P4SyncMode.Force) arguments.Add("-f");
@@ -254,7 +305,7 @@ public sealed partial class P4NetTransport : IP4Transport
                 if (path.Length == 0) return;
                 request.OnInfoLine?.Invoke(path + " - " + Value(record, "action"));
                 request.OnFileCompleted?.Invoke(path);
-            }, captureResults: false).ConfigureAwait(false);
+            }, captureResults: false, requireExistingFiles: request.RequireExistingFiles).ConfigureAwait(false);
             var outcome = Outcome(run);
             if (outcome.Kind == P4FailureKind.ClobberProtected && !P4Failure.IsOnlyClobberProtected(run.Detail))
                 outcome = outcome with { Kind = P4FailureKind.Unknown };
@@ -262,9 +313,26 @@ public sealed partial class P4NetTransport : IP4Transport
                 return outcome;
             // The CLI client reconnects mid-transfer for -rN; the SDK has no equivalent global option,
             // so reconnect and re-issue this idempotent sync at the command boundary instead.
-            await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt + 1))), token).ConfigureAwait(false);
-            await ReconnectAsync(request.Context, token).ConfigureAwait(false);
+            await ReconnectAfterFailureAsync(request.Context, attempt, token).ConfigureAwait(false);
         }
+    }
+
+    private async Task<P4Query<T>> RetryQueryAsync<T>(P4CallContext context, CancellationToken token,
+        Func<Task<P4Query<T>>> query)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var result = await query().ConfigureAwait(false);
+            if (result.Success || result.Kind != P4FailureKind.ConnectionFailed || attempt >= SyncRetryCount)
+                return result;
+            await ReconnectAfterFailureAsync(context, attempt, token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ReconnectAfterFailureAsync(P4CallContext context, int attempt, CancellationToken token)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt + 1))), token).ConfigureAwait(false);
+        await ReconnectAsync(context, token).ConfigureAwait(false);
     }
 
     public async Task<P4Outcome> RevertBuildCleanup(P4CallContext context, string fileSpec, CancellationToken token)
@@ -291,10 +359,17 @@ public sealed partial class P4NetTransport : IP4Transport
 
     // ---- 工作区 ----
 
-    public async Task<P4Query<IReadOnlyList<P4ClientRecord>>> Clients(P4CallContext context, string? exactName,
-        int? maxResults, CancellationToken token)
+    public Task<P4Query<IReadOnlyList<P4ClientRecord>>> Clients(P4CallContext context, string? exactName,
+        int? maxResults, CancellationToken token) => QueryClientsAsync(context, exactName, maxResults, null, token);
+
+    public Task<P4Query<IReadOnlyList<P4ClientRecord>>> ClientsOwnedBy(P4CallContext context, string owner,
+        string? nameFilter, CancellationToken token) => QueryClientsAsync(context, nameFilter, null, owner, token);
+
+    private async Task<P4Query<IReadOnlyList<P4ClientRecord>>> QueryClientsAsync(P4CallContext context, string? exactName,
+        int? maxResults, string? owner, CancellationToken token)
     {
         var arguments = new List<string>();
+        if (owner is not null) arguments.AddRange(["-u", owner]);
         if (exactName is { } name) arguments.AddRange(["-e", name]);
         if (maxResults is { } limit) arguments.AddRange(["-m", limit.ToString()]);
         var run = await RunAsync(context, "clients", arguments, token).ConfigureAwait(false);
@@ -361,9 +436,10 @@ public sealed partial class P4NetTransport : IP4Transport
     // ---- 执行 ----
 
     private Task<P4NetRun> RunAsync(P4CallContext context, string command, IReadOnlyList<string> arguments,
-        CancellationToken token, Action<string>? onInfo = null, Action<TaggedObject>? onTagged = null, bool captureResults = true) =>
+        CancellationToken token, Action<string>? onInfo = null, Action<TaggedObject>? onTagged = null, bool captureResults = true,
+        bool requireExistingFiles = false) =>
         WithSessionAsync(context, token, session => session.RunAsync(context, command, arguments, onInfo, token,
-            onTagged: onTagged, captureResults: captureResults));
+            onTagged: onTagged, captureResults: captureResults, requireExistingFiles: requireExistingFiles));
 
     private async Task<P4Query<IReadOnlyList<string>>> ReadFilePathsAsync(P4CallContext context, string command,
         IReadOnlyList<string> arguments, CancellationToken token, bool distinct, params string[] keys)

@@ -86,8 +86,10 @@ internal sealed class P4NetSession : IDisposable
     }
 
     public Task<P4NetRun> RunAsync(P4CallContext context, string command, IReadOnlyList<string> arguments, Action<string>? onInfo,
-        CancellationToken token, bool tagged = true, Action<TaggedObject>? onTagged = null, bool captureResults = true) =>
-        Enqueue(active => Execute(context, command, arguments, onInfo, active, tagged, onTagged, captureResults: captureResults), token);
+        CancellationToken token, bool tagged = true, Action<TaggedObject>? onTagged = null, bool captureResults = true,
+        bool requireExistingFiles = false) =>
+        Enqueue(active => Execute(context, command, arguments, onInfo, active, tagged, onTagged,
+            captureResults: captureResults, requireExistingFiles: requireExistingFiles), token);
 
     public Task<P4NetRun> CreateClientAsync(P4CallContext context, string specForm, CancellationToken token) =>
         Enqueue(active => Execute(context, "client", ["-i"], null, active, true, null, specForm), token);
@@ -168,8 +170,12 @@ internal sealed class P4NetSession : IDisposable
     }
 
     private P4NetRun Execute(P4CallContext context, string command, IReadOnlyList<string> arguments, Action<string>? onInfo,
-        CancellationToken token, bool tagged, Action<TaggedObject>? onTagged, string? input = null, bool captureResults = true)
+        CancellationToken token, bool tagged, Action<TaggedObject>? onTagged, string? input = null, bool captureResults = true,
+        bool requireExistingFiles = false)
     {
+        bool IsBenign(string errors) =>
+            !(requireExistingFiles && errors.Contains("no such file(s)", StringComparison.OrdinalIgnoreCase))
+            && P4ProtocolTolerance.IsBenign(errors);
         token.ThrowIfCancellationRequested();
         var server = Server(context);
         var commandId = server.getCmdId();
@@ -218,7 +224,7 @@ internal sealed class P4NetSession : IDisposable
             // Streaming consumers already retained their typed result. Do not materialize another full SDK copy.
             var text = captureResults ? server.GetTextResults(commandId) ?? "" : "";
             var records = captureResults ? server.GetTaggedOutput(commandId)?.Cast<TaggedObject>().ToArray() ?? [] : [];
-            if ((success && errors.Length == 0) || P4ProtocolTolerance.IsBenign(errors))
+            if ((success && errors.Length == 0) || IsBenign(errors))
                 return P4NetRun.Ok(info.ToArray(), text, records);
             return P4NetRun.Fail(P4Failure.Classify(1, string.Join("\n", info), errors), errors, info.ToArray());
         }
@@ -226,7 +232,7 @@ internal sealed class P4NetSession : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var errors = ex.Message + "\n" + Join(ex.Details);
-            if (P4ProtocolTolerance.IsBenign(errors)) return P4NetRun.Ok(info.ToArray(), "", []);
+            if (IsBenign(errors)) return P4NetRun.Ok(info.ToArray(), "", []);
             return P4NetRun.Fail(P4Failure.Classify(1, string.Join("\n", info), errors), errors.Trim(), info.ToArray());
         }
         finally

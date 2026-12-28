@@ -1,4 +1,4 @@
-namespace Heron.Perforce;
+﻿namespace Heron.Perforce;
 
 public sealed record P4SyncEstimate(int Files, long Bytes, IReadOnlyDictionary<string, long> FileSizes);
 
@@ -152,6 +152,8 @@ public enum P4DiffMode
 /// </summary>
 public sealed record P4SyncRequest(P4CallContext Context, IReadOnlyList<string> FileSpecs, P4SyncMode Mode = P4SyncMode.Normal)
 {
+    /// <summary>精确文件清单中任一文件不存在时，不能把该批次视为已同步。</summary>
+    public bool RequireExistingFiles { get; init; }
     /// <summary>Null inherits server defaults; 1 (or 0) disables parallel transfer; values above 1 select the thread count.</summary>
     public int? ParallelThreads { get; init; }
     public Action<string>? OnInfoLine { get; init; }
@@ -191,12 +193,20 @@ public interface IP4Transport : IDisposable
     /// <summary>文件存在性查询（等价 -ztag files -e -m N）。</summary>
     Task<P4Query<IReadOnlyList<string>>> Files(P4CallContext context, string fileSpec, int maxResults, CancellationToken token);
 
+    /// <summary>Return client paths for mapped files with a live head revision (fstat -Op).</summary>
+    Task<P4Query<IReadOnlyList<string>>> LiveClientFiles(P4CallContext context, IReadOnlyList<string> fileSpecs, CancellationToken token) =>
+        Task.FromResult(P4Query<IReadOnlyList<string>>.Fail(P4FailureKind.Unknown, "当前传输不支持批量查询已映射文件。"));
+
     /// <summary>目录浏览（等价 -ztag dirs [-C] dirSpec）；无子目录（"no such file(s)"）视为空结果而非失败。</summary>
     Task<P4Query<IReadOnlyList<string>>> Dirs(P4CallContext context, string dirSpec, CancellationToken token, bool clientMappedOnly = true) =>
         Task.FromResult(P4Query<IReadOnlyList<string>>.Fail(P4FailureKind.Unknown, "当前传输不支持目录浏览。"));
 
     /// <summary>同步预估（等价 -ztag sync -n），返回文件数、字节数与逐文件大小。</summary>
     Task<P4Query<P4SyncEstimate>> PreviewSync(P4CallContext context, string fileSpec, CancellationToken token);
+
+    /// <summary>同一条 sync -n 预估一批显式文件。缺失文件报错，空集合不得退化为整个工作区。</summary>
+    Task<P4Query<P4SyncEstimate>> PreviewSyncBatch(P4CallContext context, IReadOnlyList<string> fileSpecs, CancellationToken token) =>
+        Task.FromResult(P4Query<P4SyncEstimate>.Fail(P4FailureKind.Unknown, "当前传输不支持批量同步预估。"));
 
     /// <summary>sync -n 的预览行（待更新文件的用户可见行）；"file(s) up-to-date" 视为空结果而非失败。</summary>
     Task<P4Query<IReadOnlyList<string>>> SyncPreview(P4CallContext context, string fileSpec, CancellationToken token);
@@ -280,6 +290,15 @@ public interface IP4Transport : IDisposable
 
     /// <summary>clients 查询（等价 -ztag clients [-e name] [-m N]）。</summary>
     Task<P4Query<IReadOnlyList<P4ClientRecord>>> Clients(P4CallContext context, string? exactName, int? maxResults, CancellationToken token);
+
+    /// <summary>查询指定 Owner 的工作区（等价 clients -u）；Owner 不改变连接身份。</summary>
+    async Task<P4Query<IReadOnlyList<P4ClientRecord>>> ClientsOwnedBy(P4CallContext context, string owner, string? nameFilter, CancellationToken token)
+    {
+        var result = await Clients(context, nameFilter, null, token).ConfigureAwait(false);
+        return result.Success
+            ? P4Query<IReadOnlyList<P4ClientRecord>>.Ok(result.Value.Where(client => client.Owner == owner).ToArray())
+            : result;
+    }
 
     /// <summary>读取 client spec（等价 -ztag client -o）。</summary>
     Task<P4Query<P4ClientSpecRecord>> ReadClientSpec(P4CallContext context, string client, CancellationToken token);
