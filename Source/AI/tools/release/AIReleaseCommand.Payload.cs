@@ -7,7 +7,7 @@ internal static partial class AIReleaseCommand
 {
     private static async Task Smoke(string payload, string stage)
     {
-        var start = new ProcessStartInfo(Path.Combine(payload, "AIHost", "maf", "HeronAI.exe"))
+        var start = new ProcessStartInfo(Path.Combine(payload, "AIHost", "HeronAI.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = payload,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true

@@ -43,7 +43,7 @@ type: lesson
 
 **K-007 token/端口被复用到下一次启动** — 运行期值必须留在 `<pid>` include 里。新增字段时确认它没被写进 `composition.json`。
 
-**K-008 `The pinned DSH runtime is required`** — 这是旧 DSH 运行时的版本检查。当前 Web 由仓内源码构建，遇到该错误先确认启动的是本次构建的 `dist/app/AIHost/maf`。
+**K-008 `The pinned DSH runtime is required`** — 这是旧 DSH 运行时的版本检查。当前 Web 由仓内源码构建，遇到该错误先确认启动的是本次构建的 `dist/app/AIHost`。
 
 **K-010 修改来源记录后仍看到旧界面** — 构建实际读取 `packages/dsh-web` 下的源码和 `clients.json`。核对模块入口与源码，再用标准构建验证。
 
@@ -51,7 +51,7 @@ type: lesson
 
 **K-014 替换 `dist/heron.ai` 报 EPERM/EBUSY** — 宿主正占用它。脚本有重试但别指望，**先关掉占用它的进程**。
 
-**K-026 DSH 源码恢复后，产物仍是改动中的版本** — 旧增量构建只看修改时间，曾把残留的中间产物装入载荷。恢复 Web 源码后运行 `npm run build`，核对宿主实际加载的 `maf/wwwroot`，不要手工复制生成文件。
+**K-026 DSH 源码恢复后，产物仍是改动中的版本** — 旧增量构建只看修改时间，曾把残留的中间产物装入载荷。恢复 Web 源码后运行 `npm run build`，核对宿主实际加载的 `AIHost/wwwroot`，不要手工复制生成文件。
 
 **K-027 产品自有的 DSH 插件类型扩充不生效** — 同一包经不同链接路径解析成两份模块时，`declare module` 扩充会落不到使用处。核对插件的 TypeScript 解析结果与 `packages/dsh-web/aliases.json` 指向同一份源码。
 

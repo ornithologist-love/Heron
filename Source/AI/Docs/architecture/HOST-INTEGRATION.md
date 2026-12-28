@@ -43,10 +43,10 @@ Web 会话、模型、授权和工具由 .NET 服务持有。浏览器加载 `pa
 ## H2 启动参数
 
 ```text
-dotnet <app>/AIHost/maf/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
+dotnet <app>/AIHost/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
 ```
 
-Windows x64 包默认由 Facade 直接启动 `AIHost/maf/HeronAI.exe`，附带 .NET 和 ASP.NET Core 8。产品组装时可通过 AIProductOptions.WindowsRuntimeExecutable 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 8 与 ASP.NET Core 8。工作目录是产品根目录，用户数据放在运行包之外。
+Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 和 ASP.NET Core 8。产品组装时可通过 AIProductOptions.WindowsRuntimeExecutable 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 8 与 ASP.NET Core 8。工作目录是产品根目录，用户数据放在运行包之外。
 
 ### H2.1 参数白名单（严格）
 
@@ -264,7 +264,7 @@ Web 页面或运行时更新后需重建载荷并重启进程。调试面板读�
 
 给接入 Heron.AI 的新宿主逐条对：
 
-- [ ] 验证 `AIHost/maf` 载荷，依赖系统运行时的版本还需检查 .NET 与 ASP.NET Core 8
+- [ ] 验证 `AIHost` 载荷，依赖系统运行时的版本还需检查 .NET 与 ASP.NET Core 8
 - [ ] `WorkingDirectory` = productRoot，数据写 `stateDir`，不回写发布包
 - [ ] 只传 H2.1 与 H2.2 声明的参数，宿主标识与版型匹配交付配置
 - [ ] 解析 stdout 的**逐行 JSON**，日志从 stderr 读

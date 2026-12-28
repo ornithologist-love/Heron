@@ -175,7 +175,7 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
     private ProcessStartInfo RuntimeCommand()
     {
         var productRoot = Path.GetFullPath(_productRoot);
-        var host = Path.Combine(productRoot, "AIHost", "maf", "Heron.AI.MAF.dll");
+        var host = Path.Combine(productRoot, "AIHost", "Heron.AI.MAF.dll");
         if (!File.Exists(host)) throw new FileNotFoundException("HeronAI runtime is missing; build the product first.", host);
         Directory.CreateDirectory(StateDirectory);
         var app = OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(_options.DotnetExecutable)

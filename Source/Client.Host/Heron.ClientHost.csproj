@@ -29,7 +29,7 @@
     <AssemblyMetadata Condition="'$(Configuration)' == 'Debug'" Include="AIProductRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../AI/dist/app'))" />
     <Content Include="../AI/dist/app/AIHost/**/*" Link="AIHost/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
   </ItemGroup>
-  <Target Name="CheckAIPublish" BeforeTargets="PrepareForPublish" Condition="!Exists('../AI/dist/app/AIHost/maf/Heron.AI.MAF.dll')">
+  <Target Name="CheckAIPublish" BeforeTargets="PrepareForPublish" Condition="!Exists('../AI/dist/app/AIHost/Heron.AI.MAF.dll')">
     <Error Text="Build Source/AI with npm run build before publishing Heron.App." />
   </Target>
 </Project>

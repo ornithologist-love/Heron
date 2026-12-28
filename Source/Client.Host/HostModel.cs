@@ -52,10 +52,10 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         NavigationItems.Add(new NavigationItemViewModel
             { PageKey = AutomationPageKey, Title = "自动化", Icon = Icon.CalendarClock, Order = 0 });
         var options = Program.Options;
-        var root = options.AIProductRoot ?? (File.Exists(Path.Combine(AppContext.BaseDirectory, "AIHost", "maf", "Heron.AI.MAF.dll"))
+        var root = options.AIProductRoot ?? (File.Exists(Path.Combine(AppContext.BaseDirectory, "AIHost", "Heron.AI.MAF.dll"))
             ? AppContext.BaseDirectory : typeof(HostModel).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(a => a.Key == "AIProductRoot")?.Value);
-        if (root == null || !File.Exists(Path.Combine(root, "AIHost", "maf", "Heron.AI.MAF.dll")))
+        if (root == null || !File.Exists(Path.Combine(root, "AIHost", "Heron.AI.MAF.dll")))
             throw new DirectoryNotFoundException("未找到 MAF 运行包，请检查 --ai-root 或构建 Source/AI。");
         var state = options.DataDirectory != null ? Path.Combine(HostSettings.Root, "ai")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");

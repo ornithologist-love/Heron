@@ -15,7 +15,7 @@ if (build.status !== 0) process.exit(build.status ?? 1)
 
 // The sidecar exits when its stdin closes, so it keeps this terminal's input.
 const stateDir = args.includes('--state-dir') ? [] : ['--state-dir', path.join(root, '.cache', mobile ? 'mobile-preview' : 'dev-state')]
-const host = spawn('dotnet', [path.join(root, 'dist', 'app', 'AIHost', 'maf', 'Heron.AI.MAF.dll'), '--web', ...stateDir, ...args],
+const host = spawn('dotnet', [path.join(root, 'dist', 'app', 'AIHost', 'Heron.AI.MAF.dll'), '--web', ...stateDir, ...args],
   { cwd: root, stdio: ['inherit', 'pipe', 'inherit'] })
 let opened = false
 createInterface({ input: host.stdout }).on('line', line => {

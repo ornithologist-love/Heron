@@ -33,18 +33,17 @@ internal sealed record WebSettings
     public ExternalAgent[] ExternalAgents { get; init; } = [];
     public string[] SkillRoots => (SkillsDir == null ? Array.Empty<string>() : [SkillsDir])
         .Concat(Plugins.Files("skills", true)).Distinct().ToArray();
-    // Restore the legacy desktop sources without exposing personal skills to remote or unattended turns.
+    // Read personal skill directories from the user's home without exposing them to remote or unattended turns.
     internal string[] PersonalSkillRoots
     {
         get
         {
             var home = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME")
                 ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var personal = new List<string> { Path.Combine(StateDir, ".agents", "skills") };
-            if (Path.IsPathFullyQualified(home))
-                foreach (var folder in new[] { ".agents", ".claude", ".codex" })
-                    personal.Add(Path.Combine(home, folder, "skills"));
-            return personal.Where(Directory.Exists)
+            if (!Path.IsPathFullyQualified(home)) return [];
+            return new[] { ".agents", ".claude", ".codex" }
+                .Select(folder => Path.Combine(home, folder, "skills"))
+                .Where(Directory.Exists)
                 .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         }
     }

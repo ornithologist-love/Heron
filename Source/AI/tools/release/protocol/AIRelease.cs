@@ -111,11 +111,11 @@ public sealed record AIRelease
 
     public static readonly string[] Required =
     [
-        "AIHost/maf/HeronAI.exe", "AIHost/maf/hostfxr.dll", "AIHost/maf/coreclr.dll",
-        "AIHost/maf/hostpolicy.dll", "AIHost/maf/Microsoft.AspNetCore.dll",
-        "AIHost/package.json", "AIHost/maf/Heron.AI.MAF.dll", "AIHost/maf/Heron.AI.MAF.deps.json",
-        "AIHost/maf/Heron.AI.MAF.runtimeconfig.json", "AIHost/maf/wwwroot/index.html",
-        "AIHost/maf/plugins.json", "AIHost/maf/provider-catalog.json"
+        "AIHost/HeronAI.exe", "AIHost/hostfxr.dll", "AIHost/coreclr.dll",
+        "AIHost/hostpolicy.dll", "AIHost/Microsoft.AspNetCore.dll",
+        "AIHost/package.json", "AIHost/Heron.AI.MAF.dll", "AIHost/Heron.AI.MAF.deps.json",
+        "AIHost/Heron.AI.MAF.runtimeconfig.json", "AIHost/wwwroot/index.html",
+        "AIHost/plugins.json", "AIHost/provider-catalog.json"
     ];
 
     public static void ValidatePayload(string root)

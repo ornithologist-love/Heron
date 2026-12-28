@@ -14,7 +14,7 @@ npm start -- --state-dir .cache/dev-state
 
 具体宿主适配器由外部贡献方通过其 SDK 构建；公共运行时不引用该适配器的源码，也不负责其产品更新或部署。
 
-内置功能按[模块地图](Docs/architecture/module-map.md)维护。Web 页面与桥接代码放在 `packages/dsh-web/`，.NET 运行时放在 `Runtime/`，随包内容放在 `packages/agent-plugins/`。旧宿主契约在 `upstream/` 独立测试。`Runtime/Workflow/` 定义 [Agent 编排工具](../../Docs/pregel.md#agent-编排工具)。动态子图、调度和检查点由 [Heron.Pregel](../../Docs/pregel-engine.md) 维护。宿主适配放 Facade 或宿主包，业务数据和部署凭据由外部可选插件提供。新增插件不得成为未声明的默认依赖；原有会话、配置和插件启停选择必须保留。
+内置功能按[模块地图](Docs/architecture/module-map.md)维护。Web 页面与桥接代码放在 `packages/dsh-web/`，.NET 运行时放在 `Runtime/`，随包内容放在 `packages/agent-plugins/`。`Runtime/Workflow/` 定义 [Agent 编排工具](../../Docs/pregel.md#agent-编排工具)。动态子图、调度和检查点由 [Heron.Pregel](../../Docs/pregel-engine.md) 维护。宿主适配放 Facade 或宿主包，业务数据和部署凭据由外部可选插件提供。新增插件不得成为未声明的默认依赖；原有会话、配置和插件启停选择必须保留。
 
 架构入口：[产品架构](Docs/architecture/ARCHITECTURE.md)、[宿主契约](Docs/architecture/HOST-INTEGRATION.md)、[扩展架构](Docs/architecture/extensions.md)。
 

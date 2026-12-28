@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export function assertPublicPayload(host) {
-  const managed = fs.existsSync(path.join(host, 'maf'))
-  const content = path.join(host, managed ? 'maf' : 'heron-ai/content')
+  const managed = fs.existsSync(path.join(host, 'plugins.json'))
+  const content = managed ? host : path.join(host, 'heron-ai/content')
   const read = name => JSON.parse(fs.readFileSync(path.join(content, name), 'utf8'))
   if (managed) {
     if (read('plugins.json').plugins.some(p => !['linear-connector', 'notion-connector'].includes(p.name)) ||

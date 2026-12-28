@@ -3,24 +3,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 const root = path.resolve(process.argv[2])
 const host = fs.existsSync(path.join(root, 'AIHost')) ? path.join(root, 'AIHost') : root
-const runtime = path.join(host, 'maf')
 if (host !== root && fs.existsSync(path.join(root, 'node'))) throw Error('Unexpected Node runtime')
-for (const name of ['main.mjs', 'dsh', 'heron-ai', 'node_modules'])
+for (const name of ['main.mjs', 'dsh', 'heron-ai', 'node_modules', 'maf'])
   if (fs.existsSync(path.join(host, name))) throw Error('Legacy runtime in payload: ' + name)
 function requireFile(name) {
   const file = path.join(host, name)
   if (!fs.lstatSync(file).isFile() || !fs.statSync(file).size) throw Error('Missing payload input: ' + name)
   return file
 }
-for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'package.json', 'maf/wwwroot/index.html', 'maf/wwwroot/heron.png',
-  'maf/wwwroot/DSH-LICENSE.txt', 'maf/wwwroot/assets/licenses.txt', 'maf/Heron.AI.MAF.dll', 'maf/Heron.AI.MAF.runtimeconfig.json', 'maf/Heron.AI.MAF.deps.json',
-  'maf/Heron.Pregel.dll', 'maf/Microsoft.Agents.AI.Harness.dll', 'maf/provider-catalog.json'])
+for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'package.json', 'wwwroot/index.html', 'wwwroot/heron.png',
+  'wwwroot/DSH-LICENSE.txt', 'wwwroot/assets/licenses.txt', 'Heron.AI.MAF.dll', 'Heron.AI.MAF.runtimeconfig.json', 'Heron.AI.MAF.deps.json',
+  'Heron.Pregel.dll', 'Microsoft.Agents.AI.Harness.dll', 'provider-catalog.json'])
   requireFile(file)
 if ((process.argv[3] ?? process.platform) === 'win32')
   for (const asset of ['HeronAI.exe', 'hostfxr.dll', 'coreclr.dll', 'hostpolicy.dll', 'Microsoft.AspNetCore.dll'])
-    requireFile('maf/' + asset)
-const html = fs.readFileSync(path.join(runtime, 'wwwroot/index.html'), 'utf8')
-const webFile = name => requireFile('maf/wwwroot/' + name)
+    requireFile(asset)
+const html = fs.readFileSync(path.join(host, 'wwwroot/index.html'), 'utf8')
+const webFile = name => requireFile('wwwroot/' + name)
 for (const [, asset] of html.matchAll(/(?:src|href)="\.\/([^"?#]+)/g)) webFile(asset)
 for (const name of ['dsh-loader.js', 'dsh-brand.js', 'dsh-boot.js', 'heron-bridge.js'])
   if (!html.includes('src="./' + name + '"')) throw Error('Missing browser bootstrap: ' + name)
@@ -44,16 +43,16 @@ for (const row of graph.entries) {
   for (const [, chunk] of body.matchAll(/require\.async\(["'`](?:\.\/)?(client\.[a-zA-Z0-9._-]+\.js)["'`]\)/g))
     webFile('plugins/' + row.id + '/' + chunk)
 }
-const document = JSON.parse(fs.readFileSync(requireFile('maf/plugins.json')))
+const document = JSON.parse(fs.readFileSync(requireFile('plugins.json')))
 const names = new Set()
 if (document.version !== 1 || !Array.isArray(document.plugins)) throw Error('Invalid plugin collection')
 for (const plugin of document.plugins) {
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(plugin.name) || names.has(plugin.name)) throw Error('Invalid or duplicate plugin')
   names.add(plugin.name)
-  const directory = path.join(runtime, 'plugins', plugin.name)
+  const directory = path.join(host, 'plugins', plugin.name)
   if (!fs.lstatSync(directory).isDirectory()) throw Error('Missing plugin directory')
   if (plugin.kind === 'agent') {
-    const data = JSON.parse(fs.readFileSync(requireFile('maf/plugins/' + plugin.name + '/agent-plugin.json')))
+    const data = JSON.parse(fs.readFileSync(requireFile('plugins/' + plugin.name + '/agent-plugin.json')))
     if (data.name !== plugin.name) throw Error('Agent Plugin identity mismatch')
   } else if (plugin.kind !== 'content') throw Error('Unknown managed plugin kind')
 }

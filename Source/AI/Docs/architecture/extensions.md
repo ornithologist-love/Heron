@@ -31,13 +31,13 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 - `managed.brand` 提供 `label` 和包内 PNG 路径 `logo`。未提供时使用 Heron。模型图标用 `managed.providerIcons` 按渠道标识映射到 PNG、ICO 或 SVG。
 - `managed.entrypoints` 仅支持唯一的 `automation` 入口，由 [C# 自动化进程](HOST-INTEGRATION.md#h9-原生自动化进程接口)执行。提供入口的包不可停用。
 
-构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AIHost/maf/plugins.json`，包文件位于 `<安装目录>/AIHost/maf/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
+构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AIHost/plugins.json`，包文件位于 `<安装目录>/AIHost/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
 
 ### 随包页面和宿主服务
 
 受信内容包可用 `heronAI.managed.web` 声明浏览器子包。每个子包的 `dsh.client.platform` 为 `web`，`exports["./client"]` 指向 `./client.js`，工厂 ID 与包名一致。构建器把工厂及其 `inject` 依赖加入同一张 Web 模块图。可选的 `head` 仅接受 `./head.js`。同名客户端不能覆盖内置模块。
 
-产品宿主可提供 `AIHost/maf/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
+产品宿主可提供 `AIHost/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
 
 已启用的随包内容可通过 `/api/plugins/{name}/data/{key}` 读写本机界面状态。每项为不超过 2 MiB 的 JSON 对象，按包名和键分开存储。凭据交给宿主的凭据存储。
 
@@ -53,7 +53,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ### 技能与工具
 
-MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互还读取 `<state-dir>/.agents/skills` 与用户目录下 `.agents/skills`、`.claude/skills`、`.codex/skills`，不复制或修改源文件；按技能名去重，实例和个人版本优先。远端与计划任务不读取这些个人目录。连接器技能页、`/skills` 选择器与本机模型的技能加载共用目录。`/skills` 打开可搜索的逐条列表；选中仅替换当前草稿的命令标记，不发送消息、不覆盖其他文字。只读技能工具可自动批准，工作区写入和 Shell 仍按会话授权执行。Web Agent 通过 `tool_search` 按需发现工具，详见[无头 MCP](ARCHITECTURE.md#无头-mcp)。
+MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互还读取用户目录下 `.agents/skills`、`.claude/skills`、`.codex/skills`，不复制或修改源文件；按技能名去重，个人版本优先。远端与计划任务不读取这些个人目录。连接器技能页、`/skills` 选择器与本机模型的技能加载共用目录。`/skills` 打开可搜索的逐条列表；选中仅替换当前草稿的命令标记，不发送消息、不覆盖其他文字。只读技能工具可自动批准，工作区写入和 Shell 仍按会话授权执行。Web Agent 通过 `tool_search` 按需发现工具，详见[无头 MCP](ARCHITECTURE.md#无头-mcp)。
 
 ### 插件声明连接器
 

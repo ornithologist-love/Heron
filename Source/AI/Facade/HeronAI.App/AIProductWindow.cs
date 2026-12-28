@@ -35,8 +35,8 @@ internal sealed record AppOptions(string ProductRoot, string StateDirectory, str
         foreach (var seed in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
             for (var current = new DirectoryInfo(seed); current != null; current = current.Parent)
             {
-                if (File.Exists(Path.Combine(current.FullName, "AIHost", "maf", "Heron.AI.MAF.dll"))) return current.FullName;
-                if (current.Name.Equals("AIHost", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(current.FullName, "maf", "Heron.AI.MAF.dll")))
+                if (File.Exists(Path.Combine(current.FullName, "AIHost", "Heron.AI.MAF.dll"))) return current.FullName;
+                if (current.Name.Equals("AIHost", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(current.FullName, "Heron.AI.MAF.dll")))
                     return current.Parent?.FullName ?? current.FullName;
             }
         throw new DirectoryNotFoundException("AI runtime not found. Build the product or pass --product-root.");

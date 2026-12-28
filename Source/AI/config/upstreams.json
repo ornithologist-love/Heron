@@ -18,7 +18,7 @@
       "upstreamTag": "v0.2.2-rc.5.7",
       "upstreamCommit": "22feeb5e8bc716250a05e674cf0160193a4a337e",
       "license": "Runtime/ACP/LICENSE",
-      "directory": "upstream/acp"
+      "directory": "Runtime/ACP"
     },
     "dsh-better-sidebar": {
       "repository": "https://github.com/omdsh-dev/DSH-better-sidebar.git",

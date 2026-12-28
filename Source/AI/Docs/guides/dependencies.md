@@ -10,7 +10,7 @@ covers: [config/upstreams.json, packages/dsh-web, pnpm-workspace.yaml, pnpm-lock
 | 工作区依赖 | 上游基线 | 源码维护 |
 | --- | --- | --- |
 | `packages/dsh-web` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `dsh-v0.2.2-rc.5`，`9c2670d3bce5275e0d1610272958121af87787bb` | 从 [fork](https://github.com/ornithologist-love/deepseek-harness) 的 `1f3cf8eba67147ba603a7f6306ca77ed494a659e` 导入，保留[原许可证](../../packages/dsh-web/LICENSE)。 |
-| `upstream/acp` | [DSH ACP Adapter](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter) `v0.2.2-rc.5.7`，`22feeb5e8bc716250a05e674cf0160193a4a337e` | 保留协议测试基线。产品通信由 `Runtime/ACP` 实现。 |
+| `Runtime/ACP` | [DSH ACP Adapter](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter) `v0.2.2-rc.5.7`，`22feeb5e8bc716250a05e674cf0160193a4a337e` | 保留[原许可证](../../Runtime/ACP/LICENSE)，产品通信由 `Runtime/ACP` 的 C# 实现承载。 |
 | `packages/dsh-web/clients/docking` | [Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) `v0.33.0`，`0f4b87c49dc6ae4aef7371be0a78f9d277a7b4e0` | 从本地 fork 提交 `582274fcfc7d7992652d6f72c4d522fb4c884786` 导入，随后随 Heron.AI 源码维护。 |
 | `packages/dsh-web/clients/markdown-editor` | 与工作台相同的 Better Sidebar 基线 | 从同一 fork 提交 `582274fcfc7d7992652d6f72c4d522fb4c884786` 拆出，随后随 Heron.AI 源码维护。 |
 | `packages/dsh-web/clients/browser` | 与上表相同的 DeepSeek Harness 基线 | 从叠加原生浏览器补丁的 DSH 提交 `5c81e8fd9f99868d4b1a425755fcea5e96fdf537` 迁出，随后随 Heron.AI 源码维护。 |

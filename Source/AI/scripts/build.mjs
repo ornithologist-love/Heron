@@ -64,7 +64,7 @@ async function fingerprint(files) {
 // Their release pipeline verifies the versioned package before reusing it.
 const runtimeInputs = () => payloadInputs(root)
 const component = bundledPlugins.length || bundle.agentDirectories.length
-  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v1:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
+  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v2:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
 if (component?.reusable) process.exit(0)
 await fs.mkdir(cache, { recursive: true })
 const workspace = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
@@ -80,7 +80,7 @@ const { packDshWeb } = await import('./pack-dsh-web.mjs')
 
 // Assemble in a fresh directory. Replace only product-owned files after validating the new graph.
 const stage = await fs.mkdtemp(path.join(cache, 'managed-'))
-const runtime = path.join(stage, 'maf')
+const runtime = stage
 const plugins = []
 const webClients = []
 const providerAssets = new Map()
@@ -230,7 +230,7 @@ try {
   await fs.mkdir(output, { recursive: true })
   if (await exists(host)) {
     if ((await fs.lstat(host)).isSymbolicLink() || !(await exists(path.join(host, 'main.mjs')) ||
-        await exists(path.join(host, 'maf/Heron.AI.MAF.dll')) || !(await fs.readdir(host)).length))
+        await exists(path.join(host, 'Heron.AI.MAF.dll')) || await exists(path.join(host, 'maf/Heron.AI.MAF.dll')) || !(await fs.readdir(host)).length))
       throw Error('Not a product-owned AIHost directory')
   }
   const oldNode = path.join(output, 'node')
