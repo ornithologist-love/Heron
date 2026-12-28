@@ -4,7 +4,7 @@
 
 ## 拉取与启动
 
-使用 Git、Node 24+、pnpm 11.28.5 与 .NET SDK。Node 用于构建，.NET 宿主提供 Web 服务。`Workflow` 直接引用同仓的 [Pregel](../Pregel/Heron.Pregel.csproj) 工程，构建 AI 无需预先打包框架。
+使用 Git、Node 24+、pnpm 11.28.5 与 .NET SDK。Node 用于构建，.NET 宿主提供 Web 服务。`Workflow` 直接引用同仓的 [Pregel](../Pregel/Core/Heron.Pregel.csproj) 工程，构建 AI 无需预先打包框架。
 
 ~~~powershell
 pnpm install --frozen-lockfile

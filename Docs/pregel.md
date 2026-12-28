@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Pregel/**, Source/Pregel.Automation/**, Source/Pregel.Cli/**]
+covers: [Source/Pregel/Core/**, Source/Pregel/Automation/**, Source/Pregel/Cli/**]
 ---
 
 # Heron Pregel 自动化框架

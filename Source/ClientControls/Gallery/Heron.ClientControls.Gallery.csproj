@@ -4,11 +4,11 @@
     <RootNamespace>Heron.ClientControls.Gallery</RootNamespace>
     <AssemblyName>Heron.ClientControls.Gallery</AssemblyName>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../Binaries/Heron/Gallery/</BaseOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Gallery/</BaseOutputPath>
     <HotAvaloniaInitialPatching>false</HotAvaloniaInitialPatching>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Client.Controls/Heron.ClientControls.csproj" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="../Controls/Heron.ClientControls.csproj" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Avalonia.Fonts.Inter" />

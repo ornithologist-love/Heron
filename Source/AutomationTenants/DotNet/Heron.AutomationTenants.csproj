@@ -7,7 +7,7 @@
     <Description>Remote automation workers, native subgraph dispatch and durable resource coordination.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Pregel.Automation/Heron.Pregel.Automation.csproj" />
+    <ProjectReference Include="../../Pregel/Automation/Heron.Pregel.Automation.csproj" />
     <InternalsVisibleTo Include="Heron.AutomationTenants.Tests" />
   </ItemGroup>
 </Project>

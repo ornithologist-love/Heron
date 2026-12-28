@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/AutomationTenants/**, Tests/Heron.AutomationTenants.Tests/**]
+covers: [Source/AutomationTenants/DotNet/**, Tests/Heron.AutomationTenants.Tests/**]
 ---
 
 # AutomationTenants 远程派发与租户运行时

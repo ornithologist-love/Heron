@@ -11,7 +11,7 @@ export function payloadInputs(root) {
     'config', 'scripts', 'packages', 'Runtime'])
   const heron = path.resolve(root, '../..')
   files.push(...sourceInputs(heron, ['Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'Version.props', 'nuget.config',
-    'Source/Pregel']))
+    'Source/Pregel/Core']))
   return files
 }
 

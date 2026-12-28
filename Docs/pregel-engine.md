@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Pregel/**]
+covers: [Source/Pregel/Core/**]
 ---
 
 # Pregel 图执行引擎

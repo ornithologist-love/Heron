@@ -8,8 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/Core/Heron.Core.csproj" />
-    <ProjectReference Include="../../Source/ClientFramework.Plugins/Heron.ClientFramework.Plugins.csproj" />
-    <ProjectReference Include="../../Source/ClientFramework.Desktop/Heron.ClientFramework.Desktop.csproj" />
+    <ProjectReference Include="../../Source/ClientFramework/Plugins/Heron.ClientFramework.Plugins.csproj" />
+    <ProjectReference Include="../../Source/ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
     <ProjectReference Include="../../Source/AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />
     <Compile Include="../Support/Anchor.cs" Link="Support/Anchor.cs" />
 

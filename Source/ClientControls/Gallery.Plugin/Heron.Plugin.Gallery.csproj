@@ -11,12 +11,12 @@
     <PluginId>heron.gallery</PluginId>
     <PluginHostApi>4</PluginHostApi>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <OutputPath>$(MSBuildThisFileDirectory)../../../Binaries/Heron/Plugins/$(PluginId)/$(Version)/</OutputPath>
+    <OutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Plugins/$(PluginId)/$(Version)/</OutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../ClientFramework.Abstractions/Heron.ClientFramework.Abstractions.csproj" Private="false" />
-    <ProjectReference Include="../ClientFramework.Plugins/Heron.ClientFramework.Plugins.csproj" Private="false" />
-    <ProjectReference Include="../Client.Controls/Heron.ClientControls.csproj" Private="false" />
+    <ProjectReference Include="../../ClientFramework/Abstractions/Heron.ClientFramework.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../../ClientFramework/Plugins/Heron.ClientFramework.Plugins.csproj" Private="false" />
+    <ProjectReference Include="../Controls/Heron.ClientControls.csproj" Private="false" />
     <PackageReference Include="CommunityToolkit.Mvvm" ExcludeAssets="runtime" />
     <PackageReference Include="Avalonia" ExcludeAssets="runtime" />
     <PackageReference Include="Avalonia.Controls.DataGrid" ExcludeAssets="runtime" />
@@ -25,7 +25,7 @@
   </ItemGroup>
   <!-- The Gallery views compile into the plugin, so the page needs no standalone executable or desktop runtime. -->
   <PropertyGroup>
-    <GallerySource>$(MSBuildThisFileDirectory)../Client.Controls.Gallery/</GallerySource>
+    <GallerySource>$(MSBuildThisFileDirectory)../Gallery/</GallerySource>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <!-- Headless pointer simulation is for the standalone capture only. -->
     <DefineConstants>$(DefineConstants);GALLERY_PLUGIN</DefineConstants>

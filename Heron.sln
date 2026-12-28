@@ -7,17 +7,17 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Source", "Source", "{B8EFCA
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Client.Controls", "Client.Controls", "{0BE250EC-0F0B-0846-7D02-E46D4A9ECB34}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls", "Source\Client.Controls\Heron.ClientControls.csproj", "{3963AC34-58B6-4DE9-8990-CAF2A1DFE109}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls", "Source\ClientControls\Controls\Heron.ClientControls.csproj", "{3963AC34-58B6-4DE9-8990-CAF2A1DFE109}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls.Gallery", "Source\Client.Controls.Gallery\Heron.ClientControls.Gallery.csproj", "{66E3145A-7E71-4326-835E-353F3FDB9533}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientControls.Gallery", "Source\ClientControls\Gallery\Heron.ClientControls.Gallery.csproj", "{66E3145A-7E71-4326-835E-353F3FDB9533}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Pregel", "Pregel", "{2B4C33A6-1D24-725C-C74E-09E09A0DBB03}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel", "Source\Pregel\Heron.Pregel.csproj", "{C78DAA08-EC0C-45C3-9120-2DA406015CBF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel", "Source\Pregel\Core\Heron.Pregel.csproj", "{C78DAA08-EC0C-45C3-9120-2DA406015CBF}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Automation", "Source\Pregel.Automation\Heron.Pregel.Automation.csproj", "{C82C8598-1A6E-405C-8AC4-332B1F7ED0E1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Automation", "Source\Pregel\Automation\Heron.Pregel.Automation.csproj", "{C82C8598-1A6E-405C-8AC4-332B1F7ED0E1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Cli", "Source\Pregel.Cli\Heron.Pregel.Cli.csproj", "{9A115AD2-CCF8-45B1-BCDF-1283561BF66D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Cli", "Source\Pregel\Cli\Heron.Pregel.Cli.csproj", "{9A115AD2-CCF8-45B1-BCDF-1283561BF66D}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject
@@ -25,15 +25,15 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Tests", "Tests
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ClientFramework.Plugins", "ClientFramework.Plugins", "{A6504799-22AB-7421-703C-532C9CDAD5B3}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Plugins", "Source\ClientFramework.Plugins\Heron.ClientFramework.Plugins.csproj", "{FD0AE087-8162-445D-B715-002F6B3256A7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Plugins", "Source\ClientFramework\Plugins\Heron.ClientFramework.Plugins.csproj", "{FD0AE087-8162-445D-B715-002F6B3256A7}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Abstractions", "Source\ClientFramework.Abstractions\Heron.ClientFramework.Abstractions.csproj", "{9F8965AD-16F3-4AE9-B589-BCAB03AE0205}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Abstractions", "Source\ClientFramework\Abstractions\Heron.ClientFramework.Abstractions.csproj", "{9F8965AD-16F3-4AE9-B589-BCAB03AE0205}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Tests", "Tests\Heron.ClientFramework.Tests\Heron.ClientFramework.Tests.csproj", "{D4F1C81B-A052-43E3-B0FB-9EF854A63483}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ClientFramework.Desktop", "ClientFramework.Desktop", "{9E54CFFE-7DBC-F7A3-9E35-18EDAFA72F0F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Desktop", "Source\ClientFramework.Desktop\Heron.ClientFramework.Desktop.csproj", "{6FE9A3AD-9AE9-4CD3-90DA-52976BB42C3B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Desktop", "Source\ClientFramework\Desktop\Heron.ClientFramework.Desktop.csproj", "{6FE9A3AD-9AE9-4CD3-90DA-52976BB42C3B}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "PluginFixtures", "PluginFixtures", "{E3B62D20-0D03-A268-E293-798563A8B908}"
 EndProject
@@ -49,7 +49,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Plugi
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CompatiblePrivate", "Tests\PluginFixtures\CompatiblePrivate\CompatiblePrivate.csproj", "{AF205266-B696-4FAB-BA2C-DCC06AE77E38}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.AutomationTenants", "Source\AutomationTenants\Heron.AutomationTenants.csproj", "{5F41B599-C1FC-4D9B-BF2E-47AA42641D2E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.AutomationTenants", "Source\AutomationTenants\DotNet\Heron.AutomationTenants.csproj", "{5F41B599-C1FC-4D9B-BF2E-47AA42641D2E}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.AutomationTenants.Tests", "Tests\Heron.AutomationTenants.Tests\Heron.AutomationTenants.Tests.csproj", "{292EA7A3-4819-41C0-86F7-659D49680335}"
 EndProject
@@ -57,9 +57,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Client.Host", "Client.Host"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientHost", "Source\Client.Host\Heron.ClientHost.csproj", "{9CCCFB3D-3640-451D-ADC5-11E92A162353}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Plugin.Gallery", "Source\Client.Controls.Gallery.Plugin\Heron.Plugin.Gallery.csproj", "{DA8507C6-0DD4-4DFC-844B-2F786F060EFE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Plugin.Gallery", "Source\ClientControls\Gallery.Plugin\Heron.Plugin.Gallery.csproj", "{DA8507C6-0DD4-4DFC-844B-2F786F060EFE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Avalonia", "Source\Pregel.Avalonia\Heron.Pregel.Avalonia.csproj", "{DE560628-FEF7-4072-BFA8-823A4385ADF1}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Avalonia", "Source\Pregel\Avalonia\Heron.Pregel.Avalonia.csproj", "{DE560628-FEF7-4072-BFA8-823A4385ADF1}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Avalonia.Tests", "Tests\Heron.Pregel.Avalonia.Tests\Heron.Pregel.Avalonia.Tests.csproj", "{EFD64950-2490-40E5-B4C0-CA6D5B037D8D}"
 EndProject

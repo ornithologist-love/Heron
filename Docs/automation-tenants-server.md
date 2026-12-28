@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/AutomationTenants.Server/**, Pack.Server.ps1]
+covers: [Source/AutomationTenants/Server/**, Pack.Server.ps1]
 ---
 
 <a id="automationtenants-server"></a>

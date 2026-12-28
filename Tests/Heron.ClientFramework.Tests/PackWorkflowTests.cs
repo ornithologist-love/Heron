@@ -79,7 +79,7 @@ public sealed class PackWorkflowTests
         [
             "Heron.AutomationTenants", "Heron.ClientControls", "Heron.ClientFramework.Abstractions",
             "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Plugins", "Heron.Core",
-            "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
+            "Heron.Perforce", "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
         ];
         private readonly FrameworkTestDirectory _fixture = new();
         private string Repository => Path.Combine(_fixture.Path, "repository");
@@ -89,7 +89,7 @@ public sealed class PackWorkflowTests
         public PackFixture(string hostApi)
         {
             Write("Version.props", $"<Project><PropertyGroup><Version>{Version}</Version></PropertyGroup></Project>");
-            Write("Source/ClientFramework.Compatibility/Baseline.props", $"""
+            Write("Compatibility/Baseline.props", $"""
                 <Project><PropertyGroup>
                   <HeronContractBaselinePackageVersion>{BaselineVersion}</HeronContractBaselinePackageVersion>
                   <HeronContractBaselineHostApiMajor>{BaselineMajor}</HeronContractBaselineHostApiMajor>

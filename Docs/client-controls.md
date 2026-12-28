@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Client.Controls.Gallery.Plugin/**, Source/Syntax.Native/**]
+covers: [Source/ClientControls/Controls/**, Source/ClientControls/Gallery/**, Source/ClientControls/Gallery.Plugin/**, Source/ClientControls/Syntax.Native/**]
 ---
 
 <a id="clientcontrols-与控件-gallery"></a>
@@ -9,7 +9,7 @@ covers: [Source/Client.Controls/**, Source/Client.Controls.Gallery/**, Source/Cl
 
 `Heron.ClientControls` 承载通用 Avalonia 控件、颜色 Token、语义样式以及自动化工作台的通用布局样式。控件库保持严格的单向依赖：不引用任何产品宿主、业务插件、Pregel 自动化引擎或服务端工程；品牌标识、业务图标、登录状态、页面导航与桌面通知服务均由宿主应用提供。
 
-源码位于 `Source/Client.Controls`，程序集、命名空间与 NuGet 包名统一为 `Heron.ClientControls`。主资源入口为 `Themes/Controls.axaml`，语义样式入口为 `Themes/HeronTheme.axaml`。所有颜色 Token 与组件样式均通过动态资源（`DynamicResource`）同时支持浅色（Light）与深色（Dark）两套主题变体，接入方直接使用语义资源键，无需复制主题定义。
+源码位于 `Source/ClientControls/Controls`，程序集、命名空间与 NuGet 包名统一为 `Heron.ClientControls`。主资源入口为 `Themes/Controls.axaml`，语义样式入口为 `Themes/HeronTheme.axaml`。所有颜色 Token 与组件样式均通过动态资源（`DynamicResource`）同时支持浅色（Light）与深色（Dark）两套主题变体，接入方直接使用语义资源键，无需复制主题定义。
 
 ## 语义样式与控件契约
 
@@ -66,7 +66,7 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## 共享语法着色
 
-`Source/Syntax.Native` 是独立的 Rust Tree-sitter 库。它只接收语言和源码，输出按原始文本定位的有序、互不重叠的 UTF-16 半开区间和语法类别，不访问文件、不返回颜色、不依赖 UI 或产品。路径识别只读取传入字符串。同一份源码可作为 Rust 库直接引用，也可经 `heron_syntax` C ABI 供 .NET 调用；ABI v1 用固定宽度的区间字段和明确的分配／释放接口。
+`Source/ClientControls/Syntax.Native` 是独立的 Rust Tree-sitter 库。它只接收语言和源码，输出按原始文本定位的有序、互不重叠的 UTF-16 半开区间和语法类别，不访问文件、不返回颜色、不依赖 UI 或产品。路径识别只读取传入字符串。同一份源码可作为 Rust 库直接引用，也可经 `heron_syntax` C ABI 供 .NET 调用；ABI v1 用固定宽度的区间字段和明确的分配／释放接口。
 
 `TextCanvas`（通过 `SyntaxFileName` 声明语法文件或扩展名）与 `RenderAsEdit` 的围栏在原生库可用时使用同一语法后端（公开入口 `TextSyntax`）和 Heron 主题角色；AvaloniaEdit 基础模板由 `Themes/Controls.axaml` 统一引入，调用方无需逐控件合并 `Base.xaml`。C# 保有文档与撤销历史；AvaloniaEdit 负责文字布局、输入与绘制。分词在后台进行，编辑、替换 `Document` 或离开控件后过期结果不再应用，Markdown 只为进入视口的代码块发起分词。切换主题不重新分词。原生库不可用、语言不支持或文本超出限制时，有现成托管语法定义则使用它，否则保留纯文本。宿主可以继续使用自己的配色；例如源码差异视图可通过 `TextSyntax` 复用同一份 `heron_syntax` 原生库并保留原有的主题和差异标记。
 
@@ -110,15 +110,15 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## Gallery 边界
 
-`Source/Client.Controls.Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
+`Source/ClientControls/Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
 
 - **按需实例化与内存隔离**：工作台按两级 Tab 组织，切换分类时仅创建当前展示页；离开 Toast 演示页时自动清理已弹出的通知。唯一的综合布局演示页为纯内存驱动的自动化工作台 Mock，不加载真实脚本、参数编辑器、插件或自动化引擎。
 - **双形态交付（独立应用 + 插件包）**：
   - 本地直接启动独立 Gallery（输出至 `Binaries/Heron/Gallery/`）：
     ```powershell
-    dotnet run --project Source/Client.Controls.Gallery --configuration Debug
+    dotnet run --project Source/ClientControls/Gallery --configuration Debug
     ```
-  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Source/Client.Controls.Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
+  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Source/ClientControls/Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
 - **热重载门控**：`Debug` 构建启用原生 AXAML 热重载；`Release` 构建完全剥离 `HotAvalonia` 与运行时 XAML Loader 依赖。
 
 ## 包交付与源码引用

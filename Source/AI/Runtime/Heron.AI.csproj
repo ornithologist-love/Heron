@@ -19,6 +19,6 @@
     <PackageReference Include="Microsoft.Mxc.Sdk" />
     <PackageReference Include="Porta.Pty" />
     <PackageReference Include="ModelContextProtocol.Core" />
-    <ProjectReference Include="../../Pregel/Heron.Pregel.csproj" />
+    <ProjectReference Include="../../Pregel/Core/Heron.Pregel.csproj" />
   </ItemGroup>
 </Project>

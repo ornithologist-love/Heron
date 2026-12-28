@@ -9,11 +9,11 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Pregel.Automation/Heron.Pregel.Automation.csproj" />
-    <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../../Pregel/Automation/Heron.Pregel.Automation.csproj" />
+    <ProjectReference Include="../../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" PrivateAssets="all" />
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
-    <ProjectReference Include="../ClientFramework.Abstractions/Heron.ClientFramework.Abstractions.csproj" />
-    <ProjectReference Include="../Client.Controls/Heron.ClientControls.csproj" />
+    <ProjectReference Include="../Abstractions/Heron.ClientFramework.Abstractions.csproj" />
+    <ProjectReference Include="../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Controls.WebView" />
     <PackageReference Include="CommunityToolkit.Mvvm" />

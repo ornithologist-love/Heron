@@ -1,13 +1,13 @@
 ---
 type: guide
-covers: [Source/Client.Controls.Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework.Abstractions/IClientPluginModule.cs, Source/ClientFramework.Desktop/Runtime/ClientPluginRegistry.cs]
+covers: [Source/ClientControls/Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework/Abstractions/IClientPluginModule.cs, Source/ClientFramework/Desktop/Runtime/ClientPluginRegistry.cs]
 ---
 
 # 客户端插件：规则、写法与装配
 
 客户端插件的交付单元是一个**独立的包目录**：根目录放置 `plugin.json` 清单，内部包含插件主程序集及其私有依赖。宿主应用既不直接引用插件源码，也不扫描任意目录自动加载，而是严格只装配版型（Edition）清单中显式点名的插件 ID。
 
-本篇以控件示例插件 `Source/Client.Controls.Gallery.Plugin` 为例，说明编写与装配客户端插件的完整规范；底层加载与隔离机制见 [ClientFramework 插件模型](client-framework.md)。
+本篇以控件示例插件 `Source/ClientControls/Gallery.Plugin` 为例，说明编写与装配客户端插件的完整规范；底层加载与隔离机制见 [ClientFramework 插件模型](client-framework.md)。
 
 ## 规则
 
@@ -23,8 +23,8 @@ covers: [Source/Client.Controls.Gallery.Plugin/**, Source/Client.Host/**, Source
 一个插件模块只需实现 `IClientPluginModule` 接口：
 
 - **`ConfigureServices`**：向插件私有的 `IServiceCollection` 注册内部服务，该容器与其他插件完全隔离。
-- **`StartAsync` / `StopAsync`**：在 `StartAsync` 中调用 `context.RegisterPage(...)` 注册页面（指定图标名、排序权重 `Order`；若包含原生 WebView 等不可重建视图，可设 `KeepMounted: true`），并在 `StopAsync` 中释放注册句柄。完整代码可直接参考 `Source/Client.Controls.Gallery.Plugin/GalleryModule.cs`。
-- **工程配置与打包输出**：包目录根部的 `plugin.json` 声明 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode`（如 `hot_reload` 或 `restart_required`）及 `modules` 入口列表。项目文件（参考 `Heron.Plugin.Gallery.csproj`）开启 `EnableDynamicLoading`、将共享引用设为不复制，并在构建后自动生成 `plugin.json`。执行 `dotnet build Source/Client.Controls.Gallery.Plugin -c Release` 即可将完整插件包输出至 `Binaries/Heron/Plugins/<id>/<version>/`。
+- **`StartAsync` / `StopAsync`**：在 `StartAsync` 中调用 `context.RegisterPage(...)` 注册页面（指定图标名、排序权重 `Order`；若包含原生 WebView 等不可重建视图，可设 `KeepMounted: true`），并在 `StopAsync` 中释放注册句柄。完整代码可直接参考 `Source/ClientControls/Gallery.Plugin/GalleryModule.cs`。
+- **工程配置与打包输出**：包目录根部的 `plugin.json` 声明 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode`（如 `hot_reload` 或 `restart_required`）及 `modules` 入口列表。项目文件（参考 `Heron.Plugin.Gallery.csproj`）开启 `EnableDynamicLoading`、将共享引用设为不复制，并在构建后自动生成 `plugin.json`。执行 `dotnet build Source/ClientControls/Gallery.Plugin -c Release` 即可将完整插件包输出至 `Binaries/Heron/Plugins/<id>/<version>/`。
 
 ## 侧栏图标
 

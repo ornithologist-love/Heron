@@ -1,6 +1,6 @@
 ---
 type: guide
-covers: [Version.props, Directory.Build.props, Directory.Build.targets, Directory.Packages.props, Pack.ps1, Pack.Server.ps1, Source/ClientFramework.Compatibility/**, LICENSE]
+covers: [Version.props, Directory.Build.props, Directory.Build.targets, Directory.Packages.props, Pack.ps1, Pack.Server.ps1, Compatibility/**, LICENSE]
 ---
 
 <a id="package-workflow"></a>
@@ -23,7 +23,7 @@ Heron 独立于下游宿主应用构建并交付框架包。默认打包输出�
 
 - **统一版本锁定**：`Version.props` 统一定义所有框架包的发布版本号，`Directory.Packages.props` 集中管理外部 NuGet 依赖版本。`Pack.ps1` 在打包前逐项核对各项目的实际 `PackageVersion`，防止个别项目私自覆写版本号导致同批次发布分裂。
 - **稳定的程序集身份**：`AssemblyVersion` 默认保持稳定（如 `1.0.0.0`），不随 NuGet 包版本递增，从而让非破坏性升级无需重编下游插件。但固定程序集版本不能替代重命名兼容——若修改程序集名、命名空间或持久化类型名，仍须在宿主侧显式注册身份迁移映射。
-- **API 兼容基线门禁**：`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 启用 .NET Package Validation，直接与仓内 `Source/ClientFramework.Compatibility` 已提交的基线包比对（无需联网或依赖下游仓库）。
+- **API 兼容基线门禁**：`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 启用 .NET Package Validation，直接与仓内 `Compatibility/` 已提交的基线包比对（无需联网或依赖下游仓库）。
   - 基线包锁定当前 `host_api` 主版本（major）支持的最小契约表面，向后兼容的次版本升级保持该基线不变。
   - **在相同 `host_api` 主版本内严禁添加 API 兼容抑制文件（`ApiCompatSuppressionFile` / `CompatibilitySuppressions.xml`）**；若确需引入经评审的破坏性变更，必须同步提升 `Source/Client.Host/host-api.json` 的主版本号（详见[宿主接口版本](client-framework.md#host-interface-identity)），并在该主版本发布后更新基线包。
 - **Debug 与 Release 符号路径契约**：

@@ -9,7 +9,7 @@ public sealed class ClientControlsBoundaryTests
     [Fact]
     public async Task ControlsHaveNoUpwardProjectOrRuntimeDependencies()
     {
-        using var project = await FrameworkBuild.EvaluateAsync("Source/Client.Controls/Heron.ClientControls.csproj",
+        using var project = await FrameworkBuild.EvaluateAsync("Source/ClientControls/Controls/Heron.ClientControls.csproj",
             FrameworkBuild.CurrentConfiguration, "TargetPath", "-getItem:ProjectReference");
         var source = Path.Combine(FrameworkBuild.RepositoryRoot, "Source");
         foreach (var reference in project.RootElement.GetProperty("Items").GetProperty("ProjectReference").EnumerateArray())

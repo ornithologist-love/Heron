@@ -1,12 +1,11 @@
 **/bin/
 **/obj/
-/Source/Syntax.Native/target/
+/Source/ClientControls/Syntax.Native/target/
 /Binaries/
 /.work/
 /.vs/
 /.idea/
 *.user
 *.nupkg
-!Source/ClientFramework.Compatibility/Baselines/*.nupkg
+!Compatibility/Baselines/*.nupkg
 *.snupkg
-/Source/Syntax.Native/target/

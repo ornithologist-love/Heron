@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Pregel.Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron.Pregel.Avalonia.Tests/**]
+covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron.Pregel.Avalonia.Tests/**]
 ---
 
 # Pregel Avalonia 自动化工作台

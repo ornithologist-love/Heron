@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Heron.Pregel.Cli</PackageId>
+    <AssemblyName>Heron.Pregel.Cli</AssemblyName>
+    <RootNamespace>Heron.Pregel.Cli</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Reusable durable graph execution: Pregel.Cli.</Description>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>heron-pregel</ToolCommandName>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Pregel.Cli/</BaseOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Automation/Heron.Pregel.Automation.csproj" />
+    <EmbeddedResource Include="../Core/**/*.cs" Exclude="../Core/obj/**;../Core/bin/**" LogicalName="api/Heron.Pregel/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../Automation/**/*.cs" Exclude="../Automation/obj/**;../Automation/bin/**" LogicalName="api/Heron.Pregel.Automation/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../Skills/heron-pregel/**/*" LogicalName="skill/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

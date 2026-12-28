@@ -127,14 +127,27 @@ internal static class GalleryCatalog
 
     private static Avalonia.Media.Imaging.Bitmap LoadSampleBitmap()
     {
-        using var source = new SkiaSharp.SKBitmap(76, 40);
-        using var canvas = new SkiaSharp.SKCanvas(source);
-        canvas.Clear(new SkiaSharp.SKColor(43, 62, 105));
-        using var paint = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(252, 199, 117), IsAntialias = true };
-        canvas.DrawCircle(23, 20, 12, paint);
-        canvas.DrawRect(43, 11, 20, 18, paint);
-        using var encoded = source.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        using var stream = encoded.AsStream();
-        return new Avalonia.Media.Imaging.Bitmap(stream);
+        const int width = 76, height = 40;
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var dx = x - 23;
+            var dy = y - 20;
+            var accent = dx * dx + dy * dy <= 12 * 12 || (x >= 43 && x < 63 && y >= 11 && y < 29);
+            var offset = (y * width + x) * 4;
+            pixels[offset] = accent ? (byte)117 : (byte)105;     // B
+            pixels[offset + 1] = accent ? (byte)199 : (byte)62;  // G
+            pixels[offset + 2] = accent ? (byte)252 : (byte)43;  // R
+            pixels[offset + 3] = 255;                             // A
+        }
+        var bitmap = new Avalonia.Media.Imaging.WriteableBitmap(
+            new Avalonia.PixelSize(width, height),
+            new Avalonia.Vector(96, 96),
+            Avalonia.Platform.PixelFormat.Bgra8888,
+            Avalonia.Platform.AlphaFormat.Premul);
+        using var frame = bitmap.Lock();
+        System.Runtime.InteropServices.Marshal.Copy(pixels, 0, frame.Address, pixels.Length);
+        return bitmap;
     }
 }

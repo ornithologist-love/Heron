@@ -9,9 +9,9 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../AutomationTenants/Heron.AutomationTenants.csproj" />
-    <ProjectReference Include="../ClientFramework.Desktop/Heron.ClientFramework.Desktop.csproj" />
-    <ProjectReference Include="../Client.Controls/Heron.ClientControls.csproj" />
+    <ProjectReference Include="../../AutomationTenants/DotNet/Heron.AutomationTenants.csproj" />
+    <ProjectReference Include="../../ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
+    <ProjectReference Include="../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.AvaloniaEdit" />
     <PackageReference Include="CommunityToolkit.Mvvm" />

@@ -40,7 +40,7 @@ function Read-ProjectProperties([string]$Project) {
 
 [xml]$versionFile = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Version.props') -Raw
 $version = [string]$versionFile.Project.PropertyGroup.Version
-[xml]$baseline = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Source/ClientFramework.Compatibility/Baseline.props') -Raw
+[xml]$baseline = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Compatibility/Baseline.props') -Raw
 $baselineVersion = [string]$baseline.Project.PropertyGroup.HeronContractBaselinePackageVersion
 $baselineMajor = [int]$baseline.Project.PropertyGroup.HeronContractBaselineHostApiMajor
 $hostApi = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Source/Client.Host/host-api.json') -Raw | ConvertFrom-Json).host_api

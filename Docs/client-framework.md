@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/ClientFramework.Plugins/**, Source/ClientFramework.Abstractions/**, Source/ClientFramework.Desktop/**, Source/Client.Host/**]
+covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Abstractions/**, Source/ClientFramework/Desktop/**, Source/Client.Host/**]
 ---
 
 <a id="clientframework-plugin-model"></a>
@@ -130,7 +130,7 @@ Heron.App 使用同一个 `ShellWindow` 承载 Pregel 自动化工作台和原�
 - **主次版本匹配规则**：插件在 `plugin.json` 中声明其所需的最低 `host_api`。仅当**宿主与插件的 `major` 完全相同，且宿主的 `minor` 不低于插件声明的 `minor`** 时才允许加载；格式非法、主版本不同或宿主次版本过低均在激活前被拒绝，并明确报告所需版本与当前版本。
 - **何时升 minor vs 何时升 major**：新增可选能力、新增共享程序集或带默认实现的接口成员属于向后兼容演进，递增 `minor`，已有插件无需重编；删除或重命名公开类型/成员、修改方法签名、新增抽象接口成员或改变契约语义属于破坏性变更，必须递增 `major`。
 - **锁文件与缓存失效**：组装锁文件统一写入规范化的 `major.minor`；组装缓存指纹同时纳入规范化后的 `host_api` 与依赖解析器实现版本，确保宿主升级接口版本后不会误复用旧版组装缓存。
-- **打包期 API 基线校验门禁**：在执行 `Pack.ps1` 打包时，`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 会强制对比 `Source/ClientFramework.Compatibility` 中已提交的发布基线包。**在相同 `host_api` 主版本（major）内严禁使用 `ApiCompatSuppressionFile` 抑制兼容性报错**；确需引入破坏性变更时，必须先提升 `host_api` 主版本并逐条审查抑制项，在该主版本发布后更新基线包。
+- **打包期 API 基线校验门禁**：在执行 `Pack.ps1` 打包时，`Heron.ClientFramework.Abstractions` 与 `Heron.ClientControls` 会强制对比 `Compatibility/` 中已提交的发布基线包。**在相同 `host_api` 主版本（major）内严禁使用 `ApiCompatSuppressionFile` 抑制兼容性报错**；确需引入破坏性变更时，必须先提升 `host_api` 主版本并逐条审查抑制项，在该主版本发布后更新基线包。
 
 <a id="shared-assembly-compatibility"></a>
 

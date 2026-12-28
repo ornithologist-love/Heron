@@ -27,7 +27,7 @@ Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可�
   ```
 - **启动控件 Gallery 工作台**：
   ```powershell
-  dotnet run --project Source/Client.Controls.Gallery --configuration Debug
+  dotnet run --project Source/ClientControls/Gallery --configuration Debug
   ```
 - **使用独立宿主打开真实自动化工作台并装载示例脚本**：
   ```powershell
@@ -40,4 +40,4 @@ Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 8 可�
 
 快速上手示例可参考 [Hello 示例图](Examples/Pregel/hello/Hello.csx)、[人工审核示例图](Examples/Pregel/review/Review.csx)、[Pregel 编写范式](Docs/pregel-authoring.md) 或 [Pregel 技能指南](Skills/heron-pregel/SKILL.md)。
 
-Heron 采用 [MIT 许可证](LICENSE)开源；改编的第三方控件与图标声明见 [第三方开源声明](Source/Client.Controls/THIRD-PARTY-NOTICES.md)。
+Heron 采用 [MIT 许可证](LICENSE)开源；改编的第三方控件与图标声明见 [第三方开源声明](Source/ClientControls/Controls/THIRD-PARTY-NOTICES.md)。
