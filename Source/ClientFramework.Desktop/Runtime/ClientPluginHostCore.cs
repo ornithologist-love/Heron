@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Heron.ClientFramework.Plugins;
 
 namespace Heron.ClientFramework.Runtime;
@@ -23,7 +23,7 @@ public sealed record ClientPluginHostText
 
 public sealed record ClientPluginHostOptions
 {
-    /// <summary>Directory holding <c>plugins/builtin</c>, <c>edition.json</c> and <c>host-api.json</c>.</summary>
+    /// <summary>Directory holding one <c>&lt;id&gt;</c> directory per built-in plugin, <c>edition.json</c> and <c>host-api.json</c>.</summary>
     public required string BaseDirectory { get; init; }
 
     /// <summary>Per-user root for installed versions and enablement choices, one subdirectory per edition.</summary>
@@ -127,10 +127,8 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     {
         var discoverSw = System.Diagnostics.Stopwatch.StartNew();
         await progress.ReportAndYieldAsync("正在解析插件清单与版本策略…", 0.14);
-        var root = Path.Combine(_options.BaseDirectory, "plugins", "builtin");
-        var builtin = Directory.Exists(root)
-            ? Directory.EnumerateFiles(root, "plugin.json", SearchOption.AllDirectories).Select(PluginPackage.Read).ToArray()
-            : [];
+        var builtin = PluginEditionPackaging.BuiltinDirectories(_options.BaseDirectory)
+            .Select(d => PluginPackage.Read(Path.Combine(d, "plugin.json"))).ToArray();
         var editionPath = Path.Combine(_options.BaseDirectory, "edition.json");
         if (builtin.Length == 0 && !File.Exists(editionPath))
             throw new InvalidDataException(_options.Text.NotAssembled);

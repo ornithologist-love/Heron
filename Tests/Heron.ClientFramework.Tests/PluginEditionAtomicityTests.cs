@@ -147,7 +147,7 @@ public sealed class PluginEditionAtomicityTests
     }
 
     private static string InstalledPayload(string destination, PluginPackage package) =>
-        Path.Combine(destination, "plugins", "builtin", package.Manifest.Id, package.Manifest.Version, Payload);
+        Path.Combine(destination, package.Manifest.Id, Payload);
 
     private static Dictionary<string, byte[]> ReadDelivery(string destination) =>
         Directory.EnumerateFiles(destination, "*", SearchOption.AllDirectories)

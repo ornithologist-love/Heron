@@ -41,18 +41,13 @@ public static class PluginEditionAssembler
     private static void Commit(string stagingRoot, string destinationRoot, string backupRoot)
     {
         string[] generatedFiles = ["edition.json", "plugins.lock.json"];
-        var stagedPluginRoot = Path.Combine(stagingRoot, "plugins", "builtin");
-        var destinationPluginRoot = Path.Combine(destinationRoot, "plugins", "builtin");
-        var backupPluginRoot = Path.Combine(backupRoot, "plugins", "builtin");
+        var staged = PluginEditionPackaging.BuiltinDirectories(stagingRoot).Select(Path.GetFileName).ToArray();
+        var previous = PluginEditionPackaging.BuiltinDirectories(destinationRoot).Select(Path.GetFileName).ToArray();
         Directory.CreateDirectory(backupRoot);
 
         try
         {
-            if (Directory.Exists(destinationPluginRoot))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(backupPluginRoot)!);
-                Directory.Move(destinationPluginRoot, backupPluginRoot);
-            }
+            foreach (var id in previous) Directory.Move(Path.Combine(destinationRoot, id!), Path.Combine(backupRoot, id!));
 
             foreach (var name in generatedFiles)
             {
@@ -61,18 +56,15 @@ public static class PluginEditionAssembler
                     File.Move(current, Path.Combine(backupRoot, name));
             }
 
-            if (Directory.Exists(stagedPluginRoot))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destinationPluginRoot)!);
-                Directory.Move(stagedPluginRoot, destinationPluginRoot);
-            }
+            foreach (var id in staged) Directory.Move(Path.Combine(stagingRoot, id!), Path.Combine(destinationRoot, id!));
 
             foreach (var name in generatedFiles)
                 File.Move(Path.Combine(stagingRoot, name), Path.Combine(destinationRoot, name));
         }
         catch
         {
-            TryDeleteDirectory(destinationPluginRoot);
+            foreach (var id in staged)
+                if (!Directory.Exists(Path.Combine(stagingRoot, id!))) TryDeleteDirectory(Path.Combine(destinationRoot, id!));
             foreach (var name in generatedFiles)
             {
                 var current = Path.Combine(destinationRoot, name);
@@ -80,11 +72,8 @@ public static class PluginEditionAssembler
                     File.Delete(current);
             }
 
-            if (Directory.Exists(backupPluginRoot))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(destinationPluginRoot)!);
-                Directory.Move(backupPluginRoot, destinationPluginRoot);
-            }
+            foreach (var id in previous)
+                if (Directory.Exists(Path.Combine(backupRoot, id!))) Directory.Move(Path.Combine(backupRoot, id!), Path.Combine(destinationRoot, id!));
 
             foreach (var name in generatedFiles)
             {

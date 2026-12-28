@@ -223,7 +223,7 @@ public sealed class PluginHostStartupTests : IDisposable
     {
         foreach (var manifest in others.Prepend(primary))
         {
-            var path = Path.Combine(AppDirectory, "plugins", "builtin", manifest.Id);
+            var path = Path.Combine(AppDirectory, manifest.Id);
             Directory.CreateDirectory(path);
             File.WriteAllText(Path.Combine(path, manifest.Modules[0].Assembly), "fixture");
             File.WriteAllText(Path.Combine(path, "plugin.json"), JsonSerializer.Serialize(manifest, ManifestJson));

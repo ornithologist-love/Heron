@@ -5,6 +5,10 @@ namespace Heron.ClientFramework.Plugins;
 
 public static partial class PluginEditionPackaging
 {
+    /// <summary>Built-in plugins sit directly under the product root as &lt;root&gt;/&lt;id&gt;.</summary>
+    public static string[] BuiltinDirectories(string root) => Directory.Exists(root)
+        ? Directory.EnumerateDirectories(root).Where(d => File.Exists(Path.Combine(d, "plugin.json"))).ToArray() : [];
+
     /// <summary>Writes only the pinned dependency closure to a fresh destination. Never deletes an existing payload.</summary>
     public static PluginEditionLock Copy(
         PluginEdition edition,
@@ -23,15 +27,14 @@ public static partial class PluginEditionPackaging
         if (plan.Candidates.Any(p => root.Equals(p.Directory, StringComparison.OrdinalIgnoreCase)
             || root.StartsWith(p.Directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Edition output cannot be inside a source plugin.");
-        var pluginRoot = Path.Combine(root, "plugins", "builtin");
         var hostRoot = hostDirectory == null ? root : Path.GetFullPath(hostDirectory);
         var policyPath = Path.Combine(hostRoot, "host-api.json");
         var policy = File.Exists(policyPath) ? PluginHostPolicy.Read(policyPath) : null;
-        if (Directory.Exists(pluginRoot) && Directory.EnumerateFileSystemEntries(pluginRoot).Any())
+        if (plan.Selected.Any(p => Path.Exists(Path.Combine(root, p.Manifest.Id))))
             throw new InvalidOperationException("Plugin destination must be empty to prevent mixed editions.");
         foreach (var package in plan.Selected)
         {
-            var target = Path.Combine(pluginRoot, package.Manifest.Id, package.Manifest.Version);
+            var target = Path.Combine(root, package.Manifest.Id);
             foreach (var file in Directory.EnumerateFiles(package.Directory, "*", SearchOption.AllDirectories))
             {
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Plugin source links are not supported.");

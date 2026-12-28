@@ -34,7 +34,7 @@ public static class PluginEditionAssemblyCache
     private static string InputDigest(PluginEdition edition, IReadOnlyList<PluginPackage> packages, string hostRoot, IPluginFileFilter? fileFilter, string hostApi)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendText(hash, "plugin-assembly-v4:" + PluginHostApiVersion.Parse(hostApi) + ":" + fileFilter?.Fingerprint);
+        AppendText(hash, "plugin-assembly-v5:" + PluginHostApiVersion.Parse(hostApi) + ":" + fileFilter?.Fingerprint);
         AppendText(hash, edition.ToJson());
         AppendFile(hash, "assembler", typeof(PluginEditionAssembler).Assembly.Location);
         AppendOptionalFile(hash, "host-api", Path.Combine(hostRoot, "host-api.json"));
@@ -63,10 +63,8 @@ public static class PluginEditionAssemblyCache
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendFile(hash, "edition.json", Path.Combine(root, "edition.json"));
         AppendFile(hash, "plugins.lock.json", Path.Combine(root, "plugins.lock.json"));
-        var builtin = Path.Combine(root, "plugins", "builtin");
-        AppendText(hash, Directory.Exists(builtin) ? "plugins-present" : "plugins-absent");
-        if (Directory.Exists(builtin))
-            foreach (var file in Files(builtin))
+        foreach (var plugin in PluginEditionPackaging.BuiltinDirectories(root).Order(StringComparer.Ordinal))
+            foreach (var file in Files(plugin))
                 AppendFile(hash, Path.GetRelativePath(root, file).Replace('\\', '/'), file);
         return Convert.ToHexString(hash.GetHashAndReset());
     }
