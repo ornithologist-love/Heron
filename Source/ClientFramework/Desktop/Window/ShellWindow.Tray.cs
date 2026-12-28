@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Heron.ClientFramework.Infrastructure;
 
 namespace Heron.ClientFramework.Shell;
 
@@ -57,7 +58,7 @@ public partial class ShellWindow
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
                 desktop.Windows.Any(window => window.IsVisible)) return;
 
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            HostMemoryReclaimer.TryCompact();
             using var process = Process.GetCurrentProcess();
             if (!EmptyWorkingSet(process.Handle)) trimFailed?.Invoke(Marshal.GetLastWin32Error());
         }

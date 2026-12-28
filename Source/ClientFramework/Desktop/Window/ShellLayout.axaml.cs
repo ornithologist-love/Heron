@@ -43,6 +43,28 @@ public sealed partial class ShellLayout : UserControl
     internal Popup UserMenu => SidebarPanel.UserMenu;
     internal void RemoveCachedPage(object page) => NativePageHost.RemovePage(page);
     internal void ClearCachedPages() => NativePageHost.Clear();
+    internal int ReleaseHiddenPages(object? protectedPage) => NativePageHost.ReleaseHiddenPages(protectedPage);
+    internal void ConfigureNativePageCache(int capacity, TimeSpan timeout)
+    {
+        NativePageHost.CacheCapacity = capacity;
+        NativePageHost.IdleTimeout = timeout;
+    }
+
+    internal void ObservePageReadiness()
+    {
+        _window.PropertyChanged += (_, change) =>
+        {
+            if (change.Property != ShellWindow.SelectedNavigationItemProperty ||
+                _window.SelectedNavigationItem is not NavigationItemViewModel item) return;
+            Avalonia.Automation.AutomationProperties.SetItemStatus(PinButton, "");
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(_window.SelectedNavigationItem, item)) return;
+                var kind = _window.PageContent == null ? "mounted" : NativePageHost.LastActivationWasWarm ? "warm" : "cold";
+                Avalonia.Automation.AutomationProperties.SetItemStatus(PinButton, $"{item.PageKey}|{kind}");
+            }, DispatcherPriority.Loaded);
+        };
+    }
 
     private ShellState? _attached;
     private void ItemsChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

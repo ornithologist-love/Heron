@@ -12,6 +12,8 @@
     <Border.Styles>
         <Style Selector="ListBox#NavigationList ListBoxItem" x:DataType="shell:NavigationItemViewModel">
             <Setter Property="IsVisible" Value="{Binding IsListed}" />
+            <Setter Property="AutomationProperties.AutomationId" Value="{Binding PageKey, StringFormat='nav:{0}'}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
         </Style>
     </Border.Styles>
     <Border.Transitions>
@@ -81,7 +83,7 @@
         </Border>
         <shell:SidebarActionButton DockPanel.Dock="Top" DataContext="{Binding $parent[shell:ShellWindow].SidebarAction}" />
         <ContentPresenter DockPanel.Dock="Top" Content="{Binding $parent[shell:ShellWindow].SidebarHeader}" />
-        <Button DockPanel.Dock="Top" Margin="6,4,6,0" Padding="10,0" Height="28" CornerRadius="7"
+        <Button DockPanel.Dock="Top" AutomationProperties.AutomationId="NavigationGroup" Margin="6,4,6,0" Padding="10,0" Height="28" CornerRadius="7"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                 Background="Transparent" Foreground="{DynamicResource FgMetaBrush}" Cursor="Hand"
                 IsVisible="{Binding $parent[shell:ShellWindow].State.HasNavigationGroup}"

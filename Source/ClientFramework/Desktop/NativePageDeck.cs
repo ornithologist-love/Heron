@@ -35,6 +35,7 @@ public sealed class NativePageDeck : Grid
     private object? _emptyWorkspaceKey;
     private long _visit;
     private bool _attached, _trimQueued;
+    internal bool LastActivationWasWarm { get; private set; }
 
     public NativePageDeck() : this(TimeProvider.System) { }
 
@@ -96,7 +97,8 @@ public sealed class NativePageDeck : Grid
     private void SyncActivePage()
     {
         var active = ActivePage;
-        if (active != null && !_views.TryGetValue(active, out _))
+        LastActivationWasWarm = active != null && _views.ContainsKey(active);
+        if (active != null && !LastActivationWasWarm)
         {
             // Build before hiding the old view, in the same UI turn; no empty render frame between them.
             var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -203,6 +205,34 @@ public sealed class NativePageDeck : Grid
         if (!hasHidden) return;
         _sweepTimer.Interval = delay;
         _sweepTimer.Start();
+    }
+
+    internal int ReleaseHiddenPages(object? protectedPage = null)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        var released = 0;
+        foreach (var (key, entry) in _views.ToArray())
+        {
+            if (ReferenceEquals(key, ActivePage) || ReferenceEquals(key, protectedPage) || entry.HiddenSince == null ||
+                entry.View.IsVisible || !_views.ContainsKey(key)) continue;
+            try
+            {
+                if (key is PluginPageViewModel plugin)
+                {
+                    if (plugin.TryReleaseInactiveView(fromCache: true)) released++;
+                }
+                else if (key is not Control && CanReleaseCachedView(entry.View, defaultValue: true))
+                {
+                    RemovePage(key);
+                    released++;
+                }
+            }
+            catch (Exception error)
+            {
+                Serilog.Log.ForContext<NativePageDeck>().Warning(error, "Hidden native page release failed");
+            }
+        }
+        return released;
     }
 
     private Control? BuildView(object page)

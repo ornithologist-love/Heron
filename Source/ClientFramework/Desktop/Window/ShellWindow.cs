@@ -204,6 +204,15 @@ public partial class ShellWindow : Window
     /// <summary>Clears all cached native page views from the shell deck.</summary>
     public void ClearCachedPages() => _layout.ClearCachedPages();
 
+    /// <summary>Release all rebuildable hidden pages on the UI thread without changing navigation.</summary>
+    protected int ReleaseHiddenNativePages(object? protectedPage = null) => _layout.ReleaseHiddenPages(protectedPage);
+
+    /// <summary>Configure how many rebuildable pages the shell retains and how long hidden pages stay warm.</summary>
+    protected void ConfigureNativePageCache(int capacity, TimeSpan timeout) => _layout.ConfigureNativePageCache(capacity, timeout);
+
+    /// <summary>Opt in to reporting selected-page readiness and cache hits through the shell automation peer.</summary>
+    protected void ObservePageReadiness() => _layout.ObservePageReadiness();
+
     /// <summary>Raised while a pinned sidebar entry is dragged over another; the host moves it in its list.</summary>
     public event Action<object, object>? NavigationItemMoved;
 

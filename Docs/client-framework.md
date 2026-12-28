@@ -72,6 +72,10 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `ShellWindow` 在 Windows 上隐藏时保留正常或最大化状态。宿主可通过 `EnableTraySleep` 设置隐藏后的休眠延迟和页面挂起、恢复回调。重新显示会取消等待，关闭会解除计时器。只有所有窗口都隐藏时才回收工作集。
 
+### 宿主内存预算
+
+`HostMemoryBudget` 以进程私有提交（`PrivateUsage`，不是工作集）为门槛，后台采样；读数失败安全跳过。达到阈值后，最近输入只能推迟到有限期限。先在 UI 线程释放可重建的隐藏页（不触及活动页、不越过释放保护），之后做一次压缩 GC。冷却期内只有私有提交较上次回收后的读数达到增长门槛才提前重试。预算只触发回收，不限制分配；托盘和其他机会性回收共享进程内互斥。
+
 最小窗口只需 `new ShellWindow { Title = "Example", PageContent = view }`。未设置 `TitleContent` 时显示窗口标题。没有导航项、侧栏内容、主操作或用户信息时，侧栏和折叠按钮隐藏，正文不预留左边距。没有状态项和底栏内容时，底栏不占高度。集合由空变为非空时布局同步更新。
 
 `ShellSidecar` 由窗口托管，组合 `SidebarAction` 主操作、`SidebarHeader` 自定义头部、`NavigationItems` 工具列表、`SidebarContent` 工作区和底部用户菜单。设置 `NavigationItemViewModel.IsListed = false` 可隐藏重复入口，同时保留程序选中能力。对于可观察导航集合，订阅 `NavigationReordered` 即可启用框架拖排，宿主用 `SidebarOrder.Merge` 保存页面键，重新加载时用 `SidebarOrder.Apply` 恢复。提供 `NavigationItemMoved` 时由宿主接管移动。

@@ -66,6 +66,32 @@ public sealed class NativePageDeckTests
     }
 
     [Fact]
+    public void PressureReleasesHiddenPagesEvenWithinCapacityAndHonorsGuards()
+    {
+        var deck = Create(new Clock());
+        var guarded = Select(deck, new Page { Busy = true });
+        var ordinary = Select(deck, new Page());
+        var current = Select(deck, new Page());
+        Assert.Equal(1, deck.ReleaseHiddenPages());
+        Assert.DoesNotContain(ordinary, deck.Children);
+        Assert.Contains(guarded, deck.Children);
+        Assert.Contains(current, deck.Children);
+    }
+
+    [Fact]
+    public void PressurePreservesTheSelectedPageWhileTheWholeDeckIsHidden()
+    {
+        var deck = Create(new Clock());
+        var other = Select(deck, new Page());
+        var selected = new Page();
+        var selectedView = Select(deck, selected);
+        deck.ActivePage = null;
+        Assert.Equal(1, deck.ReleaseHiddenPages(selected));
+        Assert.DoesNotContain(other, deck.Children);
+        Assert.Same(selectedView, Assert.Single(deck.Children));
+    }
+
+    [Fact]
     public void RebuildKeepsModelStateAndReleasesOldDataContext()
     {
         var deck = Create(new Clock(), 1);
