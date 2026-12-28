@@ -5,6 +5,102 @@
     <!-- Window chrome and menu surfaces: title bar buttons, theme switch, self-drawn popup cards,
          menu card entries, avatars and flat status badges. Colors come from ColorTokens. -->
 
+    <Styles.Resources>
+        <ControlTheme x:Key="HeronTitleBarButtonTheme" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style Selector="^.titleBarButton">
+                <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="Height" Value="24" />
+                <Setter Property="MinHeight" Value="24" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{DynamicResource FgDefaultBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style Selector="^.titleBarButton /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
+                <Setter Property="CornerRadius" Value="12" />
+            </Style>
+            <Style Selector="^.titleBarButton:pointerover /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+            </Style>
+            <Style Selector="^.titleBarButton:pressed /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+            </Style>
+            <!-- Borderless square variant for a single icon (e.g. sidebar pin). -->
+            <Style Selector="^.titleBarButton.iconOnly">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Width" Value="22" />
+                <Setter Property="Height" Value="22" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+            <Style Selector="^.titleBarButton.iconOnly /template/ ContentPresenter">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+            <Style Selector="^.titleBarButton.iconOnly:pointerover /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource NavHoverBgBrush}" />
+            </Style>
+            <Style Selector="^.titleBarButton.iconOnly:pressed /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource NavSelectedBgBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="HeronMenuCardItemTheme" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style Selector="^.menuCardItem">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Cursor" Value="Hand" />
+            </Style>
+            <Style Selector="^.menuCardItem /template/ ContentPresenter">
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+            <Style Selector="^.menuCardItem:pointerover /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource NavHoverBgBrush}" />
+            </Style>
+            <Style Selector="^.menuCardItem:pressed /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource NavSelectedBgBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="HeronThemeSwitchTheme" TargetType="ToggleSwitch" BasedOn="{StaticResource {x:Type ToggleSwitch}}">
+            <Style Selector="^.themeSwitch /template/ Border#SwitchBackgroundBorder">
+                <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffBrush}" />
+            </Style>
+            <Style Selector="^.themeSwitch:unchecked /template/ Border#SwitchBackgroundBorder, ^.themeSwitch:unchecked:pointerover /template/ Border#SwitchBackgroundBorder, ^.themeSwitch:unchecked:pressed /template/ Border#SwitchBackgroundBorder">
+                <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffBrush}" />
+            </Style>
+            <Style Selector="^.themeSwitch:checked /template/ Border#SwitchBackgroundBorder, ^.themeSwitch:checked:pointerover /template/ Border#SwitchBackgroundBorder, ^.themeSwitch:checked:pressed /template/ Border#SwitchBackgroundBorder">
+                <Setter Property="Background" Value="{DynamicResource ThemeSwitchOnBrush}" />
+            </Style>
+            <Style Selector="^.themeSwitch /template/ Border#SwitchKnobIndicator">
+                <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffKnobBrush}" />
+            </Style>
+            <Style Selector="^.themeSwitch:checked /template/ Border#SwitchKnobIndicator">
+                <Setter Property="Background" Value="{DynamicResource ThemeSwitchOnKnobBrush}" />
+            </Style>
+        </ControlTheme>
+    </Styles.Resources>
+
     <!-- A popup host has no rounded corners; any opaque fill would leak around a rounded card. -->
     <Style Selector="PopupRoot">
         <Setter Property="Background" Value="Transparent" />
@@ -22,70 +118,12 @@
 
     <!-- Title bar capsule (icon + short label). -->
     <Style Selector="Button.titleBarButton">
-        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
-        <Setter Property="Padding" Value="8,0" />
-        <Setter Property="Height" Value="24" />
-        <Setter Property="MinHeight" Value="24" />
-        <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="{DynamicResource FgDefaultBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="Button.titleBarButton /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-        <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
-        <Setter Property="CornerRadius" Value="12" />
-    </Style>
-    <Style Selector="Button.titleBarButton:pointerover /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-    </Style>
-    <Style Selector="Button.titleBarButton:pressed /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
-    </Style>
-    <!-- Borderless square variant for a single icon (e.g. sidebar pin). -->
-    <Style Selector="Button.titleBarButton.iconOnly">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="Width" Value="22" />
-        <Setter Property="Height" Value="22" />
-        <Setter Property="MinHeight" Value="0" />
-        <Setter Property="CornerRadius" Value="6" />
-    </Style>
-    <Style Selector="Button.titleBarButton.iconOnly /template/ ContentPresenter">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="CornerRadius" Value="6" />
-    </Style>
-    <Style Selector="Button.titleBarButton.iconOnly:pointerover /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource NavHoverBgBrush}" />
-    </Style>
-    <Style Selector="Button.titleBarButton.iconOnly:pressed /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource NavSelectedBgBrush}" />
+        <Setter Property="Theme" Value="{StaticResource HeronTitleBarButtonTheme}" />
     </Style>
 
     <!-- Light/dark switch: track and knob use the four ThemeSwitch tokens in every state. -->
-    <Style Selector="ToggleSwitch.themeSwitch /template/ Border#SwitchBackgroundBorder">
-        <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffBrush}" />
-    </Style>
-    <Style Selector="ToggleSwitch.themeSwitch:unchecked /template/ Border#SwitchBackgroundBorder, ToggleSwitch.themeSwitch:unchecked:pointerover /template/ Border#SwitchBackgroundBorder, ToggleSwitch.themeSwitch:unchecked:pressed /template/ Border#SwitchBackgroundBorder">
-        <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffBrush}" />
-    </Style>
-    <Style Selector="ToggleSwitch.themeSwitch:checked /template/ Border#SwitchBackgroundBorder, ToggleSwitch.themeSwitch:checked:pointerover /template/ Border#SwitchBackgroundBorder, ToggleSwitch.themeSwitch:checked:pressed /template/ Border#SwitchBackgroundBorder">
-        <Setter Property="Background" Value="{DynamicResource ThemeSwitchOnBrush}" />
-    </Style>
-    <Style Selector="ToggleSwitch.themeSwitch /template/ Border#SwitchKnobIndicator">
-        <Setter Property="Background" Value="{DynamicResource ThemeSwitchOffKnobBrush}" />
-    </Style>
-    <Style Selector="ToggleSwitch.themeSwitch:checked /template/ Border#SwitchKnobIndicator">
-        <Setter Property="Background" Value="{DynamicResource ThemeSwitchOnKnobBrush}" />
+    <Style Selector="ToggleSwitch.themeSwitch">
+        <Setter Property="Theme" Value="{StaticResource HeronThemeSwitchTheme}" />
     </Style>
 
     <!-- Self-drawn popup card; the 20px margin leaves room for the shadow. -->
@@ -101,26 +139,9 @@
 
     <!-- Menu card entry. -->
     <Style Selector="Button.menuCardItem">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="10,0" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="MinHeight" Value="0" />
-        <Setter Property="CornerRadius" Value="6" />
-        <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
-        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Theme" Value="{StaticResource HeronMenuCardItemTheme}" />
     </Style>
-    <Style Selector="Button.menuCardItem /template/ ContentPresenter">
-        <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.menuCardItem:pointerover /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource NavHoverBgBrush}" />
-    </Style>
-    <Style Selector="Button.menuCardItem:pressed /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource NavSelectedBgBrush}" />
-    </Style>
+
     <Style Selector="Button.menuCardItem fi|FluentIcon.menuCardIcon">
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
     </Style>

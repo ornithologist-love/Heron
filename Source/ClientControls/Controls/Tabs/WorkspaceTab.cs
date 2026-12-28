@@ -40,6 +40,10 @@ public sealed class WorkspaceTab : Border
 
     public WorkspaceTab(string title)
     {
+        Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Heron.ClientControls/"))
+        {
+            Source = new Uri("avares://Heron.ClientControls/Themes/WorkspaceTabs.axaml"),
+        });
         Title = title;
         Classes.Add("workspaceTab");
         var label = new Grid { ColumnDefinitions = new("Auto,Auto,Auto"), Children = { statusDot, caption, detail } };

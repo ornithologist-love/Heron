@@ -82,6 +82,28 @@ public sealed class ClientControlsAuditTests
         });
     }
 
+    [Fact]
+    [Anchor("Docs/client-controls.md#语义样式与控件契约")]
+    public void SemanticRolesFollowThemeChangesOnExistingControls()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var label = new TextBlock { Text = "Sample", Classes = { "textSectionTitle" } };
+        var button = new Button { Content = "Sample", Classes = { "contentButton", "buttonPrimary" }, Transitions = null };
+        var card = new Border { Classes = { "card" }, Child = new StackPanel { Children = { label, button } } };
+        WithTheme(card, false, window =>
+        {
+            foreach (var variant in new[] { ThemeVariant.Light, ThemeVariant.Dark, ThemeVariant.Light })
+            {
+                window.RequestedThemeVariant = variant;
+                window.UpdateLayout();
+                Assert.Same(Brush(card, "CardBgBrush"), card.Background);
+                Assert.Same(Brush(label, "TextPrimaryBrush"), label.Foreground);
+                Assert.Same(Brush(button, "ButtonPrimaryBrush"), button.Background);
+                Assert.Same(button.Background, button.GetVisualDescendants().OfType<ContentPresenter>().First().Background);
+            }
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
