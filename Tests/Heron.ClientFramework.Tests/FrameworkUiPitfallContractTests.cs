@@ -1,5 +1,7 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Presenters;
@@ -22,6 +24,44 @@ namespace Heron.ClientFramework.Tests;
 [Collection(nameof(ShellWindowTests))]
 public sealed class FrameworkUiPitfallContractTests
 {
+    [Fact]
+    [Anchor("Docs/client-framework.md#shell-window")]
+    public void ReplacingObservedContentReleasesTheOldAutomationSubtree()
+    {
+        var observed = new ContentPresenter();
+        var untouched = new ContentPresenter();
+        var panel = new StackPanel { Children = { observed, untouched } };
+        WithThemedWindow(() => new ShellWindow { PageContent = panel }, window =>
+        {
+            var old = ReplaceContent(observed, window, observe: true);
+            ReplaceContent(untouched, window, observe: false);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            // Reading GetChildren here would itself release the stale subtree.
+            GC.Collect();
+            Assert.False(old.IsAlive);
+            Assert.Null(ControlAutomationPeer.FromElement(untouched));
+            var peer = ControlAutomationPeer.FromElement(observed)!;
+            var child = Assert.Single(peer.GetChildren());
+            Assert.Same(observed.Child, Assert.IsAssignableFrom<ControlAutomationPeer>(child).Owner);
+        });
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference ReplaceContent(ContentPresenter host, Window window, bool observe)
+        {
+            var old = new Border();
+            host.Content = old;
+            host.UpdateChild();
+            window.UpdateLayout();
+            if (observe)
+                Assert.Single(ControlAutomationPeer.CreatePeerForElement(host)!.GetChildren());
+            host.Content = new Border();
+            host.UpdateChild();
+            return new WeakReference(old);
+        }
+    }
+
     [Fact]
     [Anchor("Docs/client-controls.md#语义样式与控件契约")]
     public void FocusSelectionAndTabResourcesFollowAccentAcrossThemeChanges()
