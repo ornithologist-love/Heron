@@ -43,8 +43,8 @@ Heron 独立于下游宿主应用构建并交付框架包。默认打包输出�
   pwsh -File ./Pack.ps1
   ```
   仅构建 .NET NuGet 包可使用 `pwsh -File ./Pack.ps1 -NuGetOnly`；仅构建 Go 租户控制服务归档可使用 `pwsh -File ./Pack.ps1 -ServerOnly`。
-- **同步九个核心包到指定包源（`-Feed`）**：
-  默认输出目录接收全部可打包项目（含 `Heron.Pregel.Cli`）；若指定 `-Feed`，脚本会将 `FeedPackageIds` 列出的 9 个核心消费库（`Heron.Core`、`Heron.ClientControls`、`Heron.ClientFramework.Plugins`、`Heron.ClientFramework.Abstractions`、`Heron.ClientFramework.Desktop`、`Heron.Pregel`、`Heron.Pregel.Automation`、`Heron.Pregel.Avalonia`、`Heron.AutomationTenants`）同步复制到该包源目录（相对路径始终以 Heron 仓根为基准解析）。主仓开发构建不使用这些包，包源只供发布线使用：
+- **同步核心包到指定包源（`-Feed`）**：
+  默认输出目录接收全部可打包项目（含 `Heron.Pregel.Cli`）；若指定 `-Feed`，脚本会将 `FeedPackageIds` 列出的核心消费库（`Heron.Core`、`Heron.ClientControls`、`Heron.ClientFramework.Plugins`、`Heron.ClientFramework.Packaging`、`Heron.ClientFramework.Abstractions`、`Heron.ClientFramework.Desktop`、`Heron.Perforce`、`Heron.Pregel`、`Heron.Pregel.Automation`、`Heron.Pregel.Avalonia`、`Heron.AutomationTenants`）同步复制到该包源目录（相对路径始终以 Heron 仓根为基准解析）。主仓开发构建不使用这些包，包源只供发布线使用：
   ```powershell
   pwsh -File ./Pack.ps1 -Feed <包源目录>
   ```

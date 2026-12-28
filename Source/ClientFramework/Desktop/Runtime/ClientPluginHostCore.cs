@@ -121,7 +121,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     {
         var discoverSw = System.Diagnostics.Stopwatch.StartNew();
         await progress.ReportAndYieldAsync("正在解析插件清单与版本策略…", 0.14);
-        var builtin = PluginEditionPackaging.BuiltinDirectories(_options.BaseDirectory)
+        var builtin = PluginPackage.BuiltinDirectories(_options.BaseDirectory)
             .Select(d => PluginPackage.Read(Path.Combine(d, "plugin.json"))).ToArray();
         var editionPath = Path.Combine(_options.BaseDirectory, "edition.json");
         if (builtin.Length == 0 && !File.Exists(editionPath))

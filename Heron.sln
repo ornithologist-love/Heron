@@ -81,6 +81,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Perforce", "Source\Pe
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Perforce.Tests", "Tests\Heron.Perforce.Tests\Heron.Perforce.Tests.csproj", "{33DE598F-706B-404C-8363-E6B3D7F875BB}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.ClientFramework.Packaging", "Source\ClientFramework\Packaging\Heron.ClientFramework.Packaging.csproj", "{77A679CC-FA84-4CE8-9F84-77BA80C608D2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -451,6 +453,18 @@ Global
 		{33DE598F-706B-404C-8363-E6B3D7F875BB}.Release|x64.Build.0 = Release|Any CPU
 		{33DE598F-706B-404C-8363-E6B3D7F875BB}.Release|x86.ActiveCfg = Release|Any CPU
 		{33DE598F-706B-404C-8363-E6B3D7F875BB}.Release|x86.Build.0 = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|x64.Build.0 = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Debug|x86.Build.0 = Debug|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|x64.ActiveCfg = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|x64.Build.0 = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|x86.ActiveCfg = Release|Any CPU
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -491,5 +505,6 @@ Global
 		{78C53D50-3727-47FB-9EB0-CE63F43D8F6A} = {BA58FF10-E1F2-1F22-EED5-4647CFF8BF60}
 		{2B580001-56A8-48D3-B0E6-BCCBC3B5233D} = {B8EFCA5F-814F-285C-A8CB-F00F14650265}
 		{33DE598F-706B-404C-8363-E6B3D7F875BB} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{77A679CC-FA84-4CE8-9F84-77BA80C608D2} = {A6504799-22AB-7421-703C-532C9CDAD5B3}
 	EndGlobalSection
 EndGlobal

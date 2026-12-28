@@ -5,5 +5,7 @@
     <RootNamespace>Heron.ClientFramework.Plugins</RootNamespace>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
-  <ItemGroup></ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Heron.ClientFramework.Packaging" />
+  </ItemGroup>
 </Project>

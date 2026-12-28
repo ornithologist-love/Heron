@@ -52,6 +52,10 @@ public sealed class PluginPackage
         return manifest;
     }
 
+    /// <summary>Built-in plugins sit directly under the product root as &lt;root&gt;/&lt;id&gt;.</summary>
+    public static string[] BuiltinDirectories(string root) => System.IO.Directory.Exists(root)
+        ? System.IO.Directory.EnumerateDirectories(root).Where(d => File.Exists(Path.Combine(d, "plugin.json"))).ToArray() : [];
+
     public static PluginPackage Read(string manifestPath) => Open(manifestPath, ReadManifest(manifestPath));
 
     internal static PluginPackage Open(string manifestPath, PluginManifest manifest)

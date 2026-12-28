@@ -78,7 +78,7 @@ public sealed class PackWorkflowTests
         private static readonly string[] PackageIds =
         [
             "Heron.AutomationTenants", "Heron.ClientControls", "Heron.ClientFramework.Abstractions",
-            "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Plugins", "Heron.Core",
+            "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Packaging", "Heron.ClientFramework.Plugins", "Heron.Core",
             "Heron.Perforce", "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
         ];
         private readonly FrameworkTestDirectory _fixture = new();

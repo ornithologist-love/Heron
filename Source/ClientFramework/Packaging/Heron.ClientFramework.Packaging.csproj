@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Heron.ClientFramework.Packaging</PackageId>
+    <AssemblyName>Heron.ClientFramework.Packaging</AssemblyName>
+    <RootNamespace>Heron.ClientFramework.Plugins</RootNamespace>
+    <Description>Build-time plugin edition planning, assembly, caching, and product packaging for Heron hosts.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Plugins/Heron.ClientFramework.Plugins.csproj" />
+  </ItemGroup>
+</Project>

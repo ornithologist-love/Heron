@@ -6,8 +6,7 @@ namespace Heron.ClientFramework.Plugins;
 public static partial class PluginEditionPackaging
 {
     /// <summary>Built-in plugins sit directly under the product root as &lt;root&gt;/&lt;id&gt;.</summary>
-    public static string[] BuiltinDirectories(string root) => Directory.Exists(root)
-        ? Directory.EnumerateDirectories(root).Where(d => File.Exists(Path.Combine(d, "plugin.json"))).ToArray() : [];
+    public static string[] BuiltinDirectories(string root) => PluginPackage.BuiltinDirectories(root);
 
     /// <summary>Writes only the pinned dependency closure to a fresh destination. Never deletes an existing payload.</summary>
     public static PluginEditionLock Copy(

@@ -82,7 +82,7 @@ if (@($packages.Id | Sort-Object -Unique).Count -ne $packages.Count) {
 }
 $feedPackageIds = @(
     'Heron.AutomationTenants', 'Heron.ClientControls', 'Heron.ClientFramework.Abstractions',
-    'Heron.ClientFramework.Desktop', 'Heron.ClientFramework.Plugins', 'Heron.Core',
+    'Heron.ClientFramework.Desktop', 'Heron.ClientFramework.Packaging', 'Heron.ClientFramework.Plugins', 'Heron.Core',
     'Heron.Perforce', 'Heron.Pregel', 'Heron.Pregel.Automation', 'Heron.Pregel.Avalonia'
 )
 foreach ($id in $feedPackageIds) {

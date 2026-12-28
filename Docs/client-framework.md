@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Abstractions/**, Source/ClientFramework/Desktop/**, Source/Client.Host/**]
+covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**, Source/ClientFramework/Abstractions/**, Source/ClientFramework/Desktop/**, Source/Client.Host/**]
 ---
 
 <a id="clientframework-plugin-model"></a>
@@ -13,11 +13,13 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Abstractions/
 
 ## 分层与职责边界
 
-框架按职责拆分为三个核心库：
+框架按职责拆分为四个核心库：
 
-- **`Heron.ClientFramework.Plugins`（纯 BCL 插件与装配内核）**：
-  - 仅依赖 .NET 基础类库，负责解析插件清单（`plugin.json`）、计算依赖拓扑、按版型（Edition）筛选与组装构建产物、管理 `AssemblyLoadContext`（ALC）隔离加载、维护版本库与启停状态，并提供通用组装 CLI 与 macOS 开发包辅助工具（`ClientProductAssemblyCli`、`MacDevelopmentBundle`）。
-  - 内核只操作已编译的产物目录，不调用编译器，也不感知业务仓库路径或原生库含义。
+- **`Heron.ClientFramework.Plugins`（纯 BCL 运行时插件内核）**：
+  - 仅依赖 .NET 基础类库，负责解析插件清单（`plugin.json`）、计算依赖拓扑、按版型（Edition）校验、管理 `AssemblyLoadContext`（ALC）隔离加载、维护版本库与启停状态。
+- **`Heron.ClientFramework.Packaging`（纯 BCL 构建期组装与打包层）**：
+  - 基于 `Plugins`，提供版型构建计划、产物原子组装、增量构建回执缓存、原生文件过滤、通用组装 CLI（`ClientProductAssemblyCli`）与 macOS 开发包辅助工具（`MacDevelopmentBundle`）。桌面运行时无需携带该包。
+  - 只操作已编译的产物目录，不调用编译器，也不感知业务仓库路径或原生库含义。
 - **`Heron.ClientFramework.Abstractions`（插件契约层）**：
   - 定义插件模块（`IClientPluginModule`）、页面、命令、状态栏项与可选宿主能力的精简契约。
   - 业务文案、窗口关闭策略以及具体宿主能力的实现留在宿主应用。
