@@ -20,6 +20,8 @@ public sealed class ToastHost : ItemsControl
     public static readonly StyledProperty<ToastPlacement> PlacementProperty =
         AvaloniaProperty.Register<ToastHost, ToastPlacement>(nameof(Placement), ToastPlacement.BottomRight);
 
+    public bool AnimateToasts { get; init; } = true;
+
     public IToastManager? Manager { get => GetValue(ManagerProperty); set => SetValue(ManagerProperty, value); }
     public int MaxToasts { get => GetValue(MaxToastsProperty); set => SetValue(MaxToastsProperty, value); }
     public ToastPlacement Placement { get => GetValue(PlacementProperty); set => SetValue(PlacementProperty, value); }
@@ -95,8 +97,14 @@ public sealed class ToastHost : ItemsControl
 
         var card = new ToastCard { Placement = Placement };
         card.Initialize(notification, Manager);
+        if (!AnimateToasts)
+        {
+            card.Transitions = null;
+            card.Opacity = 1;
+            card.MaxHeight = double.PositiveInfinity;
+        }
         Items.Add(card);
-        card.AnimateIn();
+        if (AnimateToasts) card.AnimateIn();
     }
 
     private async Task RemoveToastAsync(ToastNotification notification)
@@ -105,7 +113,7 @@ public sealed class ToastHost : ItemsControl
         if (card is null)
             return;
 
-        await card.AnimateOutAsync();
+        if (AnimateToasts) await card.AnimateOutAsync();
         Items.Remove(card);
     }
 

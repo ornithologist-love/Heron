@@ -103,6 +103,8 @@
 
     <!-- A popup host has no rounded corners; any opaque fill would leak around a rounded card. -->
     <Style Selector="PopupRoot">
+        <Setter Property="chrome:NativeSurface.ClipToCard" Value="True" />
+        <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource BgSurfaceBrush}" />
         <Setter Property="Background" Value="Transparent" />
     </Style>
 

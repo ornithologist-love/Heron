@@ -225,7 +225,7 @@ public sealed class FrameworkUiPitfallContractTests
 
     [Fact]
     [Anchor("Docs/client-framework.md#desktop-notifications")]
-    public void DesktopNotificationHeightTracksAndTightlyWrapsItsCard()
+    public void DesktopNotificationWindowTightlyWrapsItsCard()
     {
         var shortHeight = MeasureNotification("First line.");
         var longHeight = MeasureNotification("First line.\nSecond line.\nThird line.\nFourth line.");
@@ -282,6 +282,8 @@ public sealed class FrameworkUiPitfallContractTests
             window.UpdateLayout();
 
             Assert.True(card.Bounds.Height > 0, "The message card must complete layout.");
+            Assert.True(Math.Abs(window.Bounds.Width - card.Bounds.Width) < 1,
+                $"The desktop window ({window.Bounds.Width} DIP) must fit the card ({card.Bounds.Width} DIP).");
             var expectedHeight = Math.Min(card.DesiredSize.Height + host.Margin.Top + host.Margin.Bottom, window.MaxHeight);
             height = window.Bounds.Height;
             if (expectHeightLimit)

@@ -7,7 +7,6 @@ public partial class DesktopNotificationWindow
     public static DesktopNotificationWindow CreateLayoutPreview(string state)
     {
         var window = new DesktopNotificationWindow();
-        window.Opened -= window.OnOpened;
         window.Topmost = false;
         window.CanResize = true;
         window.MaxHeight = double.PositiveInfinity;

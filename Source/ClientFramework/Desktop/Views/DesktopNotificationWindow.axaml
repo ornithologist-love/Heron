@@ -1,27 +1,26 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:toast="using:Heron.ClientControls.Notifications"
+        xmlns:chrome="using:Heron.ClientControls.Chrome"
         x:Class="Heron.ClientFramework.Infrastructure.DesktopNotificationWindow"
-                Width="452"
+        MaxWidth="{DynamicResource ToastMaximumWidth}"
+        CornerRadius="{DynamicResource ToastCornerRadius}"
+        chrome:NativeSurface.ClipToCard="True"
         MaxHeight="420"
-        SizeToContent="Height"
+        SizeToContent="WidthAndHeight"
         WindowStartupLocation="Manual"
         WindowDecorations="None"
         CanResize="False"
         ShowActivated="False"
         ShowInTaskbar="False"
         Topmost="True"
+        TransparencyBackgroundFallback="{DynamicResource BgSurfaceBrush}"
         Background="Transparent"
         TransparencyLevelHint="Transparent">
-    <!--
-      ToastHost uses bottom alignment for its in-app overlay placement. Keep it in
-      an auto-sized panel here so that alignment cannot stretch the independent
-      desktop window and introduce a large transparent gap between notifications.
-    -->
-    <StackPanel>
-        <toast:ToastHost x:Name="Toasts"
-                         Margin="4"
-                         MaxToasts="1"
-                         Placement="BottomRight" />
-    </StackPanel>
+    <Window.Styles>
+        <Style Selector="toast|ToastCard">
+            <Setter Property="Margin" Value="0" />
+        </Style>
+    </Window.Styles>
+    <toast:ToastHost x:Name="Toasts" Margin="0" MaxToasts="1" AnimateToasts="False" />
 </Window>
