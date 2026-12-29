@@ -61,6 +61,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         _factory = new AIDockTabFactory(runtime);
         _conversation.DockOpenRequested += OnDockOpen;
         _conversation.DockCloseRequested += OnConversationClose;
+        _conversation.DockConversationRequested += OnConversationRequested;
         _conversation.DockSessionChanged += OnDockSessionChanged;
         _conversation.DockSessionPresentationChanged += OnConversationHeaderChanged;
         _conversation.LoadStateChanged += OnConversationLoadStateChanged;
@@ -90,6 +91,15 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private async void OnDockOpen(AIDockOpenRequest request) => await OpenAsync(request);
     private void OnConversationClose() => CloseTab(ConversationTabId);
+
+    private void OnConversationRequested()
+    {
+        if (_disposed) return;
+        if (_tree.FindLeafWithTab(ConversationTabId)?.Active != ConversationTabId)
+            OpenConversation(_activePaneId);
+        if (_tree.FindFloatWithTab(ConversationTabId) is { } window && _floats.TryGetValue(window.Id, out var floating))
+            floating.Activate();
+    }
 
     private void OnConversationHeaderChanged()
     {
@@ -311,8 +321,13 @@ public sealed class AINativeDock : UserControl, IDisposable
         var previousParents = _panes.ToDictionary(entry => entry.Key, entry => entry.Value.Parent, StringComparer.Ordinal);
         var conversationParent = _conversationContent.Parent;
         var conversationHadRoot = TopLevel.GetTopLevel(_conversationContent) != null;
-        var conversationTarget = _tree.FindLeafWithTab(ConversationTabId)?.Id;
-        var conversationNeedsRefresh = (conversationHadRoot || _conversationMounted) && conversationTarget != null &&
+        // The sidebar uses the same presentation bridge even when no conversation tab is visible.
+        var conversationLeaf = _tree.FindLeafWithTab(ConversationTabId);
+        var conversationTarget = conversationLeaf?.Id ??
+            activePanes.Keys.FirstOrDefault(id => _panes.TryGetValue(id, out var pane) && ReferenceEquals(conversationParent, pane.TabBody)) ??
+            Leaves(_tree.Root).First().Id;
+        Control? Retained(string id) => conversationLeaf == null && id == conversationTarget ? _conversationContent : null;
+        var conversationNeedsRefresh = (conversationHadRoot || _conversationMounted) &&
             (!_panes.TryGetValue(conversationTarget, out var before) || !ReferenceEquals(conversationParent, before.TabBody));
         var mainIds = Leaves(_tree.Root).Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal);
         _root.RemoveObsoletePanes(mainIds);
@@ -323,16 +338,16 @@ public sealed class AINativeDock : UserControl, IDisposable
         }
         foreach (var (id, pane) in _panes)
         {
-            if (activePanes.TryGetValue(id, out var leaf)) pane.RemoveObsoleteViews(TabsFor(leaf));
+            if (activePanes.TryGetValue(id, out var leaf)) pane.RemoveObsoleteViews(TabsFor(leaf), Retained(id));
             else pane.RemoveObsoleteViews([]);
         }
         foreach (var id in _panes.Keys.Where(id => !activePanes.ContainsKey(id)).ToArray()) _panes.Remove(id);
         _root.SetLayout(_tree.Root, RenderLeaf);
         SyncFloats(layouts);
         foreach (var leaf in activePanes.Values)
-            _panes[leaf.Id].SyncTabs(TabsFor(leaf), leaf.Active);
-        _conversationMounted |= conversationTarget != null;
-        if (conversationTarget != null && previousParents.TryGetValue(conversationTarget, out var previousParent) &&
+            _panes[leaf.Id].SyncTabs(TabsFor(leaf), leaf.Active, Retained(leaf.Id));
+        _conversationMounted = true;
+        if (previousParents.TryGetValue(conversationTarget, out var previousParent) &&
             previousParent != null && !ReferenceEquals(previousParent, _panes[conversationTarget].Parent))
             conversationNeedsRefresh = true;
         ApplyTabVisibility();
@@ -340,8 +355,9 @@ public sealed class AINativeDock : UserControl, IDisposable
             Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
             {
                 if (_disposed || TopLevel.GetTopLevel(_conversation) == null) return;
-                try { await _conversation.RecreateBrowserAsync(); }
-                catch (Exception error) { _logger.LogWarning(error, "Moved conversation WebView could not be recreated"); }
+                // A new native adapter was already created on reattachment.
+                try { await _conversation.ReloadRuntimeAsync(); }
+                catch (Exception error) { _logger.LogWarning(error, "Moved conversation WebView could not reload"); }
             }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
@@ -751,8 +767,13 @@ public sealed class AINativeDock : UserControl, IDisposable
             if (!_panes.TryGetValue(leaf.Id, out var pane)) continue;
             pane.SetSurfacesVisible(true, TabsFor(leaf), leaf.Active);
         }
-        if (_tree.FindLeafWithTab(ConversationTabId) == null)
-            _conversation.Browser.IsVisible = false;
+        var active = _tree.FindLeafWithTab(ConversationTabId)?.Active == ConversationTabId;
+        // A collapsed parent skips layout, so WebView2 never creates its adapter on an empty startup.
+        // Let the page initialize without painting the splash or intercepting input on another tab.
+        _conversationContent.Opacity = active ? 1 : 0;
+        _conversationContent.IsHitTestVisible = active;
+        _conversationContent.IsVisible = active || (!_conversation.IsReady && !_conversation.HasLoadFailed);
+        if (!active) _conversation.Browser.IsVisible = false;
     }
 
     private void RestoreLayout()
@@ -837,6 +858,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
         _conversation.DockOpenRequested -= OnDockOpen;
         _conversation.DockCloseRequested -= OnConversationClose;
+        _conversation.DockConversationRequested -= OnConversationRequested;
         _conversation.DockSessionChanged -= OnDockSessionChanged;
         _conversation.DockSessionPresentationChanged -= OnConversationHeaderChanged;
         _conversation.LoadStateChanged -= OnConversationLoadStateChanged;

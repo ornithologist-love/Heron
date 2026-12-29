@@ -49,8 +49,7 @@ public sealed partial class AIProductView
             _recreatingBrowser = true;
             _readyTimeout?.Dispose();
             _readyTimeout = null;
-            _presentationReady = NewReady();
-            _chatPageReady = NewReady();
+            ResetPageReadiness();
             var detached = NewReady();
             void OnDetached(object? sender, EventArgs args) => detached.TrySetResult();
             _browser.AdapterDestroyed += OnDetached;

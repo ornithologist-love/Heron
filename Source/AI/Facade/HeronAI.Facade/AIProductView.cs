@@ -34,6 +34,8 @@ public sealed partial class AIProductView : UserControl
     private readonly Dictionary<string, TaskCompletionSource> _chatTransfers = new(StringComparer.Ordinal);
     private TaskCompletionSource _chatPageReady = NewReady();
     private TaskCompletionSource _presentationReady = NewReady();
+    private bool _navigationCompleted;
+    private bool _presentationSignaled;
     private bool _started;
     private bool _disposed;
     private bool _sidebarReady;
@@ -139,6 +141,7 @@ public sealed partial class AIProductView : UserControl
     public event Action? ClosePanelRequested;
     public event Action<AIDockOpenRequest>? DockOpenRequested;
     public event Action? DockCloseRequested;
+    public event Action? DockConversationRequested;
     public event Action<string?>? DockSessionChanged;
     public event Action? DockSessionPresentationChanged;
     public string? DockSessionID { get; private set; }
@@ -167,6 +170,7 @@ public sealed partial class AIProductView : UserControl
 
     public async Task<JsonElement> RequestPresentationAsync(string action, object? value = null, CancellationToken token = default)
     {
+        if (action is "open" or "select-subagent") DockConversationRequested?.Invoke();
         if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(token);
         return await RequestPresentationCoreAsync(action, value, token);
     }
@@ -176,7 +180,8 @@ public sealed partial class AIProductView : UserControl
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
-        await _presentationReady.Task.WaitAsync(timeout.Token);
+        while (!_presentationReady.Task.IsCompletedSuccessfully)
+            await _presentationReady.Task.WaitAsync(timeout.Token);
         var id = Guid.NewGuid().ToString("N");
         var pending = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending.Add(id, pending);
@@ -254,6 +259,7 @@ public sealed partial class AIProductView : UserControl
 
     public async Task OpenAutomationSessionAsync(AIChatTransferSession session, string draft, CancellationToken token)
     {
+        DockConversationRequested?.Invoke();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(60));
         var cancellationToken = lifetime.Token;
@@ -264,6 +270,7 @@ public sealed partial class AIProductView : UserControl
             if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(cancellationToken);
             await _chatTransferGate.WaitAsync(cancellationToken);
             acquired = true;
+            if (_view == "dock") await _presentationReady.Task.WaitAsync(cancellationToken);
             await _chatPageReady.Task.WaitAsync(cancellationToken);
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _chatTransfers.Add(id, completion);
@@ -374,9 +381,8 @@ public sealed partial class AIProductView : UserControl
         _navigationAt = _startupClock.ElapsedMilliseconds;
         _hasNavigation = true;
         LogStartupStage("navigation-started");
-        if (_presentationReady.Task.IsCompleted) _presentationReady = NewReady();
+        ResetPageReadiness();
         foreach (var pending in _pending.Values) pending.TrySetException(new IOException("HeronAI page navigated during a session-view request."));
-        if (_chatPageReady.Task.IsCompleted) _chatPageReady = NewReady();
         foreach (var pending in _chatTransfers.Values) pending.TrySetException(new IOException("HeronAI page navigated during an automation chat transfer."));
     }
 
@@ -469,6 +475,7 @@ public sealed partial class AIProductView : UserControl
 
     private void OnAdapterDestroyed(object? sender, EventArgs args)
     {
+        if (!_disposed) ResetPageReadiness();
         if (OperatingSystem.IsWindows()) _inputDiagnostics?.Dispose();
         _inputDiagnostics = null;
         if (_closeShortcutToken is { } token)
@@ -506,8 +513,37 @@ public sealed partial class AIProductView : UserControl
         if (_disposed) return;
         LogStartupStage(args.IsSuccess ? "navigation-completed" : "navigation-failed",
             _hasNavigation ? _startupClock.ElapsedMilliseconds - _navigationAt : null);
-        if (!args.IsSuccess) FailLoading("navigation-failed");
-        else if (OperatingSystem.IsWindows()) ApplyInitial4KZoom();
+        if (!args.IsSuccess)
+        {
+            FailLoading("navigation-failed");
+            return;
+        }
+        _navigationCompleted = true;
+        if (OperatingSystem.IsWindows()) ApplyInitial4KZoom();
+        CompletePresentationIfReady();
+    }
+
+    private void ResetPageReadiness()
+    {
+        _navigationCompleted = _presentationSignaled = false;
+        if (_presentationReady.Task.IsCompleted) _presentationReady = NewReady();
+        if (_chatPageReady.Task.IsCompleted) _chatPageReady = NewReady();
+    }
+
+    private void CompletePresentationIfReady()
+    {
+        // The page may post its ready message before the native adapter accepts scripts.
+        if (!_navigationCompleted || !_presentationSignaled || !_presentationReady.TrySetResult()) return;
+        LogStartupStage("presentation-ready", _hasNavigation ? _startupClock.ElapsedMilliseconds - _navigationAt : null);
+        _readyTimeout?.Dispose();
+        _readyTimeout = null;
+        HasLoadFailed = false;
+        _ = UpdateDesktopFontsAsync();
+        if (_pendingWorkspaceRefresh || _runtime.SessionSchedules != "{}") OnWorkspacesChanged();
+        if (_recreatingBrowser) return;
+        if (_manageBrowserVisibility) _browser.IsVisible = true;
+        LoadStateChanged?.Invoke();
+        PresentationReady?.Invoke();
     }
 
     private void BeginLoading()
@@ -517,7 +553,7 @@ public sealed partial class AIProductView : UserControl
         _sidebarReady = false;
         _hasNavigation = false;
         HasLoadFailed = false;
-        if (_presentationReady.Task.IsCompleted) _presentationReady = NewReady();
+        ResetPageReadiness();
         if (_manageBrowserVisibility) _browser.IsVisible = false;
         _readyTimeout?.Dispose();
         _readyTimeout = DispatcherTimer.RunOnce(() => FailLoading("presentation-timeout"), TimeSpan.FromSeconds(45));
@@ -581,19 +617,8 @@ public sealed partial class AIProductView : UserControl
                     }
                     break;
                 case "heron-ai-presentation-ready":
-                    if (IsReady) break;
-                    LogStartupStage("presentation-ready", _hasNavigation
-                        ? _startupClock.ElapsedMilliseconds - _navigationAt : null);
-                    _readyTimeout?.Dispose();
-                    _readyTimeout = null;
-                    HasLoadFailed = false;
-                    _presentationReady.TrySetResult();
-                    _ = UpdateDesktopFontsAsync();
-                    if (_pendingWorkspaceRefresh || _runtime.SessionSchedules != "{}") OnWorkspacesChanged();
-                    if (_recreatingBrowser) break;
-                    if (_manageBrowserVisibility) _browser.IsVisible = true;
-                    LoadStateChanged?.Invoke();
-                    PresentationReady?.Invoke();
+                    _presentationSignaled = true;
+                    CompletePresentationIfReady();
                     break;
                 case "heron-ai-presentation-result":
                     if (!root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||

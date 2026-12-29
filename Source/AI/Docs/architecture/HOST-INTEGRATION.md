@@ -156,6 +156,8 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 桌面 `AIChatWorkspace` 与 `Heron.App` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
 
+关闭「对话」标签后，原生 Dock 保留隐藏的会话页面供工作区侧栏使用。新建、打开会话或查看子任务对话时，Dock 会重新显示并选中「对话」。宿主在当前 WebView 导航完成且页面报告就绪后才发送会话命令。
+
 桌面「文件」根 Tab 使用共享 `WorkspaceFileTree`。原生文件树只读取当前会话已授权的根目录，枚举和写操作继续使用本机会话鉴权的 `/api/sidebar` 文件接口；删除仍需确认。对话通过桌面桥报告会话选择和接收文件引用。Remote 的 Web 文件树、上传和下载不受此替换影响。
 
 桌面打开工作区文件也使用原生标签：Markdown 复用 `RenderAsEdit`（渲染编辑、源码切换），代码和配置复用 `TextCanvas`，图片在 Avalonia 中预览（动图显示首帧，超出静态 SVG 支持范围时打开源码）。普通二进制显示文件头，大文本按页只读。对话标签和已打开标签菜单随当前会话更新 Provider 图标，未选择会话或没有匹配图标时显示 Fluent 对话气泡。其余 Dock 标签、文件标题和新建菜单使用 16 DIP Fluent Regular 图标，文件按类型、终端按 Shell 区分。项目树保留彩色文件图标。桌面 Dock 的 Ctrl+W（macOS 原生面板为 ⌘W）与标签关闭按钮共用未保存确认。文件内容通过现有会话作用域的 `fs.read`、`fs.readPage` 或 `fs.download` 读取；`fs.write` 保留工作区权限、时间戳冲突校验及编码约定。Markdown 文档不自动加载远程资源。Remote 的文件标签仍为 WebUI。

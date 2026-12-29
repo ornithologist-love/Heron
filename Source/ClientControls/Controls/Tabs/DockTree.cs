@@ -58,7 +58,7 @@ public sealed class DockTree
             return;
         }
 
-        var target = paneId != null ? FindLeaf(paneId) : LastLeaf();
+        var target = (paneId != null ? FindLeaf(paneId) : null) ?? LastLeaf();
         if (target == null)
         {
             Root = new DockLeaf(NextId("pane"), [tabId], tabId);
@@ -80,7 +80,8 @@ public sealed class DockTree
         var tabs = leaf.Tabs.Where(id => id != tabId).ToArray();
         var active = leaf.Active == tabId ? tabs.LastOrDefault() : leaf.Active;
         ReplaceLeaf(leaf.Id, _ => leaf with { Tabs = tabs, Active = active });
-        Prune();
+        // Keep the last main pane (and its mounted native controls) when it becomes empty.
+        if (leaf.Id != Root.Id) Prune();
     }
 
     public void MoveTab(string tabId, string targetPaneId, DockDropZone zone, int? index = null)

@@ -163,7 +163,7 @@ internal sealed class AIDockPaneView : Grid
     public event Action? TabDragCancelled;
     public event Action<IReadOnlyList<string>>? TabOrderChanged;
 
-    public void SyncTabs(IReadOnlyList<AIDockPaneTab> tabs, string? activeId)
+    public void SyncTabs(IReadOnlyList<AIDockPaneTab> tabs, string? activeId, Control? retained = null)
     {
         foreach (var header in _headers.Values.ToArray())
         {
@@ -190,7 +190,12 @@ internal sealed class AIDockPaneView : Grid
         _strip.SyncOrder(tabs.Select(tab => _headers[tab.Id]).ToArray());
 
         // Ordering headers does not move any WebView in or out of the visual tree.
-        RemoveObsoleteViews(tabs);
+        RemoveObsoleteViews(tabs, retained);
+        if (retained != null && !ReferenceEquals(retained.Parent, _body))
+        {
+            retained.Detach();
+            _body.Children.Add(retained);
+        }
 
         foreach (var tab in tabs)
         {
@@ -219,9 +224,10 @@ internal sealed class AIDockPaneView : Grid
         header.SetIcon(tab.Icon, DockChrome.ProviderIcon(tab.Provider));
     }
 
-    public void RemoveObsoleteViews(IReadOnlyList<AIDockPaneTab> tabs)
+    public void RemoveObsoleteViews(IReadOnlyList<AIDockPaneTab> tabs, Control? retained = null)
     {
         var desiredViews = tabs.Select(tab => tab.View).ToHashSet();
+        if (retained != null) desiredViews.Add(retained);
         foreach (var view in _body.Children.Where(view => !desiredViews.Contains(view)).ToArray())
             _body.Children.Remove(view);
     }
