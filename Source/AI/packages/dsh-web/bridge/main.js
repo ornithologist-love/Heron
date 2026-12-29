@@ -212,7 +212,8 @@ export async function apply(ctx) {
   if (!remoteHost) {
     installArchivedPicker(ctx, host)
     const services = ['uiWorkspace', 'conversation', 'sessions']
-    if (location.hash === '#heron-ai-view=hosted') services.push('settingsShell', 'contextMenus', 'workspaces')
+    if (location.hash === '#heron-ai-view=hosted' || location.hash === '#heron-ai-view=dock' || location.hash === '#heron-ai-view=tab')
+      services.push('settingsShell', 'contextMenus', 'workspaces')
     ctx.inject(services, view => installFacade(view, host))
   }
 }

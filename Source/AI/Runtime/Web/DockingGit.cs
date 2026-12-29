@@ -167,6 +167,8 @@ internal static partial class DockingGit
             return (refs, head.Trim());
         }
         var before = await Inventory();
+        if (before.Head.Length == 0 && before.Refs.Length == 0)
+            return new { isRepo = true, root, entries = Array.Empty<object>(), branches = Array.Empty<object>(), hasMore = false };
         var branch = graph ? input.Branch : null;
         var snapshot = TurnStore.Hash(new { root, branch, graph, before.Refs, before.Head });
         var offset = 0;
@@ -265,6 +267,11 @@ internal static partial class DockingGit
                 var lines = branches.Split('\n', StringSplitOptions.RemoveEmptyEntries);
                 return new { current = lines.FirstOrDefault(l => l.StartsWith('*'))?[1..] ?? "",
                     names = lines.Select(l => l[1..]) };
+            case "git.commit-files":
+                var changedPaths = await Git(root, token, "diff-tree", "--root", "--no-commit-id", "--first-parent", "-m",
+                    "-r", "--name-status", "--no-renames", "-z", Revision(input.Hash), "--");
+                return new { entries = changedPaths.Split('\0', StringSplitOptions.RemoveEmptyEntries).Chunk(2)
+                    .Where(pair => pair.Length == 2).Take(2000).Select(pair => new { status = pair[0], path = pair[1] }) };
             case "git.diff":
             case "git.diff-head":
             case "git.commit-diff":

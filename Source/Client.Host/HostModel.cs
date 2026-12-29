@@ -36,6 +36,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private readonly AIChatTemplate _chatTemplate;
     private readonly IDisposable _aiRegistration;
     private readonly AIProductView _aiView;
+    private readonly AINativeDock _aiDock;
     private readonly SidebarCommands _commands;
     public AISidebar WorkspaceSidebar { get; }
     public ClientSettingsGroup AISettings { get; }
@@ -61,8 +62,9 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");
         _ai = new(new AIProductOptions(root, state, Theme: ThemeService.Current)
             { HostSource = "heron-app", ConfigurationFile = options.AIConfig, DesktopAutomation = true });
-        _aiView = new AIProductView(_ai, "hosted");
-        _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1, () => _aiView, KeepMounted: true));
+        _aiView = new AIProductView(_ai, "dock");
+        _aiDock = new AINativeDock(_ai, _aiView);
+        _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1, () => _aiDock, KeepMounted: true));
         var aiItem = new NavigationItemViewModel
             { PageKey = AIPageKey, Title = "AI", Icon = Icon.Chat, Order = 1, IsListed = false };
         NavigationItems.Add(aiItem);
@@ -239,6 +241,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         ThemeService.ThemeChanged -= OnThemeChanged;
         _commands.Detach();
         _aiPage.Dispose();
+        _aiDock.Dispose();
         _aiView.Dispose();
         _automationActivity?.Dispose();
         _automationPage?.Dispose();

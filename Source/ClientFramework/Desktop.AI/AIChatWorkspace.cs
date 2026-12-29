@@ -17,6 +17,7 @@ public sealed class AIChatWorkspace : UserControl
     private readonly IDisposable _faceRegistration;
     private AIProductView? _sessionPage;
     private readonly AIStartupSplash _loadingPanel;
+    private readonly AINativeDock _dock;
     private WebViewLoadingPanel? _sessionLoadingPanel;
     private bool _sessionSelectionPending;
     private bool _sessionInitialized;
@@ -45,11 +46,12 @@ public sealed class AIChatWorkspace : UserControl
     {
         PreferenceFile = Path.Combine(stateRoot, "AIChat", "window-mode.json");
         _webStyle = webStyle;
-        _loadingPanel = new AIStartupSplash(title, logo);
+        _loadingPanel = new AIStartupSplash(title, logo) { IsHitTestVisible = false };
         _runtime = runtime;
         _presence = presence;
         _logger = logger;
-        Page = new AIProductView(runtime, "hosted", manageBrowserVisibility: false);
+        Page = new AIProductView(runtime, "dock", manageBrowserVisibility: false);
+        _dock = new AINativeDock(runtime, Page, _loadingPanel, logger);
         _ = Page.ApplyDesktopFontStyleAsync(_webStyle());
         Page.PresentationReady += OnPageReady;
         _runtime.EventReceived += OnRuntimeEvent;
@@ -63,7 +65,7 @@ public sealed class AIChatWorkspace : UserControl
             else if (Page.HasLoadFailed) _loadingPanel.Fail();
             else _loadingPanel.Start();
         };
-        Content = new Grid { Children = { Page, _loadingPanel } };
+        Content = _dock;
     }
 
     private Control WrapLoading(AIProductView page, WebViewLoadingPanel panel, bool session)
@@ -242,7 +244,7 @@ public sealed class AIChatWorkspace : UserControl
     public async Task ReloadAsync(CancellationToken token)
     {
         _sessionInitialized = false;
-        await Page.ReloadRuntimeAsync(token);
+        await _dock.ReloadAsync(token);
         if (_sessionPage != null) await _sessionPage.ReloadRuntimeAsync(token);
         if (!_stopping && _presence.IsAIChatOpen) await RequestSideWindowAsync(true, false);
     }
@@ -250,7 +252,7 @@ public sealed class AIChatWorkspace : UserControl
     public async Task RecreateWebViewAsync(CancellationToken token)
     {
         _sessionInitialized = false;
-        await Page.RecreateBrowserAsync(token);
+        await _dock.RecreateAsync(token);
         if (_sessionPage != null) await _sessionPage.RecreateBrowserAsync(token);
         if (!_stopping && _presence.IsAIChatOpen) await RequestSideWindowAsync(true, false);
     }
@@ -323,6 +325,7 @@ public sealed class AIChatWorkspace : UserControl
         _sessionLoadingPanel?.Stop();
         Page.PresentationReady -= OnPageReady;
         _sessionPage?.Dispose();
+        _dock.Dispose();
         Page.Dispose();
         _presence.Signal(AppSignal.CloseAIChat);
         _faceRegistration.Dispose();

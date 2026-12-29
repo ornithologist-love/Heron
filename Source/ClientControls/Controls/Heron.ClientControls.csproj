@@ -13,12 +13,15 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
     <PackageReference Include="Avalonia" />
+    <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Avalonia.AvaloniaEdit" />
     <PackageReference Include="Avalonia.Controls.DataGrid" />
     <PackageReference Include="FluentIcons.Avalonia" />
     <PackageReference Include="Markdig" />
     <PackageReference Include="Mermaider" />
     <AvaloniaResource Include="Assets\Icons\AITools.png" />
+    <EmbeddedResource Include="Assets/FileIcons/*.png;Assets/FileIcons/icons.tsv" LogicalName="FileIcons.%(Filename)%(Extension)" />
+    <None Update="Assets/FileIcons/LICENSE.*.txt" Pack="true" PackagePath="licenses/" />
     <None Update="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <Import Project="../Syntax.Native/Build.targets" />

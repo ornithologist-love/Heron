@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Workspace file icon atlas
+
+The atlas in `Assets/FileIcons` is carried over from Nest / HeronSourceControl.
+It includes icons from Material Icon Theme and Simple Icons; their notices are
+distributed in `Assets/FileIcons/LICENSE.MaterialIconTheme.txt` and
+`Assets/FileIcons/LICENSE.SimpleIcons.txt`.
+
 ## SukiUI
 
 The Heron toast API, host, timing behavior, and visual treatment were adapted from

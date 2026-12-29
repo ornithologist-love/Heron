@@ -1,0 +1,143 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:icons="using:FluentIcons.Avalonia">
+    <Style Selector="Border.workspaceHeaderTab">
+        <Setter Property="BorderThickness" Value="0,0,0,2" />
+        <Setter Property="Padding" Value="2,4,2,2" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.adaptive">
+        <Setter Property="CornerRadius" Value="5,5,0,0" />
+        <Setter Property="Padding" Value="1,4,1,2" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.adaptive:not(.selected):pointerover">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.selected">
+        <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.adaptive TextBlock.workspaceHeaderCaption">
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.workspaceHeaderCaption">
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab:pointerover TextBlock.workspaceHeaderCaption">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="icons|FluentIcon.workspaceHeaderGlyph">
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab:pointerover icons|FluentIcon.workspaceHeaderGlyph">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.selected TextBlock.workspaceHeaderCaption">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.selected TextBlock.workspaceHeaderName">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.selected icons|FluentIcon.workspaceHeaderGlyph">
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderButton">
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource FgDefaultBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderButton /template/ ContentPresenter">
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderButton:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderButton:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab.adaptive Button.workspaceHeaderButton:pointerover /template/ ContentPresenter,
+                     Border.workspaceHeaderTab.adaptive Button.workspaceHeaderButton:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+
+    <!-- Shared compact icon-only toolbar / header button -->
+    <Style Selector="Button.workspaceHeaderTool">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool /template/ ContentPresenter">
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool icons|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:pointerover">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:pointerover icons|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:pressed icons|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+        <Setter Property="Cursor" Value="Arrow" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource FgDisabledBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:disabled /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="{DynamicResource FgDisabledBrush}" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderTool:disabled icons|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgDisabledBrush}" />
+    </Style>
+
+    <!-- Tab close icon: quiet on inactive tabs, crisp on tab hover/selection -->
+    <Style Selector="Button.workspaceHeaderClose">
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Opacity" Value="0.52" />
+    </Style>
+    <Style Selector="Button.workspaceHeaderClose /template/ ContentPresenter">
+        <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Border.workspaceHeaderTab:pointerover Button.workspaceHeaderClose,
+                     Border.workspaceHeaderTab.selected Button.workspaceHeaderClose">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+</Styles>

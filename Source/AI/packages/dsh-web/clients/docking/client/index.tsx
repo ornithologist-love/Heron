@@ -33,6 +33,9 @@ import { SideCardSection } from './SideCardSection.tsx'
 import { api, setHostAPI, type SessionScope } from './api.ts'
 import { registerFileOpenNotice } from './file-open-notice.ts'
 import { LOCALE_NS, attachLocale, t, zh, en } from './locales.ts'
+import { isNativeDock, isTabView } from '../../../bridge/view-mode.js'
+import { postNativeDockOpen } from './native-dock.ts'
+import { TabOnlyHost } from './TabOnlyHost.tsx'
 import css from './sidebar.module.css'
 import './layout.css'
 
@@ -136,6 +139,24 @@ export function apply(ctx: Context): void {
   const compatibility = createSidebarRightCompatibility(ctx, service, sidebarStore)
   const workbenchMount = compatibility.mount
   ctx.provide('betterSidebar', service)
+  const nativeDock = isNativeDock()
+  const tabView = isTabView()
+  if (nativeDock) {
+    const openTab = service.openTab.bind(service)
+    const openFile = service.openFile.bind(service)
+    service.openTab = (seed, scope, placement) => {
+      const sessionId = scope?.sessionId ?? sidebarStore.getSnapshot().sessionId
+      if (postNativeDockOpen(seed, scope ?? (sessionId === undefined ? undefined : { sessionId }))) return
+      openTab(seed, scope, placement)
+    }
+    service.openFile = (scope, path, title, options) => {
+      if (postNativeDockOpen({
+        type: 'editor', path, title, id: `editor:${path}`,
+        ...(options?.line === undefined ? {} : { line: options.line }),
+      }, scope)) return
+      return openFile(scope, path, title, options)
+    }
+  }
   // Chat-only views need the service contracts but must never mount docks,
   // restore workspace panels or register their shortcuts.
   if ((window.parent !== window && '__HERON_AI_EMBEDDED__' in window)
@@ -148,12 +169,20 @@ export function apply(ctx: Context): void {
   const sessionWorkbench = createSessionWorkbench(ctx, sidebarStore)
   ctx.effect(() => registerChatMarkdownMentions(ctx), 'dsh-better-sidebar: chat Markdown mentions')
   const diagnostics = createContextDiagnosticsHost(ctx)
-  // The panel expand/collapse buttons (one per side) in DSH's session header (mobile/standalone fallback).
-  ctx.effect(
-    () => registerPanelToggles(ctx, sidebarStore, sessionWorkbench.mount),
-    'dsh-better-sidebar: panel toggles',
-  )
-  ctx.effect(() => sessionWorkbench.register(), 'better-sidebar: session workbench')
+  // Native dock owns tab chrome. Leaving the DSH header toggles registered would
+  // show drawer buttons as soon as SessionWorkbench unmounts.
+  if (!nativeDock && !tabView) {
+    ctx.effect(
+      () => registerPanelToggles(ctx, sidebarStore, sessionWorkbench.mount),
+      'dsh-better-sidebar: panel toggles',
+    )
+    ctx.effect(() => sessionWorkbench.register(), 'better-sidebar: session workbench')
+  }
+  if (tabView) {
+    ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main', key: 'conversation', priority: -10, id: 'heron-ai-tab-only',
+    }, function NativeTabPage() { return createElement(TabOnlyHost, { ctx, store: sidebarStore }) })), 'heron-ai: tab-only host')
+  }
   ctx.effect(
     () => registerContextDiagnosticsUI(ctx, diagnostics),
     'dsh-better-sidebar: context diagnostics surfaces',
@@ -353,6 +382,7 @@ export function apply(ctx: Context): void {
       }
       // setPrefs and mount() run inside sync(); a rejection there would leave
       // the sidebar unmounted with a dead toggle as its only symptom.
+      if (nativeDock || tabView) return () => { disposed = true }
       void sync().catch((error) => { fail('sync', error) })
       // Live re-evaluation: the runtime broadcasts settings-document updates
       // (the aionui card saves through the same document). Best effort —

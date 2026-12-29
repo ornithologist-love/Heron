@@ -30,6 +30,7 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**,
   - **页面承载与隐藏保活**：`PluginPageHost` 将声明常驻的页面（如原生 WebView）叠放在同一布局格内，切换导航或隐藏插件时保持挂载状态与后台任务生命周期，仅当前激活页面可见且可接收命中测试（Hit Test）。常规原生页由 `NativePageDeck` 承载：首次访问时懒创建并常驻于视觉树，切页仅切换 `IsVisible` 而不卸载视觉树或重建控件，同时通过 `NativePageActivity` 响应可见性变化暂停/恢复页内刷新；插件通过 `TryReleaseView` 成功释放视图时，宿主同步移除对应缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时可显式清理对应缓存视图。
 - **`Heron.ClientFramework.Desktop.AI`（桌面 AI 工作区）**：
   - 依赖 Desktop 壳、`HeronAI.Facade` 与 `Heron.Pregel.Automation`，提供 AI 侧栏、`AIChatWorkspace`、设置分组与会话自动化模板。不需要 AI 的桌面宿主只引用 Desktop。
+  - 桌面主面板由 `AINativeDock` 承载：对话 WebView 使用 dock 视图，对话与工具 Tab 直接使用 Source Control 同款 [`WorkspaceHeaderTab`](client-controls.md#workspace-tabs)，支持同栏、分栏、重排和撕出独立窗口。单会话侧窗仍是独立的 session WebView。
 
 <a id="bitmap-lifetime"></a>
 

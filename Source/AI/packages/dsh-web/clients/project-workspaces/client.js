@@ -155,7 +155,7 @@ export async function apply(ctx) {
   const imageDecoration = async file => ({ kind: 'image', src: await imageIcon(file) })
   // Native and Web editors use the same rasterizer and serialized workspace updates.
   ctx.effect(() => {
-    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted' && globalThis.location?.hash !== '#heron-ai-view=dock') return
     const handle = event => {
       const { id, edit } = event.detail
       if (!ctx.workspaces.list.getSnapshot().items.some(row => row.workspaceId === id)) return

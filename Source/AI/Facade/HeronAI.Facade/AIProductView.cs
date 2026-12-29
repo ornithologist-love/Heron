@@ -137,6 +137,14 @@ public sealed partial class AIProductView : UserControl
     public bool IsReady => !_recreatingBrowser && _presentationReady.Task.IsCompletedSuccessfully;
     public event Action? PresentationReady;
     public event Action? ClosePanelRequested;
+    public event Action<AIDockOpenRequest>? DockOpenRequested;
+    public event Action? DockCloseRequested;
+    public event Action<string?>? DockSessionChanged;
+    public event Action? DockSessionPresentationChanged;
+    public string? DockSessionID { get; private set; }
+    public string? DockSessionTitle { get; private set; }
+    public string? DockSessionProvider { get; private set; }
+    private bool DesktopHosted => _view is "hosted" or "dock";
     public event Action<JsonElement>? SidebarChanged;
     public event Action? LoadStateChanged;
     public bool HasLoadFailed { get; private set; }
@@ -151,6 +159,7 @@ public sealed partial class AIProductView : UserControl
             if (_disposed) return;
             LogStartupStage("runtime-available", (long)Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
             if (_view == "session") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=session" }.Uri;
+            if (_view == "dock") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=dock" }.Uri;
             await NavigateAsync(uri);
         }
         catch (Exception error) { FailLoading("runtime-failed", error.GetType().Name); }
@@ -202,6 +211,7 @@ public sealed partial class AIProductView : UserControl
             refresh.Query = refresh.Query.TrimStart('?') + (refresh.Query.Length > 0 ? "&" : "") + "heron-ai-reload=" + Guid.NewGuid().ToString("N");
             uri = refresh.Uri;
             if (_view == "session") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=session" }.Uri;
+            if (_view == "dock") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=dock" }.Uri;
             await NavigateAsync(uri);
         }
         catch (Exception error)
@@ -232,6 +242,7 @@ public sealed partial class AIProductView : UserControl
             if (_inputDiagnostics != null) await _inputDiagnostics.PrepareAsync();
         }
         if (_view == "hosted") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=hosted" }.Uri;
+        if (_view == "dock") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=dock" }.Uri;
         if (_view == "session" && ClosePanelRequested != null)
             uri = new UriBuilder(uri) { Query = uri.Query.TrimStart('?') + "&sidePanel=1" }.Uri;
         _desktopFontOrigin = uri.GetLeftPart(UriPartial.Authority);
@@ -549,7 +560,7 @@ public sealed partial class AIProductView : UserControl
                         && linkScheme.GetString() is "http" or "https" ? linkScheme.GetString() : "other";
                     ReportBrowserDiagnostic("link-click", $"scheme={scheme} targetBlank={root.TryGetProperty("targetBlank", out var blank) && blank.ValueKind == JsonValueKind.True} trusted={root.TryGetProperty("trusted", out var trusted) && trusted.ValueKind == JsonValueKind.True} prevented={root.TryGetProperty("prevented", out var prevented) && prevented.ValueKind == JsonValueKind.True}");
                     break;
-                case "heron-ai-sidebar" when _view == "hosted":
+                case "heron-ai-sidebar" when DesktopHosted:
                     SidebarChanged?.Invoke(root.GetProperty("catalog").Clone());
                     if (!_sidebarReady)
                     {
@@ -591,6 +602,23 @@ public sealed partial class AIProductView : UserControl
                         completion.TrySetResult(result.Clone());
                     else completion.TrySetException(new InvalidOperationException("HeronAI presentation request failed."));
                     break;
+                case "heron-ai-dock-open" when _view == "dock":
+                    if (TryReadDockOpen(root, out var dockOpen)) DockOpenRequested?.Invoke(dockOpen);
+                    break;
+                case "heron-ai-dock-session" when _view == "dock":
+                    if (!root.TryGetProperty("sessionId", out var dockID)) break;
+                    var sessionID = dockID.ValueKind == JsonValueKind.String ? dockID.GetString() : null;
+                    if (sessionID is { Length: > 256 }) break;
+                    var title = ReadString(root, "title") is { Length: > 0 and <= 256 } label ? label : null;
+                    var provider = ReadString(root, "provider") is { Length: > 0 and <= 64 } route ? route : null;
+                    var sessionChanged = sessionID != DockSessionID;
+                    var headerChanged = DockSessionTitle != title || DockSessionProvider != provider;
+                    DockSessionTitle = title;
+                    DockSessionProvider = provider;
+                    DockSessionID = sessionID;
+                    if (sessionChanged) DockSessionChanged?.Invoke(sessionID);
+                    if (sessionChanged || headerChanged) DockSessionPresentationChanged?.Invoke();
+                    break;
                 case "heron-ai-workbench-layout-load":
                     if (root.TryGetProperty("id", out var loadId) && loadId.ValueKind == JsonValueKind.String)
                         ReplyWorkbenchLayout(loadId.GetString()!, true, _runtime.WorkbenchLayoutStore.Load());
@@ -603,6 +631,24 @@ public sealed partial class AIProductView : UserControl
             }
         }
         catch (JsonException) { }
+    }
+
+    private static bool TryReadDockOpen(JsonElement root, out AIDockOpenRequest request)
+    {
+        request = null!;
+        static string? Text(JsonElement value, string name, int max)
+        {
+            if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String) return null;
+            var text = property.GetString();
+            return text is { Length: > 0 } && text.Length <= max ? text : null;
+        }
+        var type = Text(root, "type", 128);
+        if (type == null) return false;
+        int? line = root.TryGetProperty("line", out var lineValue) && lineValue.ValueKind == JsonValueKind.Number &&
+            lineValue.TryGetInt32(out var number) && number > 0 ? number : null;
+        request = new AIDockOpenRequest(type, Text(root, "title", 256), Text(root, "path", 4096),
+            Text(root, "url", 4096), Text(root, "id", 512), Text(root, "sessionId", 128), line);
+        return true;
     }
 
     private void ReplyWorkbenchLayout(string id, bool ok, string? rawJson)

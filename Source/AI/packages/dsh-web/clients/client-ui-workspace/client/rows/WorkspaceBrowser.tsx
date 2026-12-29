@@ -1252,7 +1252,7 @@ export function WorkspaceBrowser({
   const schedules = useSessionSchedules()
   const lastDesktopRows = useRef('')
   useEffect(() => {
-    if (globalThis.location?.hash !== '#heron-ai-view=hosted' || !workspaceReady || list.phase !== 'ready') return
+    if ((globalThis.location?.hash !== '#heron-ai-view=hosted' && globalThis.location?.hash !== '#heron-ai-view=dock') || !workspaceReady || list.phase !== 'ready') return
     const now = Date.now()
     const sessions = new Map<string, SessionNode>()
     const statusFields = (node: Pick<SessionNode, 'id' | 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed' | 'archived'>) => {

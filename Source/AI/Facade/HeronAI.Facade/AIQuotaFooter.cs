@@ -169,7 +169,9 @@ public sealed partial class AIQuotaFooter : StackPanel
         return mask;
     }
 
-    public Control? ProviderIcon(string? id) => id switch
+    public Control? ProviderIcon(string? id) => KnownProviderIcon(id);
+
+    public static Control? KnownProviderIcon(string? id) => id switch
     {
         "codebuddy" => new Image { Source = CodeBuddy.Value },
         // The sidebar's centered content slot does not stretch a childless mask.
@@ -177,6 +179,16 @@ public sealed partial class AIQuotaFooter : StackPanel
         "cursor" or "acp-cursor" => Mark(Logos["cursor"], size: 16),
         "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue, size: 16),
         _ => null
+    };
+
+    public static Control? SessionProviderIcon(string? id) => id switch
+    {
+        "deepseek" or "deepseek-account" or "account" => new Border
+        {
+            Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.Parse("#4D6BFE")),
+            Child = Mark(DeepSeek, Brushes.White, size: 16),
+        },
+        _ => KnownProviderIcon(id),
     };
 
     private Control Icon(QuotaProvider item, int size)

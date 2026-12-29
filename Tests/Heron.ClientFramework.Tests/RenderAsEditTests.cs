@@ -111,6 +111,28 @@ public sealed class RenderAsEditTests
     }
 
     [Fact]
+    public void RevealingLineKeepsTheSelectedPresentation()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var control = new RenderAsEdit { Text = Markdown };
+        var editor = Assert.IsAssignableFrom<TextEditor>(control.Content);
+        var window = new Window { Content = control, Width = 700, Height = 500 };
+        window.Show();
+        try
+        {
+            control.RevealLine(5);
+            Assert.False(control.ShowSource);
+            Assert.Equal(editor.Document.GetLineByNumber(5).Offset, editor.CaretOffset);
+            control.ShowSource = true;
+            control.RevealLine(3);
+            Assert.True(control.ShowSource);
+            Assert.Equal(editor.Document.GetLineByNumber(3).Offset, editor.CaretOffset);
+            Assert.Equal(Markdown, control.Text);
+        }
+        finally { window.Close(); }
+    }
+
+    [Fact]
     public void SourceSwitchPreservesDocumentTextAndUndoAndPublishesThroughBinding()
     {
         HeadlessAppSupport.EnsureInitialized();

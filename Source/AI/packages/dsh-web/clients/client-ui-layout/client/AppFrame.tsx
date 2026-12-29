@@ -182,6 +182,8 @@ export function AppFrame({
   const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
   // The desktop draws the rail. Keep its workspace controller and settings portals mounted.
   const nativeSidebar = globalThis.location?.hash === '#heron-ai-view=hosted'
+    || globalThis.location?.hash === '#heron-ai-view=dock'
+    || globalThis.location?.hash === '#heron-ai-view=tab'
   const sidebarHidden = nativeSidebar || layoutInfo.sidebarHidden
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   // An embedder-selected single column replaces the drawer and centred presentations.

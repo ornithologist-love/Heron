@@ -1,0 +1,621 @@
+using System.Collections;
+using System.Globalization;
+using System.Text;
+using System.Threading.Channels;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using FluentIcons.Avalonia;
+using FluentIcons.Common;
+using Heron.ClientControls.Tabs;
+using Heron.ClientControls.Text;
+using Porta.Pty;
+
+namespace Heron.ClientFramework.AI;
+
+internal sealed class AILocalTerminal : DockPanel, IDisposable
+{
+    internal sealed record Shell(string ID, string Name, string Path, string[] Args);
+    private readonly Shell[] _profiles;
+    private readonly ComboBox _shells;
+    private readonly Button _directory;
+    private readonly TextBlock _directoryLabel;
+    private readonly Button _restart = WorkspaceHeaderTab.Tool(Icon.Play, "启动终端");
+    private readonly Button _stop = WorkspaceHeaderTab.Tool(Icon.Stop, "停止终端");
+    private readonly Button _clear = WorkspaceHeaderTab.Tool(Icon.Broom, "清空终端输出");
+    private readonly Button _newSame = WorkspaceHeaderTab.Tool(Icon.Add, "新建终端");
+    private readonly Button _newPick = WorkspaceHeaderTab.Tool(Icon.ChevronDown, "选择 Shell 新建终端", 12);
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _statusStart = DockChrome.ActionButton("重新启动", Icon.Play, "buttonSecondary");
+    private readonly Border _statusBar;
+    private readonly Surface _surface = new() { Focusable = true, ClipToBounds = true };
+    private string _cwd;
+    private Run? _run;
+    private bool _autoStartPending;
+    private bool _suppressShellChange;
+    private bool _disposed;
+
+    public AILocalTerminal(string? profileID = null, string? directory = null, bool autoStart = true)
+    {
+        this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
+        _status.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("FgSecondaryBrush"));
+        _cwd = directory != null && Directory.Exists(directory) ? Path.GetFullPath(directory) : "";
+        _profiles = Discover();
+        _autoStartPending = autoStart && _profiles.Length != 0 && Directory.Exists(_cwd);
+        var index = Array.FindIndex(_profiles, shell => shell.ID == profileID);
+        _suppressShellChange = true;
+        _shells = new ComboBox
+        {
+            ItemsSource = _profiles,
+            SelectedIndex = _profiles.Length == 0 ? -1 : Math.Max(0, index),
+            ItemTemplate = new FuncDataTemplate<Shell>((shell, _) =>
+            {
+                if (shell == null) return null;
+                return new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        TerminalShellIcon.For(shell.ID),
+                        new TextBlock { Text = shell.Name, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
+                    },
+                };
+            }),
+            MinWidth = 152,
+            MinHeight = 28,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _suppressShellChange = false;
+        AutomationProperties.SetName(_shells, "Shell 类型");
+
+        _directoryLabel = new TextBlock
+        {
+            MaxWidth = 160,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 12,
+        };
+        _directory = new Button
+        {
+            Classes = { "contentButton", "buttonQuiet", "buttonSmall" },
+            MinWidth = 0,
+            MinHeight = 28,
+            Padding = new Thickness(8, 3),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    DockChrome.Glyph(Icon.FolderOpen, 14),
+                    _directoryLabel,
+                },
+            },
+        };
+        AutomationProperties.SetName(_directory, "切换终端目录");
+        UpdateDirectoryLabel();
+
+        _newPick.Width = 22;
+        if (_profiles.Length > 0) _newPick.Flyout = BuildNewTerminalFlyout();
+        _newSame.IsEnabled = _newPick.IsEnabled = _profiles.Length != 0;
+
+        var leftGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _shells, _directory },
+        };
+        var rightGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _restart, _stop, _clear, DockChrome.VerticalDivider(), _newSame, _newPick },
+        };
+        var barRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        barRow.Children.Add(leftGroup);
+        Grid.SetColumn(rightGroup, 2);
+        barRow.Children.Add(rightGroup);
+        var actions = DockChrome.Toolbar(barRow, new Thickness(8, 4, 6, 4));
+
+        _statusStart.MinHeight = 24;
+        _statusStart.Padding = new Thickness(8, 2);
+        var statusRow = new DockPanel { Children = { _statusStart, _status } };
+        SetDock(_statusStart, Dock.Right);
+        _statusBar = DockChrome.StatusBar(statusRow, top: false);
+
+        SetDock(actions, Dock.Top);
+        SetDock(_statusBar, Dock.Top);
+        Children.Add(actions);
+        Children.Add(_statusBar);
+        Children.Add(_surface);
+
+        if (_profiles.Length == 0) ShowStatus("未找到已安装的 Shell。", canStart: false);
+        else if (!Directory.Exists(_cwd)) ShowStatus("正在定位工作区…", canStart: false);
+        else HideStatus();
+        UpdateActions();
+
+        _shells.SelectionChanged += (_, _) =>
+        {
+            if (_suppressShellChange) return;
+            ProfileChanged?.Invoke();
+            if (Profile is { } next) _ = RestartWithAsync(next);
+        };
+        _newSame.Click += (_, _) => NewTerminalRequested?.Invoke(ProfileID, null);
+        _restart.Click += async (_, _) =>
+        {
+            if (Profile is { } shell) await RestartWithAsync(shell);
+        };
+        _statusStart.Click += async (_, _) =>
+        {
+            if (Profile is { } shell) await RestartWithAsync(shell);
+        };
+        _stop.Click += (_, _) => { if (_run is { } run) Finish(run, "终端已停止"); };
+        _clear.Click += (_, _) => ClearOutput();
+        _directory.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not { } top) return;
+            var selected = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "选择终端启动目录" });
+            if (_disposed || selected.FirstOrDefault()?.TryGetLocalPath() is not { } folder || !Directory.Exists(folder)) return;
+            await MoveToDirectoryAsync(folder);
+        };
+
+        _surface.TextInput += (_, e) => { if (e.Text is { Length: > 0 } text) Send(text); };
+        _surface.KeyDown += OnKey;
+        _surface.SizeChanged += (_, _) =>
+        {
+            Resize();
+            TryAutoStart();
+        };
+        AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(TryAutoStart, DispatcherPriority.Loaded);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsVisible)
+                Dispatcher.UIThread.Post(TryAutoStart, DispatcherPriority.Loaded);
+        };
+        AutomationProperties.SetName(_surface, "本机终端输出");
+    }
+
+    private Shell? Profile => _shells.SelectedIndex is var index && index >= 0 && index < _profiles.Length ? _profiles[index] : null;
+    internal string? ProfileID => Profile?.ID;
+    internal string WorkingDirectory => _cwd;
+    internal string TabTitle => Profile?.Name ?? "终端";
+    internal event Action? ProfileChanged;
+    internal event Action<string>? DirectoryChanged;
+    internal event Action<string?, string?>? NewTerminalRequested;
+
+    private MenuFlyout BuildNewTerminalFlyout()
+    {
+        var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (var shell in _profiles)
+        {
+            var id = shell.ID;
+            var item = new MenuItem
+            {
+                Header = shell.Name,
+                Icon = TerminalShellIcon.For(id),
+            };
+            item.Click += (_, _) => NewTerminalRequested?.Invoke(id, null);
+            flyout.Items.Add(item);
+        }
+        return flyout;
+    }
+
+    private void UpdateDirectoryLabel()
+    {
+        if (!Directory.Exists(_cwd))
+        {
+            _directoryLabel.Text = "工作区";
+            ToolTip.SetTip(_directory, "正在定位工作区（点击切换）");
+            return;
+        }
+        var trimmed = Path.TrimEndingDirectorySeparator(_cwd);
+        var leaf = Path.GetFileName(trimmed);
+        _directoryLabel.Text = string.IsNullOrEmpty(leaf) ? _cwd : leaf;
+        ToolTip.SetTip(_directory, "目录：" + _cwd + "（点击切换）");
+    }
+
+    internal async Task MoveToDirectoryAsync(string directory)
+    {
+        if (_disposed || !Directory.Exists(directory)) return;
+        var next = Path.GetFullPath(directory);
+        if (TerminalWorkspace.Same(_cwd, next))
+        {
+            EnsureStarted();
+            return;
+        }
+        _cwd = next;
+        UpdateDirectoryLabel();
+        DirectoryChanged?.Invoke(_cwd);
+        if (Profile is { } shell)
+        {
+            if (_run != null) await RestartWithAsync(shell);
+            else EnsureStarted();
+        }
+    }
+
+    internal void EnsureStarted()
+    {
+        if (_disposed || _profiles.Length == 0 || !Directory.Exists(_cwd) || _run != null) return;
+        _autoStartPending = true;
+        TryAutoStart();
+    }
+
+    private void TryAutoStart()
+    {
+        if (_disposed || !_autoStartPending || _run != null || !IsEffectivelyVisible || !this.IsAttachedToVisualTree()) return;
+        if (_surface.Bounds.Width <= 0 || _surface.Bounds.Height <= 0) return;
+        if (!Directory.Exists(_cwd) || Profile is not { } shell) return;
+        _autoStartPending = false;
+        _ = StartAsync(shell);
+    }
+
+    private async Task RestartWithAsync(Shell shell)
+    {
+        _autoStartPending = false;
+        if (_run is { } existing) StopRun(existing);
+        await StartAsync(shell);
+    }
+
+    private void ClearOutput()
+    {
+        _surface.Screen.Clear();
+        _surface.Offset = 0;
+        _surface.InvalidateVisual();
+        if (_run != null && ProfileID != "cmd") Send("\x0c");
+    }
+
+    private void ShowStatus(string message, bool canStart)
+    {
+        _status.Text = message;
+        _statusStart.IsVisible = canStart && _profiles.Length != 0;
+        _statusBar.IsVisible = true;
+    }
+
+    private void HideStatus()
+    {
+        _status.Text = "";
+        _statusStart.IsVisible = false;
+        _statusBar.IsVisible = false;
+    }
+
+    private void Resize()
+    {
+        var (cols, rows) = _surface.Dimensions;
+        _surface.Screen.Resize(cols, rows);
+        _surface.InvalidateVisual();
+        try { _run?.Pty?.Resize(cols, rows); }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    private async Task StartAsync(Shell shell)
+    {
+        if (_disposed || _run != null) return;
+        if (!Directory.Exists(_cwd))
+        {
+            ShowStatus("正在定位工作区…", canStart: false);
+            return;
+        }
+        var run = _run = new Run();
+        var (initCols, initRows) = _surface.Dimensions;
+        _surface.Screen = new(initCols, initRows);
+        _surface.Offset = 0;
+        _surface.InvalidateVisual();
+        UpdateActions();
+        ShowStatus("正在启动 " + shell.Name + "…", canStart: false);
+        var token = run.Lifetime.Token;
+        try
+        {
+            var (cols, rows) = _surface.Dimensions;
+            var options = new PtyOptions
+            {
+                App = shell.Path, Name = shell.Name, CommandLine = shell.Args,
+                Cwd = _cwd,
+                Cols = cols, Rows = rows, Environment = ShellEnvironment(shell.ID),
+            };
+            var pty = await Task.Run(() => PtyProvider.SpawnAsync(options, token), token);
+            if (_run != run) { Release(pty); return; }
+            run.Pty = pty;
+            HideStatus();
+            UpdateActions();
+            if (IsEffectivelyVisible && TopLevel.GetTopLevel(this) is Window { IsActive: true }) _surface.Focus();
+            Resize();
+            _ = Task.Run(() => PumpAsync(run, pty, token));
+            _ = Task.Run(() => WriteAsync(run, pty, token));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { Finish(run, "启动失败：" + error.Message); }
+    }
+
+    private async Task PumpAsync(Run run, IPtyConnection pty, CancellationToken token)
+    {
+        var message = "终端已退出";
+        try
+        {
+            using var reader = new StreamReader(pty.ReaderStream, Encoding.UTF8, leaveOpen: true);
+            var buffer = new char[8192];
+            while (await reader.ReadAsync(buffer.AsMemory(), token) is var n && n > 0)
+            {
+                var count = n;
+                // Await the dispatch: a noisy program cannot queue unbounded UI output.
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (_run != run) return;
+                    _surface.Screen.Write(buffer.AsSpan(0, count));
+                    _surface.InvalidateVisual();
+                }, DispatcherPriority.Background, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { message = "终端连接已结束：" + error.Message; }
+        finally { Dispatcher.UIThread.Post(() => Finish(run, message)); }
+    }
+
+    private async Task WriteAsync(Run run, IPtyConnection pty, CancellationToken token)
+    {
+        try
+        {
+            await foreach (var input in run.Input.Reader.ReadAllAsync(token))
+            {
+                await pty.WriterStream.WriteAsync(Encoding.UTF8.GetBytes(input), token);
+                await pty.WriterStream.FlushAsync(token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { Dispatcher.UIThread.Post(() => Finish(run, "终端输入已结束：" + error.Message)); }
+    }
+
+    private void Send(string text)
+    {
+        if (_run is not { Pty: not null } run || text.Length > 32768) return;
+        _surface.Offset = 0;
+        _surface.InvalidateVisual();
+        if (!run.Input.Writer.TryWrite(text)) ShowStatus("终端输入队列已满，请稍后重试。", canStart: false);
+    }
+
+    private async void OnKey(object? sender, KeyEventArgs args)
+    {
+        if (args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && args.Key is Key.C or Key.V)
+        {
+            args.Handled = true;
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard == null) return;
+            try
+            {
+                if (args.Key == Key.C) await clipboard.SetTextAsync(_surface.Screen.CopyText());
+                else if (_run is { } run && await clipboard.TryGetTextAsync() is { Length: > 0 and <= 32000 } text && _run == run)
+                {
+                    if (text.Contains('\n') || text.Contains('\r'))
+                    {
+                        // Do not execute pasted lines without a distinct confirmation.
+                        ShowStatus("不直接粘贴多行命令，请逐行输入。", canStart: false);
+                    }
+                    else
+                    {
+                        text = string.Concat(text.Where(c => !char.IsControl(c)));
+                        Send(_surface.Screen.BracketedPaste ? "\x1b[200~" + text + "\x1b[201~" : text);
+                    }
+                }
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { ShowStatus("无法访问剪贴板。", canStart: false); }
+            return;
+        }
+        if (args.KeyModifiers == KeyModifiers.Shift && args.Key is Key.PageUp or Key.PageDown)
+        { _surface.Scroll(args.Key == Key.PageUp ? _surface.Screen.Rows : -_surface.Screen.Rows); args.Handled = true; return; }
+        string? data;
+        if (args.KeyModifiers == KeyModifiers.Control && args.Key is >= Key.A and <= Key.Z)
+            data = ((char)((int)args.Key - (int)Key.A + 1)).ToString();
+        else if (args.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            var cursor = _surface.Screen.ApplicationCursor ? "\x1bO" : "\x1b[";
+            data = args.Key switch
+            {
+                Key.Enter => "\r", Key.Back => "\x7f", Key.Tab => args.KeyModifiers == KeyModifiers.Shift ? "\x1b[Z" : "\t",
+                Key.Escape => "\x1b", Key.Up => cursor + "A", Key.Down => cursor + "B", Key.Right => cursor + "C", Key.Left => cursor + "D",
+                Key.Home => cursor + "H", Key.End => cursor + "F", Key.Insert => "\x1b[2~", Key.Delete => "\x1b[3~",
+                Key.PageUp => "\x1b[5~", Key.PageDown => "\x1b[6~", _ => null,
+            };
+        }
+        else data = null;
+        if (data == null) return;
+        args.Handled = true;
+        Send(data);
+    }
+
+    private void StopRun(Run run)
+    {
+        if (_run != run) return;
+        _run = null;
+        run.Input.Writer.TryComplete();
+        run.Lifetime.Cancel();
+        run.Lifetime.Dispose();
+        if (run.Pty is { } pty) Release(pty);
+    }
+
+    private void Finish(Run run, string status)
+    {
+        if (_run != run) return;
+        StopRun(run);
+        ShowStatus(status, canStart: true);
+        UpdateActions();
+    }
+
+    private static void Release(IPtyConnection pty) => _ = Task.Run(() =>
+    {
+        try { pty.Kill(); } catch (Exception error) when (error is not OutOfMemoryException) { }
+        try { pty.Dispose(); } catch (Exception error) when (error is not OutOfMemoryException) { }
+    });
+
+    private void UpdateActions()
+    {
+        var running = _run != null;
+        _shells.IsEnabled = _profiles.Length != 0;
+        _directory.IsEnabled = _profiles.Length != 0;
+        _restart.IsEnabled = _profiles.Length != 0;
+        if (_restart.Content is FluentIcon icon) icon.Icon = running ? Icon.ArrowClockwise : Icon.Play;
+        var tip = running ? "重启终端" : "启动终端";
+        ToolTip.SetTip(_restart, tip);
+        AutomationProperties.SetName(_restart, tip);
+        _stop.IsEnabled = running;
+        _clear.IsEnabled = _profiles.Length != 0;
+    }
+
+    public void Dispose() { _disposed = true; if (_run is { } run) StopRun(run); }
+
+    internal static Shell[] Discover()
+    {
+        var result = new List<Shell>();
+        void Add(string id, string name, IEnumerable<string> candidates, params string[] args)
+        {
+            if (candidates.FirstOrDefault(path => Path.IsPathFullyQualified(path) && File.Exists(path)) is { } path)
+                result.Add(new(id, name, path, args));
+        }
+        var folders = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") }.Where(Path.IsPathFullyQualified).ToArray();
+        var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => p.Trim('"')).Where(Path.IsPathFullyQualified).ToArray();
+        if (OperatingSystem.IsWindows())
+        {
+            Add("pwsh", "PowerShell 7", folders.Select(p => Path.Combine(p, "PowerShell", "7", "pwsh.exe")).Concat(pathDirs.Select(p => Path.Combine(p, "pwsh.exe"))), "-NoLogo");
+            Add("windows-powershell", "Windows PowerShell", [Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")], "-NoLogo");
+            var gitRoots = folders.Select(p => Path.Combine(p, "Git")).Concat(pathDirs.Where(p => File.Exists(Path.Combine(p, "git.exe")))
+                .Select(p => Path.GetDirectoryName(p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!).Where(p => p != null));
+            Add("git-bash", "Git Bash", gitRoots.Select(p => Path.Combine(p, "bin", "bash.exe")), "--login", "-i");
+            Add("cmd", "命令提示符", [Path.Combine(Environment.SystemDirectory, "cmd.exe")], "/d");
+        }
+        else
+        {
+            Add("pwsh", "PowerShell 7", pathDirs.Select(p => Path.Combine(p, "pwsh")), "-NoLogo");
+            Add("bash", "Bash", ["/bin/bash", "/usr/bin/bash"], "-i");
+            Add("zsh", "Zsh", ["/bin/zsh", "/usr/bin/zsh"], "-i");
+        }
+        return result.ToArray();
+    }
+
+    internal static Dictionary<string, string> ShellEnvironment(string profileID, IDictionary? inherited = null)
+    {
+        var keep = new HashSet<string>("PATH HOME USERPROFILE APPDATA LOCALAPPDATA SystemRoot TEMP TMP TMPDIR LANG LC_ALL ProgramFiles ProgramW6432 ProgramFiles(x86) ComSpec PATHEXT WINDIR SystemDrive ProgramData PSModulePath USERNAME COMPUTERNAME HOMEDRIVE HOMEPATH USER LOGNAME".Split(' '),
+            StringComparer.OrdinalIgnoreCase);
+        var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (string key in (inherited ?? Environment.GetEnvironmentVariables()).Keys)
+            if (!keep.Contains(key)) environment[key] = "";
+        environment["TERM"] = "xterm-256color";
+        environment["COLORTERM"] = "truecolor";
+        if (profileID == "git-bash")
+        {
+            // Git for Windows normally launches a MinTTY window and its login
+            // profile may switch back to HOME. Use the embedded PTY and keep Cwd.
+            environment["CHERE_INVOKING"] = "1";
+            environment["MSYSTEM"] = "MINGW64";
+        }
+        return environment;
+    }
+
+    private sealed class Run
+    {
+        internal readonly CancellationTokenSource Lifetime = new();
+        internal readonly Channel<string> Input = Channel.CreateBounded<string>(128);
+        internal IPtyConnection? Pty;
+    }
+
+    private sealed class Surface : Control
+    {
+        private const double FontSize = 13, CellWidth = 7.85, CellHeight = 18, Padding = 8;
+        private static readonly IBrush Background = new SolidColorBrush(Color.Parse("#1C1C1B"));
+        private static readonly IBrush Foreground = new SolidColorBrush(Color.Parse("#E6E6E4"));
+        private static readonly string[] Palette = ["#202124", "#E26B71", "#91CA87", "#E1C47B", "#7AA7EE", "#D2A1E7", "#7FCAD4", "#CBD1D8",
+            "#656B73", "#FF959A", "#AFE3A5", "#FFE599", "#A3C7FC", "#E7BDF4", "#A6E4EC", "#FFFFFF"];
+        private static readonly IBrush[] Colors = Palette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
+        private static readonly Typeface Mono = new(CodeFonts.Mono);
+        private static readonly Typeface Bold = new(CodeFonts.Mono, weight: FontWeight.Bold);
+        internal TerminalScreen Screen = new(80, 24);
+        internal int Offset;
+        internal (int Columns, int Rows) Dimensions => (Math.Clamp((int)((Bounds.Width - 2 * Padding) / CellWidth), 10, 300),
+            Math.Clamp((int)((Bounds.Height - 2 * Padding) / CellHeight), 2, 140));
+        internal void Scroll(int lines) { Offset = Math.Clamp(Offset + lines, 0, Screen.Scrollback); InvalidateVisual(); }
+        protected override void OnPointerPressed(PointerPressedEventArgs e) { base.OnPointerPressed(e); Focus(); }
+        protected override void OnPointerWheelChanged(PointerWheelEventArgs e) { Scroll((int)Math.Sign(e.Delta.Y) * 3); e.Handled = true; }
+        protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+        public override void Render(DrawingContext context)
+        {
+            context.FillRectangle(Background, new Rect(Bounds.Size));
+            var lines = Screen.Visible(Offset);
+            for (var y = 0; y < lines.Length; y++)
+            {
+                var row = lines[y];
+                for (var x = 0; x < Math.Min(row.Length, Screen.Columns);)
+                {
+                    var c = row[x];
+                    var end = x + 1;
+                    while (end < Math.Min(row.Length, Screen.Columns) && (row[end] with { Text = c.Text }) == c) end++;
+                    var at = new Point(Padding + x * CellWidth, Padding + y * CellHeight);
+                    var bg = c.Reverse ? Brush(c.Ink, Foreground) : Brush(c.Paper, Background);
+                    if (!ReferenceEquals(bg, Background)) context.FillRectangle(bg, new Rect(at, new Size((end - x) * CellWidth, CellHeight)));
+                    var fg = c.Reverse ? Brush(c.Paper, Background) : Brush(c.Ink, Foreground);
+                    // ASCII runs keep rendering cheap. Wide glyphs use explicit cell origins.
+                    var text = new StringBuilder(end - x);
+                    var start = x;
+                    for (var i = x; i < end; i++)
+                    {
+                        if (row[i].Text is { } glyph && (glyph.Length != 1 || glyph[0] > 127))
+                        {
+                            Draw(text.ToString(), start); text.Clear(); Draw(glyph, i); start = i + 1;
+                        }
+                        else text.Append(row[i].Text ?? " ");
+                    }
+                    Draw(text.ToString(), start);
+                    x = end;
+
+                    void Draw(string value, int atColumn)
+                    {
+                        if (string.IsNullOrWhiteSpace(value)) return;
+                        context.DrawText(new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, c.Bold ? Bold : Mono, FontSize, fg),
+                            new Point(Padding + atColumn * CellWidth, at.Y));
+                    }
+                }
+            }
+            if (Offset == 0 && Screen.CursorVisible)
+                context.FillRectangle(Foreground, new Rect(Padding + Screen.X * CellWidth, Padding + (Screen.Y + 1) * CellHeight - 2, CellWidth, 2));
+        }
+
+        private static IBrush Brush(int color, IBrush fallback)
+        {
+            if (color < 0) return fallback;
+            if (color < 16) return Colors[color];
+            if (color >= 0x1000000) return new SolidColorBrush(Color.FromUInt32(0xff000000 | ((uint)color & 0xffffff)));
+            if (color >= 232) { var gray = (byte)(8 + (color - 232) * 10); return new SolidColorBrush(Color.FromRgb(gray, gray, gray)); }
+            color -= 16;
+            static byte Level(int n) => n == 0 ? (byte)0 : (byte)(55 + n * 40);
+            return new SolidColorBrush(Color.FromRgb(Level(color / 36), Level(color / 6 % 6), Level(color % 6)));
+        }
+
+        private sealed class Peer(Surface owner) : ControlAutomationPeer(owner), IValueProvider
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Document;
+            public bool IsReadOnly => true;
+            public string Value => owner.Screen.CopyText();
+            public void SetValue(string? value) => throw new InvalidOperationException();
+        }
+    }
+}

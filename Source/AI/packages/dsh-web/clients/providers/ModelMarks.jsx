@@ -92,7 +92,7 @@ export function installModelMarks(ctx) {
   })
 
   // Both native hosts already own their navigation, including when resized.
-  if (location.hash === '#heron-ai-view=hosted' || location.hash === '#heron-ai-view=session' ||
+  if (location.hash === '#heron-ai-view=hosted' || location.hash === '#heron-ai-view=dock' || location.hash === '#heron-ai-view=tab' || location.hash === '#heron-ai-view=session' ||
       new URL(location.href).searchParams.get('view') === 'session' || window.__HERON_AI_SESSION_VIEW__) return
   const phoneMedia = matchMedia('(max-width: 767px)')
   const mobileIcon = d => (

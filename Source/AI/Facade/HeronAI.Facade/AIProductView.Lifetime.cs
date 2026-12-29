@@ -75,6 +75,7 @@ public sealed partial class AIProductView
             refresh.Query = refresh.Query.TrimStart('?') + (refresh.Query.Length > 0 ? "&" : "") + "heron-ai-reload=" + Guid.NewGuid().ToString("N");
             uri = refresh.Uri;
             if (_view == "session") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=session" }.Uri;
+            if (_view == "dock") uri = new UriBuilder(uri) { Fragment = "heron-ai-view=dock" }.Uri;
             await NavigateAsync(uri);
             await _presentationReady.Task.WaitAsync(TimeSpan.FromSeconds(45), _browserLifetime.Token);
             if (captured is { } state)

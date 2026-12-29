@@ -43,7 +43,7 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 ## 仓内组件
 
-Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。工作台的 `compat` 持有右侧页签服务和插槽契约，文件树由 docking 的 `FileTree` 渲染。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页由 `capabilities` 注册并访问 MAF 管理目录；`mcp-manager` 和 `skill-manager` 仅提供展示组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
+Web 构建直接编译 `packages/dsh-web/clients/docking/client/index.tsx`，会话布局、侧边卡片设置和内置工具由该工作台注册。桌面原生 Dock 视图不挂载该工作台，也不注册会话头抽屉开关，只保留 Tab 注册与打开请求；单 Tab 视图用同一套 Tab 组件铺满页面。桌面 Tab 条、分栏和撕出由宿主原生壳处理。工作台的 `compat` 持有右侧页签服务和插槽契约，文件树由 docking 的 `FileTree` 渲染。`packages/dsh-web/clients/markdown-editor` 提供 Markdown 编辑器，`packages/dsh-web/clients/browser` 在桌面桥可用时注册浏览器。工作台通过 `Runtime` 的本机会话接口访问文件、Git、任务、临时对话与终端。连接器与技能页由 `capabilities` 注册并访问 MAF 管理目录；`mcp-manager` 和 `skill-manager` 仅提供展示组件。工作台保留 Better Sidebar 的上游来源，按需引入具体修复（见 [Git 工作流](../guides/git-workflow.md#工作台源码与上游补丁)）。
 
 文档预览保留 PDF 渲染；未注册渲染器的 Word（`.doc`、`.docx`）和 PowerPoint（`.ppt`、`.pptx`）按二进制处理，不回退为纯文本。可用的外部打开动作由宿主提供。
 

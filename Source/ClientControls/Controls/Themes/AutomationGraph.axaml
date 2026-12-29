@@ -142,6 +142,7 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -156,13 +157,20 @@
     <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
   </Style>
+  <Style Selector="Button.graphAction:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+  </Style>
   <Style Selector="Button.graphAction:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
   </Style>
+  <Style Selector="Button.graphAction:pressed">
+    <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+  </Style>
   <Style Selector="Button.graphAction:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
   </Style>
   <Style Selector="Button.graphAction:focus-visible /template/ ContentPresenter">
     <Setter Property="BorderBrush" Value="{DynamicResource BorderFocusBrush}" />
@@ -171,7 +179,10 @@
     <Setter Property="Width" Value="14" />
     <Setter Property="Height" Value="14" />
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+    <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+  </Style>
+  <Style Selector="Button.graphAction:pointerover fi|FluentIcon, Button.graphAction:pressed fi|FluentIcon">
+    <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
   </Style>
   <!-- 从此节点重新运行：只在悬停或键盘聚焦时出现，避免每个节点常驻一个按钮 -->
   <Style Selector="Border.graphStep Button.graphAction.rerun">
@@ -181,9 +192,15 @@
     <Setter Property="Opacity" Value="1" />
   </Style>
   <!-- 重试：挂在失败或取消的节点上，常驻显示；从失败处继续，已完成步骤复用原结果 -->
+  <Style Selector="Button.graphAction.retry">
+    <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+  </Style>
   <Style Selector="Button.graphAction.retry /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource DangerBgBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
+  </Style>
+  <Style Selector="Button.graphAction.retry fi|FluentIcon">
     <Setter Property="Foreground" Value="{DynamicResource TextDangerBrush}" />
   </Style>
   <Style Selector="Button.graphAction.retry:pointerover /template/ ContentPresenter">
@@ -194,9 +211,15 @@
     <Setter Property="Opacity" Value="0.5" />
   </Style>
   <!-- 审核：HumanGate 唯一的主操作，实底暖色，与日志/子图的描边按钮区分 -->
+  <Style Selector="Button.graphAction.review">
+    <Setter Property="Foreground" Value="{DynamicResource BgSurfaceBrush}" />
+  </Style>
   <Style Selector="Button.graphAction.review /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource WarningSolidBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource WarningSolidBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource BgSurfaceBrush}" />
+  </Style>
+  <Style Selector="Button.graphAction.review fi|FluentIcon">
     <Setter Property="Foreground" Value="{DynamicResource BgSurfaceBrush}" />
   </Style>
   <Style Selector="Button.graphAction.review:pointerover /template/ ContentPresenter">
