@@ -10,12 +10,11 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using FluentIcons.Common;
-using Heron.ClientControls.Files;
 
 namespace Heron.ClientFramework.AI;
 
 internal sealed record AIDockPaneTab(string Id, string Title, Control View, Action<bool> SetSurfaceVisible, Icon Icon,
-    string? FilePath = null, Func<Control?>? SessionIdentity = null);
+    string? FilePath = null, string? Provider = null);
 
 internal sealed class AIDockPaneView : Grid
 {
@@ -39,10 +38,12 @@ internal sealed class AIDockPaneView : Grid
     };
     private readonly Popup _chooser = new()
     {
+        // A native popup stays above WebViews in this pane and in adjacent panes.
         ShouldUseOverlayLayer = false,
         IsLightDismissEnabled = true,
-        Placement = PlacementMode.BottomEdgeAlignedRight,
-        VerticalOffset = 4,
+        Placement = PlacementMode.Bottom,
+        VerticalOffset = 6,
+        WindowManagerAddShadowHint = false,
     };
 
     public AIDockPaneView(string paneId)
@@ -71,6 +72,13 @@ internal sealed class AIDockPaneView : Grid
         _headerBar.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush"));
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (_chooser.IsOpen && e.Key == Key.Escape)
+            {
+                CloseChooser();
+                _add.Focus();
+                e.Handled = true;
+                return;
+            }
             var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
             if (e.Key != Key.W || e.KeyModifiers != modifier || _strip.SelectedTab?.Tag is not string id) return;
             e.Handled = true;
@@ -140,6 +148,7 @@ internal sealed class AIDockPaneView : Grid
         _chooser.PlacementTarget = anchor;
         _chooser.Child = content;
         _chooser.IsOpen = true;
+        content.GetVisualDescendants().OfType<Button>().FirstOrDefault()?.Focus();
     }
 
     public void CloseChooser() => _chooser.IsOpen = false;
@@ -166,9 +175,9 @@ internal sealed class AIDockPaneView : Grid
         {
             if (!_headers.TryGetValue(tab.Id, out var header))
             {
-                var identity = tab.FilePath == null ? tab.SessionIdentity?.Invoke() : WorkspaceFileIcon.For(tab.FilePath);
                 header = new WorkspaceHeaderTab(tab.Title, tab.Icon, tab.FilePath ?? tab.Title,
-                    OperatingSystem.IsMacOS() ? "关闭标签 (⌘W)" : "关闭标签 (Ctrl+W)", identity: identity, adaptive: true) { Tag = tab.Id };
+                    OperatingSystem.IsMacOS() ? "关闭标签 (⌘W)" : "关闭标签 (Ctrl+W)",
+                    identity: DockChrome.ProviderIcon(tab.Provider), adaptive: true) { Tag = tab.Id };
                 if (header.CloseButton is { } close) close.Click += OnCloseClicked;
                 _headers[tab.Id] = header;
                 _strip.Add(header);
@@ -204,8 +213,8 @@ internal sealed class AIDockPaneView : Grid
     {
         if (!_headers.TryGetValue(tab.Id, out var header)) return;
         header.Title = tab.Title;
-        ToolTip.SetTip(header.SelectButton, tab.Title);
-        if (tab.SessionIdentity?.Invoke() is { } icon) header.SetIdentity(icon);
+        ToolTip.SetTip(header.SelectButton, tab.FilePath ?? tab.Title);
+        header.SetIcon(tab.Icon, DockChrome.ProviderIcon(tab.Provider));
     }
 
     public void RemoveObsoleteViews(IReadOnlyList<AIDockPaneTab> tabs)

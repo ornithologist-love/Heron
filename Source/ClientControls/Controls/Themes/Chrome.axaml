@@ -104,6 +104,7 @@
     <!-- A popup host has no rounded corners; any opaque fill would leak around a rounded card. -->
     <Style Selector="PopupRoot">
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="TransparencyLevelHint" Value="Transparent" />
     </Style>
 
     <Style Selector="chrome|Avatar">

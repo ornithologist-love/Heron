@@ -87,7 +87,7 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 `Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
 
 - **控件组成**：标题栏按钮（`TitleBarButton`，支持胶囊态与纯图标态 `iconOnly`，在标题栏按下时不触发窗口拖拽）、三态主题切换菜单（`ThemeModeFlyout`）、头像控件（`Avatar`，支持位图或首字母缩写）、弹出卡片（`PopupCard`）、菜单卡片项（`MenuCardItem`）以及带呼吸光点的状态徽标（`StatusBadge`）。
-- **无漏色原生弹出菜单**：菜单采用透明 `PopupRoot` 承载自绘圆角卡片，而不使用标准 `FlyoutPresenter`，避免原生 Flyout 在圆角外缘漏出矩形底色。组装这些外壳件的主窗口为 [`ShellWindow`](client-framework.md#shell-window)。
+- **窗口内弹出菜单**：账号菜单使用 `PopupCard`，主题菜单使用 `ThemeModeFlyout`。这两个菜单、`ComboBox.workspaceDropDown` 的模板弹层和 `ListBox.workspaceFileTree` 的右键菜单使用窗口内 overlay，避免 Windows 原生弹窗在圆角外显示黑框。Dock 新建菜单和拖放提示使用原生 Popup 覆盖 WebView。新建菜单的 `PopupCard` 在 Windows 上按缩放后的圆角边界裁剪弹窗，命中区域与卡片一致。见 [ShellWindow](client-framework.md#shell-window)。
 - **三态主题菜单初始化时机**：菜单项集合必须在菜单呈现器创建前完成初始化，并在每次打开时刷新宿主自定义文案与当前勾选态；若延迟到 `Opening` 事件才首次填充集合，Avalonia 的菜单呈现器会绑定到初始空集合而弹出空白菜单。
 
 <a id="workspace-tabs"></a>
@@ -118,7 +118,7 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## Git 提交历史
 
-`GitHistoryLayout` 将 SourceControl 的拓扑线、提交行和提交详情布局共享给桌面 AI。`GitHistoryGraph` 从子提交在前的拓扑序及父提交关系计算泳道；每条入线接到对应提交，合并提交保留各父提交的出线。数据和命令仍由宿主提供。
+`GitHistoryLayout` 将 SourceControl 的拓扑线、提交行和提交详情布局共享给桌面 AI。`GitHistoryGraph` 从子提交在前的拓扑序及父提交关系计算泳道；每条入线接到对应提交，合并提交保留各父提交的出线。数据和命令仍由宿主提供。当前工作区不是 Git 仓库时，历史页只保留空状态和刷新，不显示提交搜索、分支选择或详情分栏。
 
 <a id="side-peek"></a>
 

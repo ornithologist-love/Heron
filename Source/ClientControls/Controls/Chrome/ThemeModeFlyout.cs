@@ -28,6 +28,9 @@ public class ThemeModeFlyout : MenuFlyout
 
     public ThemeModeFlyout()
     {
+        // Native popup HWNDs paint an opaque frame around the menu on Windows; overlay keeps the card flush.
+        Popup.ShouldUseOverlayLayer = true;
+        Popup.WindowManagerAddShadowHint = false;
         // MenuFlyout creates its presenter before Opening; its initial item source must already exist.
         Rebuild();
         Opening += (_, _) => Rebuild();

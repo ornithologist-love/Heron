@@ -66,7 +66,7 @@ internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _markdownModes, _modeSeparator, _previous, _next, _mode, _find, _save, _reload },
         };
-        var icon = WorkspaceFileIcon.For(path);
+        var icon = DockChrome.Glyph(DockChrome.FileIcon(path), 16);
         var label = GitHistoryLayout.Label(Path.GetFileName(path), "FgPrimaryBrush", 12.5, true);
         var heading = new StackPanel
         {

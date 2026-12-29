@@ -21,6 +21,6 @@
         <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
-        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="CornerRadius" Value="6" />
     </Style>
 </Styles>

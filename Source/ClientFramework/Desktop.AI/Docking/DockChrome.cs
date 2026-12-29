@@ -65,10 +65,44 @@ internal static class DockChrome
         return line;
     }
 
+    public static Control? ProviderIcon(string? provider)
+    {
+        if (provider == null || HeronAI.Facade.AIQuotaFooter.SessionProviderIcon(provider) is not { } icon)
+            return null;
+        icon.Width = icon.Height = 16;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        icon.IsHitTestVisible = false;
+        return icon;
+    }
+
+    public static Icon ShellIcon(string? profile) => profile switch
+    {
+        "pwsh" => Icon.WindowConsole,
+        "windows-powershell" => Icon.WindowDevTools,
+        "git-bash" => Icon.BranchFork,
+        "cmd" => Icon.WindowText,
+        "bash" => Icon.Code,
+        "zsh" => Icon.CodeBlock,
+        _ => Icon.WindowConsole,
+    };
+
+    public static Icon FileIcon(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".uproject" or ".uplugin" or ".csproj" or ".sln" or ".slnx" => Icon.Cube,
+        ".bat" or ".cmd" or ".ps1" or ".sh" => Icon.DocumentCode,
+        ".json" or ".jsonc" or ".xml" or ".yaml" or ".yml" or ".toml" => Icon.Braces,
+        ".ini" or ".config" => Icon.DocumentSettings,
+        ".md" or ".markdown" => Icon.DocumentBulletList,
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".svg" => Icon.Image,
+        ".cs" or ".cpp" or ".c" or ".h" or ".hpp" or ".py" or ".ts" or ".js" or ".rs" or ".go" => Icon.Code,
+        _ => Icon.DocumentText,
+    };
+
     public static FluentIcon Glyph(Icon icon, double size = 14) => new()
     {
         Icon = icon,
-        IconSize = IconSize.Resizable,
+        IconVariant = IconVariant.Regular,
+        IconSize = size == 16 ? WorkspaceHeaderTab.GlyphSize(icon) : IconSize.Resizable,
         Width = size,
         Height = size,
         FontSize = size,

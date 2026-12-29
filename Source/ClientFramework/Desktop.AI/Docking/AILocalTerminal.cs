@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FluentIcons.Avalonia;
@@ -57,6 +58,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         _suppressShellChange = true;
         _shells = new ComboBox
         {
+            Classes = { "workspaceDropDown" },
             ItemsSource = _profiles,
             SelectedIndex = _profiles.Length == 0 ? -1 : Math.Max(0, index),
             ItemTemplate = new FuncDataTemplate<Shell>((shell, _) =>
@@ -69,7 +71,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                     VerticalAlignment = VerticalAlignment.Center,
                     Children =
                     {
-                        TerminalShellIcon.For(shell.ID),
+                        DockChrome.Glyph(DockChrome.ShellIcon(shell.ID), 16),
                         new TextBlock { Text = shell.Name, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
                     },
                 };
@@ -89,6 +91,10 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             FontSize = 12,
         };
+        var directoryContent = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 5 };
+        directoryContent.Children.Add(DockChrome.Glyph(Icon.FolderOpen, 14));
+        Grid.SetColumn(_directoryLabel, 1);
+        directoryContent.Children.Add(_directoryLabel);
         _directory = new Button
         {
             Classes = { "contentButton", "buttonQuiet", "buttonSmall" },
@@ -97,17 +103,8 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             Padding = new Thickness(8, 3),
             Cursor = new Cursor(StandardCursorType.Hand),
             VerticalAlignment = VerticalAlignment.Center,
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 5,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    DockChrome.Glyph(Icon.FolderOpen, 14),
-                    _directoryLabel,
-                },
-            },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = directoryContent,
         };
         AutomationProperties.SetName(_directory, "切换终端目录");
         UpdateDirectoryLabel();
@@ -116,13 +113,6 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         if (_profiles.Length > 0) _newPick.Flyout = BuildNewTerminalFlyout();
         _newSame.IsEnabled = _newPick.IsEnabled = _profiles.Length != 0;
 
-        var leftGroup = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { _shells, _directory },
-        };
         var rightGroup = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -130,10 +120,25 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _restart, _stop, _clear, DockChrome.VerticalDivider(), _newSame, _newPick },
         };
-        var barRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
-        barRow.Children.Add(leftGroup);
+        var barRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnSpacing = 6,
+            Children = { _shells, _directory, rightGroup },
+        };
+        Grid.SetColumn(_directory, 1);
         Grid.SetColumn(rightGroup, 2);
-        barRow.Children.Add(rightGroup);
+        rightGroup.HorizontalAlignment = HorizontalAlignment.Right;
+        barRow.SizeChanged += (_, e) =>
+        {
+            // Keep the folder and every action reachable even in a narrow split.
+            var stack = e.NewSize.Width < _shells.DesiredSize.Width + rightGroup.DesiredSize.Width + 48;
+            Grid.SetRow(rightGroup, stack ? 1 : 0);
+            Grid.SetColumn(rightGroup, stack ? 0 : 2);
+            Grid.SetColumnSpan(rightGroup, stack ? 3 : 1);
+            Grid.SetColumnSpan(_directory, stack ? 2 : 1);
+        };
         var actions = DockChrome.Toolbar(barRow, new Thickness(8, 4, 6, 4));
 
         _statusStart.MinHeight = 24;
@@ -204,14 +209,16 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
 
     private MenuFlyout BuildNewTerminalFlyout()
     {
-        var flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        var flyout = new MenuFlyout { Placement = PlacementMode.Bottom };
+        flyout.Popup.ShouldUseOverlayLayer = true;
+        flyout.Popup.WindowManagerAddShadowHint = false;
         foreach (var shell in _profiles)
         {
             var id = shell.ID;
             var item = new MenuItem
             {
                 Header = shell.Name,
-                Icon = TerminalShellIcon.For(id),
+                Icon = DockChrome.Glyph(DockChrome.ShellIcon(id), 16),
             };
             item.Click += (_, _) => NewTerminalRequested?.Invoke(id, null);
             flyout.Items.Add(item);
@@ -542,11 +549,16 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
     private sealed class Surface : Control
     {
         private const double FontSize = 13, CellWidth = 7.85, CellHeight = 18, Padding = 8;
-        private static readonly IBrush Background = new SolidColorBrush(Color.Parse("#1C1C1B"));
-        private static readonly IBrush Foreground = new SolidColorBrush(Color.Parse("#E6E6E4"));
-        private static readonly string[] Palette = ["#202124", "#E26B71", "#91CA87", "#E1C47B", "#7AA7EE", "#D2A1E7", "#7FCAD4", "#CBD1D8",
+        private static readonly IBrush DarkPaper = new SolidColorBrush(Color.Parse("#1C1C1B"));
+        private static readonly IBrush DarkInk = new SolidColorBrush(Color.Parse("#E6E6E4"));
+        private static readonly IBrush LightPaper = new SolidColorBrush(Color.Parse("#F8F9F6"));
+        private static readonly IBrush LightInk = new SolidColorBrush(Color.Parse("#181B19"));
+        private static readonly string[] DarkPalette = ["#202124", "#E26B71", "#91CA87", "#E1C47B", "#7AA7EE", "#D2A1E7", "#7FCAD4", "#CBD1D8",
             "#656B73", "#FF959A", "#AFE3A5", "#FFE599", "#A3C7FC", "#E7BDF4", "#A6E4EC", "#FFFFFF"];
-        private static readonly IBrush[] Colors = Palette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
+        private static readonly string[] LightPalette = ["#181B19", "#C4343A", "#2F7D32", "#8A6A12", "#2B5FBF", "#8A3FA8", "#1F7A84", "#5C635C",
+            "#6B726A", "#D64545", "#3D9A40", "#B08920", "#3B73D6", "#A44FBF", "#2A8F99", "#FFFFFF"];
+        private static readonly IBrush[] DarkColors = DarkPalette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
+        private static readonly IBrush[] LightColors = LightPalette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
         private static readonly Typeface Mono = new(CodeFonts.Mono);
         private static readonly Typeface Bold = new(CodeFonts.Mono, weight: FontWeight.Bold);
         internal TerminalScreen Screen = new(80, 24);
@@ -554,12 +566,26 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         internal (int Columns, int Rows) Dimensions => (Math.Clamp((int)((Bounds.Width - 2 * Padding) / CellWidth), 10, 300),
             Math.Clamp((int)((Bounds.Height - 2 * Padding) / CellHeight), 2, 140));
         internal void Scroll(int lines) { Offset = Math.Clamp(Offset + lines, 0, Screen.Scrollback); InvalidateVisual(); }
+        public Surface() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnAttachedToVisualTree(e);
+            InvalidateVisual();
+        }
         protected override void OnPointerPressed(PointerPressedEventArgs e) { base.OnPointerPressed(e); Focus(); }
         protected override void OnPointerWheelChanged(PointerWheelEventArgs e) { Scroll((int)Math.Sign(e.Delta.Y) * 3); e.Handled = true; }
         protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+        private bool Light => ActualThemeVariant == ThemeVariant.Light;
+        private IBrush Paper => Token("BgSurfaceBrush", Light ? LightPaper : DarkPaper);
+        private IBrush Ink => Token("FgPrimaryBrush", Light ? LightInk : DarkInk);
+        private IBrush[] Colors => Light ? LightColors : DarkColors;
+        private IBrush Token(string key, IBrush fallback) =>
+            this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;
         public override void Render(DrawingContext context)
         {
-            context.FillRectangle(Background, new Rect(Bounds.Size));
+            var paper = Paper;
+            var ink = Ink;
+            context.FillRectangle(paper, new Rect(Bounds.Size));
             var lines = Screen.Visible(Offset);
             for (var y = 0; y < lines.Length; y++)
             {
@@ -570,9 +596,11 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                     var end = x + 1;
                     while (end < Math.Min(row.Length, Screen.Columns) && (row[end] with { Text = c.Text }) == c) end++;
                     var at = new Point(Padding + x * CellWidth, Padding + y * CellHeight);
-                    var bg = c.Reverse ? Brush(c.Ink, Foreground) : Brush(c.Paper, Background);
-                    if (!ReferenceEquals(bg, Background)) context.FillRectangle(bg, new Rect(at, new Size((end - x) * CellWidth, CellHeight)));
-                    var fg = c.Reverse ? Brush(c.Paper, Background) : Brush(c.Ink, Foreground);
+                    var bg = Brush(c.Paper, paper);
+                    // Bright white needs contrast on default light paper, but stays white on ANSI black.
+                    var fg = Light && c.Ink == 15 && c.Paper < 0 ? ink : Brush(c.Ink, ink);
+                    if (c.Reverse) (fg, bg) = (bg, fg);
+                    if (!ReferenceEquals(bg, paper)) context.FillRectangle(bg, new Rect(at, new Size((end - x) * CellWidth, CellHeight)));
                     // ASCII runs keep rendering cheap. Wide glyphs use explicit cell origins.
                     var text = new StringBuilder(end - x);
                     var start = x;
@@ -596,10 +624,10 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                 }
             }
             if (Offset == 0 && Screen.CursorVisible)
-                context.FillRectangle(Foreground, new Rect(Padding + Screen.X * CellWidth, Padding + (Screen.Y + 1) * CellHeight - 2, CellWidth, 2));
+                context.FillRectangle(ink, new Rect(Padding + Screen.X * CellWidth, Padding + (Screen.Y + 1) * CellHeight - 2, CellWidth, 2));
         }
 
-        private static IBrush Brush(int color, IBrush fallback)
+        private IBrush Brush(int color, IBrush fallback)
         {
             if (color < 0) return fallback;
             if (color < 16) return Colors[color];

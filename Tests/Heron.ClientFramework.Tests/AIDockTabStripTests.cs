@@ -2,6 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.VisualTree;
+using Avalonia.Media;
+using FluentIcons.Avalonia;
 using Heron.ClientControls.Tabs;
 using Heron.ClientFramework.AI;
 using FluentIcons.Common;
@@ -12,6 +15,37 @@ namespace Heron.ClientFramework.Tests;
 [Collection(nameof(ShellWindowTests))]
 public sealed class AIDockTabStripTests
 {
+    [Fact]
+    [Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期")]
+    public void ProviderChangeReplacesTheSameTabsIconAndClearsItForAnUnknownProvider()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var pane = new AIDockPaneView("sample");
+        var tab = new AIDockPaneTab("a", "Sample", new Border(), _ => { }, Icon.Chat, Provider: "codex");
+        pane.SyncTabs([tab], tab.Id);
+        var window = new Window { Content = pane, Width = 400, Height = 150 };
+        window.Show();
+        try
+        {
+            var button = Assert.Single(pane.Strip.Tabs).SelectButton;
+            IImageBrushSource? Logo() => Assert.IsType<ImageBrush>(
+                Assert.Single(button.GetVisualDescendants().OfType<Border>(), b => b.OpacityMask != null).OpacityMask).Source;
+            window.UpdateLayout();
+            var first = Logo();
+            Assert.NotNull(first);
+            pane.UpdateTabHeader(tab with { Provider = "cursor" });
+            window.UpdateLayout();
+            var second = Logo();
+            Assert.NotNull(second);
+            Assert.NotSame(first, second);
+            pane.UpdateTabHeader(tab with { Provider = "unknown" });
+            window.UpdateLayout();
+            Assert.DoesNotContain(button.GetVisualDescendants().OfType<Border>(), b => b.OpacityMask != null);
+            Assert.Equal(Icon.Chat, Assert.Single(button.GetVisualDescendants().OfType<FluentIcon>()).Icon);
+        }
+        finally { window.Close(); }
+    }
+
     [Fact]
     [Anchor("Docs/client-controls.md#workspace-tabs")]
     public void AddButtonFollowsTheLastTabUntilTheStripFillsThePane()

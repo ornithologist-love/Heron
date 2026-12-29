@@ -79,9 +79,15 @@ public sealed class WorkspaceHeaderTab : Border
     public Button SelectButton { get; }
     public Button? CloseButton { get; }
 
-    public void SetIdentity(Control icon)
+    public void SetIcon(Icon icon, Control? identity = null)
     {
-        if (_identity != null) _identity.Content = icon;
+        if (_identity == null) return;
+        if (identity == null)
+        {
+            identity = Glyph(icon, 16);
+            identity.Classes.Add("workspaceHeaderGlyph");
+        }
+        _identity.Content = identity;
     }
 
     public string Title
@@ -150,9 +156,14 @@ public sealed class WorkspaceHeaderTab : Border
         return row;
     }
 
+    // WindowConsole is absent from Fluent's 16 grid. Keep the same 16 DIP slot.
+    public static IconSize GlyphSize(Icon icon) =>
+        icon == Icon.WindowConsole ? IconSize.Size20 : IconSize.Size16;
+
     private static FluentIcon Glyph(Icon icon, int size) => new()
     {
-        Icon = icon, IconSize = IconSize.Resizable, Width = size, Height = size, FontSize = size,
+        Icon = icon, IconSize = size == 16 ? GlyphSize(icon) : IconSize.Resizable,
+        IconVariant = IconVariant.Regular, Width = size, Height = size, FontSize = size,
         VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
         IsHitTestVisible = false,
     };

@@ -438,6 +438,12 @@
         <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
     </Style>
 
+    <!-- Keep workspace menus in the window. Other popups may need to cover native child windows. -->
+    <Style Selector="ComboBox.workspaceDropDown /template/ Popup, ListBox.workspaceFileTree Popup">
+        <Setter Property="ShouldUseOverlayLayer" Value="True" />
+        <Setter Property="WindowManagerAddShadowHint" Value="False" />
+    </Style>
+
     <!-- Content typography: use these semantic roles instead of page-local font values. -->
     <Style Selector="TextBlock.textPageTitle, SelectableTextBlock.textPageTitle">
         <Setter Property="Theme" Value="{StaticResource HeronTextPageTitleTheme}" />
@@ -549,7 +555,7 @@
             <ControlTemplate>
                 <Border Background="Transparent">
                     <Border Name="PART_Line"
-                            Background="{DynamicResource BorderDefaultBrush}"
+                            Background="{DynamicResource BorderStrongBrush}"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
                             IsHitTestVisible="False" />

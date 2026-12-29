@@ -139,7 +139,7 @@ public sealed class DockLayoutPanel : Panel
                 HorizontalAlignment = horizontal ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
                 VerticalAlignment = horizontal ? VerticalAlignment.Stretch : VerticalAlignment.Center,
             };
-            _line.Bind(BackgroundProperty, new DynamicResourceExtension("BorderDefaultBrush"));
+            _line.Bind(BackgroundProperty, new DynamicResourceExtension("BorderStrongBrush"));
             Child = _line;
 
             void ApplyVisual(bool hovered)
@@ -148,7 +148,7 @@ public sealed class DockLayoutPanel : Panel
                 if (_horizontal) _line.Width = emphasized ? 2 : 1;
                 else _line.Height = emphasized ? 2 : 1;
                 _line.Bind(BackgroundProperty, new DynamicResourceExtension(
-                    _dragging ? "AccentBrush" : hovered ? "BorderStrongBrush" : "BorderDefaultBrush"));
+                    _dragging ? "AccentBrush" : "BorderStrongBrush"));
             }
 
             PointerEntered += (_, _) => ApplyVisual(true);

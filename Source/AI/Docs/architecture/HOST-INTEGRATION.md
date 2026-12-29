@@ -217,11 +217,11 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
-桌面 `AIChatWorkspace` 与 `Heron.App` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
+桌面 `AIChatWorkspace` 与 `Heron.App` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
 
 桌面「文件」根 Tab 使用共享 `WorkspaceFileTree`；带具体路径的编辑器 Tab 保持 WebView。原生文件树只读取当前会话已授权的根目录，枚举和写操作继续使用本机会话鉴权的 `/api/sidebar` 文件接口；删除仍需确认。对话通过桌面桥报告会话选择和接收文件引用。Remote 的 Web 文件树、上传和下载不受此替换影响。
 
-桌面打开工作区文件也使用原生标签：Markdown 复用 `RenderAsEdit`（渲染编辑、源码切换），代码和配置复用 `TextCanvas`，图片在 Avalonia 中预览（动图显示首帧，超出静态 SVG 支持范围时打开源码）。普通二进制显示文件头，大文本按页只读。文件标签复用项目树的文件类型图标，但不嵌套项目树。桌面 Dock 的 Ctrl+W（macOS 原生面板为 ⌘W）与标签关闭按钮共用未保存确认。文件内容通过现有会话作用域的 `fs.read`、`fs.readPage` 或 `fs.download` 读取；`fs.write` 保留工作区权限、时间戳冲突校验及编码约定。Markdown 文档不自动加载远程资源。Remote 的文件标签仍为 WebUI。
+桌面打开工作区文件也使用原生标签：Markdown 复用 `RenderAsEdit`（渲染编辑、源码切换），代码和配置复用 `TextCanvas`，图片在 Avalonia 中预览（动图显示首帧，超出静态 SVG 支持范围时打开源码）。普通二进制显示文件头，大文本按页只读。对话标签和已打开标签菜单随当前会话更新 Provider 图标，未选择会话或没有匹配图标时显示 Fluent 对话气泡。其余 Dock 标签、文件标题和新建菜单使用 16 DIP Fluent Regular 图标，文件按类型、终端按 Shell 区分。项目树保留彩色文件图标。桌面 Dock 的 Ctrl+W（macOS 原生面板为 ⌘W）与标签关闭按钮共用未保存确认。文件内容通过现有会话作用域的 `fs.read`、`fs.readPage` 或 `fs.download` 读取；`fs.write` 保留工作区权限、时间戳冲突校验及编码约定。Markdown 文档不自动加载远程资源。Remote 的文件标签仍为 WebUI。
 
 桌面 `+ → 终端` 和终端内的「新建终端」每次创建独立的原生本机终端标签，不需要 AI 会话。打开后自动启动已安装的 Shell（如 PowerShell、Git Bash 或命令提示符），工作目录为当前会话工作区；切换会话或工作区时，不在新工作区内的终端改到该工作区根目录并重启。用户仍可改选 Shell 或启动目录。标签显示所选 Shell，布局恢复 Shell 与仍位于当前工作区内的目录，并自动运行进程。进程以桌面用户身份执行，环境不继承 AI 令牌或会话授权；Git Bash 使用内嵌 PTY 并保留启动目录。屏幕不执行 OSC 剪贴板和外链操作。切标签或拖拽不会重启进程，关闭标签或宿主释放 PTY。Remote 保留原有会话终端及其权限门槛。
 

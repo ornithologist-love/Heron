@@ -9,13 +9,12 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using FluentIcons.Avalonia;
 using FluentIcons.Common;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using HeronAI.Facade;
 using Heron.ClientControls.Tabs;
-using Heron.ClientControls.Files;
+using Heron.ClientControls.Chrome;
 using Avalonia.Threading;
 
 namespace Heron.ClientFramework.AI;
@@ -388,53 +387,43 @@ public sealed class AINativeDock : UserControl, IDisposable
         ShowChooser(pane, anchor);
     }
 
+    private sealed record MenuEntry(string Title, Icon Symbol, Action Execute, MenuEntry[]? Quick = null, bool Selected = false,
+        string? Provider = null);
+
     private void ShowChooser(AIDockPaneView pane, Control anchor)
     {
         var shells = AILocalTerminal.Discover();
         var choices = ChooserChoices().Select(choice =>
         {
-            Control icon = choice.Type == "terminal-bottom" && _lastTerminalProfile is { Length: > 0 } preferred
-                ? TerminalShellIcon.For(preferred)
-                : new FluentIcon
-                {
-                    Icon = IconFor(choice.Type), IconSize = IconSize.Resizable, Width = 15, Height = 15, FontSize = 15,
-                    Classes = { "menuCardIcon" },
-                };
-            (string Title, Control Icon, Action Execute)[]? quickActions = choice.Type == "terminal-bottom" && shells.Length > 1
-                ? shells.Select(shell => (shell.Name, TerminalShellIcon.For(shell.ID), (Action)(() =>
+            var quickActions = choice.Type == "terminal-bottom" && shells.Length > 1
+                ? shells.Select(shell => new MenuEntry(shell.Name, DockChrome.ShellIcon(shell.ID), () =>
                     _ = OpenAsync(new AIDockOpenRequest("terminal-bottom", shell.Name, null, null, null, null, null),
-                        pane.PaneId, shell.ID)))).ToArray()
+                        pane.PaneId, shell.ID))).ToArray()
                 : null;
-            return (choice.Title, icon, (Action)(() =>
+            return new MenuEntry(choice.Title, IconFor(choice.Type), () =>
             {
                 if (choice.Type == ConversationTabId) OpenConversation(pane.PaneId);
                 else _ = OpenAsync(new AIDockOpenRequest(choice.Type, choice.Title, null, null, null, null, null), pane.PaneId);
-            }), quickActions);
+            }, quickActions);
         });
         var leaf = _tree.FindLeaf(pane.PaneId);
         // An icon-only tab still needs a way to identify it by its full title,
         // even when every tab fits and there is no scroll overflow.
         // In the normal case '+' remains a short menu for opening tools.
         var tabs = leaf != null && (pane.Strip.HasCompressedTabs || pane.Strip.HasTabOverflow) ? TabsFor(leaf).Select(tab =>
-            (tab.Id == leaf.Active ? "✓ " + tab.Title : tab.Title, tab.FilePath is { } path ? (Control)WorkspaceFileIcon.For(path) :
-                tab.SessionIdentity?.Invoke() ?? new FluentIcon
-                {
-                    Icon = tab.Icon, IconSize = IconSize.Resizable, Width = 15, Height = 15, FontSize = 15,
-                    Classes = { "menuCardIcon" },
-                }, (Action)(() =>
-                {
-                    _tree.Activate(pane.PaneId, tab.Id);
-                    _activePaneId = pane.PaneId;
-                    Render();
-                    SaveLayout();
-                    pane.FocusSelectedHeader();
-                }), ((string Title, Control Icon, Action Execute)[]?)null)).ToArray() : [];
+            new MenuEntry(tab.Title, tab.Icon, () =>
+            {
+                _tree.Activate(pane.PaneId, tab.Id);
+                _activePaneId = pane.PaneId;
+                Render();
+                SaveLayout();
+                pane.FocusSelectedHeader();
+            }, Selected: tab.Id == leaf.Active, Provider: tab.Provider)).ToArray() : [];
         ShowMenu(pane, anchor, choices, tabs);
     }
 
     private static void ShowMenu(AIDockPaneView pane, Control anchor,
-        IEnumerable<(string Title, Control Icon, Action Execute, (string Title, Control Icon, Action Execute)[]? Quick)> items,
-        IReadOnlyList<(string Title, Control Icon, Action Execute, (string Title, Control Icon, Action Execute)[]? Quick)> tabs)
+        IEnumerable<MenuEntry> items, IReadOnlyList<MenuEntry> tabs)
     {
         var list = new StackPanel { Spacing = 2 };
         foreach (var item in items) AddItem(item);
@@ -453,11 +442,11 @@ public sealed class AINativeDock : UserControl, IDisposable
             foreach (var tab in tabs) AddItem(tab);
         }
 
-        void AddItem((string Title, Control Icon, Action Execute, (string Title, Control Icon, Action Execute)[]? Quick) item)
+        void AddItem(MenuEntry item)
         {
-            var (title, icon, execute, quick) = item;
-            icon.Width = icon.Height = 16;
-            icon.VerticalAlignment = VerticalAlignment.Center;
+            var (title, symbol, execute, quick, selected, provider) = item;
+            var icon = DockChrome.ProviderIcon(provider) ?? DockChrome.Glyph(symbol, 16);
+            icon.Classes.Add("menuCardIcon");
             var caption = new TextBlock
             {
                 Text = title,
@@ -467,19 +456,29 @@ public sealed class AINativeDock : UserControl, IDisposable
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { icon, caption } };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+            row.Children.Add(icon);
+            Grid.SetColumn(caption, 1);
+            row.Children.Add(caption);
+            if (selected)
+            {
+                var check = DockChrome.Glyph(Icon.Checkmark, 16);
+                check.Bind(FluentIcons.Avalonia.FluentIcon.ForegroundProperty, new DynamicResourceExtension("AccentBrush"));
+                Grid.SetColumn(check, 2);
+                row.Children.Add(check);
+            }
             var button = new Button
             {
                 Content = row,
                 Classes = { "menuCardItem" },
                 Height = 32,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(10, 0),
                 MinWidth = quick == null ? 168 : 92,
             };
             AutomationProperties.SetName(button, title);
-            ToolTip.SetTip(button, title);
+            if (title.Length > 24) ToolTip.SetTip(button, title);
             button.Click += (_, _) =>
             {
                 pane.CloseChooser();
@@ -499,19 +498,7 @@ public sealed class AINativeDock : UserControl, IDisposable
             };
             foreach (var action in quick)
             {
-                action.Icon.Width = action.Icon.Height = 16;
-                var quickBtn = new Button
-                {
-                    Content = action.Icon,
-                    Classes = { "workspaceHeaderTool" },
-                    Width = 26,
-                    Height = 26,
-                    Padding = new Thickness(0),
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
-                    VerticalContentAlignment = VerticalAlignment.Center,
-                };
-                AutomationProperties.SetName(quickBtn, "新建 " + action.Title);
-                ToolTip.SetTip(quickBtn, "新建 " + action.Title);
+                var quickBtn = WorkspaceHeaderTab.Tool(action.Symbol, "新建 " + action.Title);
                 var runQuick = action.Execute;
                 quickBtn.Click += (_, _) =>
                 {
@@ -526,13 +513,11 @@ public sealed class AINativeDock : UserControl, IDisposable
             line.Children.Add(quickPanel);
             list.Children.Add(line);
         }
-        var card = new Border
+        var card = new PopupCard
         {
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(5),
-            Margin = new Thickness(8, 0, 8, 12),
-            BoxShadow = BoxShadows.Parse("0 6 16 0 #33000000"),
+            ClipNativePopup = true,
+            Margin = new Thickness(0),
+            BoxShadow = default,
             Child = new ScrollViewer { Content = list, MaxHeight = 360 },
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -815,18 +800,17 @@ public sealed class AINativeDock : UserControl, IDisposable
                 _conversation.DockSessionTitle ?? "对话",
                 _conversationContent,
                 visible => _conversation.Browser.IsVisible = visible && _conversation.IsReady,
-                Icon.Chat, SessionIdentity: () => AIQuotaFooter.SessionProviderIcon(_conversation.DockSessionProvider) ??
-                    new FluentIcon { Icon = Icon.Chat, IconSize = IconSize.Size16 });
+                Icon.Chat, Provider: _conversation.DockSessionProvider);
         }
 
         if (!_tabs.TryGetValue(tabId, out var tab)) return null;
         var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path : null;
         if (tab.View is AILocalTerminal terminal)
         {
-            return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, IconFor(tab.Type),
-                SessionIdentity: () => TerminalShellIcon.For(terminal.ProfileID));
+            return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, DockChrome.ShellIcon(terminal.ProfileID));
         }
-        return new AIDockPaneTab(tab.Id, tab.Title, tab.View, tab.SetSurfaceVisible, IconFor(tab.Type), path);
+        var icon = path == null ? IconFor(tab.Type) : DockChrome.FileIcon(path);
+        return new AIDockPaneTab(tab.Id, tab.Title, tab.View, tab.SetSurfaceVisible, icon, path);
     }
 
     private static Icon IconFor(string type) => type switch
@@ -834,7 +818,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         ConversationTabId => Icon.Chat,
         "editor" => Icon.Folder,
         "git" => Icon.Branch,
-        "terminal-bottom" => Icon.WindowConsole,
+        "terminal-bottom" => Icon.WindowNew,
         "subagent" => Icon.People,
         "browser" => Icon.Globe,
         _ when type.StartsWith("editor:", StringComparison.Ordinal) => Icon.Document,

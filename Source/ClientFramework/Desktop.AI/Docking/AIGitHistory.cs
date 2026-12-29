@@ -26,7 +26,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private readonly WorkspaceHeaderTabStrip _strip = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" }, ClipToBounds = true };
     private readonly TextBox _search = new() { PlaceholderText = "文本或哈希", MinWidth = 0, MinHeight = 28, FontSize = 12, Padding = new Thickness(8, 4) };
-    private readonly ComboBox _branches = new() { MaxWidth = 175, MinHeight = 28, FontSize = 12 };
+    private readonly ComboBox _branches = new() { Classes = { "workspaceDropDown" }, MaxWidth = 175, MinHeight = 28, FontSize = 12 };
     private readonly Border _details = new();
     private readonly TextBlock _state = GitHistoryLayout.Label("", "FgSecondaryBrush", 13);
     private readonly Button _more = DockChrome.ActionButton("加载更多");
@@ -64,13 +64,13 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         _surface.Children.Add(_history);
         _surface.Children.Add(_activity);
         _history.ClipToBounds = true;
-        _history.ColumnDefinitions = new ColumnDefinitions("*,Auto,296");
+        ApplyHistoryLayout();
         _history.Children.Add(_historyColumn);
         Grid.SetColumn(_divider, 1);
         Grid.SetColumn(_details, 2);
         _history.Children.Add(_divider);
         _history.Children.Add(_details);
-        _history.SizeChanged += (_, _) => ResizeDetails();
+        _history.SizeChanged += (_, _) => ApplyHistoryLayout();
 
         var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新提交历史");
         refresh.Click += async (_, _) => await LoadAsync();
@@ -105,6 +105,26 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         AttachedToVisualTree += (_, _) => { if (!_loaded && _read == null) _ = LoadAsync(); };
     }
 
+    private void ApplyHistoryLayout()
+    {
+        _search.IsVisible = _branches.IsVisible = _isRepo;
+        if (!_isRepo)
+        {
+            _divider.IsVisible = false;
+            _details.IsVisible = false;
+            if (_history.ColumnDefinitions.Count == 1 && _history.RowDefinitions.Count == 0) return;
+            _history.RowDefinitions = new RowDefinitions();
+            _history.ColumnDefinitions = new ColumnDefinitions("*");
+            Grid.SetRow(_historyColumn, 0);
+            Grid.SetColumn(_historyColumn, 0);
+            return;
+        }
+
+        _divider.IsVisible = true;
+        _details.IsVisible = true;
+        ResizeDetails();
+    }
+
     private void ResizeDetails()
     {
         // Narrow Dock panes stack the same files/metadata layout below the graph.
@@ -136,6 +156,9 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         _selection?.Cancel();
         _updatingBranches = true;
         _branches.ItemsSource = null;
+        _isRepo = false;
+        ApplyHistoryLayout();
+        _search.Text = null;
         _updatingBranches = false;
         _ = LoadAsync();
     }
@@ -171,7 +194,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         var prior = (_list.SelectedItem as Row)?.Value.Hash;
         if (!append)
         {
-            _isRepo = false;
+            // Keep the current split and search focus while reloading the same repository.
             _selection?.Cancel();
             _cursor = null;
             _commits.Clear();
@@ -189,6 +212,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
             read.Token.ThrowIfCancellationRequested();
             _loaded = true;
             _isRepo = data["isRepo"]?.GetValue<bool>() == true;
+            ApplyHistoryLayout();
             if (!_isRepo)
             { _state.Text = "当前工作区不是 Git 仓库。"; return; }
             if (!append)
@@ -231,7 +255,12 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private async Task LoadDetailsAsync()
     {
         _selection?.Cancel();
-        if (_disposed || _list.SelectedItem is not Row row || _sessionID is not { } id) return;
+        if (_disposed) return;
+        if (_list.SelectedItem is not Row row || _sessionID is not { } id)
+        {
+            _details.Child = null;
+            return;
+        }
         using var read = new CancellationTokenSource();
         _selection = read;
         var commit = row.Value;
