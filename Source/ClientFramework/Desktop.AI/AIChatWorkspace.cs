@@ -3,6 +3,7 @@ using System.Text.Json;
 using Avalonia.Controls;
 using HeronAI.Facade;
 using Heron.ClientFramework.Infrastructure;
+using Heron.ClientFramework.Abstractions;
 using Microsoft.Extensions.Logging;
 
 namespace Heron.ClientFramework.AI;
@@ -37,6 +38,7 @@ public sealed class AIChatWorkspace : UserControl
     private static readonly JsonSerializerOptions PreferenceJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true };
 
     public AIProductView Page { get; }
+    public void ConnectPluginTabs(IClientTabCatalog catalog) => _dock.ConnectPluginTabs(catalog);
     public event Action? WindowStateChanged;
     public bool IsSideWindowOpen => _presence.IsAIChatOpen;
     public string WindowStatus => string.Join("\n", new[] { _status, _preferenceError }.Where(s => !string.IsNullOrEmpty(s)));

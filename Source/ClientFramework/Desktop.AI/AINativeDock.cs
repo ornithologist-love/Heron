@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using HeronAI.Facade;
 using Heron.ClientControls.Tabs;
+using Heron.ClientFramework.Abstractions;
 using Heron.ClientControls.Chrome;
 using Avalonia.Threading;
 
@@ -387,6 +388,54 @@ public sealed class AINativeDock : UserControl, IDisposable
         ShowChooser(pane, anchor);
     }
 
+    private IClientTabCatalog? _pluginTabs;
+
+    internal void ConnectPluginTabs(IClientTabCatalog catalog)
+    {
+        if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
+        _pluginTabs = catalog;
+        catalog.Changed += RefreshPluginTabs;
+        RefreshPluginTabs();
+    }
+
+    private void RefreshPluginTabs()
+    {
+        var entries = _pluginTabs!.Tabs;
+        foreach (var tab in _tabs.Values)
+        {
+            if (tab.View is not PluginDockTab plugin) continue;
+            plugin.Refresh(entries.FirstOrDefault(item => item.Owner == plugin.Owner).Tab);
+            if (_tree.FindLeafWithTab(tab.Id) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) &&
+                TabFor(tab.Id) is { } header) pane.UpdateTabHeader(header);
+        }
+    }
+
+    private IEnumerable<MenuEntry> PluginChoices(string paneId)
+    {
+        if (_pluginTabs == null) yield break;
+        foreach (var (owner, entry) in _pluginTabs.Tabs)
+            yield return new MenuEntry(entry.Title, PluginDockTab.ParseIcon(entry.Icon), () => OpenPluginTab(owner, paneId));
+    }
+
+    private void OpenPluginTab(string owner, string paneId)
+    {
+        if (_disposed || _pluginTabs?.Tabs.FirstOrDefault(item => item.Owner == owner).Tab is not { } entry) return;
+        var id = "plugin:" + owner;
+        if (!_tabs.ContainsKey(id))
+        {
+            var view = new PluginDockTab(owner, () => CloseTab(id));
+            view.Refresh(entry);
+            _tabs[id] = AIDockTab.Native(id, entry.Title, "plugin", view);
+            _saved[id] = new SavedTab(id, entry.Title, "plugin", null, null, null, null);
+        }
+        _tree.OpenTab(id, paneId);
+        _activePaneId = _tree.FindLeafWithTab(id)?.Id;
+        Render();
+        SaveLayout();
+        if (_tree.FindFloatWithTab(id) is { } window && _floats.TryGetValue(window.Id, out var floating))
+            floating.Activate();
+    }
+
     private sealed record MenuEntry(string Title, Icon Symbol, Action Execute, MenuEntry[]? Quick = null, bool Selected = false,
         string? Provider = null);
 
@@ -419,7 +468,7 @@ public sealed class AINativeDock : UserControl, IDisposable
                 SaveLayout();
                 pane.FocusSelectedHeader();
             }, Selected: tab.Id == leaf.Active, Provider: tab.Provider)).ToArray() : [];
-        ShowMenu(pane, anchor, choices, tabs);
+        ShowMenu(pane, anchor, choices.Concat(PluginChoices(pane.PaneId)), tabs);
     }
 
     private static void ShowMenu(AIDockPaneView pane, Control anchor,
@@ -622,6 +671,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         var wasActive = leaf.Active == tabId;
         if (_tabs.TryGetValue(tabId, out var existing) && existing.View is AIWorkspaceDocument document &&
             !await document.ConfirmCloseAsync()) return;
+        if (existing?.View is PluginDockTab plugin && !await plugin.ConfirmCloseAsync()) return;
         if (_disposed) return;
         _tree.CloseTab(tabId);
         if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
@@ -720,6 +770,14 @@ public sealed class AINativeDock : UserControl, IDisposable
             RestoreLegacyConversation(raw);
             foreach (var tab in snapshot.Tabs ?? [])
             {
+                if (tab.Type == "plugin" && tab.Id.StartsWith("plugin:", StringComparison.Ordinal))
+                {
+                    var view = new PluginDockTab(tab.Id["plugin:".Length..], () => CloseTab(tab.Id));
+                    view.Refresh(null); // The plugin catalog can connect after layout restoration.
+                    _tabs[tab.Id] = AIDockTab.Native(tab.Id, tab.Title, tab.Type, view);
+                    _saved[tab.Id] = tab;
+                    continue;
+                }
                 var request = new AIDockOpenRequest(tab.Type, tab.Title, tab.Path, tab.Url, tab.Id, tab.SessionId, tab.Line);
                 var restored = _tabs[tab.Id] = CreateDockTab(request, tab.Type == "subagent" ? null : tab.SessionId, tab.Id, tab.Title,
                     tab.TerminalProfile, tab.TerminalDirectory);
@@ -776,6 +834,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
         SaveLayout();
+        if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
         _conversation.DockOpenRequested -= OnDockOpen;
         _conversation.DockCloseRequested -= OnConversationClose;
         _conversation.DockSessionChanged -= OnDockSessionChanged;
@@ -804,6 +863,8 @@ public sealed class AINativeDock : UserControl, IDisposable
         }
 
         if (!_tabs.TryGetValue(tabId, out var tab)) return null;
+        if (tab.View is PluginDockTab plugin)
+            return new AIDockPaneTab(tab.Id, plugin.Title ?? tab.Title, plugin, tab.SetSurfaceVisible, plugin.Symbol);
         var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path : null;
         if (tab.View is AILocalTerminal terminal)
         {

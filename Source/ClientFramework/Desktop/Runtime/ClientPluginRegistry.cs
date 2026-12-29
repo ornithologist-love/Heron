@@ -7,8 +7,10 @@ using Heron.ClientFramework.Abstractions;
 namespace Heron.ClientFramework.Runtime;
 
 /// <summary>All access occurs on the desktop dispatcher. Removal is synchronous so the shell detaches views before stop.</summary>
-public sealed partial class ClientPluginRegistry : IClientToolCatalog
+public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTabCatalog
 {
+    IReadOnlyList<(string Owner, ClientPluginTab Tab)> IClientTabCatalog.Tabs => ImportVisible<ClientPluginTab>();
+
     private HashSet<string> _hiddenOwners = new(StringComparer.OrdinalIgnoreCase);
     public bool IsOwnerVisible(string owner) => Volatile.Read(ref _hiddenOwners).Contains(owner) == false;
     public void SetHiddenOwners(IEnumerable<string> owners)
