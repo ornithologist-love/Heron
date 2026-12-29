@@ -28,9 +28,12 @@
                   <TextBlock Classes="textSecondary" Foreground="{DynamicResource DangerFgBrush}"
                              Text="{Binding Error}" IsVisible="{Binding HasError}" TextWrapping="Wrap" />
                 </StackPanel>
-                <Button Grid.Column="1" Classes="contentButton buttonSecondary buttonSmall" Content="打开"
-                        IsVisible="{Binding HasOpenCommand}" Command="{Binding OpenCommand}"
-                        VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Classes="contentButton buttonSecondary buttonSmall" Content="重启插件"
+                          IsVisible="{Binding HasRestartCommand}" Command="{Binding RestartCommand}" />
+                  <Button Classes="contentButton buttonSecondary buttonSmall" Content="打开"
+                          IsVisible="{Binding HasOpenCommand}" Command="{Binding OpenCommand}" />
+                </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
                   <TextBlock Classes="textSecondary" Text="{Binding StateText}" HorizontalAlignment="Right" />
                   <TextBlock Classes="textMeta" Text="{Binding DefaultText}" HorizontalAlignment="Right" />

@@ -19,7 +19,9 @@ covers: [Source/ClientFramework/PluginSupport/**, Source/ClientFramework/Packagi
 
 1. `ConfigureServices` 注册插件私有服务。
 2. `StartAsync` 调用 `RegisterPage`、`RegisterCommand` 或 `RegisterStatus`，保存返回的 `IDisposable`。原生 WebView 页面可声明 `KeepMounted`。
-3. `StopAsync` 释放这些注册。启动失败时由[运行时](client-framework.md#plugin-host-core)回滚。
+3. `StopAsync` 停止并等待自有任务，关闭窗口，解除事件订阅，释放这些注册。启动失败时由[运行时](client-framework.md#plugin-host-core)回滚。
+
+支持[本地整包热替换](client-framework.md#local-plugin-import)的插件在清单声明 `hot_reload`，每次发包递增版本。Avalonia 按程序集名解析 `avares://`，包含样式或资源的私有程序集应使用带版本的名称，并从实际程序集名构造资源地址。
 
 [示例工程](../Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj) 开启 `EnableDynamicLoading`，构建后生成清单。核对 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode` 和 `modules` 中的程序集与入口类型。
 

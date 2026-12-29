@@ -1,7 +1,9 @@
 <Project>
+  <Import Project="PluginSDK.props" />
   <PropertyGroup>
-    <HeronContractBaselineHostApiMajor>4</HeronContractBaselineHostApiMajor>
-    <HeronContractBaselinePackageVersion>0.2.14</HeronContractBaselinePackageVersion>
+    <HeronContractBaselineHostApiMajor>5</HeronContractBaselineHostApiMajor>
+    <!-- Reference packages from 84e8925, the first host_api 5.0 commit. -->
+    <HeronContractBaselinePackageVersion>0.6.21-hostapi.5.0</HeronContractBaselinePackageVersion>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>$(HeronContractBaselinePackageVersion)</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>

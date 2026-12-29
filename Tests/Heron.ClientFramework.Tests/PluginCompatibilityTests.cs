@@ -48,6 +48,23 @@ public sealed class PluginCompatibilityTests : IDisposable
             Assert.Throws<FileLoadException>(() => _ = probe.DependencyIdentity);
     }
 
+    [Fact]
+    [Anchor("Docs/client-framework.md#shared-assembly-compatibility")]
+    public void FrameworkUnificationOnlyMovesForwardForApprovedIdentities()
+    {
+        var baseline = typeof(System.Collections.Immutable.ImmutableArray<>).Assembly.GetName();
+        var newer = new AssemblyName(baseline.FullName) { Version = new Version(11, 0, 0, 0) };
+        baseline.Version = new Version(8, 0, 0, 0);
+        Assert.True(PluginAssemblyCompatibility.CanShare(baseline, newer));
+        Assert.False(PluginAssemblyCompatibility.CanShare(newer, baseline));
+        Assert.False(PluginAssemblyCompatibility.CanShare(baseline, new AssemblyName(newer.FullName) { CultureName = "fr" }));
+        var other = new AssemblyName(newer.FullName);
+        other.SetPublicKeyToken(new byte[8]);
+        Assert.False(PluginAssemblyCompatibility.CanShare(baseline, other));
+        baseline.SetPublicKeyToken(new byte[8]);
+        Assert.False(PluginAssemblyCompatibility.CanShare(baseline, other));
+    }
+
     private static (PluginPackage Package, AssemblyName Dependency) Fixture()
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "plugins", "Managed1");

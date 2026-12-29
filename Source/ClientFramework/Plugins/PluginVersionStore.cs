@@ -196,13 +196,47 @@ public sealed class PluginVersionStore
         return state.Pending;
     }
 
+    /// <summary>
+    /// Keep the same lock and crash journal as a startup trial. The caller commits
+    /// while the old instance can still be recovered if persisting the version fails.
+    /// Returning false leaves an ineligible package staged for the next startup.
+    /// </summary>
+    public async Task<bool> TryActivatePendingAsync(Func<IReadOnlyList<PluginLockEntry>, Action, Task<bool>> activate)
+    {
+        using var updateLock = AcquireUpdateLock();
+        var state = ReadState();
+        if (state.Pending == null || state.Booting) return false;
+        WriteState(state with { Booting = true });
+        var committed = false;
+        void Commit()
+        {
+            Promote(state);
+            committed = true;
+        }
+        try
+        {
+            var applied = await activate(state.Pending, Commit);
+            if (committed != applied) throw new InvalidOperationException("Inconsistent plugin activation result.");
+            if (!applied) WriteState(state);
+            return applied;
+        }
+        catch
+        {
+            if (!committed) WriteState(state with { Pending = null });
+            throw;
+        }
+    }
+
     public void MarkHealthy()
     {
         using var updateLock = AcquireUpdateLock();
         var state = ReadState();
         if (!state.Booting || state.Pending == null) return;
-        WriteState(new() { Active = state.Pending, Previous = state.Active, HasActive = true });
+        Promote(state);
     }
+
+    private void Promote(PluginActivationState state) =>
+        WriteState(new() { Active = state.Pending!, Previous = state.Active, HasActive = true });
 
     public void ResetToBuiltin()
     {

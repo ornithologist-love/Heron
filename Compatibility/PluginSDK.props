@@ -1,0 +1,6 @@
+<Project>
+  <!-- Binary baseline for host_api 5 plugins, independent of the desktop executable. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+</Project>

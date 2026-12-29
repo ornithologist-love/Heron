@@ -22,6 +22,7 @@ public partial class PluginsPageViewModel : ViewModelBase
             host.EnableAsync, host.DisableAsync, filter)
     {
         ArgumentNullException.ThrowIfNull(host);
+        RestartPlugin = id => host.TryRestartPluginAsync(id);
     }
 
     public PluginsPageViewModel(
@@ -40,6 +41,8 @@ public partial class PluginsPageViewModel : ViewModelBase
         _filter = filter;
     }
 
+    protected virtual Func<string, Task<bool>>? RestartPlugin { get; }
+
     // Hosts opt in to version metadata and page shortcuts; generic feature toggles remain unchanged.
     protected virtual PluginStatusRow CreateRow(PluginStatus status, Func<string, bool, Task> change) => new(status, change);
 
@@ -54,10 +57,28 @@ public partial class PluginsPageViewModel : ViewModelBase
         foreach (var item in _getStatus())
         {
             if (_filter != null && !_filter(item)) continue;
-            Plugins.Add(CreateRow(item, ChangeFeatureAsync));
+            var row = CreateRow(item, ChangeFeatureAsync);
+            if (item.CanRestart && item.EnabledNextStart && !row.HasPendingVersion && RestartPlugin is { } restart)
+                row.RestartCommand = new AsyncRelayCommand(() => RestartAsync(item.Id, restart));
+            Plugins.Add(row);
         }
         Message = _getError() ?? _getRecoveryMessage()
             ?? "开关立即隐藏或恢复功能；正在运行的任务继续，关闭的插件重启后不再加载。";
+    }
+
+    private async Task RestartAsync(string id, Func<string, Task<bool>> restart)
+    {
+        string message;
+        try
+        {
+            message = await restart(id) ? "插件已重启。" : "插件当前无法重启。";
+        }
+        catch (Exception error)
+        {
+            message = "插件重启失败。" + error.Message;
+        }
+        Refresh();
+        Message = message;
     }
 
     private async Task ChangeFeatureAsync(string id, bool enabled)
@@ -116,6 +137,8 @@ public sealed partial class PluginStatusRow : ObservableObject
     public bool HasVersion => !string.IsNullOrEmpty(VersionText);
     public string PendingVersionText { get; init; } = "";
     public bool HasPendingVersion => !string.IsNullOrEmpty(PendingVersionText);
+    public IAsyncRelayCommand? RestartCommand { get; internal set; }
+    public bool HasRestartCommand => RestartCommand != null;
     public IRelayCommand? OpenCommand { get; init; }
     public bool HasOpenCommand => OpenCommand != null;
 

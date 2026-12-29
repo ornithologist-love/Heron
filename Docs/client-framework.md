@@ -123,11 +123,19 @@ Debug 默认读取 `Source/AI/dist/app`，运行包缺失时启动失败。发�
 
 [LocalPluginCatalog](../Source/ClientFramework/Plugins/LocalPluginCatalog.cs) 供桌面导入与无界面安装器共用。按已选的随包组合校验接口和依赖，在更新锁内暂存，不执行代码或替换已有待激活记录。宿主升级后同 ID 的随包插件优先。有兼容问题的补充插件单独停用。试用组合校验失败或启动失败时恢复上次健康组合。
 
+`ClientPluginHostCore` 导入后可立即激活单个声明 `update_mode: hot_reload` 的本地包，也可调用 `TryApplyPendingLocalPluginAsync` 激活已暂存的包。正在运行的旧实例也须支持热替换。存在运行中的必需消费者、缺少已启动的必需依赖或需要同时切换多个包时，更新留待重启。停用选择和按需启动策略继续生效。
+
+宿主可调用 `ClientPluginHostCore.TryRestartPluginAsync(id, restorePage)` 在当前版本上重启已启用且正在运行的热重载插件。该操作与换包共用停止、重新实例化和失败恢复逻辑，不改版本记录和启停偏好。存在运行中的必需消费者时返回 `false`，原实例继续运行。插件市场仅为可重启的插件提供此操作。
+
+[PluginLifecycle](../Source/ClientFramework/Plugins/PluginLifecycle.cs) 在同一进程内撤销旧注册、停止模块并释放私有服务和加载上下文，再从新版本目录创建整个插件。宿主可在提交前重建当前页面。新实例启动、页面重建或激活记录写入失败时，先撤销新实例，再按原版本重建旧实例。停止失败时保留资源并报告错误，禁止同时运行两个版本。版本切换复用启动试用记录和更新锁。进程中断后下次启动回到健康版本。宿主不迁移业务状态，程序集由运行时异步回收。
+
 <a id="host-interface-identity"></a>
 
 ## 宿主接口版本（`host_api`）与二进制兼容
 
 宿主 `host-api.json` 和插件 `plugin.json` 都须声明 `host_api`。版本格式为 `major.minor`，单整数按 `major.0` 解析，独立于 NuGet 与程序集版本。
+
+`host_api 5` 的插件编译基线由 [PluginSDK.props](../Compatibility/PluginSDK.props) 固定为 `net8.0`。契约程序集不依赖插件加载器。只升级宿主运行时且共享接口保持兼容时，已有插件包可直接加载。
 
 - 激活要求主版本相同，宿主次版本不低于插件要求。格式错误或不匹配时拒绝激活并报告所需版本和当前版本。
 - 增加可选能力、共享程序集或带默认实现的接口成员时升次版本。删除、重命名、无类型转发的迁移、修改签名、增加抽象接口成员或改变契约语义时升主版本。参见[打包兼容基线](package-workflow.md#versions-and-source-paths)。
@@ -137,7 +145,9 @@ Debug 默认读取 `Source/AI/dist/app`，运行包缺失时启动失败。发�
 
 ## 共享程序集兼容与私有依赖隔离
 
-`host-api.json` 按程序集名和前缀声明共享范围，共享程序集统一绑定宿主实例。复制与加载时都校验身份。宿主可显式声明经审查的身份映射或同主版本补丁兼容范围。
+`host-api.json` 按程序集名和前缀声明共享范围，共享程序集统一绑定宿主实例。复制与加载时都校验身份。宿主可显式声明经审查的同主版本身份映射或同主次版本补丁兼容范围。
+
+组装和加载共用[程序集兼容规则](../Source/ClientFramework/Plugins/PluginAssemblyCompatibility.cs)。对于宿主声明共享、由 NuGet 提供的部分框架依赖（如 `System.Collections.Immutable`），只允许清单内的中性区域性程序集在 8 至 11 之间向上绑定。名称和公钥标记必须匹配。此规则不扩展到其他 `System.*`、`Microsoft.Extensions.*` 或插件契约。
 
 其他私有依赖从插件包解析到自己的 `AssemblyLoadContext`。缺失时抛出 `FileNotFoundException`，禁止回退到宿主默认上下文。插件携带的框架扩展库若版本高于当前运行时提供的版本，可以使用包内副本。
 

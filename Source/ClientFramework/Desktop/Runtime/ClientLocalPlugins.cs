@@ -36,6 +36,8 @@ internal sealed class ClientLocalPlugins(PluginVersionStore store, ClientPluginS
         }
     }
 
+    public LocalPluginSelection ResolveTrial(IEnumerable<PluginLockEntry> pins) => _catalog.ResolveTrial(pins);
+
     public Task<PluginManifest> ImportAsync(string archivePath) => _catalog.StageAsync(archivePath, text.BundledPluginIdPrefix);
 
     private ClientPluginStartupSelection SelectActive(PluginLockEntry[] pins, string? recovery = null)

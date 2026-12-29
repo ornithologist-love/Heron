@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../../Compatibility/PluginSDK.props" />
   <PropertyGroup>
     <PackageId>Heron.ClientFramework.Desktop</PackageId>
     <!-- Keep the assembly identity used by existing desktop plugins. -->
@@ -11,6 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
     <ProjectReference Include="../Abstractions/Heron.ClientFramework.Abstractions.csproj" />
+    <ProjectReference Include="../Plugins/Heron.ClientFramework.Plugins.csproj" />
     <ProjectReference Include="../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Controls.WebView" />

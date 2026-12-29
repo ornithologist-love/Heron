@@ -15,6 +15,7 @@ public sealed record PluginStatus(string Id, PluginState State, string? Error, s
 {
     public string Description { get; init; } = "";
     public bool EnabledByDefault { get; init; } = true;
+    public bool CanRestart { get; init; }
 }
 
 /// <summary>Serializes transitions; never releases a provider while an active consumer still owns it.</summary>
@@ -27,11 +28,12 @@ public sealed class PluginLifecycle : IAsyncDisposable
         public IPluginInstance? Instance;
         public string? Error;
     }
-    private readonly PluginResolution _resolution;
+    private PluginResolution _resolution;
     private readonly Dictionary<string, Entry> _entries;
-    private readonly Func<PluginManifest, IPluginInstance> _factory;
+    private Func<PluginManifest, IPluginInstance> _factory;
     private readonly SemaphoreSlim _gate = new(1);
     private bool _disposed;
+    private Entry? _failedReplacement;
     private readonly HashSet<string> _disabled;
 
     public PluginLifecycle(PluginResolution resolution, Func<PluginManifest, IPluginInstance> factory, IEnumerable<string>? disabled = null)
@@ -45,7 +47,10 @@ public sealed class PluginLifecycle : IAsyncDisposable
     public IReadOnlyList<PluginStatus> GetStatus() => _resolution.LoadOrder.Select(p =>
     {
         var entry = _entries[p.Id];
-        return new PluginStatus(p.Id, entry.State, entry.Error, p.Version, DisplayName: p.DisplayName);
+        return new PluginStatus(p.Id, entry.State, entry.Error, p.Version, DisplayName: p.DisplayName)
+        {
+            CanRestart = CanRestart(entry),
+        };
     }).ToArray();
 
     public async Task EnableAsync(string id, CancellationToken cancellationToken = default)
@@ -60,7 +65,8 @@ public sealed class PluginLifecycle : IAsyncDisposable
             {
                 var entry = _entries[key];
                 if (entry.State == PluginState.Running) return;
-                if (entry.State == PluginState.RestartRequired || entry.Instance != null)
+                if (_failedReplacement?.Manifest.Id == entry.Manifest.Id ||
+                    entry.State == PluginState.RestartRequired || entry.Instance != null)
                     throw new InvalidOperationException($"Plugin '{key}' requires restart or completion of its previous stop.");
                 foreach (var dependency in _resolution.Dependencies[key])
                 {
@@ -82,12 +88,8 @@ public sealed class PluginLifecycle : IAsyncDisposable
                         started.RemoveRange(checkpoint, started.Count - checkpoint);
                     }
                 }
-                entry.State = PluginState.Starting;
-                entry.Error = null;
                 started.Add(entry); // Include partially started instances in rollback.
-                entry.Instance = _factory(entry.Manifest);
-                await entry.Instance.StartAsync(cancellationToken);
-                entry.State = PluginState.Running;
+                await StartInstanceAsync(entry, _factory, cancellationToken);
             }
             try { await Start(id); _disabled.ExceptWith(started.Select(e => e.Manifest.Id).Append(id)); }
             catch (Exception error)
@@ -108,6 +110,123 @@ public sealed class PluginLifecycle : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
+    private static async Task StartInstanceAsync(Entry entry, Func<PluginManifest, IPluginInstance> factory,
+        CancellationToken token)
+    {
+        entry.State = PluginState.Starting;
+        entry.Error = null;
+        entry.Instance = factory(entry.Manifest);
+        await entry.Instance.StartAsync(token);
+        entry.State = PluginState.Running;
+    }
+
+    // Optional consumers resolve revocable handles. Required consumers retain the provider.
+    private bool CanRestart(Entry entry) =>
+        _failedReplacement == null && entry.State == PluginState.Running &&
+        entry.Manifest.UpdateMode == "hot_reload" && entry.Instance?.CanReload == true &&
+        !HasConsumer(entry.Manifest.Id);
+
+    /// <summary>Recreate a running plugin from its active package without changing the version graph.</summary>
+    public async Task<bool> TryRestartAsync(string id, Action? onStarted = null)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_entries.TryGetValue(id, out var entry) || entry.State != PluginState.Running) return false;
+            return await TryReplaceAsync(entry.Manifest, _factory, enabled: true, commit: null, onStarted);
+        }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary>Switch a single version without replacing unrelated instances or their registrations.</summary>
+    public async Task<bool> TryApplyAsync(PluginResolution desired, Func<PluginManifest, IPluginInstance> factory,
+        IReadOnlySet<string> disabled, Action commit, Action? onStarted = null)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_failedReplacement != null) return false;
+            var changes = desired.LoadOrder.Where(m => !_entries.TryGetValue(m.Id, out var e) ||
+                e.Manifest.Version != m.Version).ToArray();
+            if (_entries.Keys.Any(id => !desired.Dependencies.ContainsKey(id)))
+                return false;
+            if (changes.Length == 0) { commit(); return true; }
+            if (changes.Length != 1 || changes[0].UpdateMode != "hot_reload") return false;
+
+            var manifest = changes[0];
+            if (!await TryReplaceAsync(manifest, factory, !disabled.Contains(manifest.Id), commit, onStarted))
+                return false;
+            _resolution = desired;
+            _factory = factory;
+            _disabled.Clear();
+            _disabled.UnionWith(disabled);
+            return true;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<bool> TryReplaceAsync(PluginManifest manifest, Func<PluginManifest, IPluginInstance> factory,
+        bool enabled, Action? commit, Action? onStarted)
+    {
+        var id = manifest.Id;
+        var old = _entries.GetValueOrDefault(id);
+        if (old?.State is PluginState.Failed or PluginState.RestartRequired ||
+            old?.Instance != null && !CanRestart(old)) return false;
+
+        var wasRunning = old?.State == PluginState.Running;
+        var start = enabled && (wasRunning || manifest.Modules.Any(m => m.Load == "startup"));
+        if (start && manifest.Dependencies.Any(d => !d.Optional &&
+            (!_entries.TryGetValue(d.Id, out var provider) || provider.State != PluginState.Running))) return false;
+
+        var next = new Entry(manifest) { State = enabled ? PluginState.Discovered : PluginState.Disabled };
+        if (wasRunning) await Stop(old!, CancellationToken.None);
+        try
+        {
+            if (start)
+            {
+                await StartInstanceAsync(next, factory, CancellationToken.None);
+                onStarted?.Invoke();
+            }
+            commit?.Invoke();
+        }
+        catch (Exception failure)
+        {
+            // Withdraw even a partially registered candidate before the previous
+            // version can claim the same IDs. Never run two owners after a failed stop.
+            try
+            {
+                await Stop(next, CancellationToken.None);
+                if (wasRunning)
+                {
+                    await StartInstanceAsync(old!, _factory, CancellationToken.None);
+                    onStarted?.Invoke();
+                }
+            }
+            catch (Exception recovery)
+            {
+                // A failed stop still owns its dependencies. Retain it for shutdown
+                // without publishing an uncommitted version in the active graph.
+                if (next.Instance != null) _failedReplacement = next;
+                var errors = new List<Exception> { failure, recovery };
+                if (old != null)
+                {
+                    // The old factory or page can fail after publishing registrations too.
+                    try { await Stop(old, CancellationToken.None); }
+                    catch (Exception cleanup) { errors.Add(cleanup); }
+                    old.State = PluginState.Failed;
+                    old.Error = recovery.Message;
+                }
+                throw new AggregateException("Plugin replacement and recovery failed.", errors);
+            }
+            throw;
+        }
+
+        _entries[id] = next;
+        return true;
+    }
+
     public async Task DisableAsync(string id, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -125,8 +244,12 @@ public sealed class PluginLifecycle : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    private bool HasConsumer(string id) => _entries.Values.Any(e => e.Instance != null
-        && e.Manifest.Dependencies.Any(d => !d.Optional && d.Id.Equals(id, StringComparison.OrdinalIgnoreCase)));
+    private bool HasConsumer(string id)
+    {
+        bool Requires(Entry e) => e.Instance != null &&
+            e.Manifest.Dependencies.Any(d => !d.Optional && d.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        return (_failedReplacement != null && Requires(_failedReplacement)) || _entries.Values.Any(Requires);
+    }
 
     private static async Task Stop(Entry entry, CancellationToken token)
     {
@@ -156,6 +279,11 @@ public sealed class PluginLifecycle : IAsyncDisposable
         {
             if (_disposed) return;
             var failures = new List<Exception>();
+            if (_failedReplacement != null)
+            {
+                try { await Stop(_failedReplacement, CancellationToken.None); _failedReplacement = null; }
+                catch (Exception error) { failures.Add(error); }
+            }
             foreach (var manifest in _resolution.LoadOrder.Reverse())
             {
                 if (HasConsumer(manifest.Id)) continue;

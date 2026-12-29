@@ -8,6 +8,8 @@
     "Heron.ClientFramework.Plugins",
     "Heron.ClientControls",
     "CommunityToolkit.Mvvm",
+    "System.Collections.Immutable",
+    "System.Reflection.Metadata",
     "Serilog"
   ],
   "shared_prefixes": [

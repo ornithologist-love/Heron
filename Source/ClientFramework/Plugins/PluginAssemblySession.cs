@@ -73,15 +73,8 @@ public sealed class PluginAssemblySession : IDisposable
             }
             if (_shared.TryGetValue(name.Name!, out var shared))
             {
-                // Contracts remain exact. Selected framework families may opt into forward-only patch
-                // unification so a plugin compiled against 11.3.9 can use the host's compatible 11.3.12.
-                if (!string.Equals(shared.FullName, name.FullName, StringComparison.OrdinalIgnoreCase))
-                {
-                    var hostName = shared.GetName();
-                    if (!CanUnifyPatch(name, hostName, _compatiblePatchPrefixes)
-                        && !CanUnifyDeclaredVersion(name, hostName, _compatibleAssemblyVersions))
-                        throw new FileLoadException($"Shared assembly mismatch: requested {name.FullName}, host has {shared.FullName}.");
-                }
+                if (!PluginAssemblyCompatibility.CanShare(name, shared.GetName(), _compatiblePatchPrefixes, _compatibleAssemblyVersions))
+                    throw new FileLoadException($"Shared assembly mismatch: requested {name.FullName}, host has {shared.FullName}.");
                 return shared;
             }
             foreach (var resolver in _resolvers)
@@ -111,42 +104,6 @@ public sealed class PluginAssemblySession : IDisposable
                 catch (Exception error) when (error is IOException or BadImageFormatException) { }
                 return HostFrameworkVersions[name] = version;
             }
-        }
-
-        // Exact, reviewed framework pairs include the assembly name, version, culture and token.
-        // This does not permit another minor version or relax plugin contracts.
-        internal static bool CanUnifyDeclaredVersion(AssemblyName requested, AssemblyName host,
-            IReadOnlyDictionary<string, string> pairs) =>
-            requested.Name == host.Name && requested.Version?.Major == host.Version?.Major &&
-            requested.Version != null && host.Version >= requested.Version &&
-            requested.CultureName == host.CultureName &&
-            requested.GetPublicKeyToken().AsSpan().SequenceEqual(host.GetPublicKeyToken()) &&
-            pairs.TryGetValue(requested.FullName, out var expectedHost) &&
-            string.Equals(expectedHost, host.FullName, StringComparison.OrdinalIgnoreCase);
-
-        internal static bool CanUnifyPatch(
-            AssemblyName requested,
-            AssemblyName host,
-            IEnumerable<string> compatiblePatchPrefixes)
-        {
-            if (requested.Name == null || host.Name == null
-                || !string.Equals(requested.Name, host.Name, StringComparison.OrdinalIgnoreCase)
-                || !compatiblePatchPrefixes.Any(prefix => requested.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
-                return false;
-
-            var requestedVersion = requested.Version;
-            var hostVersion = host.Version;
-            if (requestedVersion == null || hostVersion == null
-                || requestedVersion.Major != hostVersion.Major
-                || requestedVersion.Minor != hostVersion.Minor
-                || hostVersion < requestedVersion)
-                return false;
-
-            if (!string.Equals(requested.CultureName ?? string.Empty, host.CultureName ?? string.Empty,
-                    StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            return requested.GetPublicKeyToken().AsSpan().SequenceEqual(host.GetPublicKeyToken());
         }
 
         protected override nint LoadUnmanagedDll(string name)

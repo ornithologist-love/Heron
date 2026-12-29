@@ -39,7 +39,7 @@ public static partial class PluginEditionPackaging
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Plugin source links are not supported.");
                 var hostFile = Path.Combine(hostRoot, Path.GetFileName(file));
                 if (Path.GetDirectoryName(file) == package.Directory && policy?.IsShared(file) == true && File.Exists(hostFile)
-                    && CanUseHostFile(file, hostFile)) continue;
+                    && CanUseHostFile(file, hostFile, policy)) continue;
                 var relative = Path.GetRelativePath(package.Directory, file);
                 if (fileFilter?.Include(relative) == false) continue;
                 if (policy != null && CanUseHostSatellite(file, relative, package.Directory, hostRoot, policy)) continue;
@@ -76,18 +76,19 @@ public static partial class PluginEditionPackaging
             return false;
         // ResourceManager uses the shared parent's load context to locate its satellite.
         // Keep resources that differ even when their assembly identities match.
-        return CanUseHostFile(pluginParent, hostParent) && CanUseHostFile(file, hostSatellite)
+        return CanUseHostFile(pluginParent, hostParent, policy) && CanUseHostFile(file, hostSatellite, policy)
             && SameContent(file, hostSatellite);
     }
 
-    private static bool CanUseHostFile(string pluginFile, string hostFile)
+    private static bool CanUseHostFile(string pluginFile, string hostFile, PluginHostPolicy policy)
     {
         var pluginAssembly = TryReadAssemblyName(pluginFile);
         var hostAssembly = TryReadAssemblyName(hostFile);
         if (pluginAssembly != null || hostAssembly != null)
         {
             if (pluginAssembly == null || hostAssembly == null
-                || !string.Equals(pluginAssembly.FullName, hostAssembly.FullName, StringComparison.OrdinalIgnoreCase))
+                || !PluginAssemblyCompatibility.CanShare(pluginAssembly, hostAssembly,
+                    policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions))
                 throw new InvalidDataException(
                     $"Shared assembly mismatch: plugin has {pluginAssembly?.FullName ?? Path.GetFileName(pluginFile)}, "
                     + $"host has {hostAssembly?.FullName ?? Path.GetFileName(hostFile)}.");

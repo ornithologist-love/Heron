@@ -37,6 +37,7 @@ public static class PluginEditionAssemblyCache
         AppendText(hash, "plugin-assembly-v5:" + PluginHostApiVersion.Parse(hostApi) + ":" + fileFilter?.Fingerprint);
         AppendText(hash, edition.ToJson());
         AppendFile(hash, "assembler", typeof(PluginEditionAssembler).Assembly.Location);
+        AppendFile(hash, "resolver", typeof(PluginAssemblyCompatibility).Assembly.Location);
         AppendOptionalFile(hash, "host-api", Path.Combine(hostRoot, "host-api.json"));
         var hostFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var package in packages.OrderBy(package => package.Manifest.Id, StringComparer.Ordinal))

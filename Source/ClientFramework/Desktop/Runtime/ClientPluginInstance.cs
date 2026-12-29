@@ -23,6 +23,7 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
     private ServiceProvider? _provider;
     private int _started;
     private bool _accepting;
+    public bool CanReload => _package.Manifest.UpdateMode == "hot_reload";
     public WeakReference? UnloadReference => _assembly?.UnloadReference;
     public IServiceProvider Services => _provider ?? throw new InvalidOperationException("Plugin services are not ready.");
 

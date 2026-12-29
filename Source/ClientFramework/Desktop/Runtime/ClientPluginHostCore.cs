@@ -68,7 +68,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     private PluginVersionStore _store;
     private PluginVersionStore? _localStore;
     private ClientLocalPlugins? _localPlugins;
-    private PluginPackage[] _selected = [];
+    private Func<PluginPackage, IPluginInstance>? _createInstance;
     private HashSet<string> _disabledByDefault = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _disabled = new(StringComparer.OrdinalIgnoreCase);
 
@@ -166,7 +166,6 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         _disabled = PluginEnablementStore.Blocked(resolution, _preferences.Read(_disabledByDefault));
         _registry.SetHiddenOwners(_disabled);
         Log($"startup edition={edition.Name} disabled=[{string.Join(",", _disabled)}] base={_options.BaseDirectory}");
-        _selected = resolution.LoadOrder.Select(m => packages.Single(p => p.Manifest.Id == m.Id)).ToArray();
         discoverSw.Stop();
         progress?.RecordTiming(new StartupTimingEntry("stage", "plugin-resolve", "解析插件清单", discoverSw.ElapsedMilliseconds));
 
@@ -176,9 +175,9 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         sharedSw.Stop();
         progress?.RecordTiming(new StartupTimingEntry("stage", "shared-assemblies", "加载共享程序集", sharedSw.ElapsedMilliseconds));
 
-        _runtime = new PluginLifecycle(resolution, manifest => new ClientPluginInstance(
-            packages.Single(p => p.Manifest.Id == manifest.Id), shared, _registry, _services(manifest), Log,
-            policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions), _disabled);
+        _createInstance = package => new ClientPluginInstance(package, shared, _registry,
+            _services(package.Manifest), Log, policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions);
+        _runtime = new PluginLifecycle(resolution, FactoryFor(packages), _disabled);
 
         var startupPlugins = resolution.LoadOrder
             .Where(m => !_disabled.Contains(m.Id) && m.Modules.Any(module => module.Load == "startup"))
@@ -281,14 +280,70 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
 
     public IDisposable BeginHostUpdate() => ActivationStore.AcquireUpdateLock();
 
-    /// <summary>Imports one local archive and stages it for the next startup.</summary>
-    public Task<PluginManifest> ImportLocalPluginAsync(string archivePath)
+    private Func<PluginManifest, IPluginInstance> FactoryFor(IEnumerable<PluginPackage> packages)
+    {
+        var selected = packages.ToDictionary(p => p.Manifest.Id, StringComparer.OrdinalIgnoreCase);
+        return manifest => _createInstance!(selected[manifest.Id]);
+    }
+
+    /// <summary>Validate and install one trusted ZIP. Only an eligible local package switches immediately.</summary>
+    public async Task<PluginManifest> ImportLocalPluginAsync(string archivePath, Action? restorePage = null)
+    {
+        await _preferenceGate.WaitAsync();
+        try
+        {
+            var local = RequireLocalPlugins();
+            var manifest = await local.ImportAsync(archivePath);
+            if (manifest.UpdateMode == "hot_reload")
+                await ApplyPendingCoreAsync(local, restorePage);
+            return manifest;
+        }
+        finally { _preferenceGate.Release(); }
+    }
+
+    /// <summary>Restart the active package in process, leaving version pins and preferences untouched.</summary>
+    public async Task<bool> TryRestartPluginAsync(string id, Action? restorePage = null)
+    {
+        await _preferenceGate.WaitAsync();
+        try
+        {
+            if (!Started || _runtime == null || _disabled.Contains(id)) return false;
+            using var update = BeginHostUpdate();
+            return await _runtime.TryRestartAsync(id, restorePage);
+        }
+        finally { _preferenceGate.Release(); }
+    }
+
+    /// <summary>Apply an already staged local ZIP, including packages installed by a CLI.</summary>
+    public async Task<bool> TryApplyPendingLocalPluginAsync(Action? restorePage = null)
+    {
+        await _preferenceGate.WaitAsync();
+        try { return await ApplyPendingCoreAsync(RequireLocalPlugins(), restorePage); }
+        finally { _preferenceGate.Release(); }
+    }
+
+    private ClientLocalPlugins RequireLocalPlugins()
     {
         if (!_options.AllowLocalPlugins) throw new InvalidOperationException(_options.Text.LocalPluginsUnavailable);
         if (Error != null) throw new InvalidOperationException(_options.Text.StartupErrorPending);
-        if (_localPlugins == null) throw new InvalidOperationException(_options.Text.PluginsNotInitialized);
-        return _localPlugins.ImportAsync(archivePath);
+        if (!Started || _localPlugins == null || _runtime == null) throw new InvalidOperationException(_options.Text.PluginsNotInitialized);
+        return _localPlugins;
     }
+
+    private Task<bool> ApplyPendingCoreAsync(ClientLocalPlugins local, Action? restorePage) =>
+        ActivationStore.TryActivatePendingAsync(async (pins, commit) =>
+        {
+            // Resolve again against this process's bundled set, never a directory scan.
+            var next = local.ResolveTrial(pins);
+            var disabled = PluginEnablementStore.Blocked(next.Resolution, _preferences!.Read(_disabledByDefault));
+            if (!await _runtime!.TryApplyAsync(next.Resolution, FactoryFor(next.Packages), disabled, commit, restorePage))
+                return false;
+            _resolution = next.Resolution;
+            _disabled = disabled;
+            _registry.SetHiddenOwners(disabled);
+            Log($"local activation [{string.Join(", ", pins.Select(p => p.Id + "@" + p.Version))}]");
+            return true;
+        });
 
     public void CancelPendingUpdate() => ActivationStore.RejectPending();
     public void RestoreBundledPlugins() => ActivationStore.ResetToBuiltin();

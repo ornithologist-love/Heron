@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../../Compatibility/PluginSDK.props" />
   <PropertyGroup>
     <PackageId>Heron.ClientFramework.Desktop.AI</PackageId>
     <AssemblyName>Heron.ClientFramework.Desktop.AI</AssemblyName>
