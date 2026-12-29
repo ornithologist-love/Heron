@@ -15,7 +15,7 @@ export function apply(ctx: Context): void {
     isDismissed: (id: string) => dismissed === id,
     dismiss: (id: string) => { dismissed = id },
   })
-  if (location.hash === '#heron-ai-view=hosted') {
+  if (location.hash === '#heron-ai-view=hosted' || location.hash === '#heron-ai-view=dock') {
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'deepseek-account-notifications', locale: 'account.notifications',
       inject: () => ({ ...operations(), openAccount: () => ctx.settingsShell.open('account') }),

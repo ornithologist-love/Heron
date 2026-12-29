@@ -2,6 +2,15 @@
   if (window !== window.top || window.location.origin !== origin) return;
   const transport = window.chrome.webview;
   const send = transport.postMessage.bind(transport);
+  // If WebView2 has already handled Ctrl+W as a native accelerator it does
+  // not dispatch the DOM event. This covers controllers that deliver it to the page.
+  window.addEventListener("keydown", event => {
+    if (window.location.hash !== "#heron-ai-view=dock" || !event.ctrlKey || event.metaKey ||
+        event.altKey || event.shiftKey || event.key.toLowerCase() !== "w") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) send({ event: "heron-ai-dock-close" });
+  }, true);
   globalThis.dshDesktop = {
     ...globalThis.dshDesktop,
     protocolVersion: 1,

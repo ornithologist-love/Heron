@@ -23,6 +23,8 @@ covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 
 节点图递归展开阶段。同一层内按步骤键解析依赖，阶段的上游连到它的普通入口，普通出口连到下游。失败恢复步骤不作为阶段入口或出口，恢复来源用单独的条件边表示。未指定依赖时沿用顺序，显式空依赖保留并行入口。收尾沿用阶段图的最后一个来源。带子图的普通步骤保留为单个节点，进入后才展示内部步骤。
 
+阶段视图的横向阶段区和阶段内并行分支复用 `Heron.ClientControls` 的 `DependencyGraphPanel` 及 `AutomationGraph.axaml`。其他宿主可用自己的拓扑和操作接入这些控件，无需引用 Pregel 的页面模型或执行器。
+
 ## 独立宿主与设计期预览
 
 [Heron.App](client-framework.md#heron-client-launcher) 持有本地运行时，通过 `IAutomationRegistry` 向插件开放注册。`--data <目录>` 指定宿主状态根，自动化使用其 `automation/` 子目录。`--script <文件.csx>` 可重复传入，启动时打开所在目录并装载脚本，不直接发起运行。设计期预览和 [Gallery](client-controls.md#gallery-边界) 使用隔离的内存样例，不启动 `AutomationHost`。

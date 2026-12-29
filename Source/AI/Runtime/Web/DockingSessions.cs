@@ -26,6 +26,26 @@ internal static class DockingSessions
             return chat;
         }
 
+        app.MapGet("/api/sidebar/file-activity/{sessionID}", (HttpContext context, string sessionID, string? operation) =>
+        {
+            var chat = Local(context, sessionID);
+            lock (chat.Sync)
+            {
+                var doc = chat.Document;
+                if (doc.Deleted) throw new KeyNotFoundException();
+                var rows = DockingFileActivity.Project(doc, chat.Active);
+                if (operation == null)
+                    return Results.Ok(new { entries = rows.Select(row => new { id = row.ID, row.Kind, row.Path, row.Time, row.Status }) });
+                var match = rows.FirstOrDefault(row => row.ID == operation);
+                if (match == null) return Results.NotFound();
+                return Results.Ok(new { before = PreviewText(match.Before), after = PreviewText(match.Preview), error = PreviewText(match.Error),
+                    isPatch = match.Hunks != null });
+            }
+        });
+
+        static string? PreviewText(string? value) => value is { Length: > 262144 }
+            ? value[..(char.IsHighSurrogate(value[262143]) ? 262143 : 262144)] + "\n…（预览已截断）" : value;
+
         app.MapPost("/api/sidebar/sidechat.start", (HttpContext context, Scope request) =>
         {
             var parent = Local(context, request.SessionId);
@@ -75,6 +95,19 @@ internal static class DockingSessions
                 return new { live };
             }
         });
+
+        app.MapGet("/api/sidebar/orchestration/{sessionID}", (HttpContext context, string sessionID, string? node) =>
+        {
+            var chat = Local(context, sessionID);
+            lock (chat.Sync)
+            {
+                if (chat.Document.Deleted) return Results.NotFound();
+                var rows = DockingOrchestration.Project(chat.Document, chat.Active);
+                if (node == null) return Results.Ok(new { nodes = rows.Select(row => row.Summary) });
+                var match = rows.FirstOrDefault(row => row.Summary.ID == node);
+                return match == null ? Results.NotFound() : Results.Ok(DockingOrchestration.Detail(match));
+            }
+        });
         app.MapPost("/api/sidebar/workflows.list", (HttpContext context, Scope request) =>
         {
             var root = Local(context, request.RootSessionId);
@@ -109,11 +142,11 @@ internal static class DockingSessions
 
     private static bool Busy(WebItem item) => item.Status is "running" or "waiting";
     // Legacy child IDs are 32 hexadecimal digits. Nested API and ACP calls use '/' and ':' respectively.
-    private static bool IsChild(WebItem item) => item is { Role: "tool", ID: not null, Parent: not null }
+    internal static bool IsChild(WebItem item) => item is { Role: "tool", ID: not null, Parent: not null }
         && (item.Agent != null || item.ID.Length == 32 && item.ID.All(char.IsAsciiHexDigit));
 
     private static string ThreadID(WebItem item) => item.Agent?.Thread ?? item.ID!;
-    private static string Label(WebItem item) => item.Agent is { Operation: "Fanout" or "GroupChat" } agent
+    internal static string Label(WebItem item) => item.Agent is { Operation: "Fanout" or "GroupChat" } agent
         ? $"{item.Text} #{agent.Seat}" : item.Text;
 
     private sealed record ChildThread(string ID, WebItem Item, long CreatedAt, string? Status)

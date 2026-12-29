@@ -294,7 +294,8 @@ export function createSessionWorkbench(ctx: Context, tools: SidebarStore) {
     function sync() {
       const sessionWindow = new URLSearchParams(location.search).get('view') === 'session' || window.location.hash === '#heron-ai-view=session'
         || (window as Window & { __HERON_AI_SESSION_VIEW__?: boolean }).__HERON_AI_SESSION_VIEW__
-      if (!desktop.matches || sessionWindow || tools.getSuspended()) {
+      const nativeDock = window.location.hash === '#heron-ai-view=dock' || window.location.hash === '#heron-ai-view=tab'
+      if (!desktop.matches || sessionWindow || nativeDock || tools.getSuspended()) {
         const off = unmount
         unmount = undefined
         off?.()

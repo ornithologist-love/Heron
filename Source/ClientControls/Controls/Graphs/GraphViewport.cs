@@ -25,6 +25,7 @@ public class GraphViewport : Decorator
     public double InitialMinimumZoom { get; set; }
     public double MaximumFitZoom { get; set; } = 1;
     public bool RequireZoomModifier { get; set; }
+    protected bool PreserveViewOnExtentChange { get; set; }
     public event Action<double>? ZoomChanged;
     public event Action<Point, int>? GraphClicked;
     public event Action<Point?>? GraphHovered;
@@ -64,7 +65,16 @@ public class GraphViewport : Decorator
             child.RenderTransformOrigin = RelativePoint.TopLeft;
             child.RenderTransform = _transform;
             child.Arrange(extent);
-            if (_extent != extent) ResetView(extent);
+            if (_extent != extent)
+            {
+                if (!PreserveViewOnExtentChange) ResetView(extent);
+                else
+                {
+                    _extent = extent;
+                    if (_fit) FitBounds();
+                    InvalidateVisual();
+                }
+            }
         }
         return finalSize;
     }

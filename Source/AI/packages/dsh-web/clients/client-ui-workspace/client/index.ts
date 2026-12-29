@@ -293,7 +293,7 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => {
-    if (globalThis.location?.hash !== '#heron-ai-view=hosted') return
+    if (globalThis.location?.hash !== '#heron-ai-view=hosted' && globalThis.location?.hash !== '#heron-ai-view=dock') return
     return registerDesktopConfirmations(ctx, sessions, workspaces, ctx.locale.bind(NS), tryArchive,
       unarchiveSession, archiveConfirmInjected().stopAndArchiveSession, activityLine)
   }, 'workspace: native confirmations')

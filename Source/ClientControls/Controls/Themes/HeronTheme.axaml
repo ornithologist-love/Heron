@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:fonts="using:Heron.ClientControls.Text"
+        xmlns:fi="using:FluentIcons.Avalonia"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
       Shared Heron content theme: color tokens + semantic typography/button/card styles.
@@ -56,6 +57,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="14" />
                 <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Cursor" Value="Hand" />
@@ -66,6 +68,9 @@
                 <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
                 <Setter Property="CornerRadius" Value="6" />
             </Style>
+            <Style Selector="^.platformTab:pointerover">
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            </Style>
             <Style Selector="^.platformTab:pointerover /template/ ContentPresenter">
                 <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
@@ -73,6 +78,7 @@
             <Style Selector="^.platformTab.selected">
                 <Setter Property="Background" Value="{DynamicResource SegmentSelectedBgBrush}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
             </Style>
             <Style Selector="^.platformTab.selected /template/ ContentPresenter">
@@ -80,6 +86,70 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            </Style>
+        </ControlTheme>
+
+        <ControlTheme x:Key="HeronFilterChipTheme" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style Selector="^.filterChip">
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="9,3" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Cursor" Value="Hand" />
+            </Style>
+            <Style Selector="^.filterChip /template/ ContentPresenter">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+            <Style Selector="^.filterChip:pointerover">
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            </Style>
+            <Style Selector="^.filterChip:pointerover /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            </Style>
+            <Style Selector="^.filterChip:pressed /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            </Style>
+            <Style Selector="^.filterChip.selected">
+                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderSelectedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgLinkBrush}" />
+                <Setter Property="FontWeight" Value="Medium" />
+            </Style>
+            <Style Selector="^.filterChip.selected /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderSelectedBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{DynamicResource FgLinkBrush}" />
+            </Style>
+            <Style Selector="^.filterChip.selected:pointerover /template/ ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource AccentSubtleHoverBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderSelectedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgLinkBrush}" />
+            </Style>
+            <Style Selector="^.filterChip:disabled">
+                <Setter Property="Opacity" Value="0.45" />
+                <Setter Property="Cursor" Value="Arrow" />
+                <Setter Property="Foreground" Value="{DynamicResource FgDisabledBrush}" />
+            </Style>
+            <Style Selector="^.filterChip:disabled /template/ ContentPresenter">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource FgDisabledBrush}" />
             </Style>
         </ControlTheme>
 
@@ -368,6 +438,12 @@
         <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
     </Style>
 
+    <!-- Keep workspace menus in the window. Other popups may need to cover native child windows. -->
+    <Style Selector="ComboBox.workspaceDropDown /template/ Popup, ListBox.workspaceFileTree Popup">
+        <Setter Property="ShouldUseOverlayLayer" Value="True" />
+        <Setter Property="WindowManagerAddShadowHint" Value="False" />
+    </Style>
+
     <!-- Content typography: use these semantic roles instead of page-local font values. -->
     <Style Selector="TextBlock.textPageTitle, SelectableTextBlock.textPageTitle">
         <Setter Property="Theme" Value="{StaticResource HeronTextPageTitleTheme}" />
@@ -440,6 +516,18 @@
     <Style Selector="Button.platformTab">
         <Setter Property="Theme" Value="{StaticResource HeronPlatformTabTheme}" />
     </Style>
+    <Style Selector="Button.platformTab fi|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.platformTab:pointerover fi|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.platformTab.selected fi|FluentIcon">
+        <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.filterChip">
+        <Setter Property="Theme" Value="{StaticResource HeronFilterChipTheme}" />
+    </Style>
     <Style Selector="Border.platformSwitch.compact Button.platformTab">
         <Setter Property="MinHeight" Value="30" />
         <Setter Property="MinWidth" Value="0" />
@@ -457,6 +545,43 @@
     </Style>
     <Style Selector="GridSplitter.contentHorizontalSplitter:pointerover">
         <Setter Property="Background" Value="{DynamicResource ContentSplitterHoverBrush}" />
+    </Style>
+
+    <!-- Hairline pane splitter: 1px semantic divider inside a generous transparent drag strip. -->
+    <Style Selector="GridSplitter.workspaceSplitter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent">
+                    <Border Name="PART_Line"
+                            Background="{DynamicResource BorderStrongBrush}"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            IsHitTestVisible="False" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter.vertical /template/ Border#PART_Line">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter.horizontal /template/ Border#PART_Line">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter:pointerover /template/ Border#PART_Line">
+        <Setter Property="Background" Value="{DynamicResource BorderStrongBrush}" />
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter.vertical:pointerover /template/ Border#PART_Line">
+        <Setter Property="Width" Value="2" />
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter.horizontal:pointerover /template/ Border#PART_Line">
+        <Setter Property="Height" Value="2" />
+    </Style>
+    <Style Selector="GridSplitter.workspaceSplitter:pressed /template/ Border#PART_Line">
+        <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
     </Style>
 
     <!-- Content buttons: combine one semantic role with one size role. -->

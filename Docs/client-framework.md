@@ -19,7 +19,7 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**,
 | `Packaging` | 基于 `Plugins` 提供构建计划、产物组装、缓存、平台过滤、`ClientProductAssemblyCli` 与 `MacDevelopmentBundle`。组装器处理已编译的包，应用插件发布脚本另行调用 `dotnet publish` |
 | `Abstractions` | 定义 `IClientPluginModule`、页面、命令、状态项和可选宿主能力 |
 | `Desktop` | 程序集名为 `Heron.ClientFramework.Infrastructure.dll`。负责模块生命周期、`ShellWindow`、主题、WebView、日志诊断、通知、单实例、开机自启、Velopack 更新与占用检查 |
-| `Desktop.AI` | 依赖 Desktop、`HeronAI.Facade` 和 `Heron.Pregel.Automation`，提供 AI 侧栏、`AIChatWorkspace`、设置分组和会话模板 |
+| `Desktop.AI` | 依赖 Desktop、`HeronAI.Facade` 和 `Heron.Pregel.Automation`，提供 AI 侧栏、`AIChatWorkspace`、原生停靠布局、设置分组和会话模板 |
 
 <a id="bitmap-lifetime"></a>
 
@@ -53,6 +53,8 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `PluginPageHost` 保留 `KeepMounted` 页面，只有活动页可见且接受命中测试。`NativePageDeck` 首次访问时创建视图，切页只切换可见性，`NativePageActivity` 通知页面暂停或恢复刷新。`TryReleaseView` 成功后移除缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时由宿主清理。
 
+桌面 AI 主面板由 `AINativeDock` 承载。对话 WebView 使用 `dock` 视图，与工具页共用[工作区标签条](client-controls.md#workspace-tabs)，支持同栏重排、分栏和拖出独立窗口。单会话侧窗仍使用 `session` 视图。视图协议与布局恢复见[宿主接入契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期)。
+
 <a id="shell-window"></a>
 
 ## ShellWindow 主窗口外壳
@@ -75,7 +77,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 - **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
 - **侧栏折叠**：标题栏按钮切换并持久化展开状态。折叠时只显示导航图标，悬停品牌图标或用键盘聚焦时显示展开按钮，悬停不改变布局。所有页面左边界随侧栏宽度同步变化。展开时支持长按拖拽调整导航顺序并持久化。
 - **三态主题与插槽 DataContext 继承**：`ThemeService` 维护跟随系统（System）、浅色（Light）、深色（Dark）三态，显式选择优先于系统上报并通过宿主回调落盘。标题栏与底栏插槽的宿主内容直接通过窗口视觉树自然继承 `DataContext`；切勿在承载插槽的 `ContentPresenter` 上显式绑定 `DataContext`（哪怕绑回窗口自身），否则插槽内 XAML 声明的子绑定会在元素填充阶段失源并退回默认可见态。
-- **用户卡片与菜单**：`IShellUser` 仅负责展示（姓名、账号、部门、首字母、头像），登录态归宿主管理。用户菜单保持宿主声明的顺序，隐藏项保留原顺序；菜单采用原生 `Popup` 承载自绘圆角卡片，避免 `FlyoutPresenter` 在圆角外漏出底色。
+- **用户卡片与菜单**：`IShellUser` 仅负责展示（姓名、账号、部门、首字母、头像），登录态归宿主管理。用户菜单保持宿主声明的顺序，隐藏项保留原顺序；账号菜单使用[窗口内浮层](client-controls.md#窗口外壳控件)承载 `PopupCard`。
 
 ### 宿主内存预算
 
@@ -91,7 +93,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## Heron.App（Client.Host）
 
-同一 `ShellWindow` 承载 Pregel 自动化工作台和 AI WebView。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面时会话和调度继续运行。
+同一 `ShellWindow` 承载 Pregel 自动化工作台和 AI 原生停靠面板。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面时会话和调度继续运行。
 
 Debug 默认读取 `Source/AI/dist/app`，运行包缺失时启动失败。发布包内置 `AIHost`。`--ai-root` 指定包含 `AIHost` 的目录，`--ai-config` 指定配置。AI 默认使用 `~/.heron-ai`。指定 `--data` 后，AI 与自动化分别使用其下的 `ai` 和 `automation`。
 

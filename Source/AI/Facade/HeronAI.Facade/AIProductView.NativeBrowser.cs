@@ -45,6 +45,11 @@ public sealed partial class AIProductView
             if (body.Length > 32768) return;
             using var message = JsonDocument.Parse(body);
             var root = message.RootElement;
+            if (_view == "dock" && root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-dock-close")
+            {
+                PublishCloseTab(browser, null);
+                return;
+            }
             if (root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-pick-archive" &&
                 ReadString(root, "requestId") is { Length: > 0 and <= 128 } archiveRequest)
             {
@@ -239,6 +244,11 @@ public sealed partial class AIProductView
         try
         {
             if (!SameOrigin(browser.Source, _nativeBrowserOrigin)) return;
+            if (guestId == null && DockCloseRequested is { } closeDockTab)
+            {
+                closeDockTab();
+                return;
+            }
             browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
                 { @event = "heron-ai-close-tab", version = 1, guestId }, WebJson));
             if (guestId != null) _windowsController?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);

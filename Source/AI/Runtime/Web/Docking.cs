@@ -80,7 +80,8 @@ internal static class Docking
             if (!workspaces.List().Any(workspace => workspace.Path == root)) throw new UnauthorizedAccessException();
             WorkspaceFiles.Resolve(root, ".");
             if (method == "session.cwd")
-                return (object)new { sessionId = doc.ID, cwd = root, root = Path.GetFileName(root), parent = (string?)null };
+                return (object)new { sessionId = doc.ID, cwd = root, root = Path.GetFileName(root), parent = (string?)null,
+                    canWrite = chat.Permission != "read-only" && !doc.Archived };
 
             // A remembered working directory can become stale when a session
             // switches workspaces. Do not silently resolve its relative paths.

@@ -34,6 +34,7 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
     private readonly object _stdinLock = new();
     private readonly AIExternalBrowser _externalBrowser;
     private readonly AIWorkbenchLayoutStore _workbenchLayoutStore;
+    private readonly AIWorkbenchLayoutStore _nativeDockLayoutStore;
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private Process? _process;
     private Task? _stdoutTask;
@@ -55,11 +56,15 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
         _developmentHmr = ReadDevelopmentHmr();
         _externalBrowser = new AIExternalBrowser(StateDirectory, WebViewProfileDirectory, ReportBrowserDiagnostic);
         _workbenchLayoutStore = new AIWorkbenchLayoutStore(LocalRootDirectory);
+        _nativeDockLayoutStore = new AIWorkbenchLayoutStore(LocalRootDirectory, "native-dock-layout.v1.json");
     }
     internal ILogger Logger { get; }
     internal Func<Avalonia.Controls.Window, Task<(string FileName, string Markdown)?>>? PickArchivedSession => _options.PickArchivedSession;
     internal bool CanPickArchivedSession => _options.CanPickArchivedSession?.Invoke() ?? PickArchivedSession != null;
     internal AIWorkbenchLayoutStore WorkbenchLayoutStore => _workbenchLayoutStore;
+    internal AIWorkbenchLayoutStore NativeDockLayoutStore => _nativeDockLayoutStore;
+    public string? LoadNativeDockLayout() => _nativeDockLayoutStore.Load();
+    public void SaveNativeDockLayout(JsonElement payload) => _nativeDockLayoutStore.Save(payload);
     public string LocalRootDirectory => Path.GetFullPath(_options.LocalRoot ?? StateDirectory);
     public event Action<JsonElement>? EventReceived;
     public event Action<Process>? ProcessStarted;

@@ -14,9 +14,9 @@ internal sealed class AIWorkbenchLayoutStore
     private readonly object _gate = new();
     private readonly string _filePath;
 
-    internal AIWorkbenchLayoutStore(string localRootDirectory)
+    internal AIWorkbenchLayoutStore(string localRootDirectory, string fileName = "workbench-layout.v1.json")
     {
-        _filePath = Path.Combine(Path.GetFullPath(localRootDirectory), "workbench-layout.v1.json");
+        _filePath = Path.Combine(Path.GetFullPath(localRootDirectory), fileName);
     }
 
     internal string? Load()

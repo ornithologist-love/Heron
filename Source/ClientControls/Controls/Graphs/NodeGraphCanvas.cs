@@ -12,6 +12,12 @@ public sealed class NodeGraphCanvas : GraphViewport
     private Rect[] _boxes = [];
     private int _hover = -1;
     public int SelectedIndex { get; private set; } = -1;
+    /// <summary>Keep a manually positioned viewport when the caller replaces the graph.</summary>
+    public bool PreserveViewportOnUpdate
+    {
+        get => PreserveViewOnExtentChange;
+        set => PreserveViewOnExtentChange = value;
+    }
     public event Action<int>? SelectionChanged;
     public event Action<int>? NodeActivated;
 
@@ -83,7 +89,7 @@ public sealed class NodeGraphCanvas : GraphViewport
 
         _layer.Width = right + sideMargin;
         _layer.Height = bottom + (below > 0 ? 52 : 6);
-        ResetView();
+        if (!PreserveViewportOnUpdate) ResetView();
         InvalidateVisual();
     }
 

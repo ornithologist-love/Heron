@@ -221,7 +221,7 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   return (
     <>
       <div className={clsx(css.triggerRow, !wide && css.railRow)}>
-        {globalThis.location?.hash !== '#heron-ai-view=hosted' && renderSlot('settings.launcher', {
+        {globalThis.location?.hash !== '#heron-ai-view=hosted' && globalThis.location?.hash !== '#heron-ai-view=dock' && renderSlot('settings.launcher', {
           wide, settingsOpen: open, openSettings: (sectionId) => {
             if (sectionId === undefined) actions.open()
             else actions.openSection(sectionId)

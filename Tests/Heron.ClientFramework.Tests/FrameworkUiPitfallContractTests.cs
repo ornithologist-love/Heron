@@ -5,6 +5,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
@@ -60,6 +61,21 @@ public sealed class FrameworkUiPitfallContractTests
             host.UpdateChild();
             return new WeakReference(old);
         }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-controls.md#窗口外壳控件")]
+    public void WorkspaceDropDownUsesOverlayWithoutChangingUnrelatedPopups()
+    {
+        var combo = new ComboBox { Classes = { "workspaceDropDown" }, ItemsSource = new[] { "A", "B" } };
+        var native = new Popup();
+        WithThemedWindow(() => new Window { Width = 240, Height = 160, Content = new Panel { Children = { combo, native } } }, window =>
+        {
+            var overlay = Assert.Single(combo.GetVisualDescendants().OfType<Popup>());
+            Assert.True(overlay.ShouldUseOverlayLayer);
+            Assert.False(overlay.WindowManagerAddShadowHint);
+            Assert.False(native.ShouldUseOverlayLayer);
+        });
     }
 
     [Fact]

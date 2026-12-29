@@ -123,7 +123,7 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 
 ## 4. 工作区 Tab 的归属
 
-`packages/dsh-web/clients/docking/` 持有工作台、标签和面板。文件、Markdown、Git 和网页按工作区管理实例，切换会话时保留资源和草稿。当前会话提供操作来源和权限。C# 的 `Runtime/Web/Docking*.cs` 负责工作区校验、文件、Git、归档和会话操作。
+独立 Web、Remote 与 hosted 视图仍由 `packages/dsh-web/clients/docking/` 持有工作台、标签和面板。桌面 dock 视图由 `ClientFramework.Desktop.AI` 的原生壳持有分栏、底边选中线 Tab 和撕出窗口；对话继续用 WebView，并作为普通 Tab 参与同栏、分栏和撕出。尚未原生化的 Tab 以单 Tab WebView 加载同一套 DSH Tab 组件。文件、Markdown、Git 和网页按工作区管理实例，切换会话时保留资源和草稿。当前会话提供操作来源和权限。C# 的 `Runtime/Web/Docking*.cs` 负责工作区校验、文件、Git、归档和会话操作。
 
 用户在 Git 面板主动请求生成提交信息时，宿主优先读取已暂存变更，其次读取已跟踪的未暂存变更。只有未跟踪文件时只发送文件名。文件名列表和差异各截取前 12,000 个字符。提交模型必须是可确定的普通模型，不使用网关回合授权或外部 Agent。固定模型失效或匹配不唯一时停止生成，避免将差异转发到其他端点。生成建议不会执行提交。
 

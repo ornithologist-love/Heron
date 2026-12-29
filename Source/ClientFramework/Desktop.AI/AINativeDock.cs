@@ -1,0 +1,858 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.VisualTree;
+using FluentIcons.Common;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using HeronAI.Facade;
+using Heron.ClientControls.Tabs;
+using Heron.ClientControls.Chrome;
+using Avalonia.Threading;
+
+namespace Heron.ClientFramework.AI;
+
+/// <summary>Desktop dock shell: conversation and tool tabs share Heron workspace tabs.</summary>
+public sealed class AINativeDock : UserControl, IDisposable
+{
+    private const string ConversationTabId = "conversation";
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly (string Type, string Title)[] ToolChoices =
+    [
+        ("editor", "文件"),
+        ("git", "更改"),
+        ("terminal-bottom", "终端"),
+        ("subagent", "子任务"),
+    ];
+
+    private readonly AIProductRuntime _runtime;
+    private readonly ILogger _logger;
+    private readonly AIProductView _conversation;
+    private readonly Control _conversationContent;
+    private readonly AIDockTabFactory _factory;
+    private readonly DockTree _tree = new() { Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId) };
+    private readonly Dictionary<string, AIDockTab> _tabs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedTab> _saved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AIDockPaneView> _panes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Window> _floats = new(StringComparer.Ordinal);
+    private readonly DockLayoutPanel _root = new();
+    private readonly Dictionary<string, DockLayoutPanel> _floatLayouts = new(StringComparer.Ordinal);
+    private string? _activePaneId;
+    private string? _lastTerminalProfile;
+    private AIDockPaneView? _dropPane;
+    private bool _conversationMounted;
+    private bool _disposed;
+    private int _terminalSync;
+
+    public AINativeDock(AIProductRuntime runtime, AIProductView conversation, Control? conversationLoading = null, ILogger? logger = null)
+    {
+        _runtime = runtime;
+        _logger = logger ?? NullLogger.Instance;
+        _conversation = conversation;
+        _conversationContent = conversationLoading == null ? conversation : new Grid { Children = { conversation, conversationLoading } };
+        _factory = new AIDockTabFactory(runtime);
+        _conversation.DockOpenRequested += OnDockOpen;
+        _conversation.DockCloseRequested += OnConversationClose;
+        _conversation.DockSessionChanged += OnDockSessionChanged;
+        _conversation.DockSessionPresentationChanged += OnConversationHeaderChanged;
+        _conversation.LoadStateChanged += OnConversationLoadStateChanged;
+        this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceSubtleBrush"));
+        _root.SplitResized += OnSplitResized;
+        _root.SplitResizeCompleted += SaveLayout;
+        Content = _root;
+        RestoreLayout();
+        Render();
+        DetachedFromVisualTree += (_, _) => SaveLayout();
+        _ = SyncTerminalsToWorkspaceAsync();
+    }
+
+    public AIProductView Conversation => _conversation;
+
+    public async Task ReloadAsync(CancellationToken token = default)
+    {
+        await _conversation.ReloadRuntimeAsync(token);
+        foreach (var tab in _tabs.Values) await tab.ReloadAsync(token);
+    }
+
+    public async Task RecreateAsync(CancellationToken token = default)
+    {
+        await _conversation.RecreateBrowserAsync(token);
+        foreach (var tab in _tabs.Values) await tab.ReloadAsync(token);
+    }
+
+    private async void OnDockOpen(AIDockOpenRequest request) => await OpenAsync(request);
+    private void OnConversationClose() => CloseTab(ConversationTabId);
+
+    private void OnConversationHeaderChanged()
+    {
+        if (_tree.FindLeafWithTab(ConversationTabId) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) &&
+            TabFor(ConversationTabId) is { } tab) pane.UpdateTabHeader(tab);
+    }
+
+    private void OnDockSessionChanged(string? sessionID)
+    {
+        _ = SyncTerminalsToWorkspaceAsync();
+    }
+
+    private void OnConversationLoadStateChanged()
+    {
+        ApplyTabVisibility();
+        _ = SyncTerminalsToWorkspaceAsync();
+    }
+
+    private async Task OpenAsync(AIDockOpenRequest request, string? paneId = null, string? terminalProfile = null)
+    {
+        if (_disposed) return;
+        var isFileTree = IsFileTree(request);
+        var isTerminal = request.Type == "terminal-bottom";
+        var followsConversation = request.Type == "subagent";
+        var sessionId = isTerminal ? null : request.SessionId ?? _conversation.DockSessionID;
+        if (string.IsNullOrEmpty(sessionId) && !isFileTree && !isTerminal && !followsConversation)
+        {
+            try
+            {
+                var selection = await _conversation.RequestPresentationAsync("selection");
+                sessionId = selection.TryGetProperty("sessionId", out var sessionProperty) ? sessionProperty.GetString() : null;
+            }
+            catch (Exception) { }
+        }
+        if (string.IsNullOrEmpty(sessionId) && request.Type is not "browser" && !isFileTree && !isTerminal && !followsConversation) return;
+        if (_disposed) return;
+
+        var id = isTerminal ? "terminal-bottom:" + Guid.NewGuid().ToString("N") : AIDockTabFactory.ResolveId(request);
+        var title = isTerminal ? "终端" : AIDockTabFactory.ResolveTitle(request);
+        string? terminalDirectory = null;
+        if (isTerminal)
+        {
+            terminalProfile ??= _lastTerminalProfile;
+            terminalDirectory = await ResolveWorkspaceDirectoryAsync();
+            if (_disposed) return;
+        }
+        if (!_tabs.ContainsKey(id))
+        {
+            var tab = _tabs[id] = CreateDockTab(request, sessionId, id, title, terminalProfile, terminalDirectory);
+            if (tab.View is AILocalTerminal terminal)
+            {
+                _lastTerminalProfile = terminal.ProfileID;
+                _saved[id] = new SavedTab(id, terminal.TabTitle, request.Type, null, null, null, null,
+                    terminal.ProfileID, terminal.WorkingDirectory);
+            }
+            else
+            {
+                _saved[id] = new SavedTab(id, title, request.Type, request.Path, request.Url, followsConversation ? null : sessionId, request.Line);
+            }
+        }
+        else if (_tabs[id].View is AIWorkspaceDocument document) document.RevealLine(request.Line);
+        _tree.OpenTab(id, paneId ?? _activePaneId);
+        _activePaneId = _tree.FindLeafWithTab(id)?.Id;
+        Render();
+        SaveLayout();
+    }
+
+    private async Task<string?> ResolveWorkspaceDirectoryAsync()
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var sessionId = _conversation.DockSessionID;
+            if (string.IsNullOrEmpty(sessionId))
+                sessionId = await ReadSelectedSessionAsync(cts.Token);
+            if (!string.IsNullOrEmpty(sessionId))
+            {
+                try
+                {
+                    var result = await _runtime.DockFileAsync("session.cwd", new { sessionId }, cts.Token);
+                    if (ExistingDirectory(result["cwd"]?.GetValue<string>()) is { } cwd) return cwd;
+                }
+                catch (Exception) { }
+            }
+            return await ResolveWorkspaceFromBootstrapAsync(sessionId, cts.Token);
+        }
+        catch (Exception) { return null; }
+    }
+
+    private async Task<string?> ReadSelectedSessionAsync(CancellationToken token)
+    {
+        try
+        {
+            var snapshot = await _runtime.ReadWorkspaceAsync(token);
+            return snapshot["layout"]?["nativeView"]?["selected"]?.GetValue<string>();
+        }
+        catch (Exception) { return null; }
+    }
+
+    private async Task<string?> ResolveWorkspaceFromBootstrapAsync(string? sessionId, CancellationToken token)
+    {
+        var snapshot = await _runtime.ReadWorkspaceAsync(token);
+        sessionId ??= snapshot["layout"]?["nativeView"]?["selected"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(sessionId) && snapshot["chats"] is JsonArray chats)
+        {
+            foreach (var chat in chats)
+            {
+                var id = NodeText(chat, "id", "ID");
+                if (!string.Equals(id, sessionId, StringComparison.Ordinal)) continue;
+                if (ExistingDirectory(NodeText(chat, "workspace", "Workspace")) is { } path) return path;
+            }
+        }
+        return null;
+    }
+
+    private static string? ExistingDirectory(string? path) =>
+        path is { Length: > 0 } && Directory.Exists(path) ? path : null;
+
+    private static string? NodeText(JsonNode? node, params string[] names)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (var name in names)
+                if (obj[name]?.GetValue<string>() is { Length: > 0 } value) return value;
+            return null;
+        }
+        return node?.GetValue<string>() is { Length: > 0 } text ? text : null;
+    }
+
+    private async Task SyncTerminalsToWorkspaceAsync()
+    {
+        if (_disposed) return;
+        var generation = ++_terminalSync;
+        var workspace = await ResolveWorkspaceDirectoryAsync();
+        if (_disposed || generation != _terminalSync) return;
+        var changed = false;
+        foreach (var (id, tab) in _tabs.ToArray())
+        {
+            if (tab.View is not AILocalTerminal terminal) continue;
+            var next = TerminalWorkspace.Resolve(terminal.WorkingDirectory, workspace);
+            if (next != null && !TerminalWorkspace.Same(next, terminal.WorkingDirectory))
+            {
+                await terminal.MoveToDirectoryAsync(next);
+                changed = true;
+            }
+            else terminal.EnsureStarted();
+            if (_saved.TryGetValue(id, out var saved))
+            {
+                _saved[id] = saved with
+                {
+                    Title = terminal.TabTitle,
+                    TerminalProfile = terminal.ProfileID,
+                    TerminalDirectory = terminal.WorkingDirectory,
+                };
+            }
+        }
+        if (changed || workspace != null) SaveLayout();
+    }
+
+    private static bool IsFileTree(AIDockOpenRequest request) => request.Type == "editor" && string.IsNullOrEmpty(request.Path);
+
+    private AIDockTab CreateDockTab(AIDockOpenRequest request, string? sessionID, string id, string title,
+        string? terminalProfile = null, string? terminalDirectory = null, bool autoStartTerminal = true)
+    {
+        if (request.Type == "terminal-bottom")
+        {
+            var terminal = new AILocalTerminal(terminalProfile, terminalDirectory, autoStartTerminal);
+            terminal.NewTerminalRequested += (profile, directory) =>
+            {
+                _ = OpenAsync(new AIDockOpenRequest("terminal-bottom", null, null, null, null, null, null),
+                    _tree.FindLeafWithTab(id)?.Id, profile);
+            };
+            terminal.ProfileChanged += () =>
+            {
+                _lastTerminalProfile = terminal.ProfileID;
+                if (_saved.TryGetValue(id, out var saved))
+                {
+                    _saved[id] = saved with { Title = terminal.TabTitle, TerminalProfile = terminal.ProfileID };
+                    SaveLayout();
+                }
+                if (_tree.FindLeafWithTab(id) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) && TabFor(id) is { } header)
+                    pane.UpdateTabHeader(header);
+            };
+            terminal.DirectoryChanged += directory =>
+            {
+                if (_saved.TryGetValue(id, out var saved))
+                {
+                    _saved[id] = saved with { TerminalDirectory = directory };
+                    SaveLayout();
+                }
+            };
+            return AIDockTab.Native(id, title, request.Type, terminal);
+        }
+        if (request.Type == "git") return AIDockTab.Native(id, title, request.Type,
+            new AIGitHistory(_runtime, _conversation, sessionID));
+        if (request.Type == "subagent") return AIDockTab.Native(id, title, request.Type,
+            new AIOrchestrationView(_runtime, _conversation, _conversation.DockSessionID ?? sessionID));
+        if (request.Type == "editor" && request.Path is { Length: > 0 } path)
+            return AIDockTab.Native(id, title, request.Type, new AIWorkspaceDocument(_runtime, sessionID, path, request.Line));
+        return IsFileTree(request) ? AIDockTab.Native(id, title, request.Type, new AIWorkspaceFiles(_runtime, _conversation, sessionID,
+            file => OpenFileFromTreeAsync(id, file), () =>
+            {
+                OpenConversation(_tree.FindLeafWithTab(ConversationTabId)?.Id ?? _tree.FindLeafWithTab(id)?.Id);
+                return Task.CompletedTask;
+            })) : _factory.Create(request, sessionID, id, title, () => CloseTab(id));
+    }
+
+    private Task OpenFileFromTreeAsync(string treeID, AIDockOpenRequest file)
+    {
+        var source = _tree.FindLeafWithTab(treeID);
+        var target = _tree.FindLeafWithTab(ConversationTabId);
+        return OpenAsync(file, target?.Id ?? source?.Id);
+    }
+
+    private void Render()
+    {
+        var layouts = _tree.Floats.ToArray();
+        var activePanes = _tree.AllLeaves().ToDictionary(leaf => leaf.Id, StringComparer.Ordinal);
+        var previousParents = _panes.ToDictionary(entry => entry.Key, entry => entry.Value.Parent, StringComparer.Ordinal);
+        var conversationParent = _conversationContent.Parent;
+        var conversationHadRoot = TopLevel.GetTopLevel(_conversationContent) != null;
+        var conversationTarget = _tree.FindLeafWithTab(ConversationTabId)?.Id;
+        var conversationNeedsRefresh = (conversationHadRoot || _conversationMounted) && conversationTarget != null &&
+            (!_panes.TryGetValue(conversationTarget, out var before) || !ReferenceEquals(conversationParent, before.TabBody));
+        var mainIds = Leaves(_tree.Root).Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal);
+        _root.RemoveObsoletePanes(mainIds);
+        foreach (var (id, panel) in _floatLayouts)
+        {
+            var layout = layouts.FirstOrDefault(item => item.Id == id);
+            panel.RemoveObsoletePanes(layout == null ? new HashSet<string>() : Leaves(layout.Tree).Select(leaf => leaf.Id).ToHashSet(StringComparer.Ordinal));
+        }
+        foreach (var (id, pane) in _panes)
+        {
+            if (activePanes.TryGetValue(id, out var leaf)) pane.RemoveObsoleteViews(TabsFor(leaf));
+            else pane.RemoveObsoleteViews([]);
+        }
+        foreach (var id in _panes.Keys.Where(id => !activePanes.ContainsKey(id)).ToArray()) _panes.Remove(id);
+        _root.SetLayout(_tree.Root, RenderLeaf);
+        SyncFloats(layouts);
+        foreach (var leaf in activePanes.Values)
+            _panes[leaf.Id].SyncTabs(TabsFor(leaf), leaf.Active);
+        _conversationMounted |= conversationTarget != null;
+        if (conversationTarget != null && previousParents.TryGetValue(conversationTarget, out var previousParent) &&
+            previousParent != null && !ReferenceEquals(previousParent, _panes[conversationTarget].Parent))
+            conversationNeedsRefresh = true;
+        ApplyTabVisibility();
+        if (conversationNeedsRefresh)
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                if (_disposed || TopLevel.GetTopLevel(_conversation) == null) return;
+                try { await _conversation.RecreateBrowserAsync(); }
+                catch (Exception error) { _logger.LogWarning(error, "Moved conversation WebView could not be recreated"); }
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnSplitResized(string splitId, int index, double delta)
+    {
+        _tree.Resize(splitId, index, delta);
+        _root.SetLayout(_tree.Root, RenderLeaf);
+        foreach (var state in _tree.Floats)
+            if (_floatLayouts.TryGetValue(state.Id, out var panel)) panel.SetLayout(state.Tree, RenderLeaf);
+    }
+
+    private Control RenderLeaf(DockLeaf leaf)
+    {
+        if (!_panes.TryGetValue(leaf.Id, out var pane))
+        {
+            pane = new AIDockPaneView(leaf.Id);
+            pane.AddRequested += OnAddRequested;
+            pane.TabActivated += id =>
+            {
+                _tree.Activate(pane.PaneId, id);
+                _activePaneId = pane.PaneId;
+                ApplyTabVisibility();
+                SaveLayout();
+            };
+            pane.TabClosed += CloseTab;
+            pane.TabDragMoved += OnTabDragMoved;
+            pane.TabDragCompleted += OnTabDragCompleted;
+            pane.TabDragCancelled += OnTabDragCancelled;
+            pane.TabOrderChanged += order =>
+            {
+                for (var i = 0; i < order.Count; i++) _tree.Reorder(pane.PaneId, order[i], i);
+                SaveLayout();
+            };
+            _panes[leaf.Id] = pane;
+        }
+
+        pane.Tag = leaf.Id;
+        return pane;
+    }
+
+    private void OnAddRequested(AIDockPaneView pane, Control anchor)
+    {
+        _activePaneId = pane.PaneId;
+        ShowChooser(pane, anchor);
+    }
+
+    private sealed record MenuEntry(string Title, Icon Symbol, Action Execute, MenuEntry[]? Quick = null, bool Selected = false,
+        string? Provider = null);
+
+    private void ShowChooser(AIDockPaneView pane, Control anchor)
+    {
+        var shells = AILocalTerminal.Discover();
+        var choices = ChooserChoices().Select(choice =>
+        {
+            var quickActions = choice.Type == "terminal-bottom" && shells.Length > 1
+                ? shells.Select(shell => new MenuEntry(shell.Name, DockChrome.ShellIcon(shell.ID), () =>
+                    _ = OpenAsync(new AIDockOpenRequest("terminal-bottom", shell.Name, null, null, null, null, null),
+                        pane.PaneId, shell.ID))).ToArray()
+                : null;
+            return new MenuEntry(choice.Title, IconFor(choice.Type), () =>
+            {
+                if (choice.Type == ConversationTabId) OpenConversation(pane.PaneId);
+                else _ = OpenAsync(new AIDockOpenRequest(choice.Type, choice.Title, null, null, null, null, null), pane.PaneId);
+            }, quickActions);
+        });
+        var leaf = _tree.FindLeaf(pane.PaneId);
+        // An icon-only tab still needs a way to identify it by its full title,
+        // even when every tab fits and there is no scroll overflow.
+        // In the normal case '+' remains a short menu for opening tools.
+        var tabs = leaf != null && (pane.Strip.HasCompressedTabs || pane.Strip.HasTabOverflow) ? TabsFor(leaf).Select(tab =>
+            new MenuEntry(tab.Title, tab.Icon, () =>
+            {
+                _tree.Activate(pane.PaneId, tab.Id);
+                _activePaneId = pane.PaneId;
+                Render();
+                SaveLayout();
+                pane.FocusSelectedHeader();
+            }, Selected: tab.Id == leaf.Active, Provider: tab.Provider)).ToArray() : [];
+        ShowMenu(pane, anchor, choices, tabs);
+    }
+
+    private static void ShowMenu(AIDockPaneView pane, Control anchor,
+        IEnumerable<MenuEntry> items, IReadOnlyList<MenuEntry> tabs)
+    {
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var item in items) AddItem(item);
+        if (tabs.Count > 0)
+        {
+            list.Children.Add(new Border { Classes = { "menuCardDivider" }, Margin = new Thickness(6, 4) });
+            var heading = new TextBlock
+            {
+                Text = "已打开的标签",
+                FontSize = 11.5,
+                FontWeight = FontWeight.Medium,
+                Margin = new Thickness(10, 2, 10, 2),
+            };
+            heading.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("FgMetaBrush"));
+            list.Children.Add(heading);
+            foreach (var tab in tabs) AddItem(tab);
+        }
+
+        void AddItem(MenuEntry item)
+        {
+            var (title, symbol, execute, quick, selected, provider) = item;
+            var icon = DockChrome.ProviderIcon(provider) ?? DockChrome.Glyph(symbol, 16);
+            icon.Classes.Add("menuCardIcon");
+            var caption = new TextBlock
+            {
+                Text = title,
+                MaxWidth = 235,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Classes = { "menuCardText" },
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+            row.Children.Add(icon);
+            Grid.SetColumn(caption, 1);
+            row.Children.Add(caption);
+            if (selected)
+            {
+                var check = DockChrome.Glyph(Icon.Checkmark, 16);
+                check.Bind(FluentIcons.Avalonia.FluentIcon.ForegroundProperty, new DynamicResourceExtension("AccentBrush"));
+                Grid.SetColumn(check, 2);
+                row.Children.Add(check);
+            }
+            var button = new Button
+            {
+                Content = row,
+                Classes = { "menuCardItem" },
+                Height = 32,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(10, 0),
+                MinWidth = quick == null ? 168 : 92,
+            };
+            AutomationProperties.SetName(button, title);
+            if (title.Length > 24) ToolTip.SetTip(button, title);
+            button.Click += (_, _) =>
+            {
+                pane.CloseChooser();
+                execute();
+            };
+            if (quick is not { Length: > 0 })
+            {
+                list.Children.Add(button);
+                return;
+            }
+            var quickPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 2,
+                Margin = new Thickness(4, 0, 2, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            foreach (var action in quick)
+            {
+                var quickBtn = WorkspaceHeaderTab.Tool(action.Symbol, "新建 " + action.Title);
+                var runQuick = action.Execute;
+                quickBtn.Click += (_, _) =>
+                {
+                    pane.CloseChooser();
+                    runQuick();
+                };
+                quickPanel.Children.Add(quickBtn);
+            }
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            line.Children.Add(button);
+            Grid.SetColumn(quickPanel, 1);
+            line.Children.Add(quickPanel);
+            list.Children.Add(line);
+        }
+        var card = new PopupCard
+        {
+            ClipNativePopup = true,
+            Margin = new Thickness(0),
+            BoxShadow = default,
+            Child = new ScrollViewer { Content = list, MaxHeight = 360 },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        card.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
+        card.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush"));
+        pane.ShowChooser(anchor, card);
+    }
+
+    private void OnTabDragMoved(string tabId, WorkspaceHeaderTabStrip strip, Point point)
+    {
+        var screen = strip.PointToScreen(point);
+        var target = HitPane(screen);
+        var zone = target is { } hit ? ResolveDrop(tabId, hit, screen) : null;
+        if (target is not { } pane || zone is not { } destination || pane.IsHeaderPoint(screen))
+        {
+            ClearDropIndicator();
+            return;
+        }
+        if (_dropPane != pane)
+        {
+            _dropPane?.HideDrop();
+            _dropPane = pane;
+        }
+        pane.ShowDrop(destination);
+    }
+
+    private void ClearDropIndicator()
+    {
+        _dropPane?.HideDrop();
+        _dropPane = null;
+    }
+
+    private void OnTabDragCancelled() => ClearDropIndicator();
+
+    private void OnTabDragCompleted(string tabId, WorkspaceHeaderTabStrip strip, Point point)
+    {
+        OnTabDragCancelled();
+        var screen = strip.PointToScreen(point);
+        if (HitPane(screen) is { } hit)
+        {
+            if (ResolveDrop(tabId, hit, screen) is { } zone)
+            {
+                _tree.MoveTab(tabId, hit.PaneId, zone);
+                Render();
+                SaveLayout();
+            }
+            return;
+        }
+
+        TearOffAt(tabId, screen.X, screen.Y);
+    }
+
+    private DockDropZone? ResolveDrop(string tabId, AIDockPaneView target, PixelPoint screen)
+    {
+        if (_tree.FindLeafWithTab(tabId) is not { } source) return null;
+        var zone = target.IsHeaderPoint(screen)
+            ? DockDropZone.Center
+            : DockDropOverlay.ZoneAt(target.Bounds.Size, target.PointToClient(screen));
+        if (source.Id == target.PaneId && (zone == DockDropZone.Center || source.Tabs.Count == 1))
+            return null;
+        return zone;
+    }
+
+    private AIDockPaneView? HitPane(PixelPoint screen)
+    {
+        // Owned floating windows are above their owner when their bounds overlap.
+        var paneIds = _tree.Floats.AsEnumerable().Reverse().SelectMany(item => Leaves(item.Tree))
+            .Concat(Leaves(_tree.Root)).Select(leaf => leaf.Id);
+        foreach (var id in paneIds)
+        {
+            if (!_panes.TryGetValue(id, out var pane) || !pane.IsEffectivelyVisible || pane.Bounds.Width <= 0 ||
+                TopLevel.GetTopLevel(pane) == null) continue;
+            try
+            {
+                if (new Rect(pane.Bounds.Size).Contains(pane.PointToClient(screen))) return pane;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { continue; }
+        }
+        return null;
+    }
+
+    private void TearOffAt(string tabId, double x, double y)
+    {
+        if (_tree.FindLeafWithTab(tabId) == null) return;
+        _tree.TearOff(tabId, x, y);
+        Render();
+        SaveLayout();
+    }
+
+    private void OpenConversation(string? paneId)
+    {
+        _tree.OpenTab(ConversationTabId, paneId);
+        _activePaneId = _tree.FindLeafWithTab(ConversationTabId)?.Id;
+        Render();
+        SaveLayout();
+    }
+
+    private async void CloseTab(string tabId)
+    {
+        if (_tree.FindLeafWithTab(tabId) is not { } leaf) return;
+        var wasActive = leaf.Active == tabId;
+        if (_tabs.TryGetValue(tabId, out var existing) && existing.View is AIWorkspaceDocument document &&
+            !await document.ConfirmCloseAsync()) return;
+        if (_disposed) return;
+        _tree.CloseTab(tabId);
+        if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
+        _saved.Remove(tabId);
+        Render();
+        SaveLayout();
+        if (wasActive && _panes.TryGetValue(leaf.Id, out var pane))
+            Dispatcher.UIThread.Post(pane.FocusSelectedHeader, DispatcherPriority.Loaded);
+    }
+
+    private void SyncFloats(IReadOnlyList<DockFloat> layouts)
+    {
+        foreach (var id in _floats.Keys.Except(layouts.Select(item => item.Id)).ToArray())
+        {
+            var closed = _floats[id];
+            _floats.Remove(id);
+            _floatLayouts.Remove(id);
+            closed.Close();
+        }
+
+        foreach (var state in layouts)
+        {
+            if (_floats.ContainsKey(state.Id))
+            {
+                _floatLayouts[state.Id].SetLayout(state.Tree, RenderLeaf);
+                continue;
+            }
+            var panel = new DockLayoutPanel();
+            panel.SplitResized += OnSplitResized;
+            panel.SplitResizeCompleted += SaveLayout;
+            panel.SetLayout(state.Tree, RenderLeaf);
+            var window = new Window
+            {
+                Title = TopLevel.GetTopLevel(this) is Window { Title: { Length: > 0 } title } ? title : "AI",
+                Icon = Heron.ClientFramework.Shell.ShellBranding.WindowIcon,
+                Width = state.Width,
+                Height = state.Height,
+                MinWidth = 360,
+                MinHeight = 240,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Position = new PixelPoint((int)state.X, (int)state.Y),
+                Content = panel,
+            };
+            window.Bind(Window.BackgroundProperty, new DynamicResourceExtension("BgAppBrush"));
+            var floatId = state.Id;
+            window.PositionChanged += (_, _) =>
+                _tree.UpdateFloatBounds(floatId, window.Position.X, window.Position.Y, window.Width, window.Height);
+            window.Resized += (_, _) =>
+                _tree.UpdateFloatBounds(floatId, window.Position.X, window.Position.Y, window.Width, window.Height);
+            window.Closed += (_, _) => DockFloatBack(floatId);
+            _floats[state.Id] = window;
+            _floatLayouts[state.Id] = panel;
+            if (TopLevel.GetTopLevel(this) is Window owner) window.Show(owner);
+            else window.Show();
+        }
+    }
+
+    private void DockFloatBack(string floatId)
+    {
+        if (_disposed) return;
+        var live = _tree.Floats.FirstOrDefault(item => item.Id == floatId);
+        if (live == null) return;
+        var tabIds = Leaves(live.Tree).SelectMany(leaf => leaf.Tabs).ToArray();
+        _tree.Floats.RemoveAll(item => item.Id == floatId);
+        _floats.Remove(floatId);
+        if (_floatLayouts.Remove(floatId, out var layout)) layout.RemoveObsoletePanes(new HashSet<string>());
+        foreach (var tabId in tabIds)
+            _tree.OpenTab(tabId);
+        Render();
+        SaveLayout();
+    }
+
+    private void ApplyTabVisibility()
+    {
+        foreach (var leaf in _tree.AllLeaves())
+        {
+            if (!_panes.TryGetValue(leaf.Id, out var pane)) continue;
+            pane.SetSurfacesVisible(true, TabsFor(leaf), leaf.Active);
+        }
+        if (_tree.FindLeafWithTab(ConversationTabId) == null)
+            _conversation.Browser.IsVisible = false;
+    }
+
+    private void RestoreLayout()
+    {
+        var raw = _runtime.LoadNativeDockLayout();
+        if (raw == null) return;
+        try
+        {
+            var snapshot = JsonSerializer.Deserialize<LayoutSnapshot>(raw, Json);
+            if (snapshot?.Tree == null) return;
+            _tree.Root = snapshot.Tree;
+            _tree.Floats.Clear();
+            if (snapshot.Floats != null) _tree.Floats.AddRange(snapshot.Floats);
+            _tree.Seed(snapshot.Seq);
+            RestoreLegacyConversation(raw);
+            foreach (var tab in snapshot.Tabs ?? [])
+            {
+                var request = new AIDockOpenRequest(tab.Type, tab.Title, tab.Path, tab.Url, tab.Id, tab.SessionId, tab.Line);
+                var restored = _tabs[tab.Id] = CreateDockTab(request, tab.Type == "subagent" ? null : tab.SessionId, tab.Id, tab.Title,
+                    tab.TerminalProfile, tab.TerminalDirectory);
+                if (restored.View is AILocalTerminal terminal)
+                {
+                    _lastTerminalProfile ??= terminal.ProfileID;
+                    _saved[tab.Id] = new SavedTab(tab.Id, terminal.TabTitle, tab.Type, null, null, null, null,
+                        terminal.ProfileID, terminal.WorkingDirectory);
+                }
+                else
+                {
+                    _saved[tab.Id] = tab.Type == "subagent" ? tab with { SessionId = null } : tab;
+                }
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private void RestoreLegacyConversation(string raw)
+    {
+        // Early v1 layouts stored conversation as a pane flag rather than an ordinary tab ID.
+        if (_tree.FindLeafWithTab(ConversationTabId) != null) return;
+        using var json = JsonDocument.Parse(raw);
+        var root = json.RootElement;
+        if (root.TryGetProperty("tree", out var tree) && RestoreLegacyPane(tree)) return;
+        if (root.TryGetProperty("floats", out var floats) && floats.ValueKind == JsonValueKind.Array)
+            foreach (var window in floats.EnumerateArray())
+                if (window.TryGetProperty("tree", out var pane) && RestoreLegacyPane(pane)) return;
+    }
+
+    private bool RestoreLegacyPane(JsonElement node)
+    {
+        if (node.TryGetProperty("conversation", out var pinned) && pinned.ValueKind == JsonValueKind.True &&
+            node.TryGetProperty("id", out var id) && _tree.FindLeaf(id.GetString() ?? "") is { } leaf)
+        {
+            _tree.OpenTab(ConversationTabId, leaf.Id);
+            _tree.Reorder(leaf.Id, ConversationTabId, 0);
+            if (leaf.Active != null) _tree.Activate(leaf.Id, leaf.Active);
+            return true;
+        }
+
+        return node.TryGetProperty("children", out var children) && children.ValueKind == JsonValueKind.Array &&
+            children.EnumerateArray().Any(RestoreLegacyPane);
+    }
+
+    private void SaveLayout()
+    {
+        var payload = JsonSerializer.SerializeToElement(new LayoutSnapshot(_tree.Root, _tree.Floats.ToArray(), _saved.Values.ToArray(), _tree.Seq), Json);
+        _runtime.SaveNativeDockLayout(payload);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        SaveLayout();
+        _conversation.DockOpenRequested -= OnDockOpen;
+        _conversation.DockCloseRequested -= OnConversationClose;
+        _conversation.DockSessionChanged -= OnDockSessionChanged;
+        _conversation.DockSessionPresentationChanged -= OnConversationHeaderChanged;
+        _conversation.LoadStateChanged -= OnConversationLoadStateChanged;
+        foreach (var window in _floats.Values) window.Close();
+        _floats.Clear();
+        foreach (var tab in _tabs.Values) tab.Dispose();
+        _tabs.Clear();
+        _factory.Dispose();
+    }
+
+    private IReadOnlyList<AIDockPaneTab> TabsFor(DockLeaf leaf) =>
+        leaf.Tabs.Select(TabFor).Where(tab => tab != null).Cast<AIDockPaneTab>().ToArray();
+
+    private AIDockPaneTab? TabFor(string tabId)
+    {
+        if (tabId == ConversationTabId)
+        {
+            return new AIDockPaneTab(
+                ConversationTabId,
+                _conversation.DockSessionTitle ?? "对话",
+                _conversationContent,
+                visible => _conversation.Browser.IsVisible = visible && _conversation.IsReady,
+                Icon.Chat, Provider: _conversation.DockSessionProvider);
+        }
+
+        if (!_tabs.TryGetValue(tabId, out var tab)) return null;
+        var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path : null;
+        if (tab.View is AILocalTerminal terminal)
+        {
+            return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, DockChrome.ShellIcon(terminal.ProfileID));
+        }
+        var icon = path == null ? IconFor(tab.Type) : DockChrome.FileIcon(path);
+        return new AIDockPaneTab(tab.Id, tab.Title, tab.View, tab.SetSurfaceVisible, icon, path);
+    }
+
+    private static Icon IconFor(string type) => type switch
+    {
+        ConversationTabId => Icon.Chat,
+        "editor" => Icon.Folder,
+        "git" => Icon.Branch,
+        "terminal-bottom" => Icon.WindowNew,
+        "subagent" => Icon.People,
+        "browser" => Icon.Globe,
+        _ when type.StartsWith("editor:", StringComparison.Ordinal) => Icon.Document,
+        _ => Icon.Document,
+    };
+
+    private IEnumerable<(string Type, string Title)> ChooserChoices()
+    {
+        if (_tree.FindLeafWithTab(ConversationTabId) == null)
+            yield return (ConversationTabId, "对话");
+        foreach (var choice in ToolChoices) yield return choice;
+    }
+
+    private static IEnumerable<DockLeaf> Leaves(DockNode node) => node switch
+    {
+        DockLeaf leaf => [leaf],
+        DockSplit split => split.Children.SelectMany(Leaves),
+        _ => [],
+    };
+
+    private sealed record SavedTab(string Id, string Title, string Type, string? Path, string? Url, string? SessionId, int? Line,
+        string? TerminalProfile = null, string? TerminalDirectory = null);
+    private sealed record LayoutSnapshot(DockNode? Tree, DockFloat[]? Floats, SavedTab[]? Tabs, int Seq);
+}
+
+internal static class PanelExtensions
+{
+    public static void Detach(this Control control)
+    {
+        switch (control.Parent)
+        {
+            case Panel panel: panel.Children.Remove(control); break;
+            case Decorator decorator when ReferenceEquals(decorator.Child, control): decorator.Child = null; break;
+            case ContentControl content when ReferenceEquals(content.Content, control): content.Content = null; break;
+        }
+    }
+}

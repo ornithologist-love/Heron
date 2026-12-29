@@ -58,6 +58,7 @@
                          the rounded corners. The card's 20px shadow margin is compensated in the offsets. -->
                     <Popup x:Name="UserMenuPopup" PlacementTarget="{Binding #UserChipPanel}"
                            Placement="TopEdgeAlignedLeft" IsLightDismissEnabled="True"
+                           ShouldUseOverlayLayer="True"
                            WindowManagerAddShadowHint="False" HorizontalOffset="-20" VerticalOffset="14">
                         <chrome:PopupCard Width="248">
                             <StackPanel Spacing="2">

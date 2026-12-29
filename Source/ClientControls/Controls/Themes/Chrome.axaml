@@ -106,6 +106,7 @@
         <Setter Property="chrome:NativeSurface.ClipToCard" Value="True" />
         <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource BgSurfaceBrush}" />
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="TransparencyLevelHint" Value="Transparent" />
     </Style>
 
     <Style Selector="chrome|Avatar">

@@ -64,6 +64,13 @@ public class TextCanvas : TextEditor
         ActualThemeVariantChanged += (_, _) => TextArea.TextView.Redraw();
     }
 
+    public void OpenFind()
+    {
+        TextArea.Focus();
+        SearchPanel.Open();
+        SearchPanel.Reactivate();
+    }
+
     protected void SetSyntax(string? fileName) => SyntaxFileName = fileName;
 
     internal void SetDocumentSyntax(string? fileName) => SyntaxFileName = fileName;

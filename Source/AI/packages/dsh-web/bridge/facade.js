@@ -1,3 +1,6 @@
+import { isNativeDock } from './view-mode.js'
+import { insertWorkspaceReference } from '../clients/docking/client/conversation-draft.ts'
+
 // Desktop presentation contract, using DSH's existing selection and editor services.
 export function installFacade(ctx, host) {
   const post = value => window.chrome?.webview?.postMessage(JSON.stringify(value))
@@ -166,6 +169,8 @@ export function installFacade(ctx, host) {
     const bridge = { request: async request => {
       try {
         const value = request.action === 'selection' ? await selection()
+          : request.action === 'dock-file-reference' && isNativeDock() ? (await inputFor(request.value.sessionId),
+              insertWorkspaceReference(ctx, request.value.sessionId, request.value.path, request.value.isDir === true))
           : request.action === 'open' ? await open(request.value)
           : request.action === 'is-session-visible' ? isSessionVisible(request.value)
           : ['sidebar-rename', 'sidebar-icon', 'sidebar-confirm'].includes(request.action) ? await sidebarForm(request.action, request.value)
@@ -186,6 +191,20 @@ export function installFacade(ctx, host) {
       } catch (error) { post({ event: 'heron-ai-presentation-result', id: request.id, ok: false, error: error.message }) }
     } }
     window.heronAIPresentation = bridge
+    let lastDockSession
+    const reportDockSession = () => {
+      const sessionId = ctx.uiWorkspace.selection.getSnapshot().sessionId ?? null
+      const summary = sessionId ? ctx.sessions.list.getSnapshot().byId[sessionId] : null
+      const title = summary?.blank ? null : summary?.displayTitle ?? null
+      const provider = summary?.projectionValues?.modelSelection?.next?.provider ?? null
+      const key = JSON.stringify([sessionId, title, provider])
+      if (lastDockSession === key) return
+      lastDockSession = key
+      post({ event: 'heron-ai-dock-session', sessionId, title, provider })
+    }
+    const stopDockSelection = isNativeDock() ? ctx.uiWorkspace.selection.subscribe(reportDockSession) : null
+    const stopDockSummary = stopDockSelection ? ctx.sessions.list.subscribe(reportDockSession) : null
+    if (stopDockSelection) reportDockSession()
     window.addEventListener('heron-workspaces-changed', event => {
       if (event.detail) {
         window.heronSessionSchedules = event.detail
@@ -199,6 +218,8 @@ export function installFacade(ctx, host) {
     post({ event: 'heron-ai-chat-ready' })
     return () => {
       menu?.dispose()
+      stopDockSelection?.()
+      stopDockSummary?.()
       lifetime.abort(); transfers.clear()
       if (window.heronAIPresentation === bridge) delete window.heronAIPresentation
       if (window.heronAIOpenAutomationSession === transfer) delete window.heronAIOpenAutomationSession

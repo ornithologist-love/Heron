@@ -33,6 +33,7 @@ public sealed class ThemeModeFlyoutTests
             Dispatcher.UIThread.RunJobs();
 
             menu.IsOpen.Should().BeTrue();
+            menu.Popup.ShouldUseOverlayLayer.Should().BeTrue();
             menu.Items.Should().HaveCount(3);
             var presenter = (MenuFlyoutPresenter)menu.Popup.Child!;
             presenter.Items.Should().HaveCount(3);

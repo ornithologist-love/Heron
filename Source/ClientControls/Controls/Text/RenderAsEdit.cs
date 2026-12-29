@@ -267,6 +267,16 @@ public sealed class RenderAsEdit : UserControl
     public void Undo() { if (!IsReadOnly) { CommitPendingEdit(); if (editor.CanUndo) editor.Undo(); } }
     public void Redo() { if (!IsReadOnly) { CommitPendingEdit(); if (editor.CanRedo) editor.Redo(); } }
     public void FocusEditor() => editor.TextArea.Focus();
+    public void OpenFind() { CommitPendingEdit(); editor.OpenFind(); }
+
+    /// <summary>Moves to a line in the shared document without changing the selected presentation.</summary>
+    public void RevealLine(int line)
+    {
+        line = Math.Clamp(line, 1, editor.Document.LineCount);
+        var offset = editor.Document.GetLineByNumber(line).Offset;
+        HighlightMatch(offset, 0);
+        editor.CaretOffset = offset;
+    }
 
     private bool TrySelectCodeBody()
     {
