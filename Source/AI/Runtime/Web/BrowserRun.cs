@@ -104,6 +104,8 @@ internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
     public string? InputPermission { get; init; }
     public string Status { get; set; } = "running";
     public long? Ended { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GitBranch { get; set; }
     public ScheduledTurn? Schedule { get; init; }
     public bool SupportsSteering { get; set; }
     public long Tokens { get; set; }

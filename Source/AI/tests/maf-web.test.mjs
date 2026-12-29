@@ -656,6 +656,19 @@ test('local shell jobs survive turns, expose live output and cancel without open
   assert.doesNotMatch(seen[4].messages.at(-1).content, /window=0:pear/)
 })
 
+// Anchor: Docs/architecture/ARCHITECTURE.md (optional recorded checkout evidence)
+test('checkout evidence records the turn branch, never invents one for non-Git', webOptions, async t => {
+  const { chat, call, workspace, until } = await webFixture(t, () => 'verified', { orchestrate: false })
+  async function send() {
+    const id = crypto.randomUUID()
+    assert.equal((await call(chat + '/turns', { id, text: 'checkout evidence' })).status, 202)
+    return (await until(s => !s.chat.active && s.rounds.at(-1)?.id === id)).rounds.at(-1)
+  }
+  assert.equal((await send()).gitBranch, undefined)
+  execFileSync('git', ['init', '-q', '-b', 'feature/evidence', workspace])
+  assert.equal((await send()).gitBranch, 'feature/evidence')
+})
+
 // Anchor: Docs/architecture/ARCHITECTURE.md
 test('workspace patch validates all hunks and rejects paths outside the workspace', webOptions, async t => {
   const edits = [

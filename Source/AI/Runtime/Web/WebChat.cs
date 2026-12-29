@@ -764,6 +764,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 Selection = new(provider.ID, provider.Model, document.Effort, document.Fast, orchestrate),
                 // A queued batch contains foreground input even when it starts without a new HTTP prompt.
                 InputPermission = item.Agent == null && prompt.Schedule == null ? permission : null,
+                GitBranch = prompt.Schedule == null && item.Agent == null && members.Length == 0
+                    ? CheckoutBranch.Read(document.Workspace) : null,
                 Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null
             };
             document.Rounds.Add(round);

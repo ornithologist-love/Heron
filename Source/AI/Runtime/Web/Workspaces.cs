@@ -103,6 +103,8 @@ internal sealed class Workspaces(WebSettings settings)
         {
             round.Ended = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             round.Status = status;
+            if (round.GitBranch != null && (status != "completed" || round.GitBranch != CheckoutBranch.Read(chat.Document.Workspace)))
+                round.GitBranch = null;
             chat.Finish(() => Start(chat, null, models, null));
         }
     }
