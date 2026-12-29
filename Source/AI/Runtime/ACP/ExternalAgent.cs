@@ -82,7 +82,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var list = baseArgs.ToList();
         var acpIndex = list.IndexOf("acp");
         if (acpIndex < 0) return baseArgs;
-        var fullAccess = permission == WebChat.FullAccess;
+        var fullAccess = permission == ChatPermission.FullAccess;
         if (string.Equals(group, "cursor", StringComparison.OrdinalIgnoreCase))
         {
             for (var i = list.Count - 1; i >= 0; i--)
@@ -834,7 +834,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var reject = Option("reject_once");
         if (allow == null) return (reject, true);
         // Full access: auto-approve without blocking on a per-call dialog.
-        if (permission == WebChat.FullAccess) return (allow, false);
+        if (permission == ChatPermission.FullAccess) return (allow, false);
         var kind = StringField(call, "kind")?.ToLowerInvariant() ?? "";
         // Do not infer a read-only shell from a sandbox flag or inherit the parent's approval authority.
         // Allow built-in read/search/think tools and Heron's own scoped MCP servers (heron / heron_workspace).

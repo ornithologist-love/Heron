@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Porta.Pty;
 
 // One inventory per live chat. Only the local interactive workbench can use it.
@@ -88,20 +89,20 @@ internal sealed class WebTerminals
         _items.Clear();
     }
 
-    public static void Register(WebApplication app, WebSettings settings, Func<string, WebChat> open, Workspaces workspaces)
+    internal static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763);
+
+    public static void Register(RouteGroupBuilder app, WebSettings settings, Func<string, WebChat> open, Workspaces workspaces)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) || settings.GatewayOnly) return;
+        if (!Supported) return;
         app.MapPost("/api/terminals/{sessionId}/{method}", (HttpContext context, string sessionId, string method,
             Request input, CancellationToken token) =>
         {
-            HostFeatures.Local(settings, context.Request);
-            WorkspaceFiles.Local(context);
             var chat = open(sessionId);
             lock (workspaces.Sync)
             lock (chat.Sync)
             {
                 var doc = chat.Document;
-                if (doc.Archived || doc.Deleted || chat.RequestPermission(context.Request) != WebChat.FullAccess ||
+                if (doc.Archived || doc.Deleted || chat.Permissions.Effective(settings.Access(context)) != ChatPermission.FullAccess ||
                     !workspaces.List().Any(w => w.Path == doc.Workspace)) throw new UnauthorizedAccessException();
                 return chat.Terminals.Invoke(method, input, doc.Workspace, token);
             }

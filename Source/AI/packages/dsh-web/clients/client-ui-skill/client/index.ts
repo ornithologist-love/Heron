@@ -96,6 +96,10 @@ export function apply(ctx: ClientContext): void {
     SkillRow,
   ))
 
+  // MAF already contributes the active executor's skills through the command
+  // source and /skills picker. Only DSH exposes the separate skills/list RPC.
+  if (ctx.get('managedHost')) return
+
   const skills = ctx.remote.skills
   const sessions = ctx.sessions
   // Session-keyed catalog cache; single-flight per key. Plugin-closure state:

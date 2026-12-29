@@ -82,18 +82,12 @@ internal static class WebProduct
         return (IWebProduct)Activator.CreateInstance(type)!;
     }
 
-    public static IWebProduct? Attach(WebApplication app, WebSettings settings, ProductAGUICatalog catalog)
+    public static IWebProduct? Attach(WebRoutes routes, WebSettings settings, ProductAGUICatalog catalog, CancellationToken stopping)
     {
         var product = Load(settings);
         if (product == null) return null;
-        var group = app.MapGroup("/api/team").AddEndpointFilter(async (context, next) =>
-        {
-            HostFeatures.Local(settings, context.HttpContext.Request);
-            WorkspaceFiles.Local(context.HttpContext);
-            return await next(context);
-        });
-        product.Register(group, new(settings.StateDir, settings.HostIntegration, settings.IdentityFile,
-            settings.ConfigurationFile, settings.LocalRoot, settings.HostEdition, app.Lifetime.ApplicationStopping)
+        product.Register(routes.Workspace.MapGroup("/api/team"), new(settings.StateDir, settings.HostIntegration, settings.IdentityFile,
+            settings.ConfigurationFile, settings.LocalRoot, settings.HostEdition, stopping)
             { PublishAGUIModels = catalog.Publish, IsEnabledContent = settings.Plugins.IsActiveContent });
         return product;
     }

@@ -75,7 +75,7 @@ internal sealed class HistoryImport(WebSettings settings)
         }
         if (metadataReadable && restoredPins.Count > 0)
             workspaces.RestorePersonal(recovered, restoredPins, dryRun, "dsh-global-pins-imported.json");
-        if (dryRun || (settings.ShellToken != null && !settings.GatewayOnly))
+        if (dryRun || settings.HasDesktop)
             RestoreUnbound(entries, result, archived, background, dryRun);
         if (!dryRun && metadataReadable && index?.Tables?.Workspaces != null)
         {

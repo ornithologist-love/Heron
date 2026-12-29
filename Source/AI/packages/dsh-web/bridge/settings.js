@@ -12,8 +12,8 @@ const remote = handler => async (...args) => {
 }
 const permissionOptions = ['read-only', 'workspace-write'].map(value => ({ value, name: value }))
 const fullAccess = 'danger-full-access'
-const sessionPermissions = host => host.info.gatewayOnly && !host.info.personalRemote && !host.info.sharedRemote ? permissionOptions :
-  [...permissionOptions, { value: fullAccess, name: fullAccess }]
+const allPermissions = [...permissionOptions, { value: fullAccess, name: fullAccess }]
+const sessionPermissions = host => host.info.chatAccess.canConfirm ? allPermissions : permissionOptions
 const profileNamespace = 'llm-pi-ai'
 const schemas = {
   'common-brand': BrandConfig,
@@ -81,9 +81,9 @@ function installModelDirectory(host) {
       host.info.defaultModel = chat.model
       host.info.defaultEffort = chat.effort ?? null
     }
-    if (host.info.sharedRemote && !host.info.interactiveRemote && change.permission)
-      change.permission === fullAccess ? sharedFull.add(id) : sharedFull.delete(id)
-    host.publishChat(chat, Boolean(host.info.sharedRemote && !host.info.interactiveRemote && change.permission))
+    const tabOnly = Boolean(host.info.chatAccess.tabOnly && change.permission)
+    if (tabOnly) change.permission === fullAccess ? sharedFull.add(id) : sharedFull.delete(id)
+    host.publishChat(chat, tabOnly)
   }
   Object.assign(host.remote.session, {
     modelCatalog: remote(() => {
@@ -118,7 +118,7 @@ function installModelDirectory(host) {
       // Both the DSH picker and the slash-command popup require explicit risk acknowledgement.
       const current = host.info.chats.find(c => c.id === sessionId)
       const change = { permission: preset, confirmFullAccess: preset === fullAccess }
-      if (host.info.gatewayOnly && current?.blank && !host.info.models.some(m => m.id === current.model)) {
+      if (current?.blank && !host.info.models.some(m => m.id === current.model)) {
         const model = host.defaultModel()
         if (!model) throw Error('暂无远程可用模型。')
         change.model = model
@@ -302,14 +302,14 @@ export async function installSettings(ctx, host) {
       : ns === 'common-brand' ? { profile: globalThis.__DSH_BRAND__.profile }
       : ns === 'ui-theme' ? { preference: hostLabel ? 'host' : theme, hostLabel: hostLabel || '', hostMode: theme } : {}
     const stored = isModel ? base : preferences.values[ns] || {}
-    const user = ns === 'permission' && host.info.gatewayOnly && stored.defaultPreset === fullAccess ? {} : stored
+    const user = ns === 'permission' && !host.info.chatAccess.interactive && stored.defaultPreset === fullAccess ? {} : stored
     return { ns, revision: isModel ? generation : preferences.revision, autoGenerate: false, applies: 'live',
       schema: schemas[ns].toJSON(), value: schemas[ns]({ ...base, ...user }), user, base, secrets: [] }
   }
   host.defaultPermission = () => read('permission').value.defaultPreset
-  globalThis.__DSH_PERMISSION_PRESET_OPTIONS__ = { colors: { [fullAccess]: '#eb8d55' }, rememberFullAccess: !host.info.gatewayOnly }
+  globalThis.__DSH_PERMISSION_PRESET_OPTIONS__ = { colors: { [fullAccess]: '#eb8d55' }, rememberFullAccess: host.info.chatAccess.interactive }
   services.permissionPresets = { catalog: remote(() => ({
-    options: sessionPermissions(host), defaultOptions: host.info.gatewayOnly ? permissionOptions : sessionPermissions(host), defaultPreset: host.defaultPermission()
+    options: sessionPermissions(host), defaultOptions: host.info.chatAccess.interactive ? allPermissions : permissionOptions, defaultPreset: host.defaultPermission()
   })) }
   services.settings = {
     describe: remote(() => ({
@@ -345,7 +345,7 @@ export async function installSettings(ctx, host) {
         await host.refresh()
       } else {
         try { preferences = await host.api('preferences', { namespace: ns, value: next, revision: preferences.revision,
-          confirmFullAccess: ns === 'permission' && !host.info.gatewayOnly && next.defaultPreset === fullAccess }) }
+          confirmFullAccess: ns === 'permission' && host.info.chatAccess.interactive && next.defaultPreset === fullAccess }) }
         catch (error) { preferences = await host.api('preferences'); throw error }
         if (ns === 'permission') host.emit('permission-presets/catalog-changed')
       }

@@ -576,8 +576,8 @@ export function installSessions(ctx, host) {
   async function create({ sessionId, workspaceId, cwd, fresh = false }) {
     const workspace = workspaceId ?? (cwd ? host.workspaceId(cwd) : host.defaultWorkspace())
     if (!workspace) throw Error('请选择已授权的工作区。')
-    // A remote host may have only CLI models and still be discovering them on first open.
-    if (info.gatewayOnly && !info.models.length && info.pendingLocalModels > 0) {
+    // The target may still be discovering its only available executor.
+    if (!info.models.length && info.pendingLocalModels > 0) {
       for await (const catalog of host.snapshots(AbortSignal.timeout(15000), () => info)) {
         if (catalog.models.length || !catalog.pendingLocalModels) break
       }
@@ -585,18 +585,18 @@ export function installSessions(ctx, host) {
     const preset = host.defaultPermission()
     const existing = sessionId ? get(sessionId) : !fresh && info.chats.find(c =>
       c.blank && !c.archived && !c.active && preset !== 'danger-full-access' && c.permission === preset &&
-      (!info.gatewayOnly || info.models.some(m => m.id === c.model)) && host.workspaceId(c.workspace) === workspace)
+      info.models.some(m => m.id === c.model) && host.workspaceId(c.workspace) === workspace)
     if (existing) {
       if (!existing.blank || existing.archived || existing.active || host.workspaceId(existing.workspace) !== workspace)
         throw Error('无法复用该草稿。')
       return { sessionId: existing.id }
     }
     const model = host.defaultModel()
-    if (!model && info.gatewayOnly)
+    if (!model && (info.chatAccess.remote || !info.chatAccess.interactive))
       throw Error(info.pendingLocalModels > 0 ? '正在读取目标机器的模型，请稍后重试。' : '目标机器暂无可用模型。')
     if (!model) throw Error('请先在设置中添加模型。')
     const effort = host.defaultEffort?.()
-    const chat = await api('chats', { workspace, model, useDefaultPermission: !info.gatewayOnly, readOnly: preset === 'read-only', ...(effort ? { effort } : {}) })
+    const chat = await api('chats', { workspace, model, useDefaultPermission: info.chatAccess.interactive, readOnly: preset === 'read-only', ...(effort ? { effort } : {}) })
     await host.refresh()
     return { sessionId: chat.id }
   }
@@ -614,7 +614,7 @@ export function installSessions(ctx, host) {
       return { ...await attachment(receipt.file), width: receipt.ref.width, height: receipt.ref.height }
     }))
     const external = host.info.models.find(m => m.id === chat.model)?.externalProtocol
-    if (chat.active && mode === 'steer' && (host.info.sharedRemote || host.info.personalRemote) && !external)
+    if (chat.active && mode === 'steer' && info.chatAccess.remote && !external)
       await api(path, { id: requestId, text, files, mode, permission, steerTurn: chat.active }, 'POST', signal)
     else if (chat.active && mode === 'steer' && chat.canSteer !== false)
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
@@ -694,7 +694,8 @@ export function installSessions(ctx, host) {
       } else if (name === 'compact') {
         if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')
         try {
-          publish(await api('chats/' + get(sessionId).id + '/compact', {}))
+          const path = 'chats/' + get(sessionId).id
+          publish(await api(path + '/turns', { id: commandId, text: '', mode: 'compact' }))
         } catch (error) {
           notify('error', error.message)
           return { commandId, result: { kind: 'error', text: error.message } }

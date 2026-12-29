@@ -9,7 +9,7 @@ const origin = 'http://127.0.0.1:52345'
 function load(originOfDocument, isTop) {
   const sent = []
   const listeners = new Set()
-  const window = { location: { origin: originOfDocument }, chrome: { webview: {
+  const window = { location: { origin: originOfDocument }, addEventListener() {}, chrome: { webview: {
     postMessage: value => sent.push(value),
     addEventListener: (_name, listener) => listeners.add(listener),
     removeEventListener: (_name, listener) => listeners.delete(listener),

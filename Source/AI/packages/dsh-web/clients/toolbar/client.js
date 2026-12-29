@@ -348,8 +348,7 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.controls', () => ctx.slots.register({
         name: 'conversation.input.controls', id: 'common-composer-controls', priority: -100,
         inject: sessionId => {
-          // Remote proxies do not expose host-local session options.
-          if (window.__HERON_AI_EMBEDDED__ || managed?.info.gatewayOnly) return {};
+          if (managed && !managed.info.chatAccess.workspace) return {};
           const directories = ctx.get('modelDirectories');
           let directory;
           try { if (sessionId && directories) directory = directories.directoryFor(sessionId).store; }

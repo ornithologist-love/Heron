@@ -81,9 +81,9 @@ export function installTerminal(ctx, host) {
   const session = sid => (method, payload, signal) =>
     host.api('terminals/' + encodeURIComponent(sid) + '/' + method, payload, 'POST', signal)
   function blocked(sid) {
-    if (host.info.gatewayOnly || !host.info.terminalSupported) return '终端仅支持 Windows 本机宿主。'
+    if (!host.info.terminalSupported) return '终端需要支持此功能的 Windows 宿主。'
     if (!host.info.chats.some(chat => chat.id === sid && !chat.archived && chat.permission === 'danger-full-access'))
-      return '本机终端需要先在当前会话确认完全权限。'
+      return '终端需要先在当前会话确认完全权限。'
   }
   const allowed = sid => !blocked(sid)
   function check(sid) {

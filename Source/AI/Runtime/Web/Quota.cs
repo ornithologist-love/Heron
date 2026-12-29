@@ -51,13 +51,6 @@ internal static class Quota
                 finally { pending.TryRemove(key, out _); }
             }))).Value;
 
-        static bool Local(HttpContext context)
-        {
-            var headers = context.Request.Headers;
-            return context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
-                !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
-        }
-
         app.MapGet("/api/quota/usage", Usage);
         app.MapGet("/heron-ai-host/quota/usage", Usage);
         app.MapPost("/api/quota/config", Configure);
@@ -81,8 +74,7 @@ internal static class Quota
 
         async Task<IResult> Usage(HttpContext context, string? provider, string? fast, string? refresh, CancellationToken token)
         {
-            HostFeatures.Local(settings, context.Request);
-            if (!Local(context)) return Results.StatusCode(403);
+            if (!settings.Access(context).LoopbackHost) return Results.StatusCode(403);
             var forceRefresh = refresh is "1" or "true";
             var fastMode = !forceRefresh && fast is "1" or "true";
             var now = DateTimeOffset.UtcNow;
@@ -93,7 +85,7 @@ internal static class Quota
             foreach (var model in current().Options.Where(m => m.Identity?.HasQuota == true)
                 .DistinctBy(m => m.Provider.ID))
                 sources.Add((model.Provider.ID, ct => BalanceAsync(model, ct)));
-            if (!settings.GatewayOnly && settings.DiscoverLocalAgents)
+            if (settings.DiscoverLocalAgents)
             {
                 sources.Add(("codex", AgentQuota.ReadCodexAsync));
                 // Even /usage can open interactive Google OAuth. Only a targeted click may run AGY.
@@ -140,8 +132,7 @@ internal static class Quota
 
         async Task<IResult> Configure(HttpContext context, Edit edit, CancellationToken token)
         {
-            HostFeatures.Local(settings, context.Request);
-            if (!Local(context) || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
+            if (!settings.Access(context).LoopbackHost || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
                 return Results.StatusCode(403);
             if (Billing(settings) is not { } board || board.Id != edit.Provider) return Results.NotFound();
             var store = Credentials(settings, board);

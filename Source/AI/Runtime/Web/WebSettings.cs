@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 
 internal sealed record WebSettings
 {
@@ -53,6 +54,8 @@ internal sealed record WebSettings
     public string State => Path.Combine(StateDir, "maf");
     public string WebState => Path.Combine(State, "web");
     public bool GatewayOnly => ModelGatewayUrl != null && ModelGatewayMode != "remote";
+    internal bool HasDesktop => ShellToken != null && !GatewayOnly;
+    internal WebAccess Access(HttpContext? context) => new(this, context);
 
     internal static WebSettings Parse(string[] args)
     {

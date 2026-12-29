@@ -6,10 +6,10 @@ export async function installWorkspaces(ctx, host) {
   const ok = value => ({ ok: true, value })
   const fail = (message, code = 'gateway/internal', details = {}) => ({ ok: false, error: new RemoteError(code, message, details) })
   // The loopback port changes on each launch. Keep the layout with its host profile.
-  let layout = info.gatewayOnly ? { pins: info.pinnedSessionIds } : await api('workspace-layout')
-  if (info.personalRemote) host.subscribe(() => { layout.pins = info.pinnedSessionIds })
+  let layout = info.chatAccess.interactive ? await api('workspace-layout') : { pins: info.pinnedSessionIds }
+  if (!info.chatAccess.interactive && info.personalRemote) host.subscribe(() => { layout.pins = info.pinnedSessionIds })
   host.reloadLayout = () => update(async () => {
-    if (!info.gatewayOnly) layout = await api('workspace-layout')
+    if (info.chatAccess.interactive) layout = await api('workspace-layout')
   })
   const read = name => Array.isArray(layout[name]) ? layout[name] : []
   // Pinning and reordering both write the full layout. Compute each change after
@@ -21,7 +21,7 @@ export async function installWorkspaces(ctx, host) {
   }
   const save = async (name, value) => {
     const next = { ...layout, [name]: value }
-    if (!info.gatewayOnly) await api('workspace-layout', next, 'PUT')
+    if (info.chatAccess.interactive) await api('workspace-layout', next, 'PUT')
     layout = next
   }
   const sortBy = (items, name) => {
@@ -120,7 +120,7 @@ export async function installWorkspaces(ctx, host) {
     archiveSession: request => update(() => archive(request, true)),
     unarchiveSession: request => update(() => archive(request, false)),
   }
-  if (!info.gatewayOnly) ctx.inject(['contextMenus', 'workspaces'], scope => {
+  if (info.chatAccess.interactive) ctx.inject(['contextMenus', 'workspaces'], scope => {
     scope.effect(() => scope.contextMenus.register({
       id: 'heron.deleteArchived', target: 'session', order: 700,
       observe: () => [scope.workspaces.list],

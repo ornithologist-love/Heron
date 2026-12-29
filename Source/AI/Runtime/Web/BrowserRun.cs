@@ -124,8 +124,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     internal bool LocalAgents { get; init; }
     internal ChannelModel[] AgentRoutes { get; init; } = [];
     internal bool SharedFullAccess { get; init; }
-    internal bool FullAccess => round.Schedule == null && (SharedFullAccess || chat.Permission == WebChat.FullAccess);
-    internal bool AllowsControl(Microsoft.AspNetCore.Http.HttpContext context) => connection.AllowsControl(context);
+    internal bool FullAccess => round.Schedule == null && (SharedFullAccess || chat.Permissions.Confirmed);
+    internal bool AllowsControl(WebAccess access) => connection.AllowsControl(access);
     internal bool RemoteDesktop { get; init; }
     internal Bridge? DesktopTools { get; init; }
     internal DesktopAutomation? Desktop { get; init; }
@@ -665,7 +665,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             else uploads = [.. replay.SelectMany(i => i.Input.Files ?? []), .. prompt.Files ?? []];
             context = $"Previous conversation for reference:\n{history}" + (context == null ? "" : "\n\n" + context);
         }
-        var permission = !writable ? "read-only" : FullAccess ? WebChat.FullAccess : prompt.Schedule == null ? chat.Permission :
+        var permission = !writable ? "read-only" : FullAccess ? ChatPermission.FullAccess : prompt.Schedule == null ? chat.Permission :
             chat.Document.ReadOnly || prompt.Permission != "workspace-write" ? "read-only" : "workspace-write";
         try
         {

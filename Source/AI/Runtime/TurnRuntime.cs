@@ -321,7 +321,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                 {
                     session = await peer.RunAsync(direct.Workspace!, resume, peer.Adapter == null ? task : prompt, channel, stop,
                         !writable || direct.ReadOnly ? "read-only" :
-                            profile.LocalShell && direct.FullAccess ? WebChat.FullAccess : "workspace-write",
+                            profile.LocalShell && direct.FullAccess ? ChatPermission.FullAccess : "workspace-write",
                         _ => { }, _ => { }, effortLevel, additionalRoots: childRoots,
                         context: peer.Adapter == null ? null : handoff ? task : instructions);
                 }

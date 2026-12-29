@@ -91,30 +91,19 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public bool Deleted => document.Deleted;
     public bool Active { get { lock (Sync) return _active != null; } }
     public object Sync { get; } = new();
-    public const string FullAccess = "danger-full-access";
     internal const int RefreshMilliseconds = 35;
-    private bool _fullAccess = document.ConfirmedFullAccess && !document.Archived && !document.Deleted && !settings.GatewayOnly;
+    internal ChatPermission Permissions { get; private set; } = ChatPermission.Restore(document, settings);
     internal WebTerminals Terminals { get; } = new();
     private ShellJobs? _jobs;
     private void RevokeFullAccess()
     {
-        _fullAccess = false;
+        Permissions = new(document.ReadOnly);
         Terminals.CloseAll();
         _jobs?.Stop();
         _jobs = null;
     }
-    public string Permission => _fullAccess ? FullAccess : document.ReadOnly ? "read-only" : "workspace-write";
+    public string Permission => Permissions.Name;
 
-    // A shared machine must never persist a browser's elevation in its chat document.
-    private Guid? _sharedTab;
-    internal static Guid SharedTab(HttpRequest request) =>
-        Guid.TryParseExact(request.Headers["X-Heron-Tab"].ToString(), "D", out var tab) && tab != Guid.Empty
-            ? tab : throw new UnauthorizedAccessException();
-    internal void SetSharedTab(Guid? tab) => _sharedTab = tab;
-    internal string RequestPermission(HttpRequest? request) =>
-        _sharedTab is { } tab && request != null && WebHost.SharedRemote(request.HttpContext) &&
-        Guid.TryParseExact(request.Headers["X-Heron-Tab"].ToString(), "D", out var candidate) && candidate == tab
-            ? FullAccess : Permission;
     private BrowserRun? _active;
     private TaskCompletionSource? _change;
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
@@ -165,12 +154,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (_compacting) throw new InvalidOperationException("正在压缩历史会话。");
             if (original.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
             if (original.Seed.Count == 0) throw new InvalidOperationException("当前没有可压缩的历史。");
-            var selected = SelectedModel(WebHost.Remote(request.HttpContext));
+            var access = settings.Access(request.HttpContext);
+            var selected = SelectedModel(access.Remote);
             if (prompt.HistoryModel != null && prompt.HistoryModel != selected)
                 throw new InvalidOperationException("压缩模型已变更，请确认后重试。");
             model = models.Get(selected);
             if (model.Agent != null) throw new InvalidOperationException("请先选择 API 模型。");
-            if (WebHost.Remote(request.HttpContext) && !model.RemoteAvailable(request.HttpContext, settings))
+            if (access.Remote && !model.RemoteAvailable(access))
                 throw new UnauthorizedAccessException();
             settings.ValidateChatScope(original, model);
             _compacting = true;
@@ -230,7 +220,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     }
 
 #pragma warning disable MAAI001
-    public async Task<object> CompactAsync(WebModels models, HttpRequest request, CancellationToken token)
+    public async Task<object> CompactAsync(WebModels models, HttpRequest request, CancellationToken token, string? requestId = null)
     {
         ChatDocument original;
         ChannelModel model;
@@ -243,7 +233,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (Deleted || original.Archived || Active || _compacting || document.Queue.Length != 0)
                 throw new InvalidOperationException("请在会话空闲时压缩。");
             model = models.Get(original.Model);
-            if (model.Agent != null || request.Headers.ContainsKey("x-heron-workspace"))
+            if (model.Agent != null || settings.Access(request.HttpContext).WorkspaceRelay)
                 throw new InvalidOperationException("当前会话不支持手动压缩。");
             if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
             settings.ValidateChatScope(original, model);
@@ -256,7 +246,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             using var store = new TurnStore(settings.State, original.Scope, original.InitialModel ?? model.Provider.Model,
                 original.RuntimeID ?? original.ID, id, new { compact = true });
             if (store.Previous.Session is not { } saved) throw new InvalidOperationException("当前没有可压缩的历史。");
-            using var connection = models.Connect(model, request, original.ID, id);
+            using var connection = models.Connect(model, request, original.ID, requestId ?? id);
             using var client = connection.CreateClient();
             var history = new InMemoryChatHistoryProvider();
             var agent = new HarnessAgent(client, new HarnessAgentOptions { Name = store.Previous.Owner, ChatHistoryProvider = history });
@@ -302,7 +292,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
             steering = _active?.Steering, document.ContextTokens,
             document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
-            Permission, readOnly = !_fullAccess && document.ReadOnly,
+            Permission, readOnly = Permissions.ReadOnly && !Permissions.Confirmed,
             effort = document.Effort, fast = document.Fast,
             runningSelection = _active == null ? null : document.Rounds[^1].Selection,
             orchestrate = settings.AllowAgentOrchestration && document.Orchestrate,
@@ -324,7 +314,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 ConfirmedFullAccess = edit.Archived != true && previous.ConfirmedFullAccess };
             try { Save(); }
             catch { document = previous; throw; }
-            if (document.Archived) { RevokeFullAccess(); _sharedTab = null; }
+            if (document.Archived) RevokeFullAccess();
             if (document.Archived && !previous.Archived && settings.Desktop != null)
                 Bridge.Send(new { @event = "session-archived", sessionID = document.ID });
             Changed();
@@ -346,15 +336,15 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
     }
 
-    public void Configure(string model, bool readOnly, string scope, bool fullAccess, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null, bool? localExternal = null)
+    public void Configure(string model, ChatPermission permission, string scope, string? effort = null, bool? fast = null, bool clearEffort = false, string? initialModel = null, string? initialModelId = null, bool? orchestrate = null, bool? localExternal = null)
     {
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
         var reset = previous.Rounds.Count == 0;
         // Scope keys the original turn store. A route change only moves the validated binding.
-        document = previous with { Model = model, ReadOnly = readOnly, Scope = reset ? scope : previous.Scope,
+        document = previous with { Model = model, ReadOnly = permission.ReadOnly, Scope = reset ? scope : previous.Scope,
             MigratedScope = reset || scope == previous.Scope ? null : scope,
-            ConfirmedFullAccess = fullAccess,
+            ConfirmedFullAccess = permission.Confirmed,
             Effort = clearEffort ? null : effort ?? previous.Effort,
             Fast = fast ?? previous.Fast,
             LocalExternal = localExternal ?? previous.LocalExternal,
@@ -366,8 +356,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         try { Save(); }
         catch { document = previous; throw; }
         _historySuggestion = null;
-        if (fullAccess) _fullAccess = true;
-        else if (_fullAccess) RevokeFullAccess();
+        if (Permissions.Confirmed && !permission.Confirmed) RevokeFullAccess();
+        Permissions = permission;
         Changed();
     }
 
@@ -566,9 +556,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         WebPrompt item;
         lock (Sync)
         {
-            if (WebHost.InteractiveRemote(request.HttpContext))
-                ValidateControl(request);
-            else HostFeatures.Local(settings, request);
+            var access = settings.Access(request.HttpContext);
+            access.RequireHost();
+            if (access.InteractiveRemote) ValidateControl(access);
             var index = Array.FindIndex(document.Queue, p => p.ID == id);
             if (index < 0 || _active?.Promoting == id) return "session/queue-item-not-found";
             if (Deleted || document.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
@@ -595,14 +585,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         return await run.SteerAsync("main", item, promote: true) ? null : "session/steer-unavailable";
     }
 
-    internal void ValidateControl(HttpRequest request)
+    internal void ValidateControl(WebAccess access)
     {
-        if (_active?.AllowsControl(request.HttpContext) == false ||
-            (_active?.SharedFullAccess == true && RequestPermission(request) != FullAccess))
+        if (_active?.AllowsControl(access) == false ||
+            _active?.SharedFullAccess == true && Permissions.Effective(access) != ChatPermission.FullAccess ||
+            !Permissions.Allows(access))
             throw new UnauthorizedAccessException();
-        if ((_active?.External == true && !WebHost.RemoteAgents(request.HttpContext)) ||
-            (_fullAccess && !WebHost.CanAccessFullChat(request.HttpContext)))
-            HostFeatures.Local(settings, request);
+        if (_active?.External == true && !access.RemoteAgents) access.RequireHost();
     }
 
     // A remote follow-up needs the grant issued for POST /turns. Keep it on
@@ -620,7 +609,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             lock (Sync)
             {
                 if (Received(prompt.ID)) return true;
-                if (prompt.Permission != RequestPermission(request))
+                if (prompt.Permission != Permissions.Effective(settings.Access(request.HttpContext)))
                     throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
                 if (_active == null) return false;
                 run = Current(turn, request);
@@ -637,7 +626,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         lock (Sync)
         {
-            ValidateControl(request);
+            ValidateControl(settings.Access(request.HttpContext));
             return _active != null && _active.ID == id ? _active :
                 throw new InvalidOperationException("该回合已结束。");
         }
@@ -668,7 +657,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
         var original = document;
         var item = models.Get(original.Model);
-        if (item.Agent != null && request?.Headers.ContainsKey("x-heron-workspace") == true) throw new UnauthorizedAccessException();
+        var access = settings.Access(request?.HttpContext);
+        if (item.Agent != null && access.WorkspaceRelay) throw new UnauthorizedAccessException();
         if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Any(f => f.MediaType != "text/plain") == true)
             throw new ArgumentException("AG-UI 仅支持文本附件。");
         var provider = item.Provider;
@@ -684,7 +674,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException("当前会话已归档。");
-            var permission = RequestPermission(request);
+            var permission = Permissions.Effective(access);
             if (fallbackTurn != null)
             {
                 if (document.Rounds.LastOrDefault() is not { Status: "running" or "completed" } last ||
@@ -695,27 +685,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             }
             var queued = request == null && document.Queue.Length > 0 &&
                 _queuedConnections.ContainsKey(document.Queue[0].ID);
-            if (_active != null && request != null) ValidateControl(request);
-            if (document.Queue.Length != 0 || _active != null ||
-                (_fullAccess && (request == null || !WebHost.CanAccessFullChat(request.HttpContext))))
-            {
-                if (request != null) HostFeatures.Local(settings, request);
-                else if (settings.GatewayOnly) throw new UnauthorizedAccessException();
-            }
-            if (permission == FullAccess && (item.Agent is { Protocol: not ("codex" or "acp") } ||
-                (item.Gateway && !queued && (settings.GatewayOnly || request == null || !WebHost.CanAccessFullChat(request.HttpContext)))))
-                throw new UnauthorizedAccessException();
-            if (incoming != null && incoming.Schedule == null && (permission == FullAccess || incoming.Permission != null) && incoming.Permission != permission)
-                throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
-            var personalSkills = request != null && WebCapabilities.LocalSkillAccess(settings, request.HttpContext);
-            if (incoming != null) incoming = incoming with { LocalSkills = personalSkills,
-                RemoteDesktopAccess = request != null && WebHost.RemoteAgents(request.HttpContext),
-                LocalOrigin = request != null && !WebHost.Remote(request.HttpContext) && WorkspaceFiles.IsLocal(request.HttpContext) };
+            if (_active != null && request != null) ValidateControl(access);
+            Permissions.ValidateTurn(access, item, incoming, document.Queue.Length != 0 || _active != null, queued);
+            if (incoming != null) incoming = access.Admit(incoming);
             if (_active != null)
             {
                 if (incoming?.Mode != "queue" || _active.Lifetime.IsCancellationRequested)
                     throw new InvalidOperationException("当前会话正在运行或正在停止。");
-                var pending = request != null && WebHost.InteractiveRemote(request.HttpContext)
+                var pending = request != null && access.InteractiveRemote
                     ? models.Connect(item, request, document.ID, incoming.ID) : null;
                 try { SaveQueue([..document.Queue, incoming with { Permission = Permission }]); }
                 catch { pending?.Dispose(); throw; }
@@ -735,16 +712,18 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
             if (item.Agent?.Protocol == "ag-ui" && prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
                 throw new ArgumentException("AG-UI 仅支持文本附件。");
-            var fullAccess = prompt.Schedule == null && permission == FullAccess;
-            var readOnly = prompt.Schedule != null ? document.ReadOnly || prompt.Permission != "workspace-write" : document.ReadOnly && !fullAccess;
-            var localSkills = prompt.Schedule == null && !settings.GatewayOnly && batch.All(p => p.LocalSkills && (!item.Gateway || p.RemoteDesktopAccess));
+            var turn = new TurnAccess(Permissions, access, item, batch, queued);
             var members = workspaces.List().First(w => w.Path == document.Workspace).Roots.Skip(1)
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
-            var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !fullAccess,
-                readOnly, document.Workspace, null, servers, window, output)
-                { Jobs = fullAccess && _fullAccess && !queued && (request == null || !WebHost.SharedRemote(request.HttpContext)) ? _jobs ??= new ShellJobs(document.Workspace) : null,
-                  PersistentMcp = settings.PersistentMcp,
-                  AdditionalRoots = members, Scheduled = prompt.Schedule != null, UnattendedChildren = prompt.Schedule != null, PluginRoles = settings.Plugins.RoleFiles, ExtraSkills = localSkills ? settings.LocalSkillRoots : settings.SkillRoots, FullAccess = fullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort };
+            var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !turn.FullAccess,
+                turn.ReadOnly, document.Workspace, null, servers, window, output)
+            {
+                Jobs = turn.Jobs ? _jobs ??= new ShellJobs(document.Workspace) : null,
+                PersistentMcp = settings.PersistentMcp, AdditionalRoots = members,
+                Scheduled = turn.Scheduled, UnattendedChildren = turn.Scheduled, PluginRoles = settings.Plugins.RoleFiles,
+                ExtraSkills = turn.PersonalSkills ? settings.LocalSkillRoots : settings.SkillRoots,
+                FullAccess = turn.FullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort
+            };
             ModelConnection connection;
             if (queued)
             {
@@ -784,31 +763,22 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 connection.Dispose();
                 throw;
             }
-            var local = !queued && !item.Gateway && request?.Headers.ContainsKey("x-heron-workspace") != true &&
-                request?.Headers.ContainsKey("x-dsh-model-remote") != true &&
-                request?.Headers.ContainsKey("x-dsh-model-grant") != true;
-            var localRequest = batch.All(p => p.LocalOrigin);
-            // A remote model relay still runs tools on this desktop. A gateway-only process has no desktop.
-            var remoteDesktop = !settings.GatewayOnly && !readOnly && prompt.Schedule == null &&
-                batch.Length > 0 && batch.All(p => p.RemoteDesktopAccess);
-            var localAgents = (local && localRequest || remoteDesktop) && !settings.GatewayOnly && prompt.Schedule == null;
-            var run = _active = new(this, round, prompt, connection, prompt.Schedule == null && local && DockingSessions.CanOpen(settings),
+            var run = _active = new(this, round, prompt, connection, !turn.Scheduled && turn.LocalModel && DockingSessions.CanOpen(settings),
                 batch, status => workspaces.Finish(this, models, round, status))
             {
-                LocalAgents = localAgents,
-                AgentRoutes = localAgents
-                    ? models.Options : [],
-                SharedFullAccess = fullAccess && !_fullAccess,
+                LocalAgents = turn.LocalAgents,
+                AgentRoutes = turn.LocalAgents ? models.Options : [],
+                SharedFullAccess = turn.FullAccess && !Permissions.Confirmed,
                 AdditionalRoots = members,
                 AgentOptions = document.AgentOptions,
-                RemoteDesktop = remoteDesktop,
-                DesktopTools = localAgents && item.Agent == null ? settings.DesktopTools : null,
-                Desktop = (local && localRequest || remoteDesktop) && item.Agent == null && settings.Desktop is { } desktop
+                RemoteDesktop = turn.RemoteDesktop,
+                DesktopTools = turn.LocalAgents && item.Agent == null ? settings.DesktopTools : null,
+                Desktop = turn.Desktop && item.Agent == null && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
             WebHost.Activity(true);
             run.Completion = Task.Run(() => run.ExecuteAsync(setup, orchestrate));
-            if (needsTitle && local && !preview && prompt.Schedule == null && document.CreatedByTaskID == null)
+            if (needsTitle && turn.LocalModel && !preview && !turn.Scheduled && document.CreatedByTaskID == null)
             {
                 var initial = document.Title;
                 var first = rows[0].Text;

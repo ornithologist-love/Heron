@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Heron.AI.Workflow;
 
 internal sealed record DelegationDefaults(string? ModelID = null, int Parallelism = 4, bool ReadOnly = false)
@@ -13,15 +14,13 @@ internal static class AgentEditor
 {
     internal sealed record Change(string Revision, string? Original, JsonElement? Definition);
 
-    public static void Register(WebApplication app, WebSettings settings)
+    public static void Register(RouteGroupBuilder app, WebSettings settings)
     {
         var gate = new object();
         var file = AgentCatalog.RoleFile(settings.State);
         const string path = "/api/agent-definitions";
-        app.MapPost(path + "/defaults", (HttpContext ctx, DelegationDefaults defaults) =>
+        app.MapPost(path + "/defaults", (DelegationDefaults defaults) =>
         {
-            WorkspaceFiles.Local(ctx);
-            if (WebHost.Remote(ctx)) throw new UnauthorizedAccessException();
             if (defaults.Parallelism is < 1 or > 16 || defaults.ModelID is { Length: 0 or > 128 })
                 return Results.BadRequest(new { error = "请选择有效的模型和 1–16 的并行度。" });
             lock (gate)
@@ -31,13 +30,11 @@ internal static class AgentEditor
             }
             return Results.Json(defaults, Bridge.Json);
         });
-        app.MapGet(path, (HttpContext ctx) => Apply(ctx, null));
-        app.MapPost(path, (HttpContext ctx, Change change) => Apply(ctx, change));
+        app.MapGet(path, () => Apply(null));
+        app.MapPost(path, (Change change) => Apply(change));
 
-        IResult Apply(HttpContext ctx, Change? change)
+        IResult Apply(Change? change)
         {
-            WorkspaceFiles.Local(ctx);
-            if (WebHost.Remote(ctx)) throw new UnauthorizedAccessException();
             lock (gate)
             {
                 try

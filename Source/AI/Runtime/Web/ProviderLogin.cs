@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.WebUtilities;
 
 internal sealed record LoginConfig(string Endpoint, string Label, Dictionary<string, string> Headers,
@@ -59,21 +60,17 @@ internal sealed class ProviderLogin(string channel, LoginConfig config, string? 
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1024 * 1024 };
 
-    public static void Register(WebApplication app, WebSettings settings, Func<WebModels> models)
+    public static void Register(RouteGroupBuilder app, Func<WebModels> models)
     {
-        ProviderLogin Resolve(HttpRequest request, string id)
-        {
-            HostFeatures.Local(settings, request);
-            return models().Get(id).Login ?? throw new KeyNotFoundException();
-        }
+        ProviderLogin Resolve(string id) => models().Get(id).Login ?? throw new KeyNotFoundException();
         const string path = "/api/models/{id}/login";
-        app.MapPost(path, (HttpRequest request, string id, CancellationToken token) =>
-            Resolve(request, id).Start(token));
-        app.MapPost(path + "/{attempt}", (HttpRequest request, string id, string attempt, CancellationToken token) =>
-            Resolve(request, id).Poll(attempt, token));
-        app.MapDelete(path, async (HttpRequest request, string id, CancellationToken token) =>
+        app.MapPost(path, (string id, CancellationToken token) =>
+            Resolve(id).Start(token));
+        app.MapPost(path + "/{attempt}", (string id, string attempt, CancellationToken token) =>
+            Resolve(id).Poll(attempt, token));
+        app.MapDelete(path, async (string id, CancellationToken token) =>
         {
-            await Resolve(request, id).ClearAsync(token);
+            await Resolve(id).ClearAsync(token);
             return Results.NoContent();
         });
     }

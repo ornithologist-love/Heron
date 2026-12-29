@@ -140,7 +140,7 @@ internal sealed class Workspaces(WebSettings settings)
     // Only the desktop control endpoint may approve a new root from its native folder picker.
     public object Select(string path)
     {
-        if (settings.GatewayOnly || settings.ShellToken == null || string.IsNullOrWhiteSpace(path) ||
+        if (!settings.HasDesktop || string.IsNullOrWhiteSpace(path) ||
             !Path.IsPathFullyQualified(path) || path.Replace('\\', '/').StartsWith("//"))
             throw new UnauthorizedAccessException();
         lock (Sync)
@@ -153,7 +153,7 @@ internal sealed class Workspaces(WebSettings settings)
     internal void RestorePersonal(IEnumerable<(string Path, string? Title)> personal, IEnumerable<string> pinned, bool dryRun,
         string markerName = "dsh-workspaces-imported.json")
     {
-        if (!dryRun && (settings.GatewayOnly || settings.ShellToken == null)) return;
+        if (!dryRun && !settings.HasDesktop) return;
         var marker = Path.Combine(settings.WebState, markerName);
         if (File.Exists(marker)) return;
         // Called at startup before accepting requests. Never re-add a removed registration.
@@ -194,7 +194,7 @@ internal sealed class Workspaces(WebSettings settings)
 
     internal void RestoreIcons(IEnumerable<(string Path, JsonObject Icon)> icons)
     {
-        if (settings.GatewayOnly || settings.ShellToken == null) return;
+        if (!settings.HasDesktop) return;
         var file = Path.Combine(settings.WebState, "workspace-decorations.json");
         var data = TurnStore.Read<JsonObject>(file) ?? new();
         if (data["dshIconsImported"] != null) return;

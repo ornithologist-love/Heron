@@ -38,6 +38,17 @@ function source(value) {
 
 // Only the local UI's Bearer-authenticated JSON and SSE requests can reach MAF.
 // A missing DSH service reports a failure, never a fabricated success.
+async function bootstrap() {
+  const info = await api('bootstrap')
+  // An embedded peer may still advertise the previous bootstrap contract.
+  if (!info.chatAccess) {
+    const interactive = !info.gatewayOnly
+    info.chatAccess = { interactive, workspace: interactive, canConfirm: interactive,
+      remote: Boolean(info.personalRemote || info.sharedRemote) }
+  }
+  return info
+}
+
 function createHost(ctx, info) {
   const events = new Map()
   const state = source('connected')
@@ -73,7 +84,7 @@ function createHost(ctx, info) {
     subscribe(fn) { subscriptions.add(fn); return () => subscriptions.delete(fn) },
     refresh() {
       const load = async () => {
-        Object.assign(info, await api('bootstrap'))
+        Object.assign(info, await bootstrap())
         for (const notify of subscriptions) notify(info)
         return info
       }
@@ -139,7 +150,7 @@ function createHost(ctx, info) {
 }
 
 export async function apply(ctx) {
-  const host = createHost(ctx, await api('bootstrap'))
+  const host = createHost(ctx, await bootstrap())
   await installWorkspaces(ctx, host)
   installFiles(ctx, host)
   await installSessions(ctx, host)
@@ -207,7 +218,7 @@ export async function apply(ctx) {
       return () => { controller.abort(); clearTimeout(timer) }
     }, 'Development Web HMR')
   })
-  if (!host.info.models.length && !host.info.gatewayOnly && !host.info.pendingLocalModels)
+  if (!host.info.models.length && host.info.chatAccess.interactive && !host.info.chatAccess.remote && !host.info.pendingLocalModels)
     ctx.inject(['settingsShell'], shell => { shell.settingsShell.open('models') })
   if (!remoteHost) {
     installArchivedPicker(ctx, host)

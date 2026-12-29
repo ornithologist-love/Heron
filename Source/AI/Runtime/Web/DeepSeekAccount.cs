@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 internal sealed class DeepSeekAccount
 {
@@ -63,36 +64,22 @@ internal sealed class DeepSeekAccount
         finally { _gate.Release(); }
     }
 
-    internal static void Register(WebApplication app, WebSettings settings, Func<WebModels> models)
+    internal static void Register(RouteGroupBuilder app, Func<WebModels> models)
     {
         var account = new DeepSeekAccount();
-        void RequireLocal(HttpRequest request)
+        app.MapGet("/api/account/state", (CancellationToken token) => account.Read(token, refresh: true));
+        app.MapPut("/api/account/key", async (ModelCredential credential, CancellationToken token) =>
         {
-            HostFeatures.Local(settings, request);
-            WorkspaceFiles.Local(request.HttpContext);
-            if (WebHost.Remote(request.HttpContext)) throw new UnauthorizedAccessException();
-        }
-
-        app.MapGet("/api/account/state", (HttpRequest request, CancellationToken token) =>
-        {
-            RequireLocal(request);
-            return account.Read(token, refresh: true);
-        });
-        app.MapPut("/api/account/key", async (HttpRequest request, ModelCredential credential, CancellationToken token) =>
-        {
-            RequireLocal(request);
             await models().ConfigureChannel(DeepSeekAPI.ID, credential.Key, token);
             return Results.NoContent();
         });
-        app.MapDelete("/api/account/key", async (HttpRequest request, CancellationToken token) =>
+        app.MapDelete("/api/account/key", async (CancellationToken token) =>
         {
-            RequireLocal(request);
             await models().ClearDeepSeekKey(token);
             return Results.NoContent();
         });
         app.MapGet("/api/account/watch", async (HttpContext context, CancellationToken token) =>
         {
-            RequireLocal(context.Request);
             context.Response.ContentType = "text/event-stream";
             var last = "";
             while (!token.IsCancellationRequested)

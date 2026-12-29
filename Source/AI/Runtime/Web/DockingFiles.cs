@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Win32.SafeHandles;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,13 +14,11 @@ internal static class DockingFiles
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly object Changes = new();
 
-    public static void RegisterTransfers(WebApplication app, WebSettings settings, Func<string, WebChat> openChat,
+    public static void RegisterTransfers(RouteGroupBuilder app, Func<string, WebChat> openChat,
         Workspaces workspaces)
     {
-        WebChat Session(HttpContext context, string sessionId)
+        WebChat Session(string sessionId)
         {
-            HostFeatures.Local(settings, context.Request);
-            WorkspaceFiles.Local(context);
             var chat = openChat(sessionId);
             if (chat.Deleted || !workspaces.List().Any(w => w.Path == chat.Document.Workspace))
                 throw new UnauthorizedAccessException();
@@ -29,7 +28,7 @@ internal static class DockingFiles
         app.MapPost("/api/sidebar/fs.upload", async (HttpContext context, string sessionId, string dir,
             string relativePath, CancellationToken token) =>
         {
-            var chat = Session(context, sessionId);
+            var chat = Session(sessionId);
             if (context.Request.ContentLength is not (>= 0 and <= 14 * 1024 * 1024) ||
                 context.Request.ContentType != "application/octet-stream")
                 throw new ArgumentException("单次上传不能超过 14 MB。");
@@ -45,9 +44,9 @@ internal static class DockingFiles
             }
         });
 
-        app.MapPost("/api/sidebar/fs.download", (HttpContext context, Docking.Request request) =>
+        app.MapPost("/api/sidebar/fs.download", (Docking.Request request) =>
         {
-            var doc = Session(context, request.SessionId ?? throw new ArgumentException("请选择会话。")).Document;
+            var doc = Session(request.SessionId ?? throw new ArgumentException("请选择会话。")).Document;
             var path = WorkspaceFiles.Resolve(doc.Workspace, request.FilePath);
             var stream = new FileStream(WorkspaceFiles.OpenRegularFile(path), FileAccess.Read);
             if (stream.Length <= 256 * 1024 * 1024)

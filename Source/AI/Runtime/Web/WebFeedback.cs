@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 internal sealed record FeedbackRemark(string? Text, string? Category, long CreatedAt);
 internal sealed record MessageRating(string MessageId, string Rating,
@@ -19,15 +20,9 @@ internal static class WebFeedback
         [property: JsonRequired] string? IfVersion);
     private sealed record RemoveInput(string? MessageId, string? IfVersion);
 
-    public static void Register(WebApplication app, Func<string, WebChat> open)
+    public static void Register(RouteGroupBuilder app, Func<string, WebChat> open)
     {
         var routes = app.MapGroup("/api/chats/{id}/feedback");
-        routes.AddEndpointFilter(async (invocation, next) =>
-        {
-            if (WebHost.Remote(invocation.HttpContext)) throw new UnauthorizedAccessException();
-            WorkspaceFiles.Local(invocation.HttpContext);
-            return await next(invocation);
-        });
         routes.MapPost("", (string id, RemarkInput input) => WithChat(open, id, (chat, state) =>
         {
             CheckCategory(input.Category);

@@ -22,7 +22,7 @@ export function installFiles(ctx, host) {
   }
 
   ctx.provide('workspaceFileActions', {
-    get remoteWorkspace() { return remoteWorkspace || host.info.personalRemote === true || host.info.sharedRemote === true },
+    get remoteWorkspace() { return remoteWorkspace || host.info.chatAccess.remote },
     canReveal: () => host.info.fileRevealSupported === true,
     async stat(sessionId, path, signal) {
       const result = await request(sessionId, 'stat', path, signal)
@@ -53,7 +53,7 @@ export function installFiles(ctx, host) {
     readBytes,
     async *changes(id, path, signal) {
       const chatId = ownerChatId(id)
-      if (!remoteHost && !host.info.gatewayOnly && chatId) {
+      if (!remoteHost && host.info.chatAccess.workspace && chatId) {
         yield* directoryChanges(chatId, [path], signal)
         if (signal.aborted) return
       }
@@ -112,8 +112,8 @@ export function installFiles(ctx, host) {
       catch { return unavailable(undefined) }
     },
     async list(path, signal) {
-      const { workspaces, gatewayOnly } = host.info
-      if (gatewayOnly || !workspaces.length) return unavailable(path)
+      const { workspaces, chatAccess } = host.info
+      if (!chatAccess.workspace || !workspaces.length) return unavailable(path)
       if (path == null && workspaces.length > 1) {
         const entries = workspaces.map(w => ({ path: w.path, name: w.name, hidden: false }))
         const home = entries[0].path

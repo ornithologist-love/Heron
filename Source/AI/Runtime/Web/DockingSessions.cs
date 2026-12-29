@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 // Adapt the original workbench's thread and activity contracts to the same chat
 // store as the main composer. No second agent loop is started for a tab.
@@ -14,21 +15,19 @@ internal static class DockingSessions
         !settings.GatewayOnly && TurnStore.Read<CardPreferences>(Path.Combine(settings.WebState, "side-cards.json"))
             ?.Value?.GetValueOrDefault("agentOpenTools").ValueKind == JsonValueKind.True;
 
-    public static void Register(WebApplication app, WebSettings settings, Func<string, WebChat> open,
+    public static void Register(RouteGroupBuilder app, WebSettings settings, Func<string, WebChat> open,
         Workspaces workspaces, ConcurrentDictionary<string, WebChat> chats, Func<WebModels> models)
     {
-        WebChat Local(HttpContext context, string? id)
+        WebChat Session(string? id)
         {
-            HostFeatures.Local(settings, context.Request);
-            WorkspaceFiles.Local(context);
             var chat = open(id ?? throw new ArgumentException("缺少会话。"));
             if (!workspaces.List().Any(w => w.Path == chat.Document.Workspace)) throw new UnauthorizedAccessException();
             return chat;
         }
 
-        app.MapGet("/api/sidebar/file-activity/{sessionID}", (HttpContext context, string sessionID, string? operation) =>
+        app.MapGet("/api/sidebar/file-activity/{sessionID}", (string sessionID, string? operation) =>
         {
-            var chat = Local(context, sessionID);
+            var chat = Session(sessionID);
             lock (chat.Sync)
             {
                 var doc = chat.Document;
@@ -46,9 +45,9 @@ internal static class DockingSessions
         static string? PreviewText(string? value) => value is { Length: > 262144 }
             ? value[..(char.IsHighSurrogate(value[262143]) ? 262143 : 262144)] + "\n…（预览已截断）" : value;
 
-        app.MapPost("/api/sidebar/sidechat.start", (HttpContext context, Scope request) =>
+        app.MapPost("/api/sidebar/sidechat.start", (Scope request) =>
         {
-            var parent = Local(context, request.SessionId);
+            var parent = Session(request.SessionId);
             ChatDocument child;
             lock (parent.Sync)
             {
@@ -65,7 +64,7 @@ internal static class DockingSessions
                 var seed = doc.Seed.Concat(doc.Rounds.SelectMany(r => r.Items))
                     .Where(i => i.Role is "user" or "assistant" && i.Parent == null)
                     .Select(i => new WebItem(i.Role, i.Text)).ToList();
-                var readOnly = doc.ReadOnly || parent.Permission == WebChat.FullAccess;
+                var readOnly = doc.ReadOnly || parent.Permissions.Confirmed;
                 var scope = settings.ChatScope(model, doc.Workspace);
                 child = new(Guid.NewGuid().ToString(), doc.Model, doc.Workspace, readOnly, scope, seed, [])
                     { Title = "Side: New thread", ParentSessionId = doc.ID, Orchestrate = doc.Orchestrate };
@@ -76,17 +75,17 @@ internal static class DockingSessions
             return new { childId = child.ID };
         });
 
-        app.MapPost("/api/sidebar/sidechat.dispose", (HttpContext context, Scope request) =>
+        app.MapPost("/api/sidebar/sidechat.dispose", (Scope request) =>
         {
-            var child = Local(context, request.ChildId);
+            var child = Session(request.ChildId);
             if (child.Document.ParentSessionId == null) throw new ArgumentException("非临时对话。");
             // MAF releases the agent at the end of each turn. Retain the transcript.
             return new { accepted = true };
         });
 
-        app.MapPost("/api/sidebar/subagents.live", (HttpContext context, Scope request) =>
+        app.MapPost("/api/sidebar/subagents.live", (Scope request) =>
         {
-            var root = Local(context, request.RootSessionId);
+            var root = Session(request.RootSessionId);
             lock (root.Sync)
             {
                 var live = new Dictionary<string, object>();
@@ -96,9 +95,9 @@ internal static class DockingSessions
             }
         });
 
-        app.MapGet("/api/sidebar/orchestration/{sessionID}", (HttpContext context, string sessionID, string? node) =>
+        app.MapGet("/api/sidebar/orchestration/{sessionID}", (string sessionID, string? node) =>
         {
-            var chat = Local(context, sessionID);
+            var chat = Session(sessionID);
             lock (chat.Sync)
             {
                 if (chat.Document.Deleted) return Results.NotFound();
@@ -108,9 +107,9 @@ internal static class DockingSessions
                 return match == null ? Results.NotFound() : Results.Ok(DockingOrchestration.Detail(match));
             }
         });
-        app.MapPost("/api/sidebar/workflows.list", (HttpContext context, Scope request) =>
+        app.MapPost("/api/sidebar/workflows.list", (Scope request) =>
         {
-            var root = Local(context, request.RootSessionId);
+            var root = Session(request.RootSessionId);
             lock (root.Sync)
             {
                 var runs = new List<object>();

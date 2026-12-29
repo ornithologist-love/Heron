@@ -4,7 +4,7 @@ export function installCapabilities(ctx, host) {
     host.emit('plugin-manager/changed')
   }
   ctx.provide('heronCapabilities', {
-    local: !host.info.gatewayOnly,
+    local: host.info.chatAccess.workspace,
     subscribe: callback => host.remote.$on('plugin-manager/changed', callback),
     list: signal => host.api('capabilities', undefined, 'GET', signal),
     async setEnabled(name, enabled) {

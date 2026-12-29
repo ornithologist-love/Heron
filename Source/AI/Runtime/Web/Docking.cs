@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 // The built-in workbench goes through the authenticated MAF API. Session IDs
 // select a live registration, never a path or a permission supplied by a tab.
@@ -16,11 +17,11 @@ internal static class Docking
         public string FilePath => Path is { Length: > 0 and <= 4096 } ? Path : throw new ArgumentException("路径无效。");
     }
 
-    public static void Register(WebApplication app, WebSettings settings, Func<string, WebChat> openChat,
+    public static void Register(RouteGroupBuilder app, CancellationToken stopping, WebSettings settings, Func<string, WebChat> openChat,
         Workspaces workspaces, Func<WebModels> models)
     {
-        DockingFiles.RegisterTransfers(app, settings, openChat, workspaces);
-        var archives = new DockingArchive(settings, app.Lifetime.ApplicationStopping);
+        DockingFiles.RegisterTransfers(app, openChat, workspaces);
+        var archives = new DockingArchive(settings, stopping);
         var gitEdits = new SemaphoreSlim(1);
         var preferences = Path.Combine(settings.WebState, "side-cards.json");
         var gate = new object();
@@ -56,11 +57,9 @@ internal static class Docking
             }
         }
 
-        app.MapPost("/api/sidebar/{method}", async (HttpContext context, string method, Request input,
+        app.MapPost("/api/sidebar/{method}", async (string method, Request input,
             CancellationToken token) =>
         {
-            HostFeatures.Local(settings, context.Request);
-            WorkspaceFiles.Local(context);
             if (method is "settings.get" or "settings.update") return Settings(method, input);
             if (string.IsNullOrEmpty(input.SessionId))
             {
@@ -124,7 +123,7 @@ internal static class Docking
                             lock (chat.Sync)
                                 if (!input.Confirmed || chat.Permission == "read-only" || chat.Deleted || doc.Archived ||
                                     !ReferenceEquals(doc, chat.Document) || !workspaces.List().Any(w => w.Path == root) ||
-                                    (method is "git.pull" or "git.push") && chat.Permission != WebChat.FullAccess)
+                                    (method is "git.pull" or "git.push") && !chat.Permissions.Confirmed)
                                     throw new UnauthorizedAccessException();
                         }
                         Authorize();

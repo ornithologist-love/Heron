@@ -28,11 +28,11 @@ internal sealed class DesktopAutomation(Bridge bridge, Workspaces workspaces, We
             description: "Disable this AI schedule without removing its history."));
         var list = AIFunctionFactory.Create(ListAsync, name: "list_automations",
             description: "List desktop automation task IDs, titles and run states. No scripts or parameters. This does not discover tools or search the web.");
-        yield return chat.Permission == WebChat.FullAccess ? list : new ApprovalRequiredAIFunction(list);
+        yield return chat.Permissions.Confirmed ? list : new ApprovalRequiredAIFunction(list);
         if (chat.Permission == "read-only") yield break;
         yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(CreateAsync, name: "create_ai_task",
             description: "Save a manual read-only AI task using this session's workspace and model. Does not start it."));
-        if (chat.Permission == WebChat.FullAccess)
+        if (chat.Permissions.Confirmed)
             yield return new ApprovalRequiredAIFunction(AIFunctionFactory.Create(StartAsync, name: "run_automation",
                 description: "Start a saved desktop task with its configured permissions. Supply exact ID and title from list_automations. Returns run ID without waiting."));
     }
@@ -62,7 +62,7 @@ internal sealed class DesktopAutomation(Bridge bridge, Workspaces workspaces, We
 
     private Task<JsonElement> StartAsync(string taskId, string name, CancellationToken token)
     {
-        if (chat.Permission != WebChat.FullAccess) throw new UnauthorizedAccessException();
+        if (!chat.Permissions.Confirmed) throw new UnauthorizedAccessException();
         return Ask(new { action = "start", taskId, name }, token);
     }
 

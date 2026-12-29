@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -9,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Win32.SafeHandles;
 
 internal static class WorkspaceFiles
@@ -24,44 +24,27 @@ internal static class WorkspaceFiles
     internal sealed record NewDirectory(string Path, string Name);
     internal sealed record Query(string Path, int Offset = 1, int Limit = 500);
 
-    internal static void Local(HttpContext context)
-    {
-        if (!IsLocal(context) && !WebHost.InteractiveRemote(context)) throw new UnauthorizedAccessException();
-    }
-
-    internal static bool IsLocal(HttpContext context)
-    {
-        var headers = context.Request.Headers;
-        return context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
-            !headers.ContainsKey("x-heron-workspace") && !headers.ContainsKey("x-dsh-model-remote") && !headers.ContainsKey("x-dsh-model-grant") &&
-            !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For");
-    }
-
     internal static bool CanReveal(WebSettings settings) =>
-        OperatingSystem.IsWindows() && Environment.UserInteractive && settings.ShellToken != null && !settings.GatewayOnly;
+        OperatingSystem.IsWindows() && Environment.UserInteractive && settings.HasDesktop;
 
-    public static void Register(WebApplication app, WebSettings settings, Workspaces workspaces, ConcurrentDictionary<string, WebChat> chats)
+    public static void Register(RouteGroupBuilder app, WebSettings settings, Workspaces workspaces, ConcurrentDictionary<string, WebChat> chats)
     {
-        app.MapPost("/api/workspaces", (HttpContext context, WorkspaceSelection request) =>
+        app.MapPost("/api/workspaces", (WorkspaceSelection request) =>
         {
-            Local(context);
             return workspaces.Add(request.Path);
         });
-        app.MapPatch("/api/workspaces/{id}", (HttpContext context, string id, WorkspaceRename request) =>
+        app.MapPatch("/api/workspaces/{id}", (string id, WorkspaceRename request) =>
         {
-            Local(context);
             workspaces.Rename(id, request.Title);
             return Results.NoContent();
         });
-        app.MapDelete("/api/workspaces/{id}", (HttpContext context, string id) =>
+        app.MapDelete("/api/workspaces/{id}", (string id) =>
         {
-            Local(context);
             workspaces.Remove(id, chats.Values);
             return Results.NoContent();
         });
-        app.MapPost("/api/directories/create", (HttpContext context, NewDirectory request) =>
+        app.MapPost("/api/directories/create", (NewDirectory request) =>
         {
-            Local(context);
             var (root, parent) = workspaces.Resolve(request.Path);
             var name = request.Name;
             if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Contains('/') || UnsafeName.IsMatch(name))
@@ -72,30 +55,26 @@ internal static class WorkspaceFiles
             Directory.CreateDirectory(path);
             return new { path = Resolve(root.Path, path) };
         });
-        app.MapPost("/api/directories", (HttpContext context, WorkspaceSelection request, CancellationToken token) =>
+        app.MapPost("/api/directories", (WorkspaceSelection request, CancellationToken token) =>
         {
-            Local(context);
             var (root, target) = workspaces.Resolve(request.Path);
             return List(root.Path, target, true, token);
         });
-        app.MapDelete("/api/chats/{id:guid}", (HttpContext context, string id) =>
+        app.MapDelete("/api/chats/{id:guid}", (string id) =>
         {
-            Local(context);
             if (!chats.TryGetValue(id, out var chat)) return Results.NotFound();
             chat.DeleteArchived();
             return Results.NoContent();
         });
-        app.MapPost("/api/chats/{id:guid}/stop-and-archive", async (HttpContext context, string id) =>
+        app.MapPost("/api/chats/{id:guid}/stop-and-archive", async (string id) =>
         {
-            Local(context);
             if (!chats.TryGetValue(id, out var chat)) throw new KeyNotFoundException();
             await chat.Stop();
             return chat.Edit(new(null, true));
         });
         app.MapPost("/api/chats/{id:guid}/files/{operation}",
-            async (HttpContext context, string id, string operation, Query query, CancellationToken token) =>
+            async (string id, string operation, Query query, CancellationToken token) =>
         {
-            Local(context);
             if (!chats.TryGetValue(id, out var chat) || chat.Deleted || operation is not ("list" or "directories" or "stat" or "read" or "bytes" or "reveal"))
                 return Results.NotFound();
             var root = chat.Document.Workspace;

@@ -1193,7 +1193,9 @@ test('task-only fanout isolates assignments, routes workers and inherits the cur
 test('task-only Spawn respects the worker read-only ceiling and Handoff carries visible context', webOptions, async t => {
   const { call, chat, until, seen } = await webFixture(t, ({ messages }, step) => {
     if (step === 1) return ['Spawn', { task: 'inspect plum' }]
-    if (messages.some(m => m.content === 'transfer pear') && !messages.some(m => m.content === 'check result')) return ['Handoff', { agent: 'reviewer', task: 'check result' }]
+    const { role, content } = messages.at(-1)
+    if (role === 'user' && (Array.isArray(content) ? content.at(-1)?.text : content) === 'transfer pear')
+      return ['Handoff', { agent: 'reviewer', task: 'check result' }]
     return 'done'
   })
   assert.ok((await call('agent-definitions/defaults', { parallelism: 2, readOnly: true })).ok)

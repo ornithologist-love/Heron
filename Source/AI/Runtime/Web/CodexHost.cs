@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 internal sealed record CodexAction(string Action);
 
@@ -13,12 +14,10 @@ internal static class CodexHost
     private static string? _loginFailure;
     private static Process? _loginProc;
 
-    public static void Register(WebApplication app, WebSettings settings, Func<WebModels> getModels, Func<CancellationToken, Task> reloadModels)
+    public static void Register(RouteGroupBuilder app, Func<WebModels> getModels, Func<CancellationToken, Task> reloadModels)
     {
-        app.MapGet("/api/codex", async (HttpRequest request, CancellationToken token) =>
+        app.MapGet("/api/codex", async (CancellationToken token) =>
         {
-            HostFeatures.Local(settings, request);
-            if (settings.GatewayOnly) return Results.NotFound(new { error = "当前模式未启用本机 Codex。" });
             try
             {
                 var status = await ReadStatusAsync(token);
@@ -30,10 +29,8 @@ internal static class CodexHost
             }
         });
 
-        app.MapPost("/api/codex", async (HttpRequest request, CodexAction input, CancellationToken token) =>
+        app.MapPost("/api/codex", async (CodexAction input, CancellationToken token) =>
         {
-            HostFeatures.Local(settings, request);
-            if (settings.GatewayOnly) return Results.NotFound(new { error = "当前模式未启用本机 Codex。" });
             try
             {
                 switch (input.Action)

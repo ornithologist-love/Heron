@@ -28,37 +28,25 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         _ => ID
     };
     public bool Personal => !Gateway && Agent == null && Identity == null;
-    public bool RemoteMachine(HttpContext context) =>
-        WebHost.SharedRemote(context) && Identity is { UsesMachineIdentity: true } && !Gateway && Agent == null;
-    public string? RemoteOwner(HttpContext context)
-    {
-        if (Login == null || !SupportsRemoteGateway ||
-            context.Items[typeof(Heron.AI.MAF.WebProductContext)] is not Heron.AI.MAF.IWebProduct { SharedRemote: true } host ||
-            host.RemoteLoginOwner(context, Provider.ID) is not { } owner) return null;
-        // The catalog shares one login across all models of a channel.
-        if (!context.Items.TryGetValue(Login, out var match))
-            context.Items[Login] = match = Login.CanReuse(owner);
-        return match is true ? owner : null;
-    }
-    public bool RemoteAvailable(HttpContext context, WebSettings settings)
-    {
-        if (Agent != null) return Agent.Protocol is "codex" or "acp" && WebHost.RemoteAgents(context);
-        return WebHost.SharedRemote(context) && settings.ModelGatewayUrl == null
-            ? RemoteMachine(context) || RemoteOwner(context) != null
-            : SupportsRemoteGateway;
-    }
-    public bool RemoteLocal(HttpContext context, WebSettings settings) =>
-        SupportsRemoteGateway && Agent == null && !Gateway && !settings.GatewayOnly &&
-        context.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct { PersonalRemote: true } product &&
-        product.CanUseRemoteLocalModels(context);
-    public object Describe(bool hasKey, bool remote = false)
+    public bool RemoteMachine(WebAccess access) =>
+        access.Shared && Identity is { UsesMachineIdentity: true } && !Gateway && Agent == null;
+    internal string? RemoteOwner(WebAccess access) =>
+        Login != null && SupportsRemoteGateway ? access.ReusableOwner(Provider.ID, Login) : null;
+    public bool RemoteAvailable(WebAccess access) => Agent != null
+        ? Agent.Protocol is "codex" or "acp" && access.RemoteAgents
+        : access.SharedMachine ? RemoteMachine(access) || RemoteOwner(access) != null : SupportsRemoteGateway;
+
+    public object DescribeRemote(WebAccess access) =>
+        (this with { Gateway = Agent == null, Login = null }).Describe(false, commands: access.Workspace);
+
+    public object Describe(bool hasKey, bool commands = true)
     {
         var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
             executor = Executor, externalProtocol = Agent?.Protocol, externalRoute = Agent?.Adapter == null ? null : Agent.ID,
             accessBadge = Agent?.Adapter?.AccessBadge, pickerOrder = Agent?.Adapter?.PickerOrder,
-            agentCommands = !remote && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
+            agentCommands = commands && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
             Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,
             Custom, Gateway, hasKey,
             providerName = ProviderName ?? Provider.ID, modelName = ModelName ?? Provider.Model, Description, KeyLabel, HelpUrl, Picked, Credits, Offer,
@@ -153,10 +141,14 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
     public ChannelModel Get(string id) => Find(id) ??
         throw new InvalidOperationException("请先选择可用模型。");
 
-    public bool CanViewRemote(ChatDocument chat, HttpContext context) =>
-        !chat.LocalExternal && (Find(chat.Model) is { } model
-            ? model.Agent == null || model.RemoteAvailable(context, settings)
-            : chat.ExternalSession == null || WebHost.RemoteAgents(context));
+    public bool CanViewRemote(WebChat chat, WebAccess access)
+    {
+        var doc = chat.Document;
+        if (doc.LocalExternal || !chat.Permissions.Allows(access)) return false;
+        return Find(doc.Model) is { } model
+            ? model.Agent == null || model.RemoteAvailable(access)
+            : doc.ExternalSession == null || access.RemoteAgents;
+    }
 
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
         Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels,
@@ -397,14 +389,13 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
                 var item = new ChannelModel(provider with { Endpoint = ModelProvider.Server(provider.Endpoint.AbsoluteUri) }, false, true);
                 _models.TryAdd(item.ID, item);
             }
-        }
-        if (!settings.GatewayOnly)
             foreach (var candidate in settings.ExternalAgents)
             {
                 var item = External(candidate);
                 if (_models.Values.Any(row => row.Provider.ID == item.Provider.ID && row.Agent?.ID == item.Agent!.ID) || !_models.TryAdd(item.ID, item))
                     throw new ArgumentException("Duplicate external agent.");
             }
+        }
         RestoreDefault();
     }
 
@@ -584,7 +575,7 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
 
     public async Task CredentialAsync(string id, string? value, CancellationToken token)
     {
-        if (settings.GatewayOnly || Get(id) is not { Personal: true } item)
+        if (Get(id) is not { Personal: true } item)
             throw new UnauthorizedAccessException();
         if (value != null && (string.IsNullOrWhiteSpace(value) || value.Length > 16384 || value.Any(char.IsControl)))
             throw new ArgumentException("凭据无效。");
@@ -640,47 +631,37 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
 
     public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
     {
-        if (model.Agent?.Protocol == "ag-ui")
-        {
-            HostFeatures.Local(settings, request);
-            WorkspaceFiles.Local(request.HttpContext);
-            return model.Local();
-        }
-        var grant = request.Headers["x-dsh-model-grant"].ToString();
-        if (!settings.GatewayOnly && !WebHost.Remote(request.HttpContext) && !request.Headers.ContainsKey("x-dsh-model-remote") &&
-            !request.Headers.ContainsKey("x-dsh-model-grant"))
-        {
-            return model.Local();
-        }
+        var access = settings.Access(request.HttpContext);
+        if (model.Agent?.Protocol == "ag-ui") access.RequireWorkspace();
+        if (access.LocalModel) return model.Local();
         if (model.Agent != null)
         {
             // Only the authenticated product adapter can authorize a registered process.
             // An API gateway grant is neither required nor forwarded to the CLI.
-            if (!model.RemoteAvailable(request.HttpContext, settings)) throw new UnauthorizedAccessException();
+            if (!model.RemoteAvailable(access)) throw new UnauthorizedAccessException();
             return model.Local();
         }
         // Managed turns retain their explicit gateway authorization. Only an
         // authenticated owner of a personal host may use its local credentials.
-        if (!request.Headers.ContainsKey("x-dsh-model-grant") && model.RemoteLocal(request.HttpContext, settings))
+        if (!access.ModelGrant && model.SupportsRemoteGateway && !model.Gateway && access.RemoteLocalModels)
             return model.Local();
-        if (model.RemoteMachine(request.HttpContext))
+        if (model.RemoteMachine(access))
         {
-            if (settings.ModelGatewayUrl != null || request.Headers.ContainsKey("x-dsh-model-grant"))
+            if (settings.ModelGatewayUrl != null || access.ModelGrant)
                 throw new InvalidOperationException("此构建机由个人模型网关管理，请选择个人渠道。");
             return model.Identity!.Connect(model.Provider);
         }
-        if (WebHost.SharedRemote(request.HttpContext) && settings.ModelGatewayUrl == null &&
-            !request.Headers.ContainsKey("x-dsh-model-grant"))
+        if (access.SharedMachine && !access.ModelGrant)
         {
-            if (model.RemoteOwner(request.HttpContext) is not { } owner)
+            if (model.RemoteOwner(access) is not { } owner)
                 throw new InvalidOperationException("无法确认当前账号与构建机登录一致，请切换到宿主应用后重试。");
             return model.Login!.Connect(model.Provider, owner);
         }
-        if (WebHost.Remote(request.HttpContext) && model.SupportsRemoteGateway && grant.Length == 0)
+        var grant = request.Headers["x-dsh-model-grant"].ToString();
+        if (access.Remote && model.SupportsRemoteGateway && grant.Length == 0)
             throw new InvalidOperationException("Remote 未签发个人模型授权，请检查服务器的模型网关配置。");
         var gateway = model.Gateway && settings.ModelGatewayUrl != null ? new Uri(settings.ModelGatewayUrl) :
-            model.SupportsRemoteGateway && request.HttpContext.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct adapter
-                ? adapter.RemoteModelGateway : null;
+            model.SupportsRemoteGateway ? access.RemoteModelGateway : null;
         if (gateway == null || grant.Length > 2048 ||
             !Regex.IsMatch(grant, @"\A[\w-]+\.[\w-]+\z")) throw new UnauthorizedAccessException();
         using var doc = JsonDocument.Parse(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(grant.Split('.')[0]));
@@ -702,9 +683,7 @@ internal sealed class ModelConnection(ModelProvider model, string? key, HttpClie
     public ExternalAgent? Agent => external;
     internal string? RemoteOwner { get; init; }
     internal ProviderWeb? Web { get; init; }
-    internal bool AllowsControl(HttpContext context) => RemoteOwner == null || !WebHost.Remote(context) ||
-        (context.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct host &&
-         host.RemoteLoginOwner(context, model.ID) == RemoteOwner);
+    internal bool AllowsControl(WebAccess access) => RemoteOwner == null || !access.Remote || access.LoginOwner(model.ID) == RemoteOwner;
     public IChatClient CreateClient(string? selected = null) => (model with { Model = selected ?? model.Model }).CreateClient(key, http);
     public void Dispose() => http?.Dispose();
 }

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.AI;
 
 internal static class WebCapabilities
@@ -105,21 +106,13 @@ internal static class WebCapabilities
         return (groups.ToArray(), personal.ToArray());
     }
 
-    public static void Register(WebApplication app, WebSettings settings)
+    public static void Register(RouteGroupBuilder app, WebSettings settings, CancellationToken stopping)
     {
         var checks = new SemaphoreSlim(1, 1);
 
-        bool Local(HttpContext context)
+        app.MapGet("/api/skills", (CancellationToken token) => SkillsAsync(settings, token));
+        app.MapGet("/api/capabilities", async (CancellationToken token) =>
         {
-            HostFeatures.Local(settings, context.Request);
-            return LocalSkillAccess(settings, context);
-        }
-
-        app.MapGet("/api/skills", async (HttpContext context, CancellationToken token) =>
-            Local(context) ? Results.Ok(await SkillsAsync(settings, token)) : Results.StatusCode(403));
-        app.MapGet("/api/capabilities", async (HttpContext context, CancellationToken token) =>
-        {
-            if (!Local(context)) return Results.StatusCode(403);
             // Keep the inventory usable even if a skill source or a local MCP configuration is invalid.
             var plugins = settings.Plugins.Describe();
             object[]? skills = null;
@@ -132,9 +125,8 @@ internal static class WebCapabilities
             return Results.Ok(new { plugins, skills, servers, personal });
         });
 
-        app.MapPost("/api/capabilities/custom/{action}", (HttpContext context, string action, Custom input) =>
+        app.MapPost("/api/capabilities/custom/{action}", (string action, Custom input) =>
         {
-            if (!Local(context)) return Results.StatusCode(403);
             lock (CustomGate)
             {
                 if (string.IsNullOrEmpty(input.Name)) return Results.BadRequest();
@@ -165,7 +157,7 @@ internal static class WebCapabilities
 
         app.MapPost("/api/capabilities/login", async (HttpContext context, Probe input, CancellationToken token) =>
         {
-            if (!Local(context) || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
+            if (context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
                 return Results.StatusCode(403);
             if (!await checks.WaitAsync(0, token)) return Results.Json(new { error = "已有连接器正在授权或检查，请稍后重试。" }, statusCode: 429);
             try
@@ -175,7 +167,7 @@ internal static class WebCapabilities
                 var server = configured ?? settings.Plugins.ForLogin(input.Name);
                 if (server.ServerName != input.Name || !UsesOAuth(server) || !Uri.TryCreate(server.Url, UriKind.Absolute, out var url)
                     || !Allowed(settings, url)) return Results.NotFound();
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, app.Lifetime.ApplicationStopping);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
                 timeout.CancelAfter(TimeSpan.FromMinutes(3));
                 void Progress(string stage) => Bridge.Send(new { @event = "connector-login", name = server.ServerName, stage });
                 await MCPServer.LoginAsync(server, timeout.Token, OncePerLogin((flow, ct) => AuthorizeAsync(flow, ct, Progress)));
@@ -201,9 +193,8 @@ internal static class WebCapabilities
 
         // Listing the page must never start processes, authenticate or contact an external server.
         // An explicit check only accepts the name of an already enabled service in the runtime catalog.
-        app.MapPost("/api/capabilities/mcp/tools", (HttpContext context, ToolChange change) =>
+        app.MapPost("/api/capabilities/mcp/tools", (ToolChange change) =>
         {
-            if (!Local(context)) return Results.StatusCode(403);
             if (change.Rule?.Exceptions is not { Length: <= 8192 } names ||
                 names.Any(n => string.IsNullOrWhiteSpace(n) || n.Length > 512 || n.Any(char.IsControl)) ||
                 names.Distinct(StringComparer.Ordinal).Count() != names.Length) return Results.BadRequest();
@@ -211,9 +202,8 @@ internal static class WebCapabilities
             settings.ToolPolicies!.Set(change.Name, change.Rule);
             return Results.NoContent();
         });
-        app.MapPost("/api/capabilities/mcp", async (HttpContext context, Probe probe, CancellationToken token) =>
+        app.MapPost("/api/capabilities/mcp", async (Probe probe, CancellationToken token) =>
         {
-            if (!Local(context)) return Results.StatusCode(403);
             if (!await checks.WaitAsync(0, token)) return Results.StatusCode(429);
             try
             {
@@ -334,15 +324,4 @@ internal static class WebCapabilities
         }).ToArray();
     }
 #pragma warning restore MAAI001
-
-    internal static bool LocalSkillAccess(WebSettings settings, HttpContext context)
-    {
-        var headers = context.Request.Headers;
-        if (WebHost.InteractiveRemote(context)) return !settings.GatewayOnly;
-        return !settings.GatewayOnly && !WebHost.Remote(context) &&
-            context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
-            !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For") &&
-            !headers.ContainsKey("x-heron-workspace") && !headers.ContainsKey("x-dsh-model-remote") &&
-            !headers.ContainsKey("x-dsh-model-grant");
-    }
 }
