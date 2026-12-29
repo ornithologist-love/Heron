@@ -64,6 +64,7 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             { HostSource = "heron-app", ConfigurationFile = options.AIConfig, DesktopAutomation = true });
         _aiView = new AIProductView(_ai, "dock");
         _aiDock = new AINativeDock(_ai, _aiView);
+        _aiDock.ConnectPluginTabs(_registry);
         _aiPage = new(new ClientPluginPage(AIPageKey, "AI", "Chat", 1, () => _aiDock, KeepMounted: true));
         var aiItem = new NavigationItemViewModel
             { PageKey = AIPageKey, Title = "AI", Icon = Icon.Chat, Order = 1, IsListed = false };

@@ -135,7 +135,7 @@ Debug 默认读取 `Source/AI/dist/app`，运行包缺失时启动失败。发�
 
 宿主 `host-api.json` 和插件 `plugin.json` 都须声明 `host_api`。版本格式为 `major.minor`，单整数按 `major.0` 解析，独立于 NuGet 与程序集版本。
 
-`host_api 5` 的插件编译基线由 [PluginSDK.props](../Compatibility/PluginSDK.props) 固定为 `net11.0`。契约程序集不依赖插件加载器。只升级宿主运行时且共享接口保持兼容时，已有插件包可直接加载。
+[PluginSDK.props](../Compatibility/PluginSDK.props) 指定当前插件编译目标为 `net11.0`。宿主 `5.1` 保留 `5.0` 契约，已交付的 `5.0` 插件包可继续加载。使用 Dock 工作区的插件依赖 `ClientPluginTab` 或 `IClientTabCatalog`，清单须声明最低版本 `5.1`。编译目标和接口版本分别管理。
 
 - 激活要求主版本相同，宿主次版本不低于插件要求。格式错误或不匹配时拒绝激活并报告所需版本和当前版本。
 - 增加可选能力、共享程序集或带默认实现的接口成员时升次版本。删除、重命名、无类型转发的迁移、修改签名、增加抽象接口成员或改变契约语义时升主版本。参见[打包兼容基线](package-workflow.md#versions-and-source-paths)。

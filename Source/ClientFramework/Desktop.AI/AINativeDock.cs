@@ -406,7 +406,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private IClientTabCatalog? _pluginTabs;
 
-    internal void ConnectPluginTabs(IClientTabCatalog catalog)
+    public void ConnectPluginTabs(IClientTabCatalog catalog)
     {
         if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
         _pluginTabs = catalog;
