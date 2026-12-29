@@ -81,9 +81,9 @@ function installModelDirectory(host) {
       host.info.defaultModel = chat.model
       host.info.defaultEffort = chat.effort ?? null
     }
-    if (host.info.sharedRemote && change.permission)
+    if (host.info.sharedRemote && !host.info.interactiveRemote && change.permission)
       change.permission === fullAccess ? sharedFull.add(id) : sharedFull.delete(id)
-    host.publishChat(chat, Boolean(host.info.sharedRemote && change.permission))
+    host.publishChat(chat, Boolean(host.info.sharedRemote && !host.info.interactiveRemote && change.permission))
   }
   Object.assign(host.remote.session, {
     modelCatalog: remote(() => {

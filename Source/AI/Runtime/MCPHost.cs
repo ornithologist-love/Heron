@@ -122,6 +122,7 @@ internal sealed class MCPHost : AIContextProvider, IAsyncDisposable
     private readonly HashSet<string> _searches = [];
 
     public ToolExposure? Exposure { get; set; }
+    public HashSet<string> DirectDesktop { get; } = new(StringComparer.Ordinal);
     public AIFunction[] DesktopTools { get; set; } = [];
     public IEnumerable<AITool> Searchable => DesktopTools.Concat(Catalog);
     private AITool[] PublishedTools() => Exposure == null ? Catalog.ToArray() : Searchable.Where(Exposure.Visible).ToArray();

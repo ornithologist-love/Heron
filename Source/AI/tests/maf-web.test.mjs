@@ -126,7 +126,9 @@ async function webFixture(t, decide, { mcp, keepAlive = false, env, usage, limit
       if (frame.kind === 'desktopTools') {
         requests.push(frame.data)
         const result = frame.data.action === 'list'
-          ? [{ id: 'fixture', name: 'sample_lookup', description: 'Find a fruit', readOnly: true,
+          ? [{ id: 'direct', name: 'sample_direct', description: 'Check inventory', readOnly: true, alwaysVisible: true,
+              parameters: { type: 'object', properties: {} } },
+            { id: 'fixture', name: 'sample_lookup', description: 'Find a fruit', readOnly: true,
               parameters: { type: 'object', properties: { query: { type: 'string' } } } }]
           : { fruit: 'nectarine' }
         child.stdin.write(JSON.stringify({ id: frame.id, result, done: true }) + '\n')
@@ -536,6 +538,7 @@ test('desktop plugin tools use the local workspace and deferred discovery', webO
   assert.deepEqual(requests.filter(r => r.action === 'invoke'), [
     { action: 'invoke', workspace, id: 'fixture', name: 'sample_lookup', arguments: { query: 'fruit' } }
   ])
+  assert.ok(seen[0].tools.some(t => t.function.name === 'sample_direct'))
   assert.ok(!seen[0].tools.some(t => t.function.name === 'sample_lookup'))
   assert.ok(seen[1].tools.some(t => t.function.name === 'sample_lookup'))
   assert.match(JSON.stringify(seen[2].messages), /nectarine/)
@@ -1634,6 +1637,7 @@ test('view_image supplies workspace bytes only to the next inference', {
   const { call, chat, seen, workspace, until } = await webFixture(t, (_, step) => {
     if (step === 1) return ['view_image', { path: './fruit.png' }]
     if (step === 2) return ['view_image', { path: '../other.png' }]
+    if (step === 4) return ['view_image', { path: path.resolve(workspace, '../other.png') }]
     return 'done'
   }, { orchestrate: false })
   for (const name of ['fruit.png', '../other.png']) await writeFile(path.join(workspace, name), Buffer.from(png, 'base64'))
@@ -1656,6 +1660,12 @@ test('view_image supplies workspace bytes only to the next inference', {
   const forkedReceipt = await call(`chats/${forked.id}/images/${preview.message}/${preview.index}`)
   assert.equal(forkedReceipt.status, 200)
   assert.equal((await forkedReceipt.json()).data, png)
+
+  const permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { permission, confirmFullAccess: true })).ok)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'inspect again', permission })).status, 202)
+  await until(s => !s.chat.active)
+  assert.equal(seen[4].messages.at(-1).content.find(p => p.type === 'image_url').image_url.url, 'data:image/png;base64,' + png)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Caching.Memory;
 
 internal sealed record Upload(string Name, string MediaType, string Base64, int? Width = null, int? Height = null)
 {
@@ -23,6 +24,11 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [JsonInclude]
     internal bool LocalOrigin { get; init; }
+    // Only the authenticated request may grant desktop access, never persisted chat data.
+    [JsonIgnore]
+    internal bool RemoteDesktopAccess { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SteerTurn { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? HistoryModel { get; init; }
     // Transport-only barrier. A peer may stream the next answer immediately after accepting a follow-up.
@@ -118,6 +124,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     internal bool SharedFullAccess { get; init; }
     internal bool FullAccess => round.Schedule == null && (SharedFullAccess || chat.Permission == WebChat.FullAccess);
     internal bool AllowsControl(Microsoft.AspNetCore.Http.HttpContext context) => connection.AllowsControl(context);
+    internal bool RemoteDesktop { get; init; }
     internal Bridge? DesktopTools { get; init; }
     internal DesktopAutomation? Desktop { get; init; }
     internal ProviderWeb? Web => connection.Web;
@@ -275,6 +282,29 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         => ToolRow(id, title, status, parent, detail, null, null, patch: patch);
     public void Terminal(string id, string title, string status, TerminalActivity terminal)
         => ToolRow(id, title, status, null, null, null, null, terminal: terminal);
+
+    // One frame per desktop chat. Never put pixels into the transcript or a fork.
+    private static readonly MemoryCache Frames = new(new MemoryCacheOptions { SizeLimit = 16 * 1024 * 1024 });
+    private sealed record Frame(string Turn, DataContent Image);
+    internal void RememberFrame(DataContent image) =>
+        Frames.Set(chat.Document.ID, new Frame(round.ID, image), new MemoryCacheEntryOptions
+        {
+            Size = image.Data.Length, AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5)
+        });
+
+    internal DataContent? PreviousFrame()
+    {
+        lock (chat.Sync)
+        {
+            var rounds = chat.Document.Rounds;
+            if (rounds.Count < 2 || prompt.Files is { Length: > 0 } || round.InputPermission == null ||
+                rounds[^2] is not { Status: "completed", Schedule: null } previous ||
+                previous.InputPermission != round.InputPermission || previous.Selection != round.Selection ||
+                !Frames.TryGetValue<Frame>(chat.Document.ID, out var frame) || frame?.Turn != previous.ID)
+                return null;
+            return frame.Image;
+        }
+    }
 
     private int _previewBytes;
     public void RecordToolImage(string id, string path, string mediaType, byte[] data)

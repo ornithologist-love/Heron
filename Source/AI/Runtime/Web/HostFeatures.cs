@@ -8,6 +8,7 @@ internal static class HostFeatures
 {
     public static void Local(WebSettings settings, HttpRequest request)
     {
+        if (!settings.GatewayOnly && WebHost.InteractiveRemote(request.HttpContext)) return;
         if (settings.GatewayOnly || request.Headers.ContainsKey("x-heron-workspace") ||
             request.Headers.ContainsKey("x-dsh-model-remote") ||
             request.Headers.ContainsKey("x-dsh-model-grant")) throw new UnauthorizedAccessException();

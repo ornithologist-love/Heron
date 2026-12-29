@@ -431,7 +431,12 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         {
             var reserved = mcp.Searchable.Concat(chatOptions.Tools ?? []).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             reserved.UnionWith(["tool_search", "view_image", "update_plan", "request_user_input"]);
-            var plugins = await DesktopPluginTool.ListAsync(pluginBridge, workspace, direct.ReadOnly || !profile.WritableRole, token);
+            var visible = new HashSet<string>(StringComparer.Ordinal);
+            var plugins = await DesktopPluginTool.ListAsync(pluginBridge, workspace, direct.ReadOnly || !profile.WritableRole,
+                ((BrowserRun)browser).RemoteDesktop, () => client.Images, visible, token);
+            foreach (var tool in plugins)
+                if (visible.Contains(tool.Name) && role.Allows(tool.Name) && !reserved.Contains(tool.Name))
+                    mcp.DirectDesktop.Add(tool.Name);
             mcp.DesktopTools = [.. mcp.DesktopTools, .. plugins.Where(t => role.Allows(t.Name) && reserved.Add(t.Name))];
         }
         using var progress = browser != null && (!root || browser is BrowserRun)
@@ -445,7 +450,9 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             !(selected?.Provider ?? direct.Provider).TextOnlyModels.Contains(selected?.Provider.Model ?? role.Model ?? direct.Provider.Model))
         {
             client.Images = new WorkspaceImage(direct.Workspace, direct.AdditionalRoots,
-                browser is BrowserRun run ? (call, path, media, data) => run.RecordToolImage(root ? call : $"{id}/{call}", path, media, data) : null);
+                browser is BrowserRun run ? (call, path, media, data) => run.RecordToolImage(root ? call : $"{id}/{call}", path, media, data) : null,
+                root && browser is BrowserRun { DesktopTools: not null } desktopRun ? desktopRun : null,
+                fullAccess: root && direct.FullAccess && !direct.Restricted && !direct.ReadOnly && profile.WritableRole);
             chatOptions.Tools!.Add(client.Images.Tool());
         }
         using var reader = options.AIContextProviders?.OfType<ReadOnlyWorkspace>().SingleOrDefault();

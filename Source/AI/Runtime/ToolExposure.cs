@@ -13,6 +13,8 @@ internal sealed class ToolExposure
     public ToolExposure() => SearchTool = AIFunctionFactory.Create(Search, name: "tool_search",
         description: "Find deferred tools by name or keywords (sidebar, automation, desktop plugins, MCP connectors). Matches become callable next step. Use web_search for the public web if available.");
 
+    public void Show(IEnumerable<string> names) => _visible.UnionWith(names);
+
     public bool Visible(AITool tool)
     {
         lock (_visible) return _visible.Contains(tool.Name);

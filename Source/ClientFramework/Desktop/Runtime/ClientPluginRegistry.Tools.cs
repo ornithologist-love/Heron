@@ -40,17 +40,18 @@ public sealed partial class ClientPluginRegistry
         token.ThrowIfCancellationRequested();
         Entry entry;
         CancellationTokenSource linked;
+        var remote = request.TryGetProperty("remote", out var flag) && flag.GetBoolean();
         var workspace = request.GetProperty("workspace").GetString()!;
         if (!Path.IsPathFullyQualified(workspace)) throw new UnauthorizedAccessException();
         lock (_tools)
         {
             if (request.GetProperty("action").GetString() == "list")
-                return JsonSerializer.SerializeToElement(_tools.Values.Where(e => IsOwnerVisible(e.Owner))
+                return JsonSerializer.SerializeToElement(_tools.Values.Where(e => IsOwnerVisible(e.Owner) && (!remote || e.Tool.AllowRemote))
                     .Select(e => new { id = e.ID, name = e.Tool.Name, description = e.Tool.Description,
-                        parameters = e.Tool.Parameters, readOnly = e.Tool.ReadOnly }));
+                        parameters = e.Tool.Parameters, readOnly = e.Tool.ReadOnly, alwaysVisible = e.Tool.AlwaysVisible, allowRemote = e.Tool.AllowRemote }));
             if (request.GetProperty("action").GetString() != "invoke" ||
                 !_tools.TryGetValue(request.GetProperty("name").GetString()!, out entry!) ||
-                !IsOwnerVisible(entry.Owner) || entry.ID != request.GetProperty("id").GetGuid())
+                (remote && !entry.Tool.AllowRemote) || !IsOwnerVisible(entry.Owner) || entry.ID != request.GetProperty("id").GetGuid())
                 throw new UnauthorizedAccessException();
             linked = CancellationTokenSource.CreateLinkedTokenSource(token, entry.Lifetime.Token);
         }

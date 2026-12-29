@@ -26,7 +26,7 @@ internal static class WorkspaceFiles
 
     internal static void Local(HttpContext context)
     {
-        if (!IsLocal(context)) throw new UnauthorizedAccessException();
+        if (!IsLocal(context) && !WebHost.InteractiveRemote(context)) throw new UnauthorizedAccessException();
     }
 
     internal static bool IsLocal(HttpContext context)

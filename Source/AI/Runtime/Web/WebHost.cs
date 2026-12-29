@@ -37,6 +37,10 @@ internal static class WebHost
     internal static bool RemoteAgents(HttpContext ctx) =>
         ctx.Items[typeof(Heron.AI.MAF.WebProductContext)] is Heron.AI.MAF.IWebProduct product &&
         product.CanUseRemoteAgents(ctx);
+    internal static bool InteractiveRemote(HttpContext ctx) =>
+        (PersonalRemote(ctx) || SharedRemote(ctx)) && RemoteAgents(ctx);
+    internal static bool CanAccessFullChat(HttpContext ctx) =>
+        PersonalRemote(ctx) || (SharedRemote(ctx) && RemoteAgents(ctx));
     private static readonly object ActivityLock = new();
     private static int _running;
 
@@ -141,7 +145,7 @@ internal static class WebHost
             if (!child.Deleted && child.Document.ContinuedFrom is { } source && chats.TryGetValue(source, out var parent))
                 parent.Continuation = child;
         bool CanViewRemote(WebChat chat, HttpContext ctx) =>
-            (chat.Permission != WebChat.FullAccess || PersonalRemote(ctx)) && models.CanViewRemote(chat.Document, ctx);
+            (chat.Permission != WebChat.FullAccess || CanAccessFullChat(ctx)) && models.CanViewRemote(chat.Document, ctx);
         string[] RemotePins(HttpContext ctx)
         {
             try
@@ -327,7 +331,7 @@ internal static class WebHost
         }
         app.MapGet("/api/history/ready", async (HttpContext ctx) =>
         {
-            if (Remote(ctx)) throw new UnauthorizedAccessException();
+            if (Remote(ctx) && !InteractiveRemote(ctx)) throw new UnauthorizedAccessException();
             await historyImport.WaitAsync(ctx.RequestAborted);
             return Results.NoContent();
         });
@@ -336,31 +340,33 @@ internal static class WebHost
         {
             var remote = Remote(ctx);
             var personal = remote && product?.PersonalRemote == true;
-            var gatewayOnly = settings.GatewayOnly || remote;
+            var interactiveRemote = !settings.GatewayOnly && InteractiveRemote(ctx);
+            var gatewayOnly = settings.GatewayOnly || (remote && !interactiveRemote);
             var catalog = models;
             var pending = !remote || RemoteAgents(ctx) ? catalog.Discover() : 0;
             var available = remote ? catalog.Options.Where(m => m.RemoteAvailable(ctx, settings))
                 .OrderByDescending(m => m.RemoteMachine(ctx)).ThenByDescending(m => m.ID == catalog.MachineDefault)
                 .ThenBy(m => m.Agent != null).ToArray() : [];
-            var selected = remote ? available.FirstOrDefault()?.ID : catalog.Default;
+            var selected = remote && !(interactiveRemote && available.Any(m => m.ID == catalog.Default))
+                ? available.FirstOrDefault()?.ID : catalog.Default;
             return new
             {
                 deepSeekAccount = !gatewayOnly && WorkspaceFiles.IsLocal(ctx),
                 pendingLocalModels = pending,
-                pendingHistory = !remote && !historyImport.IsCompleted,
+                pendingHistory = !gatewayOnly && !historyImport.IsCompleted,
                 runtime = "maf", hmr = !remote && hmr?.Active == true,
                 feedbackSupported = !gatewayOnly && WorkspaceFiles.IsLocal(ctx),
-                localPicker = settings.ShellToken != null && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
+                localPicker = settings.ShellToken != null && !remote && !gatewayOnly, theme = settings.HostTheme, settings.HostIntegration,
                 models = remote ? available.Select(m => (m with { Gateway = m.Agent == null, Login = null })
                     .Describe(false, remote: true)).ToArray() : catalog.List(),
                 defaultModel = selected, defaultEffort = selected == catalog.Default ? catalog.DefaultEffort : null,
-                channels = remote ? [] : catalog.Channels(), catalog.Notice, gatewayOnly,
+                channels = remote ? [] : catalog.Channels(), catalog.Notice, gatewayOnly, interactiveRemote,
                 team = remote ? null : product?.Features, settings.AllowAgentOrchestration,
-                fileRevealSupported = !remote && WorkspaceFiles.CanReveal(settings),
+                fileRevealSupported = !gatewayOnly && WorkspaceFiles.CanReveal(settings),
                 terminalSupported = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && !gatewayOnly,
                 workspaces = workspaces.List(), chats = ListChats(remote ? ctx : null),
                 personalRemote = personal, sharedRemote = SharedRemote(ctx), pinnedSessionIds = personal ? RemotePins(ctx) : null,
-                history = remote ? [] : history, plugins = settings.Plugins.Describe(), skills = WebCapabilities.LocalSkillAccess(settings, ctx),
+                history = gatewayOnly ? [] : history, plugins = settings.Plugins.Describe(), skills = WebCapabilities.LocalSkillAccess(settings, ctx),
                 mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
                     Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
             };
@@ -407,7 +413,7 @@ internal static class WebHost
         DeepSeekAccount.Register(app, settings, () => models);
         app.MapPost("/api/chats", (CreateChat input, HttpRequest request) =>
         {
-            if (Remote(request.HttpContext) && (input.History != null || input.Automation != null))
+            if (Remote(request.HttpContext) && !InteractiveRemote(request.HttpContext) && (input.History != null || input.Automation != null))
                 throw new UnauthorizedAccessException();
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
                 throw new ArgumentException("请选择有效工作区。");
@@ -428,10 +434,11 @@ internal static class WebHost
             else seed = input.History == null ? [] : old.Load(input.History).Items;
             var scope = settings.ChatScope(model, workspace.Path);
             var id = Guid.NewGuid().ToString();
-            var preset = input.UseDefaultPermission && !Remote(request.HttpContext) && !settings.GatewayOnly &&
+            var preset = input.UseDefaultPermission && (!Remote(request.HttpContext) || InteractiveRemote(request.HttpContext)) && !settings.GatewayOnly &&
                 !input.Preview && input.History == null && input.Automation == null
                 ? defaultPermission() ?? "workspace-write" : null;
-            var fullAccess = preset == WebChat.FullAccess && ModelSettings.AllowsFullAccess(model);
+            var fullAccess = preset == WebChat.FullAccess && (ModelSettings.AllowsFullAccess(model) ||
+                (model.Gateway && model.Agent == null && InteractiveRemote(request.HttpContext)));
             if (fullAccess)
             {
                 HostFeatures.Local(settings, request);
@@ -519,7 +526,7 @@ internal static class WebHost
                     return Results.Ok(new { unavailable = true });
                 var model = models.Get(doc.Model);
                 // Carry only the source session's confirmed local grant, never a remote tab grant or a global default.
-                var fullAccess = source.Permission == WebChat.FullAccess && !settings.GatewayOnly && !Remote(context) &&
+                var fullAccess = source.Permission == WebChat.FullAccess && !settings.GatewayOnly && (!Remote(context) || InteractiveRemote(context)) &&
                     WorkspaceFiles.IsLocal(context) && ModelSettings.AllowsFullAccess(model);
                 var readOnly = source.Permission != "workspace-write";
                 var scope = settings.ChatScope(model, doc.Workspace);
@@ -543,11 +550,11 @@ internal static class WebHost
         });
         app.MapPatch("/api/chats/{id}", (string id, EditChat edit, HttpContext ctx) =>
         {
-            return OpenChat(id).Edit(edit, remote: Remote(ctx));
+            return OpenChat(id).Edit(edit, remote: Remote(ctx) && !InteractiveRemote(ctx));
         });
         app.MapGet("/api/chats/{id}/commands", async (string id, bool? interactive, HttpContext ctx, CancellationToken token) =>
         {
-            if (Remote(ctx)) throw new UnauthorizedAccessException();
+            if (Remote(ctx) && !InteractiveRemote(ctx)) throw new UnauthorizedAccessException();
             WorkspaceFiles.Local(ctx);
             var doc = OpenChat(id).Document;
             ctx.Response.Headers.CacheControl = "no-store";
@@ -568,7 +575,7 @@ internal static class WebHost
         {
             var chat = OpenChat(id);
             var doc = chat.Document;
-            if (doc.DSHSource != null && !Remote(ctx) && !settings.GatewayOnly && !doc.Archived &&
+            if (doc.DSHSource != null && (!Remote(ctx) || InteractiveRemote(ctx)) && !settings.GatewayOnly && !doc.Archived &&
                 doc.Rounds.Count == 0 && chat.Continuation is not { Deleted: false } &&
                 transcripts.TryGetValue(id, out var entry) && doc.Updated == entry.Updated)
             {
@@ -607,6 +614,13 @@ internal static class WebHost
         app.MapPost("/api/chats/{id}/turns", async (string id, WebPrompt prompt, HttpRequest request, CancellationToken token) =>
         {
             var chat = OpenChat(id);
+            if (prompt.Mode == "steer" && prompt.SteerTurn is { } turn && Remote(request.HttpContext))
+            {
+                var item = prompt with { SteerTurn = null, Mode = null, RemoteDesktopAccess = RemoteAgents(request.HttpContext) };
+                if (!await chat.SteerRemoteAsync(turn, item, request, token))
+                    workspaces.Start(chat, item, models, request, turn);
+                return Results.Accepted(value: new { prompt.ID });
+            }
             // Keep the same authenticated model route and request identity as an ordinary turn.
             if (prompt.Mode is "compact-history" or "open-history")
             {
@@ -630,6 +644,7 @@ internal static class WebHost
             var item = new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission)
             {
                 LocalSkills = WebCapabilities.LocalSkillAccess(settings, request.HttpContext),
+                RemoteDesktopAccess = RemoteAgents(request.HttpContext),
                 LocalOrigin = !Remote(request.HttpContext) && WorkspaceFiles.IsLocal(request.HttpContext)
             };
             // DSH's foreground gesture becomes a follow-up only on a definite miss.

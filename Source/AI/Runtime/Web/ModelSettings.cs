@@ -92,7 +92,7 @@ internal static class ModelSettings
                 {
                     HostFeatures.Local(settings, request);
                     WorkspaceFiles.Local(request.HttpContext);
-                    if (WebHost.Remote(request.HttpContext) || !update.ConfirmFullAccess) throw new UnauthorizedAccessException();
+                    if (!update.ConfirmFullAccess) throw new UnauthorizedAccessException();
                 }
             }
             lock (gate)
@@ -141,13 +141,14 @@ internal static class ModelSettings
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
                 if (input.Permission != null && model.Agent?.Protocol is "ag-ui")
                     throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
-                var fullAllowed = AllowsFullAccess(model);
+                var fullAllowed = AllowsFullAccess(model) || (model.Gateway && model.Agent == null &&
+                    !settings.GatewayOnly && WebHost.CanAccessFullChat(request.HttpContext));
                 var full = input.Permission == WebChat.FullAccess ||
                     (input.Permission == null && chat.Permission == WebChat.FullAccess && fullAllowed);
-                var sharedFull = full && WebHost.SharedRemote(request.HttpContext);
+                var sharedFull = full && WebHost.SharedRemote(request.HttpContext) && !WebHost.InteractiveRemote(request.HttpContext) && chat.Permission != WebChat.FullAccess;
                 if (chat.Active && chat.Permission == WebChat.FullAccess && (!full || sharedFull))
                     throw new InvalidOperationException("目标模型不支持保留本轮完全权限，请在本轮结束后切换。");
-                if ((full || chat.Permission == WebChat.FullAccess) && !sharedFull && !WebHost.PersonalRemote(request.HttpContext))
+                if ((full || chat.Permission == WebChat.FullAccess) && !sharedFull && !WebHost.CanAccessFullChat(request.HttpContext))
                     HostFeatures.Local(settings, request);
                 if (input.Permission == WebChat.FullAccess && (!input.ConfirmFullAccess || !fullAllowed))
                     throw new UnauthorizedAccessException();

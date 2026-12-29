@@ -101,7 +101,7 @@ internal sealed class WebTerminals
             lock (chat.Sync)
             {
                 var doc = chat.Document;
-                if (doc.Archived || doc.Deleted || chat.Permission != WebChat.FullAccess ||
+                if (doc.Archived || doc.Deleted || chat.RequestPermission(context.Request) != WebChat.FullAccess ||
                     !workspaces.List().Any(w => w.Path == doc.Workspace)) throw new UnauthorizedAccessException();
                 return chat.Terminals.Invoke(method, input, doc.Workspace, token);
             }

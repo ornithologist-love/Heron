@@ -71,7 +71,7 @@ Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 
 
 Web 服务开启桌面桥接需要宿主控制令牌，并关闭独占网关模式。[Bridge](../../Runtime/Bridge.cs) 在 stdout 发送 `{ kind, id, data }` 请求，宿主通过 stdin 按整数 `id` 返回结果。`done` 表示结束，`error` 表示失败。
 
-- `desktopTools` 通过 `AIProductOptions.DesktopTools` 获取工具和调用回调。本机交互主 Agent 每轮按角色过滤，通过 `tool_search` 发现工具。调用使用会话工作区和本轮注册 ID，写操作需要审批。远程请求、定时任务和子 Agent 无此入口。
+- `desktopTools` 通过 `AIProductOptions.DesktopTools` 获取工具和调用回调。交互主 Agent 每轮按角色过滤，默认通过 `tool_search` 发现，`AlwaysVisible` 工具直接可见。[获准的远程回合](#远程交互权限)还需插件声明 `AllowRemote`。工具在目标桌面执行，沿用工作区、实例和写入审批。定时任务与子 Agent 无权调用远程桌面工具。
 - `desktopAutomation` 通过 `AIProductOptions.DesktopAutomation` 显式启用。[AIChatTemplate](../../../ClientFramework/Desktop.AI/AIChatTemplate.cs) 将请求交给宿主的 Pregel 自动化实例，处理会话归档事件并暂停关联计划。
 
 ### H3.3 外部浏览器与授权窗口
@@ -235,7 +235,18 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 非独占网关模式在模型选择器和「设置 → Agent 工具」列出已发现的 Codex、Cursor、Antigravity 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。Cursor 与 Codex 的选择器默认只列出推荐模型；搜索或关闭该过滤后才展开其余路由。
 
+#### 远程交互权限
+
 远程请求由宿主的 `IWebProduct.CanUseRemoteAgents` 逐次授权，默认拒绝。获准后可列出和操作目标机的 Codex 与 ACP。AG-UI 仅供本机使用。浏览器按模型 ID 选择已登记的执行器，命令、登录和凭据留在目标机。
+
+[WebHost.InteractiveRemote](../../Runtime/Web/WebHost.cs) 要求请求属于个人或共享远程入口，且已获上述授权。[WebChat](../../Runtime/Web/WebChat.cs) 还按回合检查能力。
+
+| 能力 | 远程使用条件 |
+| --- | --- |
+| 目标机个人技能、连接器目录与检查 | 已授权的交互请求，非独占网关。登录另需通过来源检查。定时任务不加载个人技能 |
+| 目标机桌面工具 | 非独占网关的可写交互回合，整批输入均获授权。另受[桌面插件工具](#桌面插件工具)的角色和插件声明限制 |
+| Agent 角色编辑与会话反馈 | 仅本机入口可用 |
+| 队列与插话 | 见[回合处理规则](ARCHITECTURE.md#web-插话与排队)。桌面授权不随会话保存 |
 
 #### 发现与命令
 

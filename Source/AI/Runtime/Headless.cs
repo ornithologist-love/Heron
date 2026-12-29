@@ -185,6 +185,7 @@ internal static class RuntimeTools
         if (browser)
         {
             mcp.Exposure = new ToolExposure { Scheduled = config?.Scheduled == true };
+            mcp.Exposure.Show(mcp.DirectDesktop);
             tools.Add(mcp.Exposure.SearchTool);
         }
     }

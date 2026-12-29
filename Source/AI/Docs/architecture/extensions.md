@@ -48,7 +48,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ### 技能与工具
 
-MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。仅本机交互回合还可读取当前用户的 `.agents/skills`、`.claude/skills`、`.codex/skills`。按名称去重，个人版本优先，源文件保持不变。
+MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互和[获准的远程交互](HOST-INTEGRATION.md#远程交互权限)还可读取目标机用户的 `.agents/skills`、`.claude/skills`、`.codex/skills`。按名称去重，个人版本优先，源文件保持不变。
 
 连接器技能页、MAF 的 `/skills` 和模型共用目录。选择技能只替换草稿中的命令标记。只读技能工具可自动批准，写入和 Shell 仍受会话授权限制。Web Agent 的 `tool_search` 见[工作区工具与发现](ARCHITECTURE.md#工作区工具与发现)。
 
@@ -81,7 +81,7 @@ MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。仅本机交�
 
 Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大小写，重名时依次优先采用**宿主配置、已启用的自定义服务、已启用包的服务**。插件之间重复声明服务名会被拒绝。合并后按协议、主机与端口过滤宿主保留地址，回环主机按同一主机处理。
 
-- [WebCapabilities](../../Runtime/Web/WebCapabilities.cs) 仅对已认证的本机请求开放目录、连接检测、自定义服务管理和 OAuth。浏览目录不启动进程或发起授权。显式检测只接受已启用的服务名，成功后返回工具名。
+- [WebCapabilities](../../Runtime/Web/WebCapabilities.cs) 对目录、连接检测、自定义服务管理和 OAuth 执行交互权限检查。浏览目录不启动进程或发起授权。显式检测只接受已启用的服务名，成功后返回工具名。
 - 目录返回显示信息和状态。自定义服务最多展示协议、主机和端口。完整地址、命令、参数、环境变量、凭据和回调参数不进入目录响应。
 - 自定义服务初始停用，支持 `streamable-http` 和 `sse`。地址限 HTTPS 或回环 HTTP，禁止内嵌账号、查询和片段。新增和启用时检查重名及保留地址。可信本机命令通过宿主 MCP 配置提供。
 - 可信宿主或随包 MCP 配置可给无需鉴权的可选回环 `streamable-http` 服务设置 `keepAlive: true`。非独占网关的 Web 宿主在后台连接和探活，失败后退避重试；回合与连接器共用已建立的连接，离线不阻塞回合，也不重放已发出的工具调用。停用包、配置变更或宿主退出会释放离开的连接。个人插件和自定义服务不能启用后台连接。

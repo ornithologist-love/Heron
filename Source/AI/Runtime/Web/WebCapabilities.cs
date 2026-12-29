@@ -338,6 +338,7 @@ internal static class WebCapabilities
     internal static bool LocalSkillAccess(WebSettings settings, HttpContext context)
     {
         var headers = context.Request.Headers;
+        if (WebHost.InteractiveRemote(context)) return !settings.GatewayOnly;
         return !settings.GatewayOnly && !WebHost.Remote(context) &&
             context.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
             !headers.ContainsKey("Forwarded") && !headers.ContainsKey("X-Forwarded-For") &&

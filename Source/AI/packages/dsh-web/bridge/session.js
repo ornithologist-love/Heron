@@ -613,7 +613,10 @@ export function installSessions(ctx, host) {
       if (receipt?.sessionId !== sessionId) throw Error('附件已失效，请重新选择。')
       return { ...await attachment(receipt.file), width: receipt.ref.width, height: receipt.ref.height }
     }))
-    if (chat.active && mode === 'steer' && chat.canSteer !== false)
+    const external = host.info.models.find(m => m.id === chat.model)?.externalProtocol
+    if (chat.active && mode === 'steer' && (host.info.sharedRemote || host.info.personalRemote) && !external)
+      await api(path, { id: requestId, text, files, mode, permission, steerTurn: chat.active }, 'POST', signal)
+    else if (chat.active && mode === 'steer' && chat.canSteer !== false)
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
         permission, queueIfClosed: true }, 'POST', signal)
     else

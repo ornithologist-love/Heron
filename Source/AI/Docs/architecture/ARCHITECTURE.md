@@ -57,7 +57,8 @@ Codex 和 ACP 接收 UTF-8 文档及图片，ACP 图片要求对端声明图片�
 ### 工作区工具与发现
 
 - 前台 MAF 用 `exec_command` 读取、检索和执行命令，用 `apply_patch` 修改文本。无 Shell 权限的只读角色使用 `read`、`read_lines`、`ls` 和 `grep`。
-- [WorkspaceImage](../../Runtime/WorkspaceImage.cs) 为 Windows 和 Linux 的图片模型提供 `view_image`。支持 PNG、JPEG、GIF 和 WebP，每步最多 8 张、共 8 MiB。路径限工作区和附加目录。图片只随下一次推理发送。工具记录保留元数据，预览走会话附件。
+- [WorkspaceImage](../../Runtime/WorkspaceImage.cs) 为 Windows 和 Linux 的图片模型提供 `view_image`。支持 PNG、JPEG、GIF 和 WebP，每步最多 8 张、共 8 MiB。默认在工作区和附加目录内读取，完全权限交互主会话可读取目标机其他本地图片。工具记录只存元数据，预览走会话附件。
+- 普通会话只在下一次推理附图。启用桌面工具时，本轮保留最近一张。紧接的下一轮若模型选择与权限不变、无新附件且上轮成功完成，可复用上轮画面。进程缓存上限 16 MiB，五分钟过期。
 
 连接器的「管理工具」按 MCP 服务名和工具原名保存用户偏好。配置位于 `<stateDir>/maf/web/mcp-tools.json`，记录新增工具默认开关和例外名称，独立于插件包和登录凭据。管理页可查询完整清单。桌面会话与同一配置目录的交互式无头运行时在工具发现、发布和调用时执行过滤，常驻连接无需重连。已发出的调用不会被撤销。
 
@@ -81,7 +82,9 @@ MAF 通过 `MessageInjectingChatClient` 将插话送到指定 Agent 的下一次
 
 外部 Agent 只接受其协议明确支持的插话。前台输入与回合结束竞争时，只有确认未被处理且原回合、权限仍匹配，才能转为跟进。回执不明确时不会自动重发，子 Agent 的定向消息不会转给父会话。
 
-自动出队按下一轮设置运行。整批消息均由本机交互入口接收时，才保留本机执行目标和桌面工具。排队消息不携带原 HTTP 请求和网关授权。
+[本机与远程交互](HOST-INTEGRATION.md#远程交互权限)分别判断执行目标。自动出队时，本机能力要求整批输入都来自本机。远程可写回合要求每条输入均获目标机授权，桌面授权不写入历史。
+
+远程交互消息排队时，[WebChat](../../Runtime/Web/WebChat.cs) 在内存中为消息 ID 保留已授权的模型连接。自动出队时核对队首连接和模型，模型已变更时保留队列并提示重发。回合结束时释放未使用的连接。重启只保留消息，不能复用旧连接。远程 MAF 插话用 `steerTurn` 绑定活动回合并复核权限。
 
 会话定时任务支持新建和续接 Codex、ACP 会话。任务按自身配置使用只读或工作区写入权限，受会话只读限制。外部 Agent 请求交互授权时自动拒绝，不等待前台确认。
 
@@ -97,7 +100,7 @@ Web 新建 MAF 会话默认使用单体模式。宿主通过 `allowAgentOrchestr
 
 本地「Agent 编排」默认跟随主会话模型与工作区授权。用户可指定普通子任务模型、并行请求数和只读上限，设置在下一轮本地交互编排生效。宿主配置的 `HERON_MAF_MAX_CONCURRENCY` 优先于界面设置。显式指定的子任务模型不可用时，返回失败并保留主会话。外部主会话继续使用自身执行器。
 
-可用角色含 `implementer` 时，`Spawn(task)` 默认选它。本机交互编排可用 `ListAgentTargets` 查询已登记的模型及 Codex、ACP 执行器。`Spawn` 可选一个目标，`Fanout` 和 `GroupChat` 可按席位选择。仅获准的内置角色使用这些目标。匹配不唯一需澄清，不可用时返回失败，主会话和全局设置保持不变。子图记录目标，结果记录实际渠道、模型或执行器。
+可用角色含 `implementer` 时，`Spawn(task)` 默认选它。具有目标机执行权限的交互编排可用 `ListAgentTargets` 查询已登记的模型及 Codex、ACP 执行器。`Spawn` 可选一个目标，`Fanout` 和 `GroupChat` 可按席位选择。仅获准的内置角色使用这些目标。匹配不唯一需澄清，不可用时返回失败，主会话和全局设置保持不变。子图记录目标，结果记录实际渠道、模型或执行器。
 
 `Handoff` 只把近期对话文本作为背景，以交接任务为当前指令。原生 CLI 在同一执行器创建接管线程，得到有效答复后才停止旧线程的推理。提交时保存接管方答案、负责人和线程，失败则保留原负责人。内置角色可交还 `manager`。
 
@@ -107,7 +110,7 @@ Web 新建 MAF 会话默认使用单体模式。宿主通过 `allowAgentOrchestr
 
 `AgentDefinition` 定义谁接任务、用哪个执行器、能做什么、任务结束后保留什么。定义可复用，每次派发都有独立的运行 ID、上下文和用量。稳定名称 `name` 用于委派，`displayName` 和 `description` 让负责人按用途选择，`avatar` 为展示元数据。完整指令只交给执行者。
 
-本机交互式 MAF 负责人可从本轮允许的目标中选择已注册渠道。可信定义用 `execution.provider` 和顶层 `model` 指定渠道和模型，或用 `execution.external` 指定已注册 Codex / ACP 执行器 ID。两种绑定互斥。匹配不唯一、远程请求或定时任务不提供显式绑定。定义不接收命令或凭据。`execution.reasoningEffort` 可指定推理强度。外部执行器自管工具，不接受 MAF 工具、技能和委派清单。
+交互式 MAF 负责人可从本轮允许的目标中选择已注册渠道。可信定义用 `execution.provider` 和顶层 `model` 指定渠道和模型，或用 `execution.external` 指定已注册 Codex / ACP 执行器 ID。两种绑定互斥。匹配不唯一、未获得执行授权或处于定时任务时不提供显式绑定。定义不接收命令或凭据。`execution.reasoningEffort` 可指定推理强度。外部执行器自管工具，不接受 MAF 工具、技能和委派清单。
 
 `lifetime` 默认 Persistent，Ephemeral 完成后不保存可续跑的子会话。显式绑定和临时 Agent 不接管主会话。续跑只展示执行路线匹配的持久快照。受信任自定义负责人可用 `delegates` 指定交接后允许派发的名称，空数组关闭委派。子任务仍只有一层。
 
@@ -193,7 +196,7 @@ Web 中 `/compact` 和上下文用量面板发起的是同一个手动压缩命�
 
 交互模式下，`HERON_MAF_MCP_CONFIG` 指向工作区外的可信配置文件。支持 Heron 产品清单的 `mcpServers` 对象与 MCP Manager 的 `servers` 数组。每回合由前台 Agent 并行连接启用的服务，结束时释放。stdio 服务是受信任的宿主进程，启动无需模型调用，不受 Shell 的 MXC 约束。子进程只接收必要的系统变量和显式配置的 `env`。HTTP 支持 HTTPS 或回环 HTTP、静态请求头、Bearer、OAuth 与 SSE。可选服务启动失败时隔离故障，声明 `failOnStartupError` 的服务失败则中断回合。单地址入口 `HERON_MAF_MCP_URL` 与配置文件互斥。
 
-可信 stdio 服务声明 `localWorkspaceOnly: true` 时，[MCPHost](../../Runtime/MCPHost.cs) 只在宿主提供工作区的情况下启动它。本机交互式 MAF 回合传入当前工作区，显式连接器检查传入宿主默认工作区。`HERON_MCP_WORKSPACE` 使用该绝对路径，覆盖配置同名变量。远程、无头、定时与外部执行器不启动此类服务。服务自行限制可见内容。
+可信 stdio 服务声明 `localWorkspaceOnly: true` 时，[MCPHost](../../Runtime/MCPHost.cs) 只在宿主提供工作区的情况下启动它。允许使用目标机 Agent 的交互式 MAF 回合传入当前工作区，显式连接器检查传入宿主默认工作区。`HERON_MCP_WORKSPACE` 使用该绝对路径，覆盖配置同名变量。无头、定时与外部执行器不启动此类服务。服务自行限制可见内容。
 
 多服务工具名为 `mcp__服务名__工具名`。收到 `notifications/tools/list_changed` 时标记目录失效，在下次推理前刷新模型可见工具和 MAF 调用表。失效版本不能继续执行，新工具仍需逐次审批。Web、ACP 服务端和自动化共用 .NET MCP Host。
 

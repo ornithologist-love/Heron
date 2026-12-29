@@ -61,4 +61,4 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 Web 宿主从配置 `modelGatewayUrl` 或环境变量 `HERON_AI_MODEL_GATEWAY_URL` 读取网关地址。地址限制与普通模型相同，路径须以 `/api/model-gateway/` 结尾。默认使用独占网关，设置 `modelGatewayMode: "remote"` 后仅远程回合使用网关，本机保留普通模型、账号渠道和外部 Agent。
 
-网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。[排队消息](../architecture/ARCHITECTURE.md#web-插话与排队)不保留原请求授权。无头自动化使用自己的服务凭据。
+网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。[排队消息](../architecture/ARCHITECTURE.md#web-插话与排队)的连接仅留在内存。无头自动化使用自己的服务凭据。
