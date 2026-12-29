@@ -21,7 +21,6 @@
     <PackageReference Include="Avalonia" ExcludeAssets="runtime" />
     <PackageReference Include="Avalonia.Controls.DataGrid" ExcludeAssets="runtime" />
     <PackageReference Include="FluentIcons.Avalonia" ExcludeAssets="runtime" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" ExcludeAssets="runtime" />
   </ItemGroup>
   <!-- The Gallery views compile into the plugin, so the page needs no standalone executable or desktop runtime. -->
   <PropertyGroup>

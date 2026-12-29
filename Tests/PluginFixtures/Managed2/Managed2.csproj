@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>Heron.ClientFramework.PluginProbe.Managed</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading></PropertyGroup><ItemGroup>
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>Heron.ClientFramework.PluginProbe.Managed</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading></PropertyGroup><ItemGroup>
 <ProjectReference Include="../Contracts/Heron.ClientFramework.PluginProbe.Contracts.csproj" Private="false" />
 <ProjectReference Include="../Private2/Private2.csproj" />
 <Compile Include="../ManagedProbe.cs" Link="ManagedProbe.cs" />

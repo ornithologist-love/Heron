@@ -12,7 +12,7 @@ covers: [Runtime, Runtime/Web/HistoryImport.cs, packages/dsh-web, packages/agent
 ```text
 浏览器 / WebView2
    │  HTTP + SSE，127.0.0.1
-Heron.AI.MAF --web（ASP.NET Core 10）
+Heron.AI.MAF --web（ASP.NET Core 11）
    ├─ WebChat / BrowserRun → MAF Harness → Microsoft.Extensions.AI.OpenAI
    ├─ Heron.AI.Workflow → Heron.Pregel → 动态子图
    └─ MAF 工具和审批、MCP .NET SDK、Microsoft.Mxc.Sdk
@@ -24,7 +24,7 @@ Heron.AI.MAF --web（ASP.NET Core 10）
 
 Web 服务使用动态端口时，直接保留 Kestrel 已绑定且可供浏览器访问的回环套接字，避开特权端口与 [Fetch 禁用端口](https://fetch.spec.whatwg.org/#port-blocking)。显式指定的监听端口保持不变。
 
-Windows x64 包自带 .NET 和 ASP.NET Core 10。Facade 和自动化宿主运行 `AIHost/HeronAI.exe`，也可用 `dotnet AIHost/Heron.AI.MAF.dll`。Web 服务独占状态目录写锁，使用独立的浏览器令牌和宿主传入的工作区控制令牌，按[就绪协议](HOST-INTEGRATION.md#h3-就绪协议)报告地址与能力。
+Windows x64 包自带 .NET 和 ASP.NET Core 11。Facade 和自动化宿主运行 `AIHost/HeronAI.exe`，也可用 `dotnet AIHost/Heron.AI.MAF.dll`。Web 服务独占状态目录写锁，使用独立的浏览器令牌和宿主传入的工作区控制令牌，按[就绪协议](HOST-INTEGRATION.md#h3-就绪协议)报告地址与能力。
 
 同一程序按参数提供 Web、无头推理、ACP、自动化和插件管理。[运行时项目](../../Runtime/Heron.AI.csproj)直接引用同仓的 Heron.Pregel。[构建脚本](../../scripts/build.mjs) 将[随包清单与组件](extensions.md#发行方内容)写入 `<输出目录>/AIHost/`。启动时按清单、个人安装目录和启停选择生成工具与技能目录。
 

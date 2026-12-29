@@ -55,7 +55,7 @@ public sealed record PluginBuildPlan(PluginEditionLock Lock, string[] Projects)
     }
 
     public static string OutputDirectory(string source, string configuration) =>
-        Path.Combine(source, "bin", configuration, "net10.0");
+        Path.Combine(source, "bin", configuration, "net11.0");
 
     public static IEnumerable<PluginPackage> BuiltPackages(PluginEdition edition, IEnumerable<string> directories,
         string configuration, IReadOnlyCollection<PluginPackage> external)

@@ -1,6 +1,6 @@
 <Project>
   <!-- Binary baseline for host_api 5 plugins, independent of the desktop executable. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
 </Project>

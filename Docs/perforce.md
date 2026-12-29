@@ -5,7 +5,7 @@ covers: [Source/Perforce/**]
 
 # Heron.Perforce
 
-`Heron.Perforce` 是独立的 .NET 10 传输与会话池库，按需引入 `p4api.net` 原生依赖。宿主通过 `P4Logging.LoggerFactory` 或构造参数提供日志。
+`Heron.Perforce` 是独立的 .NET 11 传输与会话池库，按需引入 `p4api.net` 原生依赖。宿主通过 `P4Logging.LoggerFactory` 或构造参数提供日志。
 
 <a id="session-pool"></a>
 

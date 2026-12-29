@@ -656,7 +656,8 @@ test('local shell jobs survive turns, expose live output and cancel without open
   assert.doesNotMatch(seen[4].messages.at(-1).content, /window=0:pear/)
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md (optional recorded checkout evidence)
+// Anchor: Docs/architecture/ARCHITECTURE.md
+// Optional recorded checkout evidence.
 test('checkout evidence records the turn branch, never invents one for non-Git', webOptions, async t => {
   const { chat, call, workspace, until } = await webFixture(t, () => 'verified', { orchestrate: false })
   async function send() {

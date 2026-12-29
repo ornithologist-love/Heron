@@ -13,7 +13,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../Core/Heron.Core.csproj" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="p4api.net" />
   </ItemGroup>
 

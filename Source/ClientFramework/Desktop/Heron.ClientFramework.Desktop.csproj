@@ -32,7 +32,7 @@
     <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" />
     <!-- Package consumers need the same runtime closure as source consumers. -->
     <None Include="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll"
-          Pack="true" PackagePath="lib/net10.0/" Visible="false" />
+          Pack="true" PackagePath="lib/net11.0/" Visible="false" />
     <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt"
           Pack="true" PackagePath="licenses/Microsoft.Web.WebView2.LICENSE.txt" Visible="false" />
   </ItemGroup>

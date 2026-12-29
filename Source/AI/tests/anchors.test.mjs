@@ -21,7 +21,7 @@ function testFiles(directory, found = []) {
 }
 
 test('every first-party test file is anchored to an existing document', () => {
-  const files = ['packages', 'tests', 'tools', 'connectors'].flatMap(dir => testFiles(path.join(root, dir)))
+  const files = ['packages', 'tests', 'tools'].flatMap(dir => testFiles(path.join(root, dir)))
   assert.ok(files.length > 1, 'first-party tests were not found')
   const problems = []
   for (const file of files) {

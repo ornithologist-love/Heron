@@ -15,19 +15,21 @@ const web = path.join(root, 'packages/dsh-web')
 const args = process.argv.slice(2)
 const options = new Map(), pluginDirectories = []
 for (let i = 0; i < args.length; i += 2) {
-  if (!['--output', '--bundle-plugin', '--bundle-manifest', '--target-platform'].includes(args[i]) || !args[i + 1]) throw Error('Usage: build.mjs [--output <app>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directory>...] [--target-platform win32|darwin|linux]')
+  if (!['--output', '--web-output', '--bundle-plugin', '--bundle-manifest', '--target-platform'].includes(args[i]) || !args[i + 1]) throw Error('Usage: build.mjs [--output <app> | --web-output <directory>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directory>...] [--target-platform win32|darwin|linux]')
   if (args[i] === '--bundle-plugin') pluginDirectories.push(args[i + 1])
   else {
     if (options.has(args[i])) throw Error('Duplicate build option: ' + args[i])
     options.set(args[i], args[i + 1])
   }
 }
+const webOnly = options.has('--web-output')
+if (webOnly && options.has('--output')) throw Error('Choose --output or --web-output, not both')
 const targetPlatform = options.get('--target-platform')
 const bundle = pluginBundleInputs(options.get('--bundle-manifest'), pluginDirectories, { targetPlatform })
 const bundledPlugins = bundle.directories
 const builtInAgentPlugins = ['linear-connector', 'notion-connector'].map(name => path.join(root, 'packages/agent-plugins', name))
-const mcpBuildInputs = readMcpBuildInputs(bundledPlugins, bundle.mcpSecretsFile, bundle.selections)
-const output = path.resolve(options.get('--output') ?? path.join(root, 'dist/app'))
+const mcpBuildInputs = webOnly ? null : readMcpBuildInputs(bundledPlugins, bundle.mcpSecretsFile, bundle.selections)
+const output = path.resolve(options.get('--web-output') ?? options.get('--output') ?? path.join(root, 'dist/app'))
 const host = path.join(output, 'AIHost')
 const cache = path.join(root, '.cache')
 if (process.platform === 'win32') {
@@ -63,7 +65,7 @@ async function fingerprint(files) {
 // Explicit bundled plugins can inject private, environment-dependent build inputs.
 // Their release pipeline verifies the versioned package before reusing it.
 const runtimeInputs = () => payloadInputs(root)
-const component = bundledPlugins.length || bundle.agentDirectories.length
+const component = webOnly || bundledPlugins.length || bundle.agentDirectories.length
   ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v2:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
 if (component?.reusable) process.exit(0)
 await fs.mkdir(cache, { recursive: true })
@@ -117,7 +119,6 @@ async function packAgent(directory) {
 }
 async function packContent(directory) {
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'))
-  const target = await pluginDirectory(manifest.name)
   const selection = bundle.selections.get(directory)
   const { content = {}, managed = {}, skills } = manifest.heronAI
   if (!Object.keys(content).length && !skills && !managed.entrypoints?.length)
@@ -148,6 +149,8 @@ async function packContent(directory) {
     if (!within(await fs.realpath(directory), image)) throw Error('Invalid Web logo')
     brand = { label, image, title: '' }
   }
+  if (webOnly) return
+  const target = await pluginDirectory(manifest.name)
   const entrypoints = managed.entrypoints ?? []
   if (entrypoints.some(id => id !== 'automation' || plugins.some(p => p.entrypoints?.includes(id))))
     throw Error('Unsupported or duplicate managed entry point in ' + manifest.name)
@@ -183,18 +186,7 @@ async function packContent(directory) {
   dropExcludedLinks(target, selection)
   plugins.push({ name: manifest.name, version: manifest.version, kind: 'content', entrypoints })
 }
-try {
-  for (const directory of bundledPlugins) await packContent(directory)
-  const runtimeTitle = brand?.label ?? 'HeronAI'
-  if (!/^[\p{L}\p{N} ._-]+$/u.test(runtimeTitle)) throw Error('Invalid runtime product name')
-  const hostArgs = (targetPlatform ?? process.platform) === 'win32'
-    ? ['--runtime', 'win-x64', '--self-contained', 'true', '-p:UseAppHost=true', '-p:RuntimeProductName=' + runtimeTitle] : []
-  if (hostArgs.length && process.env.HERON_AI_RUNTIME_VERSION)
-    hostArgs.push('-p:RuntimeFrameworkVersion=' + process.env.HERON_AI_RUNTIME_VERSION)
-  run('dotnet', ['publish', 'Runtime/Heron.AI.csproj', '-c', 'Release', ...hostArgs,
-    '--nologo', '-o', runtime])
-  if ((targetPlatform ?? process.platform) === 'win32')
-    await fs.rename(path.join(runtime, 'Heron.AI.MAF.exe'), path.join(runtime, 'HeronAI.exe'))
+async function packWeb() {
   const www = path.join(runtime, 'wwwroot')
   const profile = brand ?? { label: 'Heron', image: path.join(web, 'assets/runtime-logo.png'), title: 'Heron' }
   await fs.mkdir(www, { recursive: true })
@@ -218,6 +210,28 @@ try {
     monochrome: false, title: profile.title, subtitle: '', heroMarkSize: 84, tokens: null, language: null }, icons)
   await fs.appendFile(path.join(www, 'assets/licenses.txt'), '\n\nModel logos / LICENSE.lobe-icons\n' + await fs.readFile(path.join(logos, 'LICENSE.lobe-icons'), 'utf8'))
   await fs.copyFile(path.join(root, 'packages/dsh-web/LICENSE'), path.join(www, 'DSH-LICENSE.txt'))
+}
+async function mirror(source, destination) {
+  await fs.mkdir(destination, {recursive: true})
+  if (process.platform === 'win32') run('robocopy', [source, destination, '/MIR', '/XJ', '/NC', '/NS', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'],
+    root, [0,1,2,3,4,5,6,7])
+  else {
+    await fs.rm(destination, { recursive: true })
+    await fs.cp(source, destination, { recursive: true })
+  }
+}
+async function packHost() {
+  const runtimeTitle = brand?.label ?? 'HeronAI'
+  if (!/^[\p{L}\p{N} ._-]+$/u.test(runtimeTitle)) throw Error('Invalid runtime product name')
+  const hostArgs = (targetPlatform ?? process.platform) === 'win32'
+    ? ['--runtime', 'win-x64', '--self-contained', 'true', '-p:UseAppHost=true', '-p:RuntimeProductName=' + runtimeTitle] : []
+  if (hostArgs.length && process.env.HERON_AI_RUNTIME_VERSION)
+    hostArgs.push('-p:RuntimeFrameworkVersion=' + process.env.HERON_AI_RUNTIME_VERSION)
+  run('dotnet', ['publish', 'Runtime/Heron.AI.csproj', '-c', 'Release', ...hostArgs,
+    '--nologo', '-o', runtime])
+  if ((targetPlatform ?? process.platform) === 'win32')
+    await fs.rename(path.join(runtime, 'Heron.AI.MAF.exe'), path.join(runtime, 'HeronAI.exe'))
+  await packWeb()
   for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md'])
     await fs.copyFile(path.join(root, file), path.join(stage, file))
   await json(path.join(stage, 'package.json'), { name: workspace.name, version: workspace.version })
@@ -239,16 +253,21 @@ try {
         !(await exists(path.join(host, 'main.mjs')))) throw Error('Unexpected Node directory in build output')
     await fs.rm(oldNode, { recursive: true })
   }
-  await fs.mkdir(host, {recursive: true})
-  if (process.platform === 'win32') run('robocopy', [stage, host, '/MIR', '/XJ', '/NC', '/NS', '/R:2', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'],
-    root, [0,1,2,3,4,5,6,7])
-  else {
-    await fs.rm(host, { recursive: true })
-    await fs.cp(stage, host, { recursive: true })
-  }
+  await mirror(stage, host)
   verify(output)
+}
+try {
+  for (const directory of bundledPlugins) await packContent(directory)
+  if (webOnly) {
+    const target = path.join(output, 'wwwroot')
+    if (await exists(target) && ((await fs.lstat(target)).isSymbolicLink() ||
+        (await fs.readdir(target)).length && !(await exists(path.join(target, 'dsh-boot.js')))))
+      throw Error('Not a DSH Web output directory')
+    await packWeb()
+    await mirror(path.join(stage, 'wwwroot'), target)
+  } else await packHost()
 } finally {
   await fs.rm(stage, { recursive: true, force: true })
 }
 component?.commit()
-console.log('Heron.AI product ready: ' + output)
+console.log((webOnly ? 'DSH Web ready: ' : 'Heron.AI product ready: ') + output)

@@ -160,10 +160,10 @@ public sealed class PackWorkflowTests
             using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
             if (desktop)
             {
-                CreateEntry("lib/net10.0/Microsoft.Web.WebView2.Core.dll");
+                CreateEntry("lib/net11.0/Microsoft.Web.WebView2.Core.dll");
                 CreateEntry("licenses/Microsoft.Web.WebView2.LICENSE.txt");
             }
-            if (desktopAI) CreateEntry("lib/net10.0/HeronAI.Facade.dll");
+            if (desktopAI) CreateEntry("lib/net11.0/HeronAI.Facade.dll");
             using var writer = new StreamWriter(CreateEntry("payload.txt").Open());
             writer.Write(payload);
 
