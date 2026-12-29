@@ -5,7 +5,7 @@ covers: [Source/Core/**]
 
 # Heron.Core
 
-`Heron.Core` 是仅依赖 .NET 8 基础类库的公共库。桌面、服务端、CLI 和插件共用基础能力，产品目录定位和业务配置由接入方提供。
+`Heron.Core` 是仅依赖 .NET 10 基础类库的公共库。桌面、服务端、CLI 和插件共用基础能力，产品目录定位和业务配置由接入方提供。
 
 <a id="scope"></a>
 

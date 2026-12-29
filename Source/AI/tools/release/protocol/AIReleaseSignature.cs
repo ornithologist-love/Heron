@@ -16,7 +16,7 @@ public static class AIReleaseSignature
     public static void Verify(AIRelease release, string trustedThumbprint)
     {
         if (string.IsNullOrEmpty(release.Signature) || string.IsNullOrEmpty(release.SigningCertificate)) throw new InvalidDataException("AI 发布包缺少企业签名");
-        using var certificate = new X509Certificate2(Convert.FromBase64String(release.SigningCertificate));
+        using var certificate = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(release.SigningCertificate));
         if (!certificate.Thumbprint.Equals(trustedThumbprint, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("AI 发布签名与 HERON_AI 发布者不匹配");
         using var rsa = certificate.GetRSAPublicKey();
         if (rsa == null || !rsa.VerifyData(Data(release), Convert.FromBase64String(release.Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) throw new InvalidDataException("AI 发布签名验证失败");

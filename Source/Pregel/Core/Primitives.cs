@@ -180,8 +180,15 @@ internal static class PregelTypeIdentity
         @"(?<![\w.])(?<type>(?<namespace>Heron\.Pregel\.(?:Tooling|Scripting))\.[\w.+`]+(?:\[[,*]*\])*), Heron\.Pregel(?:\.Automation)?(?=, Version=)",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    // Persist the original CoreLib identity in graph fingerprints, including nested generic arguments.
+    private static readonly string CoreLibrary = typeof(object).Assembly.FullName!;
+    private static readonly string PersistedCoreLibrary = new System.Reflection.AssemblyName(CoreLibrary)
+    {
+        Version = new Version(8, 0, 0, 0)
+    }.FullName;
+
     public static string Normalize(string name) => PregelIdentity.Apply(MovedAssembly.Replace(
-        ScriptAssembly.Replace(name, "Pregel.Script"), "${type}, ${namespace}"));
+        ScriptAssembly.Replace(name.Replace(CoreLibrary, PersistedCoreLibrary, StringComparison.Ordinal), "Pregel.Script"), "${type}, ${namespace}"));
     public static string Qualified(Type type) => Normalize(type.AssemblyQualifiedName ?? type.FullName ?? type.Name);
 }
 

@@ -8,4 +8,20 @@
     <PackageValidationBaselineVersion>$(HeronContractBaselinePackageVersion)</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
   </PropertyGroup>
+  <!-- Package validation matches identical TFMs. Check the original contract DLL against
+       the current assembly directly when the package moves to a newer runtime. -->
+  <ItemGroup>
+    <PackageValidationBaselineFrameworkToIgnore Include="net8.0" />
+  </ItemGroup>
+  <Target Name="ValidateHeronContract" BeforeTargets="RunPackageValidation"
+          DependsOnTargets="CollectApiCompatInputs">
+    <PropertyGroup>
+      <_HeronBaseline>$(NuGetPackageRoot)$(PackageId.ToLowerInvariant())/$(HeronContractBaselinePackageVersion)/lib/net8.0/$(TargetFileName)</_HeronBaseline>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_HeronBaseline)')" Text="Missing API baseline: $(_HeronBaseline)" />
+    <Microsoft.DotNet.ApiCompat.Task.ValidateAssembliesTask
+        LeftAssemblies="$(_HeronBaseline)" RightAssemblies="$(TargetPath)"
+        RoslynAssembliesPath="$(RoslynAssembliesPath)"
+        EnableRuleCannotChangeParameterName="$(ApiCompatEnableRuleCannotChangeParameterName)" />
+  </Target>
 </Project>

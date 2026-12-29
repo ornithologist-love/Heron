@@ -24,10 +24,11 @@ namespace Heron.Pregel.Tests
             sibling.Definition.Fingerprint.Should().NotBe(formerSibling.Definition.Fingerprint);
 
             var inputType = typeof(List<ArtifactSource[]>);
+            const string storedCoreLibrary = "System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e";
             var formerTypeName = inputType.FullName!.Replace(
                 ", Heron.Pregel, Version=", ", Heron.Pregel.Tooling, Version=", StringComparison.Ordinal);
             renamed.Definition.Channels.Values.Should().Contain(
-                channel => channel.StateTypeId == $"{formerTypeName}, {inputType.Assembly.FullName}");
+                channel => channel.StateTypeId == $"{formerTypeName}, {storedCoreLibrary}");
             CheckpointCodecs.Json<List<ArtifactSource[]>>().CodecId.Should().Be("json:" + formerTypeName);
         }
 

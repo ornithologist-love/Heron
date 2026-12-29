@@ -37,7 +37,7 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 
 [Version.props](../Version.props) 统一包版本，打包时逐项校验 `PackageVersion`。外部依赖由 [Directory.Packages.props](../Directory.Packages.props) 管理。`AssemblyVersion` 独立保持 `1.0.0.0`。如果改变程序集、命名空间或持久化类型名，宿主须显式迁移身份。
 
-`Heron.ClientFramework.Abstractions` 和 `Heron.ClientControls` 用 .NET Package Validation 对照[仓内基线](../Compatibility/Baseline.props)。当前基线取自首次声明 `host_api 5.0` 的提交 `84e8925`，用 `0.6.21-hostapi.5.0` 区分基线包和交付包。同一 `host_api` 主版本保留最低契约，禁止用 `ApiCompatSuppressionFile` 或 `CompatibilitySuppressions.xml` 跳过破坏性差异。破坏性升级先提升[宿主接口主版本](client-framework.md#host-interface-identity)，发布后更新基线。
+`Heron.ClientFramework.Abstractions` 和 `Heron.ClientControls` 用 .NET Package Validation 对照[仓内基线](../Compatibility/Baseline.props)。当前基线取自首次声明 `host_api 5.0` 的提交 `84e8925`，用 `0.6.21-hostapi.5.0` 区分基线包和交付包。跨框架时，SDK 的 ApiCompat 将基线包中的 `net8.0` 程序集与当前 `net10.0` 程序集逐项比较。同一 `host_api` 主版本保留最低契约，禁止用 `ApiCompatSuppressionFile` 或 `CompatibilitySuppressions.xml` 跳过破坏性差异。破坏性升级先提升[宿主接口主版本](client-framework.md#host-interface-identity)，发布后更新基线。
 
 [共享构建属性](../Directory.Build.props) 在 Debug 保留物理源码路径和 portable PDB，支持断点和 AXAML 热重载。Release 默认映射到 `/_/heron/` 并嵌入符号。打包脚本检查成品程序集中的 PDB 路径。
 

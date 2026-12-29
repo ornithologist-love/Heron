@@ -20,7 +20,7 @@ public sealed class ComponentBuildTests : IDisposable
     [Fact]
     public async Task BuildCacheTracksImportedInputsAndRebuildsDamagedOutputsAndReceipts()
     {
-        const string empty = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>""";
+        const string empty = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""";
         var root = Write("app/App.csproj", empty);
         Write("Directory.Build.targets", """
             <Project>

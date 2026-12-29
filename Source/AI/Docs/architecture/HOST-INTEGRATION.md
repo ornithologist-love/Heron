@@ -16,7 +16,7 @@ external: [AIHost/, Resources/, Web/]
 dotnet <app>/AIHost/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
 ```
 
-Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 和 ASP.NET Core 8。产品组装时可通过 `AIProductOptions.WindowsRuntimeExecutable` 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 8 与 ASP.NET Core 8。工作目录是产品根目录，用户数据放在运行包之外。
+Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 和 ASP.NET Core 10。产品组装时可通过 `AIProductOptions.WindowsRuntimeExecutable` 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 10 与 ASP.NET Core 10。工作目录是产品根目录，用户数据放在运行包之外。
 
 ### H2.1 参数白名单（严格）
 
@@ -216,7 +216,7 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ## H8 宿主实现检查清单
 
-- [ ] 在目标宿主确认实际加载的 `AIHost`、产品根目录、宿主身份与版型。依赖系统运行时的构建需确认 .NET 和 ASP.NET Core 8。
+- [ ] 在目标宿主确认实际加载的 `AIHost`、产品根目录、宿主身份与版型。依赖系统运行时的构建需确认 .NET 和 ASP.NET Core 10。
 - [ ] 按 H3 校验 `ready` 后直接加载 `url`。每次启动需要工作区控制的实例时生成新 `--token`，按 H5.1 更新工作区。
 - [ ] 多窗口共用进程，各自保留草稿，手选主题优先。关闭 stdin 后进程正常退出。
 - [ ] 状态数据独立于发布包，日志排除认证地址、令牌、凭据和对话内容。

@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsTestProject>true</IsTestProject>
@@ -34,10 +34,10 @@
   </ItemGroup>
   <Target Name="CopyProbeFixtures" AfterTargets="Build">
     <ItemGroup>
-      <ProbeManaged1 Include="../PluginFixtures/Managed1/bin/$(Configuration)/net8.0/**/*" />
-      <ProbeManaged2 Include="../PluginFixtures/Managed2/bin/$(Configuration)/net8.0/**/*" />
-      <CompatiblePrivate Include="../PluginFixtures/CompatiblePrivate/bin/$(Configuration)/net8.0/Heron.ClientFramework.PluginProbe.Private.dll" />
-      <BaselineContract Include="../PluginFixtures/BaselineContract/bin/$(Configuration)/net8.0/**/*" />
+      <ProbeManaged1 Include="../PluginFixtures/Managed1/bin/$(Configuration)/net10.0/**/*" />
+      <ProbeManaged2 Include="../PluginFixtures/Managed2/bin/$(Configuration)/net10.0/**/*" />
+      <CompatiblePrivate Include="../PluginFixtures/CompatiblePrivate/bin/$(Configuration)/net10.0/Heron.ClientFramework.PluginProbe.Private.dll" />
+      <BaselineContract Include="../PluginFixtures/BaselineContract/bin/$(Configuration)/net10.0/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(ProbeManaged1)" DestinationFiles="@(ProbeManaged1->'$(OutDir)plugins/Managed1/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="../PluginFixtures/Managed1/plugin.json" DestinationFolder="$(OutDir)plugins/Managed1" />

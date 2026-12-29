@@ -16,7 +16,6 @@
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="Microsoft.Agents.AI.Harness" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
-    <PackageReference Include="Microsoft.AspNetCore.DataProtection.Extensions" />
     <PackageReference Include="Microsoft.Mxc.Sdk" />
     <PackageReference Include="Porta.Pty" />
     <PackageReference Include="ModelContextProtocol.Core" />

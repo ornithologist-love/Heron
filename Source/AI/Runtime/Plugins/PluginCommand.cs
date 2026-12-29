@@ -299,7 +299,7 @@ internal static class PluginCommand
             _files.Add(key, bytes);
         }
 
-        // ZipArchive on .NET 8 exposes the recorded CRC but does not verify it while reading.
+        // Verify the entry against its recorded CRC before accepting plugin content.
         private static uint Checksum(byte[] bytes)
         {
             var crc = uint.MaxValue;
