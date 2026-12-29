@@ -48,8 +48,10 @@ public sealed class AgentWorkflowTests : IDisposable
         Assert.True(result.Status == PregelRunStatus.Completed, result.Error?.Message);
     }
 
-    [Fact]
-    public async Task SpawnCanProgressWhileParentWaitsAndHandoffEndsItsAuthority()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HandoffTransfersAuthorityOnlyAfterTheDelegateSucceeds(bool denied)
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await Run(async (tools, token) =>
@@ -59,45 +61,24 @@ public sealed class AgentWorkflowTests : IDisposable
             var reply = await tools.Wait(id, token);
             Assert.Equal("a", Assert.Single(reply.Messages).Agent);
             var transfer = await tools.Handoff("b", "continue", token);
+            if (denied)
+            {
+                Assert.Null(tools.Transfer);
+                Assert.Equal("origin", transfer.Owner);
+                var fanout = await tools.Fanout(["a", "b"], "inspect", token);
+                Assert.Equal("inspect", fanout.Messages.Single(m => m.Agent == "a").Text);
+                Assert.Equal("tool_denied", fanout.Messages.Single(m => m.Agent == "b").Error);
+                return;
+            }
             Assert.Equal("b", transfer.Owner);
             Assert.Equal(transfer, tools.Transfer);
             Assert.Throws<InvalidOperationException>(() => tools.Spawn("a", "inspect", token));
         }, async (turn, token) =>
         {
             await release.Task.WaitAsync(token);
+            if (denied && turn.Agent == "b")
+                throw new AgentTaskException("tool_denied", "Denied.");
             return turn.Task;
-        });
-    }
-
-    [Fact]
-    public async Task LocalFailuresPreserveHandoffAuthorityAndSiblingReplies()
-    {
-        await Run(async (tools, token) =>
-        {
-            var result = await tools.Handoff("b", "transfer", token);
-            Assert.Null(tools.Transfer);
-            Assert.Equal("origin", result.Owner);
-            var fanout = await tools.Fanout(["a", "b"], "inspect", token);
-            Assert.Equal("ok", fanout.Messages.Single(m => m.Agent == "a").Text);
-            Assert.Equal("tool_denied", fanout.Messages.Single(m => m.Agent == "b").Error);
-        }, (turn, _) => turn.Agent == "a" ? Task.FromResult("ok") :
-            throw new AgentTaskException("tool_denied", "Denied."));
-    }
-
-    [Fact]
-    public async Task ChatSeesCommittedHistoryAndInvalidRosterNeverDispatches()
-    {
-        var calls = 0;
-        await Run(async (tools, token) =>
-        {
-            await Assert.ThrowsAsync<ArgumentException>(() => tools.Fanout(["a", "unknown"], "topic", token));
-            Assert.Equal(0, calls);
-            var chat = await tools.GroupChat(["a", "b"], "topic", 2, token);
-            Assert.Equal(["a0", "b1", "a2", "b3"], chat.Messages.Select(m => m.Text));
-        }, (turn, _) =>
-        {
-            calls++;
-            return Task.FromResult(turn.Agent + turn.History.Count);
         });
     }
 

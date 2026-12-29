@@ -11,51 +11,51 @@ namespace Heron.ClientFramework.Tests;
 public sealed class NativePageDeckTests
 {
     [Fact]
-    public void CapacityEvictsLeastRecentlyUsedAndKeepsWarmViews()
+    public void CapacityEvictsOnlyTheLeastRecentlyUsedViewAndRetainsItsModel()
     {
         var deck = Create(new Clock(), 2);
-        var a = new Page(); var b = new Page(); var c = new Page();
+        var a = new Page();
+        var model = new Page();
+        var b = new PluginPageViewModel(new("plugin", "Plugin", "", 0, () => View(model)));
+        var c = new Page();
         var aView = Select(deck, a);
         var bView = Select(deck, b);
+        model.Draft = "retained by the model";
         Assert.Same(aView, Select(deck, a));
         var cView = Select(deck, c);
         Assert.DoesNotContain(bView, deck.Children);
         Assert.Contains(aView, deck.Children);
         Assert.Contains(cView, deck.Children);
         Assert.Equal(2, deck.Children.Count);
+
+        Assert.Null(bView.DataContext);
+        var rebuilt = Select(deck, b);
+        Assert.NotSame(bView, rebuilt);
+        Assert.Same(model, rebuilt.DataContext);
+        Assert.Equal(model.Draft, Assert.IsType<TextBlock>(rebuilt).Text);
+        Assert.True(rebuilt.IsVisible);
     }
 
     [Fact]
-    public void IdleTimeIsMeasuredFromLastDeactivationAndNeverExpiresActivePage()
+    public void TrimExpiresOnlyIdleReleasablePages()
     {
         var time = new Clock();
-        var deck = Create(time);
-        var first = Select(deck, new Page());
+        var deck = Create(time, 4);
+        var busy = new Page { Busy = true };
+        var ordinary = Select(deck, new Page());
         time.Advance(deck.IdleTimeout * 2);
         deck.TrimCache();
-        Assert.Same(first, Assert.Single(deck.Children));
-
-        var second = Select(deck, new Page());
-        time.Advance(deck.IdleTimeout - TimeSpan.FromSeconds(1));
-        deck.TrimCache();
-        Assert.Contains(first, deck.Children);
-        time.Advance(TimeSpan.FromSeconds(1));
-        deck.TrimCache();
-        Assert.Same(second, Assert.Single(deck.Children));
-    }
-
-    [Fact]
-    public void VetoAndMountedPagesStayAliveAndAFormerlyBusyViewCanExpire()
-    {
-        var time = new Clock();
-        var deck = Create(time, 1);
-        var busy = new Page { Busy = true };
+        Assert.Same(ordinary, Assert.Single(deck.Children));
         var pinned = Select(deck, busy);
         var mounted = new PluginPageViewModel(new("mounted", "Mounted", "", 0, () => new Border(), KeepMounted: true));
         var mountView = Select(deck, mounted);
         var active = Select(deck, new Page());
-        time.Advance(deck.IdleTimeout);
+        time.Advance(deck.IdleTimeout - TimeSpan.FromSeconds(1));
         deck.TrimCache();
+        Assert.Contains(ordinary, deck.Children);
+        time.Advance(TimeSpan.FromSeconds(1));
+        deck.TrimCache();
+        Assert.DoesNotContain(ordinary, deck.Children);
         Assert.Contains(pinned, deck.Children);
         Assert.Contains(mountView, deck.Children);
         busy.Busy = false;
@@ -65,47 +65,22 @@ public sealed class NativePageDeckTests
         Assert.Contains(active, deck.Children);
     }
 
-    [Fact]
-    public void PressureReleasesHiddenPagesEvenWithinCapacityAndHonorsGuards()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PressureProtectsSelectedAndBusyViewsEvenWhenTheDeckIsHidden(bool hidden)
     {
         var deck = Create(new Clock());
         var guarded = Select(deck, new Page { Busy = true });
         var ordinary = Select(deck, new Page());
-        var current = Select(deck, new Page());
-        Assert.Equal(1, deck.ReleaseHiddenPages());
+        var selected = new Page();
+        var current = Select(deck, selected);
+        if (hidden) deck.ActivePage = null;
+
+        Assert.Equal(1, hidden ? deck.ReleaseHiddenPages(selected) : deck.ReleaseHiddenPages());
         Assert.DoesNotContain(ordinary, deck.Children);
         Assert.Contains(guarded, deck.Children);
         Assert.Contains(current, deck.Children);
-    }
-
-    [Fact]
-    public void PressurePreservesTheSelectedPageWhileTheWholeDeckIsHidden()
-    {
-        var deck = Create(new Clock());
-        var other = Select(deck, new Page());
-        var selected = new Page();
-        var selectedView = Select(deck, selected);
-        deck.ActivePage = null;
-        Assert.Equal(1, deck.ReleaseHiddenPages(selected));
-        Assert.DoesNotContain(other, deck.Children);
-        Assert.Same(selectedView, Assert.Single(deck.Children));
-    }
-
-    [Fact]
-    public void RebuildKeepsModelStateAndReleasesOldDataContext()
-    {
-        var deck = Create(new Clock(), 1);
-        var model = new Page();
-        var page = new PluginPageViewModel(new("plugin", "Plugin", "", 0, () => View(model)));
-        var old = Select(deck, page);
-        model.Draft = "retained by the model";
-        Select(deck, new Page());
-        Assert.Null(old.DataContext);
-        var rebuilt = Select(deck, page);
-        Assert.NotSame(old, rebuilt);
-        Assert.Same(model, rebuilt.DataContext);
-        Assert.Equal(model.Draft, Assert.IsType<TextBlock>(rebuilt).Text);
-        Assert.True(rebuilt.IsVisible);
     }
 
     [Fact]

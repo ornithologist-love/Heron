@@ -6,10 +6,18 @@ namespace Heron.Pregel.Tests;
 public sealed class CollectionBranchTests
 {
     [Fact]
-    public async Task LeadingWhen_GatesTheWholeFixedBranch_WhileLaterWhenStillGatesItsOwnNode()
+    public async Task LeadingWhenRequiresANodeAndGatesOnlyItsOwnBranch()
     {
         const string reason = "not selected";
         var steps = new FixedSteps();
+        var build = () => Pregel.Define<bool>("empty-branch")
+            .Stage("tools", "Tools", stage => stage.Parallel(
+                left => left.When(_ => true, "never"),
+                right => right.Then(steps.DetectGit)))
+            .Compile();
+
+        build.Should().Throw<ArgumentException>();
+
         var store = new InMemoryPregelCheckpointStore();
         var graph = Pregel.Define<bool>("leading-when")
             .Stage("tools", "Tools", stage => stage.Parallel(
@@ -33,80 +41,65 @@ public sealed class CollectionBranchTests
     }
 
     [Fact]
-    public void LeadingWhen_WithoutAnyNodeAfterIt_IsRejected()
+    public async Task CollectionBranchesRetainInputAndCollectOnlyExecutedItemsInOrder()
     {
-        var steps = new FixedSteps();
-        var build = () => Pregel.Define<bool>("empty-branch")
-            .Stage("tools", "Tools", stage => stage.Parallel(
-                left => left.When(_ => true, "never"),
-                right => right.Then(steps.DetectGit)))
-            .Compile();
-
-        build.Should().Throw<ArgumentException>();
-    }
-
-    [Fact]
-    public async Task CollectionBranch_WithSteps_RunsEachItemAsItsOwnChild_AndLeadingWhenSkipsOnlyThatItem()
-    {
+        var store = new InMemoryPregelCheckpointStore();
         var ran = new ConcurrentBag<string>();
         var steps = new BranchSteps(ran);
-        var graph = Pregel.Define<Run>("inline").Then(Plan)
+        var child = Pregel.Define<Unit>("report").Then(Report).Compile();
+        var graph = Pregel.Define<Run>("daily").Then(Plan)
             .ForEach("units", run => run.Units, unit => unit.Scene, unit => unit
                 .When(item => item.Tier != "low", "low tier")
                 .Then(steps.Prepare)
                 .Then(steps.Publish), PregelMutationMode.Parallel)
-            .Then(Count)
-            .Compile();
-
-        var result = await graph.RunAsync(new Run([new("city", "epic"), new("forest", "low")]));
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        ran.Should().BeEquivalentTo("prepare:city", "publish:city");
-        graph.Read(result).Should().Be(2, "a collection branch without a result keeps the upstream result");
-    }
-
-    [Fact]
-    public async Task CollectionBranch_WithAResult_CollectsOnlyExecutedItemsInOrder()
-    {
-        var store = new InMemoryPregelCheckpointStore();
-        var child = Pregel.Define<Unit>("report").Then(Report).Compile();
-        var graph = Pregel.Define<Run>("daily").Then(Plan)
             .Map("reports", run => run.Units, unit => unit.Scene, unit => unit
                 .When(item => item.Tier == "epic", "low tier").Graph("report", child))
             .Compile();
 
         var input = new Run([new("city", "epic"), new("forest", "low"), new("river", "epic")]);
         var result = await graph.Prepare(input, new() { Engine = new PregelEngine(store) }).RunAsync();
-        var expansion = result.Checkpoint.Mutations.Should().ContainSingle().Which;
-        var skipped = expansion.Instances.Single(item => item.Key == "forest");
+        result.Status.Should().Be(PregelRunStatus.Completed, result.Error?.Message);
+        ran.Should().BeEquivalentTo("prepare:city", "publish:city", "prepare:river", "publish:river");
+        graph.Read(result).State.Units.Should().Equal(input.Units);
+        graph.Read(result).Items.Should().Equal("city/epic", "river/epic");
         var outcomes = (await store.LoadHistoryAsync(result.RunId)).SelectMany(x => x.CommittedOutcomes);
 
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Items.Should().Equal("city/epic", "river/epic");
-        (await store.LoadLatestAsync(skipped.ChildRunId, CancellationToken.None)).Should().BeNull();
-        outcomes.Where(x => x.Invocation.NodeId == skipped.NodeId).Select(x => x.Outcome)
-            .OfType<PregelInvocationOutcome.Skipped>().Should().Contain(x => x.Reason == "low tier");
+        result.Checkpoint.Mutations.Should().HaveCount(2);
+        foreach (var branch in result.Checkpoint.Mutations)
+        {
+            var skipped = branch.Instances.Single(item => item.Key == "forest");
+            (await store.LoadLatestAsync(skipped.ChildRunId, CancellationToken.None)).Should().BeNull();
+            outcomes.Where(x => x.Invocation.NodeId == skipped.NodeId).Select(x => x.Outcome)
+                .OfType<PregelInvocationOutcome.Skipped>().Should().Contain(x => x.Reason == "low tier");
+        }
     }
 
-    [Fact]
-    public async Task SkipIf_CannotChangeAnAlreadyCompiledGraph()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SkipIfRequiresAnUncompiledGraphCallAndPreservesItsResult(bool skip)
     {
         var child = Pregel.Define<Unit>("report").Then(Report).Compile();
-        var chain = Pregel.Define<Unit>("daily").Then(ReportInput).Graph("report", child);
+        var input = Pregel.Define<Unit>("daily").Then(ReportInput);
+        var misplaced = () => input.SkipIf(_ => "too early");
+        misplaced.Should().Throw<InvalidOperationException>();
+
+        var chain = input.Graph("report", child);
+        if (skip) chain.SkipIf(_ => "empty report");
         var graph = chain.Compile();
 
         var mutate = () => chain.SkipIf(_ => "too late");
         mutate.Should().Throw<InvalidOperationException>();
-        graph.Compiled.Definition.Mutations.Should().ContainSingle().Which.HasResultSkipCondition.Should().BeFalse();
-        graph.Read(await graph.RunAsync(new Unit("city", "epic"))).Should().Be("city/epic");
-    }
-
-    [Fact]
-    public void SkipIf_NotDirectlyAfterAGraphCall_IsRejected()
-    {
-        var build = () => Pregel.Define<Run>("misplaced").Then(Plan).SkipIf(_ => "never");
-
-        build.Should().Throw<InvalidOperationException>();
+        graph.Compiled.Definition.Mutations.Should().ContainSingle().Which.HasResultSkipCondition.Should().Be(skip);
+        var store = new InMemoryPregelCheckpointStore();
+        var result = await graph.Prepare(new Unit("city", "epic"), new() { Engine = new PregelEngine(store) }).RunAsync();
+        result.Status.Should().Be(PregelRunStatus.Completed);
+        graph.Read(result).Should().Be("city/epic");
+        var history = await store.LoadHistoryAsync(result.RunId);
+        var reasons = history.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
+            .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>().Select(outcome => outcome.Reason);
+        if (skip) reasons.Should().Contain("empty report");
+        else reasons.Should().BeEmpty();
     }
 
     private sealed record Run(Unit[] Units);
@@ -144,6 +137,4 @@ public sealed class CollectionBranchTests
     private static Unit ReportInput(Unit unit, PregelNodeContext context, CancellationToken token) => unit;
 
     private static string Report(Unit unit, PregelNodeContext context, CancellationToken token) => $"{unit.Scene}/{unit.Tier}";
-
-    private static Task<int> Count(Run run, PregelNodeContext context, CancellationToken token) => Task.FromResult(run.Units.Length);
 }

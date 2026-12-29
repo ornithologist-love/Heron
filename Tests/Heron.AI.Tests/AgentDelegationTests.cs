@@ -8,20 +8,23 @@ namespace Heron.AI.Tests;
 public sealed class AgentDelegationTests
 {
     [Fact]
-    public Task GroupChatChecksRoundsAndTotalSpeechesBeforeDispatch() => Run(async (tools, count, token) =>
+    public Task GroupChatValidatesTheRosterAndLimitsBeforeSharingCommittedHistory() => Run(async (tools, count, token) =>
     {
         foreach (var rounds in new[] { -1, 0, 7, int.MaxValue })
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => tools.GroupChat(["a0"], "fruit", rounds, token));
         var names = Enumerable.Range(0, 11).Select(i => $"a{i}").ToArray();
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => tools.GroupChat(names, "fruit", 6, token));
+        await Assert.ThrowsAsync<ArgumentException>(() => tools.Fanout(["a0", "unknown"], "topic", token));
         Assert.Equal(0, count());
         Assert.Single((await tools.GroupChat(["a0"], "fruit", 1, token)).Messages);
         Assert.Equal(6, (await tools.GroupChat(["a0"], "fruit", 6, token)).Messages.Count);
-        Assert.Equal(7, count());
+        var chat = await tools.GroupChat(["a0", "a1"], "topic", 2, token);
+        Assert.Equal(["a0:0", "a1:1", "a0:2", "a1:3"], chat.Messages.Select(m => m.Text));
+        Assert.Equal(11, count());
     });
 
     [Fact]
-    public Task ConcurrentSpawnAdmissionIsAtomicAndWaitOnlyReturnsOneSlot() => Run(async (tools, count, token) =>
+    public Task WaitReleasesOneConcurrentSlotButDoesNotResetTheTurnLimit() => Run(async (tools, count, token) =>
     {
         var attempts = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(() =>
         {
@@ -34,13 +37,8 @@ public sealed class AgentDelegationTests
         var next = tools.Spawn("a0", "fruit", token);
         Assert.Throws<InvalidOperationException>(() => tools.Spawn("a0", "fruit", token));
         foreach (var id in accepted.Skip(1).Append(next)) await tools.Wait(id, token);
-        Assert.Equal(5, count());
-    });
-
-    [Fact]
-    public Task WaitDoesNotResetTheTurnLimit() => Run(async (tools, count, token) =>
-    {
-        for (var i = 0; i < 16; i++)
+        Assert.Equal(accepted.Length + 1, count());
+        for (var i = count(); i < 16; i++)
             await tools.Wait(tools.Spawn("a0", "fruit", token), token);
         Assert.Throws<InvalidOperationException>(() => tools.Spawn("a0", "fruit", token));
         Assert.Equal(16, count());
@@ -55,10 +53,10 @@ public sealed class AgentDelegationTests
             var root = graph.Node("root", async (context, token) =>
             {
                 int sequence = 0, calls = 0;
-                AgentHandler handler = (_, _) =>
+                AgentHandler handler = (turn, _) =>
                 {
                     Interlocked.Increment(ref calls);
-                    return Task.FromResult("pear");
+                    return Task.FromResult($"{turn.Agent}:{turn.History.Count}");
                 };
                 var agents = Enumerable.Range(0, 11).ToDictionary(i => $"a{i}", _ => handler);
                 await using var tools = new AgentWorkflowTools(context, "owner", agents,

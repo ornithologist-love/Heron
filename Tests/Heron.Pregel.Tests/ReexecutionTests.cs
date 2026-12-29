@@ -41,10 +41,11 @@ public sealed class ReexecutionTests
     }
 
     [Fact]
-    public async Task Continue_LeavesSourceUntouched_AndDoesNotRepeatCommittedNodes()
+    public async Task ContinuePreservesTheSourceAndRejectsFurtherContinuationAfterCompletion()
     {
         var chain = new Chain();
-        var engine = new PregelEngine();
+        var store = new InMemoryPregelCheckpointStore();
+        var engine = new PregelEngine(store);
         var failed = await engine.StartAsync(chain.Graph);
         failed.Status.Should().Be(PregelRunStatus.Failed);
         var sourceBefore = await engine.GetStateAsync(failed.RunId);
@@ -60,24 +61,15 @@ public sealed class ReexecutionTests
         var sourceAfter = await engine.GetStateAsync(failed.RunId);
         sourceAfter!.CheckpointId.Should().Be(sourceBefore!.CheckpointId, "the source run keeps its terminal state");
         sourceAfter.Status.Should().Be(PregelRunStatus.Failed);
-    }
 
-    [Fact]
-    public async Task Preview_RejectsLikeCreate_WithoutCreatingAnyRun()
-    {
-        var chain = new Chain { FailMiddle = false };
-        var store = new InMemoryPregelCheckpointStore();
-        var engine = new PregelEngine(store);
-        var completed = await engine.StartAsync(chain.Graph);
-
-        var continueCompleted = () => engine.PreviewReexecutionAsync(chain.Graph, completed.RunId,
+        var continueCompleted = () => engine.PreviewReexecutionAsync(chain.Graph, result.RunId,
             new(PregelReexecutionMode.Continue, [])).AsTask();
         (await continueCompleted.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("reexecution_not_stopped");
-        var create = () => engine.CreateReexecutionAsync(chain.Graph, completed.RunId, new PregelRunId("never"),
+        var create = () => engine.CreateReexecutionAsync(chain.Graph, result.RunId, new PregelRunId("never"),
             new(PregelReexecutionMode.Continue, [])).AsTask();
         (await create.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("reexecution_not_stopped");
 
-        var preview = await engine.PreviewReexecutionAsync(chain.Graph, completed.RunId,
+        var preview = await engine.PreviewReexecutionAsync(chain.Graph, result.RunId,
             new(PregelReexecutionMode.FromNode, [new NodeId("last")]));
         preview.InheritedNodes.Select(x => x.NodeId.Value).Should().Contain(["first", "middle"]);
         (await store.LoadLatestAsync(new PregelRunId("never"))).Should().BeNull();
@@ -126,26 +118,56 @@ public sealed class ReexecutionTests
     private static void Cleanup(PregelOutcome<PregelUnit, PregelUnit> _, PregelNodeContext context, CancellationToken token) =>
         Interlocked.Increment(ref _cleaned);
 
-    [Fact]
-    public async Task GraphWithFinally_ContinuesFromBodyCheckpoint_WithItsOwnFinally()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ContinueUsesTheBodyCheckpointAndPreservesFinalizationErrors(bool ownerStopped, bool cleanupFails)
     {
         var graph = Pregel.Define<PregelUnit>("reexecution-finally")
             .Then(Prepare)
             .Then(Fail)
-            .Finally(stage => stage.Then(Cleanup))
+            .Finally(stage =>
+            {
+                if (cleanupFails) stage.Then(FailCleanup);
+                else stage.Then(Cleanup);
+            })
             .Compile();
-        _prepared = 0; _cleaned = 0; _failures = 1;
-        var engine = new PregelEngine();
-        var failed = await graph.Prepare(PregelUnit.Value, new() { Engine = engine }).RunAsync();
-        failed.Status.Should().Be(PregelRunStatus.Failed);
+        _prepared = 0;
+        _cleaned = 0;
+        _failures = ownerStopped ? 0 : 1;
+        var engine = ownerStopped ? new PregelEngine(CrashOnFirstBarrier()) : new PregelEngine();
+        var run = graph.Prepare(PregelUnit.Value, new() { Engine = engine });
+        if (ownerStopped)
+        {
+            var crash = () => run.RunAsync();
+            await crash.Should().ThrowAsync<Exception>();
+            var closed = await engine.CloseStoppedRunAsync(run.Id, new("owner_exited", "进程退出"));
+            closed!.Status.Should().Be(PregelRunStatus.Failed);
+            closed.Error!.Message.Should().Contain("进程退出");
+            _cleaned.Should().Be(0);
+            _prepared.Should().Be(1);
+        }
+        else
+        {
+            var failed = await run.RunAsync();
+            failed.Status.Should().Be(PregelRunStatus.Failed);
+            if (cleanupFails)
+            {
+                failed.Error!.Message.Should().Contain("boom").And.Contain("cleanup boom");
+                (await engine.GetStateAsync(run.Id))!.Finalization.Should().BeNull();
+            }
+        }
 
+        await engine.PreviewReexecutionAsync(graph.Compiled, run.Id, new(PregelReexecutionMode.Continue, []));
+        if (cleanupFails) return;
         var derived = new PregelRunId("finally-continue");
-        await engine.CreateReexecutionAsync(graph.Compiled, failed.RunId, derived, new(PregelReexecutionMode.Continue, []));
+        await engine.CreateReexecutionAsync(graph.Compiled, run.Id, derived, new(PregelReexecutionMode.Continue, []));
         var result = await engine.ResumeAsync(graph.Compiled, derived);
 
         result.Status.Should().Be(PregelRunStatus.Completed);
         _prepared.Should().Be(1, "a node committed before the failure is inherited, not executed again");
-        _cleaned.Should().Be(2, "the source and the derived run each run their own Finally");
+        _cleaned.Should().Be(ownerStopped ? 1 : 2, "only a live owner runs its own Finally");
     }
 
     [Fact]
@@ -217,24 +239,6 @@ public sealed class ReexecutionTests
     private const string MutationFailure = "synthetic mutation failure";
     private static Task<int> FailChild(int _, PregelNodeContext context, CancellationToken token) =>
         throw new IOException(MutationFailure);
-
-    [Fact]
-    public async Task FailedFinally_EndsAsFailure_CarryingBodyAndCleanupErrors()
-    {
-        var graph = Pregel.Define<PregelUnit>("reexecution-finally-fails")
-            .Then(Prepare)
-            .Then(Fail)
-            .Finally(stage => stage.Then(FailCleanup))
-            .Compile();
-        _failures = 1;
-        var engine = new PregelEngine();
-        var result = await graph.Prepare(PregelUnit.Value, new() { Engine = engine }).RunAsync();
-
-        result.Status.Should().Be(PregelRunStatus.Failed, "unfinished cleanup is a failure, never a pending decision");
-        result.Error!.Message.Should().Contain("boom").And.Contain("cleanup boom");
-        (await engine.GetStateAsync(result.RunId))!.Finalization.Should().BeNull();
-        await engine.PreviewReexecutionAsync(graph.Compiled, result.RunId, new(PregelReexecutionMode.Continue, []));
-    }
 
     [Fact]
     public async Task CancelledMutationBarrier_RunsFinallyAndPreservesTheDurableInstanceFailure()
@@ -416,35 +420,6 @@ public sealed class ReexecutionTests
         finallyPending.Superstep.Should().Be(fork.Superstep);
         finallyPending.ReplayOutcomes.Should().BeEmpty();
         (await store.LoadOutcomesAsync(derived, finallyPending.CheckpointId)).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task StoppedRun_ClosesAsFailure_WithoutRunningFinally_AndCanBeContinued()
-    {
-        var graph = Pregel.Define<PregelUnit>("stopped-finally")
-            .Then(Prepare)
-            .Then(Fail)
-            .Finally(stage => stage.Then(Cleanup))
-            .Compile();
-        _prepared = 0; _cleaned = 0; _failures = 0;
-        var engine = new PregelEngine(CrashOnFirstBarrier());
-        var run = graph.Prepare(PregelUnit.Value, new() { Engine = engine });
-        var runId = run.Id;
-        var crash = () => run.RunAsync();
-        await crash.Should().ThrowAsync<Exception>("the owner stops driving the run in the middle of its body");
-
-        var failed = await engine.CloseStoppedRunAsync(runId, new("owner_exited", "进程退出"));
-
-        failed!.Status.Should().Be(PregelRunStatus.Failed);
-        failed.Error!.Message.Should().Contain("进程退出");
-        _cleaned.Should().Be(0, "the owner is gone; closing never executes graph code");
-        _prepared.Should().Be(1);
-
-        var derived = new PregelRunId("stopped-continue");
-        await engine.CreateReexecutionAsync(graph.Compiled, runId, derived, new(PregelReexecutionMode.Continue, []));
-        (await engine.ResumeAsync(graph.Compiled, derived)).Status.Should().Be(PregelRunStatus.Completed);
-        _prepared.Should().Be(1, "the durable outcome of the stopped run is reused");
-        _cleaned.Should().Be(1, "the derived run runs its own Finally");
     }
 
     private static IPregelCheckpointStore CrashOnFirstBarrier(Func<PregelBarrierCommit, bool>? select = null)

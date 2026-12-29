@@ -18,7 +18,7 @@ public sealed class ComponentBuildTests : IDisposable
     }
 
     [Fact]
-    public void EvaluatesConditionalImportedReferencesAndLinkedFilesWithoutCompiling()
+    public async Task BuildCacheTracksImportedInputsAndRebuildsDamagedOutputsAndReceipts()
     {
         const string empty = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>""";
         var root = Write("app/App.csproj", empty);
@@ -31,12 +31,34 @@ public sealed class ComponentBuildTests : IDisposable
             """);
         var lib = Write("lib/Lib.csproj", empty.Replace("</Project>",
             """<ItemGroup><Compile Include="../shared/Extra.cs" /></ItemGroup></Project>"""));
-        var linked = Write("shared/Extra.cs", "");
+        var linked = Write("shared/Extra.cs", "abc");
         var inputs = ProjectBuildInputs.Discover(_root, [root], "Release").ToArray();
         Assert.Contains(lib, inputs);
         Assert.Contains(linked, inputs);
         Assert.DoesNotContain(lib, ProjectBuildInputs.Discover(_root, [root], "Debug"));
         Assert.False(Directory.Exists(Path.Combine(_root, "app", "bin")));
+
+        var receipt = Path.Combine(_root, "receipt.json");
+        var count = 0;
+        Task Run() => ComponentBuildCache.RunAsync(receipt, "sample", inputs, [Path.Combine(_root, "out")], "", () =>
+        {
+            count++;
+            Write("out/result", File.ReadAllText(linked));
+            return Task.CompletedTask;
+        });
+
+        await Run();
+        await Run();
+        Assert.Equal(1, count);
+        Write("out/result", "xyz");
+        await Run();
+        Assert.Equal(2, count);
+        Write("receipt.json", "{");
+        await Run();
+        Assert.Equal(3, count);
+        Write("shared/Extra.cs", "xyz");
+        await Run();
+        Assert.Equal(4, count);
     }
 
     [Fact]
@@ -61,32 +83,5 @@ public sealed class ComponentBuildTests : IDisposable
         File.WriteAllText(extra, "two");
         Assemble();
         Assert.Equal("two", File.ReadAllText(Path.Combine(output, "Helper.exe")));
-    }
-
-    [Fact]
-    public async Task ReusesOnlyVerifiedOutputsAndRecoversFromDamagedReceipts()
-    {
-        var source = Write("source", "abc");
-        var receipt = Path.Combine(_root, "receipt.json");
-        var count = 0;
-        Task Run() => ComponentBuildCache.RunAsync(receipt, "sample", [source], [Path.Combine(_root, "out")], "", () =>
-        {
-            count++;
-            Write("out/result", File.ReadAllText(source));
-            return Task.CompletedTask;
-        });
-
-        await Run();
-        await Run();
-        Assert.Equal(1, count);
-        Write("out/result", "xyz");
-        await Run();
-        Assert.Equal(2, count);
-        Write("receipt.json", "{");
-        await Run();
-        Assert.Equal(3, count);
-        Write("source", "xyz");
-        await Run();
-        Assert.Equal(4, count);
     }
 }

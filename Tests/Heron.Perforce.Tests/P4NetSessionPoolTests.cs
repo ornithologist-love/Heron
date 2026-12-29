@@ -11,26 +11,12 @@ public sealed class P4NetSessionPoolTests
         new(client, Path.Combine(Path.GetTempPath(), "mock-p4-pool", directory))
             { User = "mock-user", Port = "mock-server:1666" };
 
-    [Fact]
-    public async Task Explicit_identity_reuses_subdirectories_but_never_another_account_endpoint_or_client()
-    {
-        using var pool = new P4NetSessionPool<Session>(_ => new());
-        var context = Context("mock-client");
-        using var first = await pool.AcquireAsync(context, default);
-        using var subdirectory = await pool.AcquireAsync(context with { WorkingDirectory = Path.Combine(context.WorkingDirectory, "child") }, default);
-        subdirectory.Session.Should().BeSameAs(first.Session);
-        using var account = await pool.AcquireAsync(context with { User = "other-user" }, default);
-        using var endpoint = await pool.AcquireAsync(context with { Port = "other-server:1666" }, default);
-        using var client = await pool.AcquireAsync(context with { Client = "other-client" }, default);
-        new[] { account.Session, endpoint.Session, client.Session }.Should().OnlyContain(session => session != first.Session);
-        new[] { first.Session, account.Session, endpoint.Session, client.Session }.Distinct().Should().HaveCount(4);
-    }
-
     [Theory]
+    [InlineData(null)]
     [InlineData("client")]
     [InlineData("user")]
     [InlineData("port")]
-    public async Task Unresolved_environment_identity_keeps_directory_boundary(string missing)
+    public async Task OnlyCompleteMatchingIdentitiesCanShareSessionsAcrossDirectories(string? missing)
     {
         using var pool = new P4NetSessionPool<Session>(_ => new());
         var context = Context("mock-client");
@@ -38,15 +24,24 @@ public sealed class P4NetSessionPoolTests
         {
             "client" => context with { Client = null },
             "user" => context with { User = null },
-            _ => context with { Port = null }
+            "port" => context with { Port = null },
+            _ => context
         };
         using var first = await pool.AcquireAsync(context, default);
-        using var other = await pool.AcquireAsync(context with { WorkingDirectory = Path.Combine(context.WorkingDirectory, "child") }, default);
-        other.Session.Should().NotBeSameAs(first.Session);
+        using var child = await pool.AcquireAsync(context with { WorkingDirectory = Path.Combine(context.WorkingDirectory, "child") }, default);
+        Assert.Equal(missing is null, ReferenceEquals(first.Session, child.Session));
+        if (missing != null) return;
+
+        using var account = await pool.AcquireAsync(context with { User = "other-user" }, default);
+        using var endpoint = await pool.AcquireAsync(context with { Port = "other-server:1666" }, default);
+        using var client = await pool.AcquireAsync(context with { Client = "other-client" }, default);
+        new[] { first.Session, account.Session, endpoint.Session, client.Session }.Should().OnlyHaveUniqueItems();
     }
 
-    [Fact]
-    public async Task Full_busy_pool_waits_and_cancelled_waiter_does_not_disrupt_owners()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullPoolReleasesWaitersOnShutdownOrWhenASlotBecomesFree(bool shutdown)
     {
         var created = new List<Session>();
         using var pool = new P4NetSessionPool<Session>(_ =>
@@ -63,6 +58,15 @@ public sealed class P4NetSessionPoolTests
                 leases.Add(await pool.AcquireAsync(Context($"client-{index}"), default));
             var waiting = pool.AcquireAsync(Context("waiting"), default);
             waiting.IsCompleted.Should().BeFalse();
+            if (shutdown)
+            {
+                pool.Dispose();
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+                foreach (var lease in leases) { lease.Dispose(); lease.Dispose(); }
+                pool.Dispose();
+                leases.Should().OnlyContain(lease => lease.Session.DisposeCount == 1);
+                return;
+            }
             using var cancellation = new CancellationTokenSource();
             var cancelled = pool.AcquireAsync(Context("cancelled"), cancellation.Token);
             cancellation.Cancel();
@@ -81,7 +85,7 @@ public sealed class P4NetSessionPoolTests
     }
 
     [Fact]
-    public async Task Lru_replaces_oldest_idle_session_and_retains_recently_reused_session()
+    public async Task LruAndExpiryOnlyEvictIdleSessions()
     {
         var clock = new Clock();
         using var pool = new P4NetSessionPool<Session>(_ => new(), clock);
@@ -98,40 +102,16 @@ public sealed class P4NetSessionPoolTests
         using var replacement = await pool.AcquireAsync(Context("replacement"), default);
         sessions[1].DisposeCount.Should().Be(1);
         sessions.Where((_, index) => index != 1).Should().OnlyContain(session => session.DisposeCount == 0);
-    }
 
-    [Fact]
-    public async Task Idle_cleanup_preserves_rented_sessions_and_recreates_expired_resources()
-    {
-        var clock = new Clock();
-        using var pool = new P4NetSessionPool<Session>(_ => new(), clock);
-        using var busy = await pool.AcquireAsync(Context("busy"), default);
-        var idle = await pool.AcquireAsync(Context("idle"), default);
-        idle.Dispose();
         clock.Advance(TimeSpan.FromHours(1));
-        idle.Session.DisposeCount.Should().Be(1);
-        busy.Session.DisposeCount.Should().Be(0);
-        using var rebuilt = await pool.AcquireAsync(Context("idle"), default);
-        rebuilt.Session.Should().NotBeSameAs(idle.Session);
-        busy.Dispose();
+        sessions[0].DisposeCount.Should().Be(1);
+        replacement.Session.DisposeCount.Should().Be(0);
+        using var rebuilt = await pool.AcquireAsync(Context("client-0"), default);
+        rebuilt.Session.Should().NotBeSameAs(sessions[0]);
+        replacement.Dispose();
         clock.Advance(TimeSpan.FromHours(1));
-        busy.Session.DisposeCount.Should().Be(1);
+        replacement.Session.DisposeCount.Should().Be(1);
         rebuilt.Session.DisposeCount.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task Shutdown_settles_capacity_waiters_and_disposes_each_resource_once()
-    {
-        using var pool = new P4NetSessionPool<Session>(_ => new());
-        var leases = new List<P4NetSessionPool<Session>.Lease>();
-        for (var index = 0; index < P4NetSessionPool<Session>.Capacity; index++)
-            leases.Add(await pool.AcquireAsync(Context($"client-{index}"), default));
-        var waiting = pool.AcquireAsync(Context("waiting"), default);
-        pool.Dispose();
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
-        foreach (var lease in leases) { lease.Dispose(); lease.Dispose(); }
-        pool.Dispose();
-        leases.Should().OnlyContain(lease => lease.Session.DisposeCount == 1);
     }
 
     private sealed class Session : IDisposable

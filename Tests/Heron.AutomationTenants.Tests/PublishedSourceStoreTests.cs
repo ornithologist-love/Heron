@@ -14,35 +14,11 @@ namespace Heron.AutomationTenants.Tests;
 public sealed class PublishedSourceStoreTests
 {
     [Fact]
-    public void Files_copied_out_of_an_installation_or_snapshot_are_writable_while_the_package_rejects_edits()
+    public void PackageProtectionMigratesToTheTreeAndKeepsCopiedAssetsWritable()
     {
         using var scope = new InstalledScope();
         var entry = scope.Install("Mock", ("Mock/Mock.csx", "// mock"), ("Mock/assets/Case.json", "{\"account\":\"\"}"));
-        var (snapshot, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-        var snapshotCase = Path.Combine(Path.GetDirectoryName(snapshot)!, "assets", "Case.json");
-
-        foreach (var source in new[] { Path.Combine(scope.Scripts, "Mock", "assets", "Case.json"), snapshotCase })
-        {
-            var copy = Path.Combine(scope.Output, Guid.NewGuid().ToString("N") + ".json");
-            File.Copy(source, copy);
-            File.WriteAllText(copy, "{\"account\":\"mock\"}");
-            File.ReadAllText(copy).Should().Contain("mock", "a template copied out of the package is the run's own file");
-        }
-        if (OperatingSystem.IsWindows())
-        {
-            FluentActions.Invoking(() => File.WriteAllText(Path.Combine(scope.Scripts, "Mock", "assets", "Case.json"), "{}"))
-                .Should().Throw<UnauthorizedAccessException>("installed code is publisher-owned");
-            FluentActions.Invoking(() => File.WriteAllText(snapshotCase, "{}"))
-                .Should().Throw<UnauthorizedAccessException>("an admitted snapshot is immutable");
-        }
-    }
-
-    [Fact]
-    public void Protection_from_earlier_releases_is_migrated_off_individual_files()
-    {
-        using var scope = new InstalledScope();
-        scope.Install("Mock", ("Mock/Mock.csx", "// mock"));
-        var file = Path.Combine(scope.Scripts, "Mock", "Mock.csx");
+        var file = Path.Combine(scope.Scripts, "Mock", "assets", "Case.json");
         AutomationPublishedSource.MakeWritable(scope.Scripts);
         if (OperatingSystem.IsWindows()) File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
         else File.SetUnixFileMode(file, UnixFileMode.UserRead);
@@ -51,20 +27,24 @@ public sealed class PublishedSourceStoreTests
         AutomationPublishedSource.IsReadOnlyTree(Path.Combine(scope.Scripts, "Mock")).Should().BeTrue();
         if (OperatingSystem.IsWindows()) (File.GetAttributes(file) & FileAttributes.ReadOnly).Should().Be((FileAttributes)0);
         else (File.GetUnixFileMode(file) & UnixFileMode.UserWrite).Should().Be(UnixFileMode.UserWrite);
-    }
 
-    [Fact]
-    public void A_damaged_snapshot_is_rebuilt_from_the_verified_installation()
-    {
-        using var scope = new InstalledScope();
-        var entry = scope.Install("Mock", ("Mock/Mock.csx", "// mock"));
         var (snapshot, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(snapshot)!, "injected.csx"), "// not published");
+        var snapshotCase = Path.Combine(Path.GetDirectoryName(snapshot)!, "assets", "Case.json");
 
-        var (rebuilt, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-
-        rebuilt.Should().Be(snapshot);
-        File.Exists(Path.Combine(Path.GetDirectoryName(rebuilt)!, "injected.csx")).Should().BeFalse();
+        foreach (var source in new[] { file, snapshotCase })
+        {
+            var copy = Path.Combine(scope.Output, Guid.NewGuid().ToString("N") + ".json");
+            File.Copy(source, copy);
+            File.WriteAllText(copy, "{\"account\":\"mock\"}");
+            File.ReadAllText(copy).Should().Contain("mock", "a template copied out of the package is the run's own file");
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            FluentActions.Invoking(() => File.WriteAllText(file, "{}"))
+                .Should().Throw<UnauthorizedAccessException>("installed code is publisher-owned");
+            FluentActions.Invoking(() => File.WriteAllText(snapshotCase, "{}"))
+                .Should().Throw<UnauthorizedAccessException>("an admitted snapshot is immutable");
+        }
     }
 
     [Fact]
@@ -99,7 +79,7 @@ public sealed class PublishedSourceStoreTests
     }
 
     [Fact]
-    public async Task Delivery_replaces_an_installation_an_agent_edited_instead_of_being_blocked_by_it()
+    public async Task DeliveryRepairsEditedInstallationsAndSnapshotsBeforeUpdating()
     {
         await using var publisher = new MockPublisher();
         using var scope = new InstalledScope(publisher.Address + "source/");
@@ -118,48 +98,17 @@ public sealed class PublishedSourceStoreTests
         File.ReadAllText(entry).Should().Be("// published v1");
         File.Exists(Path.Combine(scope.Scripts, "Mock", "extra.csx")).Should().BeFalse();
 
+        var (snapshot, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(snapshot)!, "injected.csx"), "// not published");
+
+        var (rebuilt, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
+
+        rebuilt.Should().Be(snapshot);
+        File.Exists(Path.Combine(Path.GetDirectoryName(rebuilt)!, "injected.csx")).Should().BeFalse();
+
         publisher.Publish(("Mock/Mock.csx", "// published v2"), ("Mock/assets/Case.json", "{}"));
         await source.EnsurePathAsync(entry, change => change(), CancellationToken.None);
         File.ReadAllText(entry).Should().Be("// published v2", "the next delivery is not blocked by the earlier edit");
-        var copy = Path.Combine(scope.Output, "Case.json");
-        File.Copy(Path.Combine(scope.Scripts, "Mock", "assets", "Case.json"), copy);
-        File.WriteAllText(copy, "{\"quality\":\"high\"}");
-    }
-
-    [Fact]
-    [Anchor("Docs/automation-tenants.md#published-sources-and-snapshots")]
-    public async Task Deployment_rejects_a_mismatched_Shared_hash_before_calling_the_installer()
-    {
-        await using var publisher = new MockPublisher();
-        using var scope = new InstalledScope(publisher.Address + "source/");
-        publisher.Publish(("Mock/Mock.csx", "// mock"));
-        var entry = (await new AutomationOfficialScripts().ListAsync()).Single();
-        var request = new RemoteAutomationDeployment
-        {
-            TaskId = RemoteAutomationOfficialScripts.TaskId(entry),
-            Source = new()
-            {
-                SourceId = entry.Id, Revision = entry.Revision, Sha256 = entry.ArchiveSha256,
-                SharedRevision = entry.SharedRevision,
-                SharedSha256 = (entry.SharedArchiveSha256[0] == '0' ? "1" : "0") + entry.SharedArchiveSha256[1..]
-            }
-        };
-        var previous = AutomationRuntime.ScriptSource;
-        var installer = new DeploymentOnlySource();
-        AutomationRuntime.ScriptSource = installer;
-        try
-        {
-            await using var host = new AutomationHost(new AutomationStore(scope.State), scope.Output,
-                true, null, null, null, schedulingEnabled: false);
-            var worker = new RemoteAutomationOfficialScripts(host, RemoteAutomationEnvironment.Current);
-
-            var error = await Record.ExceptionAsync(() =>
-                worker.PrepareDeploymentAsync(request, publisher.Address, CancellationToken.None));
-
-            installer.DeploymentInstallCalls.Should().Be(0);
-            Assert.IsType<InvalidOperationException>(error);
-        }
-        finally { AutomationRuntime.ScriptSource = previous; }
     }
 
     [Fact]
@@ -197,9 +146,10 @@ public sealed class PublishedSourceStoreTests
         source.InstalledStamp(entry).Should().Be(installedStamp);
     }
 
-    // Anchor: Docs/automation-tenants.md#delivery-and-logs
     [Fact]
-    public async Task Deployment_uses_its_assigned_catalog_without_switching_the_default_source()
+    [Anchor("Docs/automation-tenants.md#published-sources-and-snapshots")]
+    [Anchor("Docs/automation-tenants.md#delivery-and-logs")]
+    public async Task DeploymentVerifiesTheAssignedRevisionBeforeInstallingFromItsOwnCatalog()
     {
         await using var publisher = new MockPublisher();
         using var scope = new InstalledScope(publisher.Address + "different/");
@@ -218,12 +168,24 @@ public sealed class PublishedSourceStoreTests
                 SharedRevision = entry.SharedRevision, SharedSha256 = entry.SharedArchiveSha256 }
         };
         var previous = AutomationRuntime.ScriptSource;
-        AutomationRuntime.ScriptSource = new DeploymentOnlySource();
+        var installer = new DeploymentOnlySource();
+        AutomationRuntime.ScriptSource = installer;
         try
         {
             await using var host = new AutomationHost(new AutomationStore(scope.State), scope.Output,
                 true, null, null, null, schedulingEnabled: false);
             var worker = new RemoteAutomationOfficialScripts(host, RemoteAutomationEnvironment.Current);
+            var hash = entry.SharedArchiveSha256;
+            var invalid = request with
+            {
+                CatalogPath = "",
+                Source = request.Source with { SharedSha256 = (hash[0] == '0' ? "1" : "0") + hash[1..] }
+            };
+            using (AutomationRemoteSource.EnterDeploymentSource(publisher.Address, catalogPath))
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    worker.PrepareDeploymentAsync(invalid, publisher.Address, CancellationToken.None));
+            installer.DeploymentInstallCalls.Should().Be(0);
+
             request = request with { Source = request.Source with
                 { Entry = entry.Entry, TaskId = request.TaskId, Title = entry.Title } };
             publisher.Publish("// next shared", ("Mock/Mock.csx", "// next script"));

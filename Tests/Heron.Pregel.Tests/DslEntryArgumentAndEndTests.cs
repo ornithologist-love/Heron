@@ -24,7 +24,8 @@ public sealed class DslEntryArgumentAndEndTests
     }
 
     [Fact]
-    public async Task Variable_ValueSurvivesCrashAndResume()
+    [Anchor("Docs/pregel-engine.md#实现现状")]
+    public async Task OnlyValidatedVariablesCreateARunAndTheirValuesSurviveRecovery()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"heron-pregel-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -37,6 +38,15 @@ public sealed class DslEntryArgumentAndEndTests
             var second = builder.Node("second", (context, _) => { observed.Add(context.Read(path)); return ValueTask.CompletedTask; });
             var graph = builder.SetEntry(first).AddEdge(first, second).Compile();
             var runId = new PregelRunId("variable-resume-run");
+
+            var store = new FilePregelCheckpointStore(directory);
+            var engine = new PregelEngine(store);
+            var unknown = new PregelGraphBuilder("other-graph").Variable<int>("unknown");
+            var missing = () => engine.StartAsync(graph, runId, new PregelVariables()).AsTask();
+            var extra = () => engine.StartAsync(graph, runId, new PregelVariables().Set(path, "Kept").Set(unknown, 3)).AsTask();
+            (await missing.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("missing_graph_variable");
+            (await extra.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("unknown_graph_variable");
+            (await store.LoadLatestAsync(runId)).Should().BeNull();
 
             var firstRun = async () => await new PregelEngine(new FilePregelCheckpointStore(directory, new ThrowOnceAfterOutcome()))
                 .StartAsync(graph, runId, new PregelVariables().Set(path, "Kept"));
@@ -52,32 +62,6 @@ public sealed class DslEntryArgumentAndEndTests
         {
             Directory.Delete(directory, recursive: true);
         }
-    }
-
-    [Theory]
-    [InlineData(false, "missing_graph_variable")]
-    [InlineData(true, "unknown_graph_variable")]
-    [Anchor("Docs/pregel-engine.md#实现现状")]
-    public async Task Variable_InvalidSupplyIsRejectedBeforeCreatingRun(bool supplyUnknownVariable, string errorCode)
-    {
-        var builder = new PregelGraphBuilder("variable-validation");
-        var required = builder.Variable<int>("required");
-        var entry = builder.Node("entry", static (_, _) => ValueTask.CompletedTask);
-        var graph = builder.SetEntry(entry).Compile();
-        var variables = new PregelVariables();
-        if (supplyUnknownVariable)
-        {
-            var unknown = new PregelGraphBuilder("other-graph").Variable<int>("unknown");
-            variables.Set(required, 7).Set(unknown, 3);
-        }
-        var store = new InMemoryPregelCheckpointStore();
-        var engine = new PregelEngine(store);
-        var runId = new PregelRunId("invalid-variables");
-
-        var start = () => engine.StartAsync(graph, runId, variables).AsTask();
-
-        (await start.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be(errorCode);
-        (await store.LoadLatestAsync(runId)).Should().BeNull();
     }
 
     private sealed class ThrowOnceAfterOutcome : IFilePregelStoreFaultInjector

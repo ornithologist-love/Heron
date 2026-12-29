@@ -26,57 +26,45 @@ public sealed class PluginVersionStoreTests : IDisposable
         return (path, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
     }
 
-    [Fact]
-    public async Task Corruption_does_not_install_a_version()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("../escape.dll")]
+    [InlineData("/escape.dll")]
+    [InlineData("C:/escape.dll")]
+    public async Task UnsafePathOrChecksumCannotPublishAPackage(string? path)
     {
-        var archive = Archive();
-        await Assert.ThrowsAsync<InvalidDataException>(() => _store.InstallArchiveAsync(archive.Path, new string('0', 64)));
+        var archive = Archive(maliciousPath: path);
+        await Assert.ThrowsAsync<InvalidDataException>(() => _store.InstallArchiveAsync(archive.Path, path is null ? new string('0', 64) : archive.Hash));
         Assert.Empty(_store.InstalledPackages());
     }
 
     [Theory]
-    [InlineData("../escape.dll")]
-    [InlineData("/escape.dll")]
-    [InlineData("C:/escape.dll")]
-    public async Task Archive_paths_cannot_escape(string path)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptedTrialRestoresTheLastHealthySelectionOrBuiltins(bool hasHealthyVersion)
     {
-        var archive = Archive(maliciousPath: path);
-        await Assert.ThrowsAsync<InvalidDataException>(() => _store.InstallArchiveAsync(archive.Path, archive.Hash));
-        Assert.Empty(_store.InstalledPackages());
-    }
-
-    [Fact]
-    public async Task Interrupted_trial_recovers_last_healthy_group()
-    {
-        var a = Archive();
-        var first = await _store.InstallArchiveAsync(a.Path, a.Hash);
-        _store.Stage(new("full", "1", [new("sample", "1.0.0")]), [first]);
+        var first = Archive();
+        var installed = await _store.InstallArchiveAsync(first.Path, first.Hash);
+        _store.Stage(new("full", "1", [new("sample", "1.0.0")]), [installed]);
         Assert.Equal("1.0.0", Assert.Single(_store.BeginStartup()).Version);
-        _store.MarkHealthy();
-        var b = Archive("1.1.0");
-        var second = await _store.InstallArchiveAsync(b.Path, b.Hash);
-        _store.Stage(new("full", "1", [new("sample", "1.1.0")]), [first, second]);
-        Assert.Equal("1.1.0", Assert.Single(_store.BeginStartup()).Version);
-        var restarted = new PluginVersionStore(Path.Combine(_root, "store"));
-        Assert.Equal("1.0.0", Assert.Single(restarted.BeginStartup()).Version);
-        Assert.Null(restarted.ReadState().Pending);
-    }
+        if (hasHealthyVersion)
+        {
+            _store.MarkHealthy();
+            var update = Archive("1.1.0");
+            var candidate = await _store.InstallArchiveAsync(update.Path, update.Hash);
+            _store.Stage(new("full", "1", [new("sample", "1.1.0")]), [installed, candidate]);
+            Assert.Equal("1.1.0", Assert.Single(_store.BeginStartup()).Version);
+        }
 
-    [Fact]
-    public async Task First_trial_failure_and_explicit_reset_restore_builtin_selection()
-    {
-        var archive = Archive();
-        var installed = await _store.InstallArchiveAsync(archive.Path, archive.Hash);
-        _store.Stage(new("full", "1", [new("sample", "1.0.0")]), [installed]);
-        _store.BeginStartup();
-        Assert.Empty(_store.BeginStartup());
-        Assert.False(_store.ReadState().HasActive);
-        _store.Stage(new("full", "1", [new("sample", "1.0.0")]), [installed]);
-        _store.BeginStartup();
-        _store.MarkHealthy();
-        _store.ResetToBuiltin();
-        Assert.False(_store.ReadState().HasActive);
-        Assert.Single(_store.InstalledPackages());
+        var restarted = new PluginVersionStore(Path.Combine(_root, "store"));
+        var restored = restarted.BeginStartup();
+        if (hasHealthyVersion) Assert.Equal("1.0.0", Assert.Single(restored).Version);
+        else Assert.Empty(restored);
+        Assert.Null(restarted.ReadState().Pending);
+        Assert.Equal(hasHealthyVersion, restarted.ReadState().HasActive);
+        restarted.ResetToBuiltin();
+        Assert.False(restarted.ReadState().HasActive);
+        Assert.Equal(hasHealthyVersion ? 2 : 1, restarted.InstalledPackages().Count());
     }
 
     public void Dispose() => Directory.Delete(_root, true);

@@ -34,7 +34,7 @@ public sealed class RenderAsEditTests
     }
 
     [Fact]
-    public void SourceSwitchPreservesDocumentTextAndUndoAndPublishesThroughBinding()
+    public void TableEditEscapesPipesAndPreservesDocumentBindingAndUndoAcrossSourceSwitches()
     {
         HeadlessAppSupport.EnsureInitialized();
         var model = new TextBox { Text = Markdown };
@@ -48,11 +48,13 @@ public sealed class RenderAsEditTests
         {
             window.UpdateLayout();
             Assert.Equal(Markdown, control.Text);
-            var headingStart = Markdown.IndexOf("原文", StringComparison.Ordinal);
-            var edited = Markdown.Replace("原文", "修改", StringComparison.Ordinal);
-            document.Replace(headingStart, "原文".Length, "修改");
-            Assert.Equal(edited, model.Text);
+            ClickTableCell(control, window);
+            var input = Assert.Single(control.GetVisualDescendants().OfType<TextBox>());
+            Assert.Equal(@"A\|B", input.Text);
+            input.Text = @"A\|B|C";
             control.ShowSource = true;
+            var edited = Markdown.Replace(@"A\|B", @"A\|B\|C", StringComparison.Ordinal);
+            Assert.Equal(edited, model.Text);
             Assert.Same(document, editor.Document);
             Assert.Equal(edited, control.Text);
             control.Undo();
@@ -66,10 +68,24 @@ public sealed class RenderAsEditTests
     }
 
     [Fact]
-    public void ReadOnlyModeDoesNotTurnRenderedTableCellsIntoEditableInputs()
+    public void ReadOnlyBlocksAutomationAndTableEditsAcrossSourceSwitches()
     {
         HeadlessAppSupport.EnsureInitialized();
-        var control = new RenderAsEdit { Text = Markdown, IsReadOnly = true, ShowYamlFrontMatter = true };
+        var control = new RenderAsEdit { Text = Markdown, ShowYamlFrontMatter = true };
+        AutomationProperties.SetName(control, "Report");
+        var peer = ControlAutomationPeer.CreatePeerForElement(control);
+        var value = Assert.IsAssignableFrom<IValueProvider>(peer);
+        Assert.Equal("Report", peer.GetName());
+        Assert.Equal(Markdown, value.Value);
+        value.SetValue("# Updated");
+        Assert.Equal("# Updated", control.Text);
+        control.Undo();
+        Assert.Equal(Markdown, value.Value);
+        control.IsReadOnly = true;
+        Assert.True(value.IsReadOnly);
+        Assert.Throws<InvalidOperationException>(() => value.SetValue("must not write"));
+        Assert.Equal(Markdown, value.Value);
+
         var editor = Assert.IsAssignableFrom<TextEditor>(control.Content);
         var window = new Window { Content = control, Width = 700, Height = 500 };
         window.Show();
@@ -82,28 +98,6 @@ public sealed class RenderAsEditTests
             control.ShowSource = true;
             Assert.True(editor.IsReadOnly);
             Assert.False(control.CanUndo);
-            Assert.Equal(Markdown, control.Text);
-        }
-        finally { window.Close(); }
-    }
-
-    [Fact]
-    public void TableEditEscapesOnlyUnescapedPipesAndIsUndoableInSourceMode()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        var control = new RenderAsEdit { Text = Markdown, ShowYamlFrontMatter = true };
-        var window = new Window { Content = control, Width = 700, Height = 500 };
-        window.Show();
-        try
-        {
-            window.UpdateLayout();
-            ClickTableCell(control, window);
-            var input = Assert.Single(control.GetVisualDescendants().OfType<TextBox>());
-            Assert.Equal(@"A\|B", input.Text);
-            input.Text = @"A\|B|C";
-            control.ShowSource = true;
-            Assert.Equal(Markdown.Replace(@"A\|B", @"A\|B\|C", StringComparison.Ordinal), control.Text);
-            control.Undo();
             Assert.Equal(Markdown, control.Text);
         }
         finally { window.Close(); }
@@ -122,26 +116,6 @@ public sealed class RenderAsEditTests
         window.MouseUp(point, MouseButton.Left);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
-    }
-
-    [Fact]
-    public void AutomationValueEditsTheDocumentAndCannotBypassReadOnly()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        var control = new RenderAsEdit { Text = Markdown };
-        AutomationProperties.SetName(control, "Report");
-        var peer = ControlAutomationPeer.CreatePeerForElement(control);
-        var value = Assert.IsAssignableFrom<IValueProvider>(peer);
-        Assert.Equal("Report", peer.GetName());
-        Assert.Equal(Markdown, value.Value);
-        value.SetValue("# Updated");
-        Assert.Equal("# Updated", control.Text);
-        control.Undo();
-        Assert.Equal(Markdown, value.Value);
-        control.IsReadOnly = true;
-        Assert.True(value.IsReadOnly);
-        Assert.Throws<InvalidOperationException>(() => value.SetValue("must not write"));
-        Assert.Equal(Markdown, value.Value);
     }
 
     [Theory]

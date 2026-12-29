@@ -25,16 +25,6 @@ public sealed class FlowCompositionTests
     }
 
     [Fact]
-    public void ConditionalStage_RejectsAChangedExitType()
-    {
-        var steps = new RoundTrip();
-        var build = () => Pregel.Define<int>("conditional-type-change")
-            .Stage("convert", "Convert", stage => stage.Then(steps.Format), when: _ => false);
-
-        build.Should().Throw<InvalidOperationException>();
-    }
-
-    [Fact]
     public async Task Parallel_BranchesSeeIndependentValuesAndJoinWithTheOriginal()
     {
         var steps = new Branches();
@@ -54,23 +44,6 @@ public sealed class FlowCompositionTests
         steps.GatedRan.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Graph_SkipIf_KeepsTheResultAvailableAndSuppliesTheReason()
-    {
-        var child = Pregel.Define<int>("child").Then(Format).Compile();
-        var graph = Pregel.Define<int>("caller").Graph("child", child).SkipIf(_ => "empty report").Compile();
-        var store = new InMemoryPregelCheckpointStore();
-
-        var result = await graph.Prepare(3, new() { Engine = new PregelEngine(store) }).RunAsync();
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Should().Be("3");
-        var history = await store.LoadHistoryAsync(result.RunId);
-        history.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
-            .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
-            .Should().Contain(outcome => outcome.Reason == "empty report");
-    }
-
     [Theory]
     [InlineData(false, PregelRunStatus.Completed)]
     [InlineData(true, PregelRunStatus.Failed)]
@@ -86,6 +59,7 @@ public sealed class FlowCompositionTests
         var result = await graph.RunAsync(4);
 
         result.Status.Should().Be(expected);
+        if (!fail) graph.Read(result).Should().BeNull();
         steps.Outcome.Should().NotBeNull();
         var outcome = steps.Outcome!;
         outcome.Input.Should().Be(4);
@@ -95,7 +69,6 @@ public sealed class FlowCompositionTests
         (outcome.Error is not null).Should().Be(fail);
     }
 
-    private static string Format(int value, PregelNodeContext context, CancellationToken token) => value.ToString();
     private static string? ToNull(int value, PregelNodeContext context, CancellationToken token) => null;
 
     private sealed class RoundTrip

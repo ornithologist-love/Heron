@@ -30,7 +30,7 @@ public sealed class PluginLoadingTests
     }
 
     [Fact]
-    public void SameNamedPrivateDependenciesAreIsolated_AndBothContextsCanBeCollected()
+    public void PrivateDependenciesRemainIsolatedAndStoppingReleasesWorkersAndContexts()
     {
         var references = LoadBoth();
         foreach (var reference in references) AssertCollected(reference);
@@ -84,22 +84,14 @@ public sealed class PluginLoadingTests
         two.DependencyIdentity.Should().Be("private-2");
         one.GetType().Assembly.GetName().Name.Should().Be(two.GetType().Assembly.GetName().Name);
         AssemblyLoadContext.GetLoadContext(one.GetType().Assembly).Should().NotBe(AssemblyLoadContext.GetLoadContext(two.GetType().Assembly));
+        AssertWorkerStops(one);
         one.DisposeAsync().AsTask().GetAwaiter().GetResult();
         two.DisposeAsync().AsTask().GetAwaiter().GetResult();
         return [first.UnloadReference, second.UnloadReference];
     }
 
-    [Fact]
-    public void StopWaitsForWorkerAndRemovesHostEventSubscription()
+    private static void AssertWorkerStops(IProbe probe)
     {
-        AssertCollected(StartAndStop());
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference StartAndStop()
-    {
-        using var session = new PluginAssemblySession(Package("Managed1"), [typeof(IProbe).Assembly]);
-        var probe = session.Create<IProbe>("main");
         var ticks = 0;
         probe.StartAsync(() => Interlocked.Increment(ref ticks)).GetAwaiter().GetResult();
         SpinWait.SpinUntil(() => Volatile.Read(ref ticks) >= 2, TimeSpan.FromSeconds(3)).Should().BeTrue();
@@ -111,8 +103,6 @@ public sealed class PluginLoadingTests
         ProbeEvents.Raise();
         Thread.Sleep(60);
         ticks.Should().Be(stopped);
-        probe.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        return session.UnloadReference;
     }
 
     [Theory]

@@ -12,7 +12,8 @@ public sealed class ClientFrameworkL1Tests
 {
     [Fact]
     [Anchor("Docs/client-framework.md")]
-    public void WebView2_process_lifetime_discovers_only_owned_descendant_browsers()
+    [Anchor("Docs/client-framework.md#install-root-check")]
+    public void UpdateOnlyWaitsForLiveExternalProcessesOutsideTheHostTree()
     {
         var snapshot = new WebView2ProcessLifetime.ProcessEntry[]
         {
@@ -29,6 +30,17 @@ public sealed class ClientFrameworkL1Tests
 
         var webviews = WebView2ProcessLifetime.FindOwnedWebViewProcessIds(100, snapshot);
         webviews.Should().BeEquivalentTo([200, 201, 203]);
+
+        var pending = new InstallRootHolder(11, "reader.exe", "file");
+        var external = pending with { Pid = 999 };
+        var exited = pending with { Pid = 33 };
+        InstallRootHolder[] holders = [pending with { Pid = 100 }, pending with { Pid = 203 }, pending, external, exited];
+        bool IsRunning(int pid) => pid != exited.Pid;
+        var owned = descendants.ToHashSet();
+        InstallRootHolders.BlockingHolders(holders, 100, owned, new HashSet<int> { pending.Pid }, IsRunning)
+            .Should().Equal(external);
+        InstallRootHolders.BlockingHolders(holders, 100, owned, null, IsRunning)
+            .Should().Equal(pending, external);
     }
 
     [Fact]

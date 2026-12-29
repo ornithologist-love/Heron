@@ -24,34 +24,8 @@ public sealed class PregelEngineTests
     }
 
     [Fact]
-    public async Task Barrier_MakesWritesVisibleOnlyToNextSuperstep()
-    {
-        var observed = -1;
-        var builder = new PregelGraphBuilder("barrier-visibility");
-        var value = builder.LastValueChannel("value", 0);
-        var writer = builder.Node("writer", (context, _) =>
-        {
-            context.Read(value).Should().Be(0);
-            context.Write(value, 42);
-            context.Read(value).Should().Be(0);
-            return ValueTask.CompletedTask;
-        });
-        var reader = builder.Node("reader", (context, _) =>
-        {
-            observed = context.Read(value);
-            return ValueTask.CompletedTask;
-        });
-        var graph = builder.SetEntry(writer).AddEdge(writer, reader).Compile();
-
-        var result = await new PregelEngine().StartAsync(graph);
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        observed.Should().Be(42);
-    }
-
-    [Fact]
     [Anchor("Docs/pregel-engine.md#核心设计规则")]
-    public async Task Barrier_ReducesParallelWritesByInvocationPathAndWriteIndex()
+    public async Task Barrier_PublishesOrderedParallelWritesOnlyInTheNextSuperstep()
     {
         var builder = new PregelGraphBuilder("ordered-reduction");
         var sequence = builder.AggregateChannel("sequence", "", "append", static (state, update) => state + update);
@@ -64,6 +38,7 @@ public sealed class PregelEngineTests
         {
             context.Write(sequence, "Z2");
             context.Write(sequence, "Z1");
+            context.Read(sequence).Should().BeEmpty();
             return ValueTask.CompletedTask;
         });
         var entry = builder.Node("entry", (context, _) =>
@@ -73,67 +48,47 @@ public sealed class PregelEngineTests
             context.Send(last, PregelUnit.Value);
             return ValueTask.CompletedTask;
         });
-        var graph = builder.SetEntry(entry).AddEdge(entry, last).AddEdge(entry, first).Compile();
+        string? observed = null;
+        var reader = builder.Node("reader", (context, _) =>
+        {
+            observed = context.Read(sequence);
+            return ValueTask.CompletedTask;
+        });
+        var graph = builder.SetEntry(entry).AddEdge(entry, last).AddEdge(entry, first)
+            .AddEdge(last, reader).Compile();
         var store = new ReverseOutcomeStore();
 
         var result = await new PregelEngine(store).StartAsync(graph);
 
         result.Status.Should().Be(PregelRunStatus.Completed, result.Error?.Message);
+        observed.Should().Be("Z2Z1A");
         CheckpointCodecs.String.Decode(result.Checkpoint.ChannelValues[sequence.Id].Data).Should().Be("Z2Z1A");
     }
 
-    [Fact]
-    [Anchor("Docs/pregel-engine.md#核心设计规则")]
-    public async Task Barrier_SameValueWriteKeepsVersionAndDoesNotReschedulePullNode()
-    {
-        var builder = new PregelGraphBuilder("same-value-write");
-        var value = builder.LastValueChannel<int[]>("value", []);
-        var initialWrite = builder.Node("initial-write", Write);
-        var repeatWrite = builder.Node("repeat-write", Write);
-        var observer = builder.Node("observe-change", static (_, _) => ValueTask.CompletedTask);
-        var graph = builder.SetEntry(initialWrite).AddEdge(initialWrite, repeatWrite).TriggerOn(observer, value).Compile();
-        var store = new InMemoryPregelCheckpointStore();
-
-        var result = await new PregelEngine(store).StartAsync(graph);
-
-        result.Status.Should().Be(PregelRunStatus.Completed, result.Error?.Message);
-        var history = await store.LoadHistoryAsync(result.RunId);
-        var barriers = history.Where(checkpoint => checkpoint.Status == PregelRunStatus.Running).ToArray();
-        var first = barriers.Single(checkpoint => checkpoint.CommittedOutcomes.Any(outcome => outcome.Invocation.NodeId == initialWrite.Id));
-        var repeated = barriers.Single(checkpoint => checkpoint.CommittedOutcomes.Any(outcome => outcome.Invocation.NodeId == repeatWrite.Id));
-        first.ChannelVersions[value.Id].Should().Be(history[0].ChannelVersions[value.Id] + 1);
-        first.UpdatedChannels.Should().Contain(value.Id);
-        repeated.ChannelVersions[value.Id].Should().Be(first.ChannelVersions[value.Id]);
-        repeated.UpdatedChannels.Should().NotContain(value.Id);
-        barriers.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
-            .Should().ContainSingle(outcome => outcome.Invocation.NodeId == observer.Id);
-
-        ValueTask Write(PregelNodeContext context, CancellationToken _)
-        {
-            context.Write(value, [3, 7]);
-            return ValueTask.CompletedTask;
-        }
-    }
-
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
     [Anchor("Docs/pregel-engine.md#核心设计规则")]
-    public async Task Barrier_InitialValueWriteOnlyChangesAnAbsentOrUnavailableChannel(bool ephemeral)
+    public async Task BarrierOnlyAdvancesTheVersionAndSchedulesReadersForNewOrChangedValues(bool ephemeral, bool sameInitial)
     {
-        const int initialValue = 7;
+        int[] initialValue = sameInitial ? [3, 7] : [];
         var builder = new PregelGraphBuilder("initial-value-write");
         var channel = ephemeral
             ? builder.EphemeralValueChannel("value", initialValue)
             : builder.LastValueChannel("value", initialValue);
-        var writer = builder.Node("write-initial", (context, _) =>
+        ValueTask Write(PregelNodeContext context, CancellationToken _)
         {
-            context.Write(channel, initialValue);
+            context.Write(channel, [3, 7]);
             return ValueTask.CompletedTask;
-        });
+        }
+
+        var writer = builder.Node("write-initial", Write);
+        var repeat = ephemeral ? null : builder.Node("repeat", Write);
+        if (repeat != null) builder.AddEdge(writer, repeat);
         var reader = builder.Node("observe", (context, _) =>
         {
-            context.Read(channel).Should().Be(initialValue);
+            context.Read(channel).Should().Equal(3, 7);
             return ValueTask.CompletedTask;
         });
         var graph = builder.SetEntry(writer).TriggerOn(reader, channel).Compile();
@@ -141,9 +96,9 @@ public sealed class PregelEngineTests
 
         var result = await new PregelEngine(store).StartAsync(graph);
         var history = await store.LoadHistoryAsync(result.RunId);
-        AssertWrite(history, ephemeral);
+        AssertWrite(history, ephemeral || !sameInitial);
 
-        if (ephemeral) return;
+        if (ephemeral || !sameInitial) return;
         var initial = history[0];
         var sparseStore = new InMemoryPregelCheckpointStore();
         await sparseStore.CreateRunAsync(initial with
@@ -165,36 +120,24 @@ public sealed class PregelEngineTests
             write.ChannelVersions[channel.Id].Should().Be(checkpoints[0].ChannelVersions.GetValueOrDefault(channel.Id) + (changed ? 1 : 0));
             write.UpdatedChannels.Contains(channel.Id).Should().Be(changed);
             checkpoints.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
-                .Any(outcome => outcome.Invocation.NodeId == reader.Id).Should().Be(changed);
+                .DistinctBy(outcome => outcome.Invocation.LogicalInvocationId)
+                .Count(outcome => outcome.Invocation.NodeId == reader.Id).Should().Be(changed ? 1 : 0);
+            if (repeat == null) return;
+            var repeated = checkpoints.First(checkpoint =>
+                checkpoint.CommittedOutcomes.Any(outcome => outcome.Invocation.NodeId == repeat.Id));
+            repeated.ChannelVersions[channel.Id].Should().Be(write.ChannelVersions[channel.Id]);
+            repeated.UpdatedChannels.Should().NotContain(channel.Id);
         }
     }
 
-    [Fact]
-    public async Task FailedInvocation_DoesNotCommitItsWrites()
-    {
-        var builder = new PregelGraphBuilder("discard-failed-writes");
-        var value = builder.LastValueChannel("value", 7);
-        var failing = builder.Node("failing", (context, _) =>
-        {
-            context.Write(value, 99);
-            throw new InvalidOperationException("boom");
-        });
-        var graph = builder.SetEntry(failing).Compile();
-
-        var result = await new PregelEngine().StartAsync(graph);
-
-        result.Status.Should().Be(PregelRunStatus.Failed);
-        result.Error.Should().NotBeNull();
-        result.Error!.Code.Should().Be("node_exception");
-        var encoded = result.Checkpoint.ChannelValues[value.Id];
-        CheckpointCodecs.Int32.Decode(encoded.Data).Should().Be(7);
-    }
-
-    [Fact]
-    public async Task Retry_KeepsLogicalInvocationId_AndChangesAttemptId()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FailedWritesNeverCommitAndOnlyRetryableFailuresGetANewAttempt(bool retryable)
     {
         var calls = new List<(PregelInvocationId Invocation, PregelAttemptId Attempt, int Number)>();
         var builder = new PregelGraphBuilder("retry");
+        var value = builder.LastValueChannel("value", 7);
         var node = builder.Node(
             "flaky",
             (context, _) =>
@@ -202,6 +145,8 @@ public sealed class PregelEngineTests
                 calls.Add((context.InvocationId, context.AttemptId, context.AttemptNumber));
                 if (context.AttemptNumber == 1)
                 {
+                    context.Write(value, 99);
+                    if (!retryable) throw new InvalidOperationException("boom");
                     throw new PregelException("transient", "try again");
                 }
 
@@ -212,6 +157,14 @@ public sealed class PregelEngineTests
 
         var result = await new PregelEngine().StartAsync(graph);
 
+        CheckpointCodecs.Int32.Decode(result.Checkpoint.ChannelValues[value.Id].Data).Should().Be(7);
+        if (!retryable)
+        {
+            result.Status.Should().Be(PregelRunStatus.Failed);
+            result.Error!.Code.Should().Be("node_exception");
+            calls.Should().ContainSingle();
+            return;
+        }
         result.Status.Should().Be(PregelRunStatus.Completed);
         calls.Select(call => call.Number).Should().Equal(1, 2);
         calls[0].Invocation.Should().Be(calls[1].Invocation);
@@ -281,45 +234,6 @@ public sealed class PregelEngineTests
                     : outcome)
                 .ToArray();
         }
-    }
-
-    [Fact]
-    public async Task Interrupt_ResumesSameLogicalInvocation_WithNewAttemptAndTypedValue()
-    {
-        var calls = new List<(PregelInvocationId Invocation, PregelAttemptId Attempt, int Number)>();
-        string? accepted = null;
-        var builder = new PregelGraphBuilder("interrupt-resume");
-        var node = builder.Node("approval", (context, _) =>
-        {
-            calls.Add((context.InvocationId, context.AttemptId, context.AttemptNumber));
-            if (!context.HasResumeValue)
-            {
-                context.Interrupt("waiting", 123);
-                return ValueTask.CompletedTask;
-            }
-
-            accepted = context.ResumeValue<string>();
-            return ValueTask.CompletedTask;
-        });
-        var graph = builder.SetEntry(node).Compile();
-        var engine = new PregelEngine();
-
-        var interrupted = await engine.StartAsync(graph);
-        var wrongResume = async () => await engine.ResumeWithValueAsync(graph, interrupted.RunId, "wrong", "continue");
-        await wrongResume.Should().ThrowAsync<PregelException>()
-            .Where(exception => exception.Code == "interrupt_id_mismatch");
-        var completed = await engine.ResumeWithValueAsync(
-            graph,
-            interrupted.RunId,
-            interrupted.Interrupt!.InterruptId,
-            "continue");
-
-        interrupted.Status.Should().Be(PregelRunStatus.Interrupted);
-        completed.Status.Should().Be(PregelRunStatus.Completed);
-        accepted.Should().Be("continue");
-        calls.Select(call => call.Number).Should().Equal(1, 2);
-        calls[0].Invocation.Should().Be(calls[1].Invocation);
-        calls[0].Attempt.Should().NotBe(calls[1].Attempt);
     }
 
     private sealed class RecordingToolExecutionRunner : IToolExecutionRunner

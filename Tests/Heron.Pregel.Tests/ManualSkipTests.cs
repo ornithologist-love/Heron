@@ -4,7 +4,7 @@ namespace Heron.Pregel.Tests;
 public sealed class ManualSkipTests
 {
     [Fact]
-    public async Task ManualSkip_SkipsChosenStageAndNode_AndKeepsBarriersAndLaterStages()
+    public async Task ManualSkipAcceptsOnlyKnownStagesAndUserNodesAndKeepsTheJoin()
     {
         var steps = new Steps();
         var store = new InMemoryPregelCheckpointStore();
@@ -14,6 +14,18 @@ public sealed class ManualSkipTests
                 right => right.Then(steps.Right)))
             .Stage("publish", "Publish", stage => stage.Then(steps.Upload).Then(steps.Verify))
             .Compile();
+        var join = graph.Compiled.Definition.Nodes.Keys.Single(id => id.Value.EndsWith(":join", StringComparison.Ordinal));
+
+        foreach (var skip in new PregelManualSkip[]
+        {
+            new(new HashSet<NodeId> { join }, new HashSet<string>()),
+            new(new HashSet<NodeId>(), new HashSet<string> { "missing" }),
+        })
+        {
+            var act = async () => await graph.Prepare(0, options: new PregelRunOptions { ManualSkip = skip }).RunAsync();
+            (await act.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("invalid_manual_skip");
+        }
+
         var options = new PregelRunOptions
         {
             Engine = new PregelEngine(store),
@@ -30,28 +42,6 @@ public sealed class ManualSkipTests
                 .Where(outcome => outcome.Invocation.NodeId == id)
                 .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
                 .Should().Contain(outcome => outcome.Reason == "只跑校验", $"{id} is recorded as a native skip");
-    }
-
-    [Fact]
-    public async Task ManualSkip_RejectsBarrierControlNodesAndUnknownStages()
-    {
-        var steps = new Steps();
-        var graph = Pregel.Define<int>("manual-skip-invalid")
-            .Stage("build", "Build", stage => stage.Parallel(
-                left => left.Then(steps.Left),
-                right => right.Then(steps.Right)))
-            .Compile();
-        var join = graph.Compiled.Definition.Nodes.Keys.Single(id => id.Value.EndsWith(":join", StringComparison.Ordinal));
-
-        foreach (var skip in new PregelManualSkip[]
-        {
-            new(new HashSet<NodeId> { join }, new HashSet<string>()),
-            new(new HashSet<NodeId>(), new HashSet<string> { "missing" }),
-        })
-        {
-            var act = async () => await graph.Prepare(0, options: new PregelRunOptions { ManualSkip = skip }).RunAsync();
-            (await act.Should().ThrowAsync<PregelException>()).Which.Code.Should().Be("invalid_manual_skip");
-        }
     }
 
     [Fact]

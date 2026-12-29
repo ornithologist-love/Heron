@@ -33,26 +33,18 @@ public sealed class TerminalScreenTests
     }
 
     [Fact]
-    public void AlternateScreenDoesNotOverwriteMainScreen()
+    public void AlternateScreenAndPasteModeAreIsolatedBetweenTerminals()
     {
         var screen = new TerminalScreen(30, 6);
-        screen.Write("prompt\x1b[?1049hfull screen");
+        var other = new TerminalScreen(30, 6);
+        other.Write("other");
+        screen.Write("prompt\x1b[?2004h\x1b[?1049hfull screen");
         screen.Resize(25, 5);
         Assert.Equal("full screen", screen.CopyText());
         screen.Write("\x1b[?1049l!");
         Assert.Equal("prompt!", screen.CopyText());
-    }
-
-    [Fact]
-    public void NewTerminalsKeepIndependentScreenState()
-    {
-        var first = new TerminalScreen(20, 4);
-        var second = new TerminalScreen(20, 4);
-        first.Write("first\r\n\x1b[?2004h");
-        second.Write("second");
-        Assert.True(first.BracketedPaste);
-        Assert.False(second.BracketedPaste);
-        Assert.Equal("first", first.CopyText());
-        Assert.Equal("second", second.CopyText());
+        Assert.True(screen.BracketedPaste);
+        Assert.False(other.BracketedPaste);
+        Assert.Equal("other", other.CopyText());
     }
 }

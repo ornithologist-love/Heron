@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Heron.ClientFramework.Plugins;
 using Xunit;
 
@@ -10,14 +11,9 @@ namespace Heron.ClientFramework.Tests;
 [Anchor("Docs/client-framework.md#packaging-policy-and-atomic-delivery")]
 public sealed class PluginFileFilterTests
 {
-    private sealed class ExcludeSymbols(string fingerprint) : IPluginFileFilter
-    {
-        public string Fingerprint { get; } = fingerprint;
-        public bool Include(string relativePath) => !relativePath.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase);
-    }
-
     [Fact]
-    public void Filtered_files_are_not_copied_and_a_changed_fingerprint_reassembles()
+    [Anchor("Docs/client-framework.md#host-interface-identity")]
+    public void AssemblyCacheTracksFileFilterAndHostApiWithoutReusingStaleLocks()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-file-filter-" + Guid.NewGuid().ToString("N"));
         var source = Path.Combine(root, "package");
@@ -32,46 +28,42 @@ public sealed class PluginFileFilterTests
                 Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                 File.Copy(file, copy);
             }
-            // Filtering depends on a package path, not the compiler's symbol format.
-            File.WriteAllText(Path.Combine(source, "excluded.pdb"), "isolated filter fixture");
+            foreach (var rid in new[] { "any", "win", "win-x64", "win-x86", "osx-u", "osx-arm64", "linux-x64", "linux-arm64" })
+            {
+                var native = Directory.CreateDirectory(Path.Combine(source, "runtimes", rid, "native"));
+                File.WriteAllText(Path.Combine(native.FullName, "probe.bin"), rid);
+            }
             var package = PluginPackage.Read(Path.Combine(source, "plugin.json"));
             var edition = new PluginEdition("fixture", [package.Manifest.Id]);
-            PluginEditionAssemblyCache.Assemble(edition, [package], output, new ExcludeSymbols("rules-a"));
-            Assert.Empty(Directory.EnumerateFiles(output, "*.pdb", SearchOption.AllDirectories));
-            var first = File.ReadAllText(stampPath);
 
-            PluginEditionAssemblyCache.Assemble(edition, [package], output, new ExcludeSymbols("rules-a"));
-            Assert.Equal(first, File.ReadAllText(stampPath));
+            string Assemble(string platform, params string[] expected)
+            {
+                var filter = PlatformRuntimeFileFilter.ForPlatform(platform);
+                PluginEditionAssemblyCache.Assemble(edition, [package], output, filter);
+                var files = Directory.EnumerateFiles(output, "probe.bin", SearchOption.AllDirectories);
+                Assert.Equal(expected.Order(), files.Select(File.ReadAllText).Order());
+                return File.ReadAllText(stampPath);
+            }
 
-            PluginEditionAssemblyCache.Assemble(edition, [package], output, new ExcludeSymbols("rules-b"));
-            Assert.NotEqual(first, File.ReadAllText(stampPath));
+            var windows = Assemble("Win64", "any", "win", "win-x64");
+            Assert.Equal(windows, Assemble("Win64", "any", "win", "win-x64"));
+            var mac = Assemble("Mac", "any", "osx-u", "osx-arm64");
+            Assert.NotEqual(windows, mac);
+            var linux = Assemble("Linux", "any", "linux-x64", "linux-arm64");
+            Assert.NotEqual(mac, linux);
+
+            var json = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+            var lockPath = Path.Combine(output, "plugins.lock.json");
+            PluginEditionLock ReadLock() => JsonSerializer.Deserialize<PluginEditionLock>(File.ReadAllText(lockPath), json)!;
+            var previous = ReadLock() with { HostApi = "1" };
+            var legacy = JsonSerializer.Deserialize<PluginEditionLock>(JsonSerializer.Serialize(previous, json), json)!;
+            Assert.True(PluginHostApiVersion.Parse("1.2").Supports(PluginHostApiVersion.Parse(legacy.HostApi)));
+            var current = PluginEditionAssemblyCache.Assemble(edition, [package], output,
+                PlatformRuntimeFileFilter.ForPlatform("Linux"), "1.2");
+            Assert.Equal("1.2", current.HostApi);
+            Assert.Equal(current.HostApi, ReadLock().HostApi);
+            Assert.NotEqual(linux, File.ReadAllText(stampPath));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
-    }
-
-    [Fact]
-    public void Platform_runtime_filter_retains_only_target_platform_native_payloads()
-    {
-        var win64 = PlatformRuntimeFileFilter.ForPlatform("Win64");
-        Assert.True(win64.Include("runtimes/win-x64/native/p4bridge.dll"));
-        Assert.True(win64.Include("runtimes/win/native/foo.dll"));
-        Assert.True(win64.Include("runtimes/any/native/foo.dll"));
-        Assert.True(win64.Include("plugin.json"));
-        Assert.False(win64.Include("runtimes\\win-x86\\native\\p4bridge.dll"));
-        Assert.False(win64.Include("runtimes/linux-x64/native/libp4bridge.so"));
-        Assert.False(win64.Include("runtimes/linux-arm64/native/libp4bridge.so"));
-        Assert.False(win64.Include("runtimes/osx-u/native/libp4bridge.dylib"));
-
-        var mac = PlatformRuntimeFileFilter.ForPlatform("Mac");
-        Assert.True(mac.Include("runtimes/osx-u/native/libp4bridge.dylib"));
-        Assert.True(mac.Include("runtimes/osx-arm64/native/foo.dylib"));
-        Assert.False(mac.Include("runtimes/win-x64/native/p4bridge.dll"));
-
-        var linux = PlatformRuntimeFileFilter.ForPlatform("Linux");
-        Assert.True(linux.Include("runtimes/linux-x64/native/libp4bridge.so"));
-        Assert.False(linux.Include("runtimes/win-x64/native/p4bridge.dll"));
-
-        Assert.NotEqual(win64.Fingerprint, mac.Fingerprint);
-        Assert.NotEqual(mac.Fingerprint, linux.Fingerprint);
     }
 }

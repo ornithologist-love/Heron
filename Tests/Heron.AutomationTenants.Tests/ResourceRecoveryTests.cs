@@ -14,11 +14,17 @@ namespace Heron.AutomationTenants.Tests;
 [Anchor("Docs/automation-tenants.md#resources-and-recovery")]
 public sealed class ResourceRecoveryTests
 {
-    [Fact]
-    public async Task Acquire_and_release_send_the_explicit_tenant_and_run_identities()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResourceReleaseRetainsTenantAndRunIdentityAcrossCancellationAndRetry(bool granted)
     {
         using var temporary = new TempDirectory();
-        await using var peer = new ResourcePeer((action, message) => action == "acquire"
+        var available = 0;
+        await using var peer = new ResourcePeer((action, message) => !granted
+            ? action == "acquire" ? (200, new("pending"))
+                : Volatile.Read(ref available) == 0 ? (503, new("failed")) : (200, new("cancelled"))
+            : action == "acquire"
             ? (200, new("granted") { Context = new(message.TenantId, message.Request!.RequestId) })
             : (200, new("released")));
         var previous = RemoteAutomationEnvironment.CurrentOrNull;
@@ -31,17 +37,43 @@ public sealed class ResourceRecoveryTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var coordinator = RemotePregelResourceCoordinator.ForInstance(peer.Address, "mock-explicit-tenant",
                 "mock-delivery", "mock-record", taskId: "mock-task")!;
-            await using (var lease = await coordinator.AcquireAsync(request, _ => { }, timeout.Token))
+            if (granted)
             {
+                await using var lease = await coordinator.AcquireAsync(request, _ => { }, timeout.Token);
                 lease.Context.Should().Be(new PregelResourceContext("mock-explicit-tenant", request.RequestId));
+            }
+            else
+            {
+                var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var cancellation = new CancellationTokenSource();
+                var acquisition = coordinator.AcquireAsync(request, _ => waiting.TrySetResult(), cancellation.Token).AsTask();
+                try { await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+                finally { cancellation.Cancel(); }
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                {
+                    await acquisition.WaitAsync(TimeSpan.FromSeconds(15));
+                });
+
+                peer.Messages.Count(call => call.Action == "release").Should().BeGreaterThan(1);
+                var path = Directory.GetFiles(temporary.Path, "*.json", SearchOption.AllDirectories).Should().ContainSingle().Which;
+                var saved = JsonSerializer.Deserialize<PregelResourceMessage>(File.ReadAllText(path), RemotePregelResourceCoordinator.Json);
+                saved.Should().NotBeNull();
+                saved!.TenantId.Should().Be("mock-explicit-tenant");
+                saved.RequestId.Should().Be(request.RequestId);
+
+                Volatile.Write(ref available, 1);
+                using var retryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await RemotePregelResourceCoordinator.FlushReleasesAsync(peer.Address, retryTimeout.Token);
+                peer.Messages.Last().Message.Should().Be(saved);
+                File.Exists(path).Should().BeFalse();
             }
 
             var calls = peer.Messages.ToArray();
-            calls.Select(call => call.Action).Should().Equal("acquire", "release");
+            if (granted) calls.Select(call => call.Action).Should().Equal("acquire", "release");
             calls.Should().OnlyContain(call => call.Message.TenantId == "mock-explicit-tenant"
                 && call.Message.RemoteRunId == "mock-delivery" && call.Message.LocalRunId == "mock-record");
             calls.Select(call => call.Json.GetProperty("task_id").GetString()).Should().OnlyContain(id => id == "mock-task");
-            calls[1].Message.RunId.Should().Be(request.RunId);
+            calls.Last(call => call.Action == "release").Message.RunId.Should().Be(request.RunId);
         }
         finally
         {
@@ -108,46 +140,6 @@ public sealed class ResourceRecoveryTests
         public ValueTask<IPregelResourceLease> AcquireAsync(PregelResourceRequest request,
             Action<IReadOnlyList<PregelResourceWaitState>> waiting, CancellationToken cancellationToken) =>
             throw new IOException("mock owner exit before admission");
-    }
-
-    [Fact]
-    public async Task Cancelling_a_pending_request_during_persistent_503_returns_and_keeps_the_release()
-    {
-        using var temporary = new TempDirectory();
-        var available = 0;
-        await using var peer = new ResourcePeer((action, _) => action == "acquire"
-            ? (200, new("pending"))
-            : Volatile.Read(ref available) == 0 ? (503, new("failed")) : (200, new("cancelled")));
-        var previous = RemoteAutomationEnvironment.CurrentOrNull;
-        try
-        {
-            ConfigureEnvironment(temporary.Path, peer.Address);
-            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var cancellation = new CancellationTokenSource();
-            var coordinator = new RemotePregelResourceCoordinator(peer.Address, "mock-tenant");
-            var request = new PregelResourceRequest("mock-pending", "mock-graph", [new("mock-slot", 1)], null, null);
-            var acquisition = coordinator.AcquireAsync(request, _ => waiting.TrySetResult(), cancellation.Token).AsTask();
-            try { await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-            finally { cancellation.Cancel(); }
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            {
-                await acquisition.WaitAsync(TimeSpan.FromSeconds(15));
-            });
-
-            peer.Messages.Count(call => call.Action == "release").Should().BeGreaterThan(1);
-            var path = Directory.GetFiles(temporary.Path, "*.json", SearchOption.AllDirectories).Should().ContainSingle().Which;
-            var saved = JsonSerializer.Deserialize<PregelResourceMessage>(File.ReadAllText(path), RemotePregelResourceCoordinator.Json);
-            saved.Should().NotBeNull();
-            saved!.TenantId.Should().Be("mock-tenant");
-            saved.RequestId.Should().Be(request.RequestId);
-
-            Volatile.Write(ref available, 1);
-            using var retryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await RemotePregelResourceCoordinator.FlushReleasesAsync(peer.Address, retryTimeout.Token);
-            peer.Messages.Last().Message.Should().Be(saved);
-            File.Exists(path).Should().BeFalse();
-        }
-        finally { RemoteAutomationEnvironment.Restore(previous); }
     }
 
     private static void ConfigureEnvironment(string root, string address) =>

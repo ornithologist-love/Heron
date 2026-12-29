@@ -44,42 +44,41 @@ public sealed class ProtocolBoundaryTests
     }
 
     [Theory]
+    [InlineData("script_path", null)]
     [InlineData("root", "subgraph_root_mismatch")]
     [InlineData("child", "subgraph_fingerprint_mismatch")]
     [InlineData("path", "subgraph_path_missing")]
     [InlineData("codec", "mutation_input_codec")]
-    public void Mutations_reject_a_different_root_path_fingerprint_or_input_codec(string changed, string code)
+    public void MutationResolutionUsesOnlyRegisteredGraphIdentityAndInputCodec(string changed, string? code)
     {
         var (graph, request) = Invocation(new());
-        var invalid = changed switch
+        var candidate = changed switch
         {
             "root" => request with { RootGraphFingerprint = "unregistered-root" },
             "child" => request with { GraphFingerprint = "another-child" },
             "path" => request with { MutationPath = ["unregistered-child"] },
-            _ => request with { Input = request.Input with { CodecId = "another-codec" } }
+            "codec" => request with { Input = request.Input with { CodecId = "another-codec" } },
+            _ => request
         };
-        var wire = JsonSerializer.Serialize(invalid, WireJson);
-        var received = JsonSerializer.Deserialize<PregelMutationExecutionRequest>(wire, WireJson)!;
+        var node = JsonSerializer.SerializeToNode(candidate, WireJson)!.AsObject();
+        node["script_path"] = "unregistered/foreign.csx";
+        var received = node.Deserialize<PregelMutationExecutionRequest>(WireJson)!;
+        if (code == null)
+        {
+            var resolved = PregelMutations.Resolve(graph.Compiled, received);
+            resolved.Definition.Should().BeSameAs(graph.Compiled.Definition.Mutations.Single().Template);
+            received.Should().BeEquivalentTo(request);
+            return;
+        }
         var resolve = () => PregelMutations.Resolve(graph.Compiled, received);
         resolve.Should().Throw<PregelException>().Which.Code.Should().Be(code);
     }
 
     [Fact]
-    public void A_source_path_in_the_wire_payload_does_not_select_executable_code()
+    public void MutationWireContractPreservesInvocationAndVerifiesTheInstalledLeaf()
     {
-        var (graph, request) = Invocation(new());
-        var node = JsonSerializer.SerializeToNode(request, WireJson)!.AsObject();
-        node["script_path"] = "unregistered/foreign.csx";
-        var received = node.Deserialize<PregelMutationExecutionRequest>(WireJson)!;
-        var resolved = PregelMutations.Resolve(graph.Compiled, received);
-        resolved.Definition.Should().BeSameAs(graph.Compiled.Definition.Mutations.Single().Template);
-        received.Should().BeEquivalentTo(request);
-    }
-
-    [Fact]
-    public void Mutation_request_result_and_interrupt_keep_the_existing_wire_fields()
-    {
-        var (_, request) = Invocation(new());
+        var steps = new MockSteps();
+        var (_, request) = Invocation(steps);
         var payload = JsonSerializer.SerializeToElement(request with
         {
             ParentResourceContext = new("mock-coordinator", "mock-lease"),
@@ -94,20 +93,7 @@ public sealed class ProtocolBoundaryTests
         Fields(payload.GetProperty("input")).Should().BeEquivalentTo(new[] { "codec_id", "data" });
         Fields(payload.GetProperty("parent_resource_context")).Should().BeEquivalentTo(new[] { "coordinator_id", "lease_id" });
         Fields(payload.GetProperty("resource_admission")).Should().BeEquivalentTo(new[] { "request_id", "queue_deadline_utc" });
-        var result = new PregelMutationExecutionResult(request.ChildRunId, PregelRunStatus.Interrupted,
-            Interrupt: new("mock-interrupt", "waiting", request.Input));
-        var resultPayload = JsonSerializer.SerializeToElement(result, WireJson);
-        Fields(resultPayload).Should().BeEquivalentTo(new[] { "child_run_id", "status", "output", "error", "interrupt" });
-        Fields(resultPayload.GetProperty("interrupt")).Should().BeEquivalentTo(new[] { "interrupt_id", "reason", "payload" });
-        resultPayload.GetProperty("status").GetString().Should().Be("interrupted");
-        resultPayload.Deserialize<PregelMutationExecutionResult>(WireJson).Should().BeEquivalentTo(result);
-    }
-
-    [Fact]
-    public void Independent_task_binding_preserves_the_invocation_and_checks_the_installed_leaf()
-    {
-        var steps = new MockSteps();
-        var (_, original) = Invocation(steps);
+        var original = payload.Deserialize<PregelMutationExecutionRequest>(WireJson)!;
         var leaf = Graph.Define<MockInput>("mock-child").Then(steps.Transform).Compile();
         var worker = Graph.Define<MockInput>("mock-worker").Graph("local", leaf).Compile();
         var binding = new AutomationSubgraphTask("MockWorker", worker.Compiled, ["local"], new Dictionary<string, string>());
@@ -120,6 +106,14 @@ public sealed class ProtocolBoundaryTests
         var invalid = () => RemoteSubgraphExecutor.BindTask(original with { GraphFingerprint = "different" }, binding);
         invalid.Should().Throw<PregelException>().Which.Code.Should().Be("subgraph_fingerprint_mismatch");
         steps.TransformCalls.Should().Be(0);
+
+        var result = new PregelMutationExecutionResult(request.ChildRunId, PregelRunStatus.Interrupted,
+            Interrupt: new("mock-interrupt", "waiting", request.Input));
+        var resultPayload = JsonSerializer.SerializeToElement(result, WireJson);
+        Fields(resultPayload).Should().BeEquivalentTo(new[] { "child_run_id", "status", "output", "error", "interrupt" });
+        Fields(resultPayload.GetProperty("interrupt")).Should().BeEquivalentTo(new[] { "interrupt_id", "reason", "payload" });
+        resultPayload.GetProperty("status").GetString().Should().Be("interrupted");
+        resultPayload.Deserialize<PregelMutationExecutionResult>(WireJson).Should().BeEquivalentTo(result);
     }
 
     [Fact]

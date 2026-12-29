@@ -12,33 +12,28 @@ public class PluginDependencyTests
         Modules = [new("Main", "main.dll", "Main")], Dependencies = dependencies
     };
 
-    [Fact]
-    public void Required_closure_is_ordered_and_unselected_features_are_excluded()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ProvidersLoadBeforeConsumersUnlessAnOptionalProviderIsUnselected(bool optional, bool selected)
     {
-        var result = PluginDependencyGraph.Resolve([Plugin("app", new PluginDependency("service", ">=1.0.0 <2.0.0")), Plugin("service"), Plugin("unused")], ["app"], "1");
-        Assert.Equal(["service", "app"], result.LoadOrder.Select(p => p.Id));
+        var service = Plugin("service");
+        var app = Plugin("app", new PluginDependency(service.Id, ">=1.0.0 <2.0.0", optional));
+        string[] roots = selected ? [app.Id, service.Id] : [app.Id];
+        var result = PluginDependencyGraph.Resolve([app, service, Plugin("unused")], roots, "1");
+        string[] expected = optional && !selected ? [app.Id] : [service.Id, app.Id];
+        Assert.Equal(expected, result.LoadOrder.Select(p => p.Id));
     }
 
-    [Fact]
-    public void Optional_dependency_does_not_expand_edition_but_orders_selected_provider()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ResolutionRejectsCyclesAndUnsatisfiedVersions(bool cycle)
     {
-        var catalog = new[] { Plugin("packages", new PluginDependency("mobile", "1.0.0", true)), Plugin("mobile") };
-        Assert.Single(PluginDependencyGraph.Resolve(catalog, ["packages"], "1").LoadOrder);
-        Assert.Equal(["mobile", "packages"], PluginDependencyGraph.Resolve(catalog, ["packages", "mobile"], "1").LoadOrder.Select(p => p.Id));
+        var a = Plugin("a", new PluginDependency("b", cycle ? "1.0.0" : ">1.0.0"));
+        var b = cycle ? Plugin("b", new PluginDependency("a", "1.0.0")) : Plugin("b");
+        var error = Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([a, b], ["a"], "1"));
+        if (cycle) Assert.Contains("a -> b -> a", error.Message);
     }
-
-    [Fact]
-    public void Cycles_include_path()
-    {
-        var error = Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([Plugin("a", new PluginDependency("b", "1.0.0")), Plugin("b", new PluginDependency("a", "1.0.0"))], ["a"], "1"));
-        Assert.Contains("a -> b -> a", error.Message);
-    }
-
-    [Fact]
-    public void Incompatible_host_and_required_version_are_rejected()
-    {
-        Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([Plugin("a")], ["a"], "2"));
-        Assert.Throws<InvalidDataException>(() => PluginDependencyGraph.Resolve([Plugin("a", new PluginDependency("b", ">1.0.0")), Plugin("b")], ["a"], "1"));
-    }
-
 }

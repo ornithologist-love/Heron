@@ -61,6 +61,13 @@ public sealed class LinearMutationTests
             .Map("items", items => items, item => item.ToString(), child, mode,
                 target: value => value switch { 1 => "", 2 => " ", 3 => Environment.MachineName, _ => "pool:workers" })
             .Compile();
+        var engine = new PregelEngine(new InMemoryPregelCheckpointStore());
+        var missing = await graph.RunAsync([3], new() { Engine = engine });
+        missing.Status.Should().Be(PregelRunStatus.Failed);
+        missing.Error!.Code.Should().Be("mutation_runner_missing");
+        var unhandled = missing.Checkpoint.Mutations.Single().Instances.Single();
+        (await engine.GetStateAsync(unhandled.ChildRunId)).Should().BeNull();
+
         var runner = new RecordingMutationRunner(graph.Compiled);
         var store = new InMemoryPregelCheckpointStore();
         var result = await graph.RunAsync([1, 2, 3, 4], new() { Engine = new PregelEngine(store), MutationRunner = runner });
@@ -74,22 +81,6 @@ public sealed class LinearMutationTests
             var checkpoint = await store.LoadLatestAsync(instance.ChildRunId);
             (checkpoint != null).Should().Be(string.IsNullOrWhiteSpace(instance.Target));
         }
-    }
-
-    [Fact]
-    [Anchor("Docs/pregel-engine.md#mutation预编译规则与运行拓扑")]
-    public async Task NonblankTarget_RequiresMutationRunner_EvenForCurrentMachine()
-    {
-        var child = Pregel.Define<int>("target-child").Then(Double).Compile();
-        var graph = Pregel.Define<int>("target-parent").Graph("child", child, _ => Environment.MachineName).Compile();
-        var engine = new PregelEngine(new InMemoryPregelCheckpointStore());
-
-        var result = await graph.RunAsync(7, new() { Engine = engine });
-
-        result.Status.Should().Be(PregelRunStatus.Failed);
-        result.Error!.Code.Should().Be("mutation_runner_missing");
-        var instance = result.Checkpoint.Mutations.Single().Instances.Single();
-        (await engine.GetStateAsync(instance.ChildRunId)).Should().BeNull();
     }
 
     [Theory]

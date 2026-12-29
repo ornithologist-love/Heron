@@ -13,30 +13,19 @@ public sealed class PluginCompatibilityTests : IDisposable
 
     public void Dispose() => _hostContext.Unload();
 
-    [Fact]
-    public async Task ReviewedForwardIdentityPairLoadsTheHostDependency()
-    {
-        var (package, requested) = Fixture();
-        var host = HostDependency("CompatiblePrivate");
-        var pairs = new Dictionary<string, string> { [requested.FullName] = host.FullName! };
-        using var session = new PluginAssemblySession(package, [typeof(IProbe).Assembly, host],
-            compatibleAssemblyVersions: pairs);
-        await using var probe = session.Create<IProbe>("main");
-
-        Assert.Equal("private-2", probe.DependencyIdentity);
-    }
-
     [Theory]
+    [InlineData("approved")]
+    [InlineData("major")]
     [InlineData("missing")]
     [InlineData("requested-version")]
     [InlineData("requested-name")]
     [InlineData("host-version")]
     [InlineData("host-culture")]
     [InlineData("host-token")]
-    public async Task UnreviewedIdentityIsRejectedAtTheLoadingBoundary(string mismatch)
+    public async Task OnlyTheReviewedIdentityPairWithinOneMajorCanLoad(string mismatch)
     {
         var (package, requested) = Fixture();
-        var host = HostDependency("CompatiblePrivate");
+        var host = HostDependency(mismatch == "major" ? "Managed2" : "CompatiblePrivate");
         var declaredRequest = new AssemblyName(requested.FullName);
         var declaredHost = new AssemblyName(host.FullName!);
         switch (mismatch)
@@ -53,20 +42,10 @@ public sealed class PluginCompatibilityTests : IDisposable
             compatibleAssemblyVersions: pairs);
         await using var probe = session.Create<IProbe>("main");
 
-        Assert.Throws<FileLoadException>(() => _ = probe.DependencyIdentity);
-    }
-
-    [Fact]
-    public async Task DeclaredPairCannotCrossAMajorVersion()
-    {
-        var (package, requested) = Fixture();
-        var host = HostDependency("Managed2");
-        var pairs = new Dictionary<string, string> { [requested.FullName] = host.FullName! };
-        using var session = new PluginAssemblySession(package, [typeof(IProbe).Assembly, host],
-            compatibleAssemblyVersions: pairs);
-        await using var probe = session.Create<IProbe>("main");
-
-        Assert.Throws<FileLoadException>(() => _ = probe.DependencyIdentity);
+        if (mismatch == "approved")
+            Assert.Equal("private-2", probe.DependencyIdentity);
+        else
+            Assert.Throws<FileLoadException>(() => _ = probe.DependencyIdentity);
     }
 
     private static (PluginPackage Package, AssemblyName Dependency) Fixture()

@@ -7,14 +7,21 @@ namespace Heron.Pregel.Avalonia.Tests;
 public sealed class AutomationHostContractTests
 {
     [Fact]
-    public async Task LoadedScriptsExposeOnlyTheirCapabilities_AndPlainScriptsCannotQueueASelection()
+    [Anchor("Docs/pregel.md#脚本重新加载")]
+    public async Task ScriptReloadHonorsTemplateCapabilitiesAndRecompilesSharedDependencies()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-script-contract-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
+            const string original = "original helper";
+            const string updated = "updated helper";
+            var shared = Directory.CreateDirectory(Path.Combine(root, "Shared"));
+            var helper = Path.Combine(shared.FullName, "helper.csx");
+            await File.WriteAllTextAsync(helper, HelperSource(original));
             var plainPath = Path.Combine(root, "Plain.csx");
             await File.WriteAllTextAsync(plainPath, """
+                #load "Shared/helper.csx"
                 return new Plain();
                 sealed class MockInput { }
                 [TemplateId("mock.plain")]
@@ -22,9 +29,11 @@ public sealed class AutomationHostContractTests
                 {
                     protected override IReadOnlyList<AutomationStep> PlanSteps(AutomationTask task, MockInput input) => [];
                     protected override Task<AutomationRunResult> RunAsync(AutomationRunContext context, MockInput input, CancellationToken token) =>
-                        throw new InvalidOperationException("A selected run must not execute this script");
+                        Task.FromResult(AutomationRunResult.Succeeded(Helper.Value()));
                 }
                 """);
+            var entryBytes = await File.ReadAllBytesAsync(plainPath);
+            var entryTimestamp = File.GetLastWriteTimeUtc(plainPath);
             var graphPath = Path.Combine(root, "Graph.csx");
             await File.WriteAllTextAsync(graphPath, """
                 return Pregel.Define<string>("mock-graph").Then(new MockStep().Pass).Compile();
@@ -35,7 +44,8 @@ public sealed class AutomationHostContractTests
                 """);
 
             var store = new AutomationStore(Path.Combine(root, "store"));
-            await using var host = new AutomationHost(store, Path.Combine(root, "evidence"), true, null, null, null, schedulingEnabled: false);
+            var evidence = Path.Combine(root, "evidence");
+            await using var host = new AutomationHost(store, evidence, true, null, null, null, schedulingEnabled: false);
             await host.Scripts.OpenDirectoryAsync(root);
             var plainId = await host.Scripts.LoadAsync(plainPath);
             var graphId = await host.Scripts.LoadAsync(graphPath);
@@ -58,61 +68,31 @@ public sealed class AutomationHostContractTests
             var failure = Assert.Throws<InvalidOperationException>(() => host.StartSelectedRun(task.Id, new HashSet<string> { "mock-step" }));
             Assert.Contains("只有 Graph 流程", failure.Message);
             Assert.Empty(host.History(task.Id));
+
+            await RunLoadedTemplateAsync(original);
+
+            await File.WriteAllTextAsync(helper, HelperSource(updated));
+            await RunLoadedTemplateAsync(original);
+            Assert.Equal(plainId, await host.Scripts.LoadAsync(plainPath));
+            await RunLoadedTemplateAsync(updated);
+
+            Assert.Equal(entryBytes, await File.ReadAllBytesAsync(plainPath));
+            Assert.Equal(entryTimestamp, File.GetLastWriteTimeUtc(plainPath));
+
+            async Task RunLoadedTemplateAsync(string expected)
+            {
+                var template = host.Templates.Single(t => t.Id == plainId);
+                var context = new AutomationRunContext(task, Guid.NewGuid().ToString("N"), "manual",
+                    new FilePregelRunObserver(evidence), _ => { });
+                var result = await template.RunAsync(context, CancellationToken.None);
+                Assert.Equal(AutomationRunStatus.Succeeded, result.Status);
+                Assert.Equal(expected, result.Summary);
+            }
         }
         finally { Directory.Delete(root, true); }
-    }
 
-    [Fact]
-    public void StoreUpsert_PreservesOtherRunLinesVerbatimAndRetainsUnfinishedAndRecentHistory()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "heron-upsert-verbatim-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            const string taskId = "mock-task";
-            var store = new AutomationStore(root);
-            var baseTime = new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
-            var richSteps = new[]
-            {
-                new AutomationStepRecord
-                {
-                    Key = "stage:work", Title = "Work", IsStage = true, State = AutomationStepState.Succeeded,
-                    Children = [new AutomationStepRecord { Key = "task:leaf", Title = "Leaf", Detail = "preserved-detail", State = AutomationStepState.Succeeded }]
-                }
-            };
-            var historyFile = Path.Combine(root, "history", taskId + ".jsonl");
-
-            var unfinished = new AutomationRunRecord
-            {
-                TaskId = taskId, RunId = "run-unfinished", QueuedAt = baseTime,
-                Status = AutomationRunStatus.Running, Steps = richSteps
-            };
-            var unconfirmedRemote = new AutomationRunRecord
-            {
-                TaskId = taskId, RunId = "run-remote-pending", QueuedAt = baseTime.AddSeconds(1),
-                Status = AutomationRunStatus.Succeeded, RemoteRequestId = "remote-1", RemoteReportComplete = false, Steps = richSteps
-            };
-            store.Upsert(unfinished);
-            store.Upsert(unconfirmedRemote);
-
-            var expectedUnfinishedLine = File.ReadAllLines(historyFile).Single(line => line.Contains("\"run-unfinished\""));
-            for (var i = 0; i < AutomationStore.HistoryLimit + 3; i++)
-            {
-                store.Upsert(new AutomationRunRecord
-                {
-                    TaskId = taskId, RunId = $"run-done-{i:D2}", QueuedAt = baseTime.AddMinutes(i + 1),
-                    Status = AutomationRunStatus.Succeeded, Steps = i == AutomationStore.HistoryLimit + 2 ? richSteps : []
-                });
-            }
-
-            var lines = File.ReadAllLines(historyFile);
-            Assert.Contains(expectedUnfinishedLine, lines);
-            var all = store.History(taskId);
-            Assert.Equal(AutomationStore.HistoryLimit + 2, all.Count);
-            Assert.Contains(all, r => r.RunId == "run-unfinished" && r.Steps[0].Children[0].Detail == "preserved-detail");
-            Assert.Contains(all, r => r.RunId == "run-remote-pending" && !r.RemoteReportComplete);
-            Assert.DoesNotContain(all, r => r.RunId == "run-done-00");
-            Assert.Contains(all, r => r.RunId == $"run-done-{AutomationStore.HistoryLimit + 2:D2}" && r.Steps[0].Children[0].Detail == "preserved-detail");
-        }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        static string HelperSource(string value) => $$"""
+            static class Helper { public static string Value() => "{{value}}"; }
+            """;
     }
 }

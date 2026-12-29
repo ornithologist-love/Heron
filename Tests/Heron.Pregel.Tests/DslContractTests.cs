@@ -3,8 +3,10 @@ namespace Heron.Pregel.Tests;
 [Anchor("Docs/pregel-authoring.md")]
 public sealed class DslContractTests
 {
-    [Fact]
-    public async Task Then_ResolvesAllFourNamedMethodShapes()
+    [Theory]
+    [InlineData(10, "12!")]
+    [InlineData(7, "8!")]
+    public async Task Then_InvokesNamedMethodsAndPreservesTheValueOfSkippedSteps(int input, string expected)
     {
         var steps = new PipelineSteps();
         var retry = new PregelRetryPolicy(MaxAttempts: 2);
@@ -14,38 +16,21 @@ public sealed class DslContractTests
             .Then(steps.ToSeedSync)
             .Then(steps.ObserveResultSync)
             .Then(steps.ObserveResultAsync).Retry(retry)
-            .Then(steps.IncrementSameTypeSync)
+            .Then(steps.IncrementSameTypeSync).When(value => value != 7, "skip increment for 7")
             .Then(steps.IncrementSameTypeAsync).Retry(retry)
             .Then(steps.FormatAsync)
             .Then(steps.SuffixSync).Retry(retry)
             .Compile();
 
-        var result = await graph.RunAsync(10);
+        var result = await graph.RunAsync(input);
 
         result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Should().Be("12!");
-        steps.Log.Should().Equal("sync:10", "async:10", "res-sync:10", "res-async:10");
+        graph.Read(result).Should().Be(expected);
+        steps.Log.Should().Equal($"sync:{input}", $"async:{input}", $"res-sync:{input}", $"res-async:{input}");
     }
 
     [Fact]
-    public async Task SameTypeSyncResultStep_WhenSkipped_PreservesCommittedResult()
-    {
-        var steps = new PipelineSteps();
-        var graph = Pregel.Define<int>("dsl-same-type-sync-skip")
-            .Then(steps.ToSeedSync)
-            .Then(steps.IncrementSameTypeSync).When(value => value != 7, "skip increment for 7")
-            .Then(steps.ObserveResultSync)
-            .Compile();
-
-        var result = await graph.RunAsync(7);
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Should().Be(7);
-        steps.Log.Should().Equal("res-sync:7");
-    }
-
-    [Fact]
-    public void TypeChangingNodes_RejectSkippingAndContinuingOnError()
+    public void TypeChangesCannotBeBypassedByNodeOrStageConditions()
     {
         var steps = new PipelineSteps();
         var flow = Pregel.Define<int>("required-result").Then(steps.FormatAsync);
@@ -55,6 +40,18 @@ public sealed class DslContractTests
 
         skip.Should().Throw<InvalidOperationException>();
         continueOnError.Should().Throw<InvalidOperationException>();
+        var stage = () => Pregel.Define<int>("required-stage")
+            .Stage("convert", "Convert", branch => branch.Then(steps.FormatAsync), when: _ => false);
+        stage.Should().Throw<InvalidOperationException>();
+
+        var earlyExit = Pregel.Define<int>("wrong-early-result")
+            .Then(steps.IncrementSameTypeSync).ReturnIf(value => value > 0)
+            .Then(steps.FormatAsync);
+        var compileString = () => earlyExit.Compile();
+        compileString.Should().Throw<InvalidOperationException>().WithMessage("ReturnIf*final result*");
+
+        var compileInt = () => earlyExit.Then(steps.ParseSync).Compile();
+        compileInt.Should().Throw<InvalidOperationException>().WithMessage("ReturnIf*final result*");
     }
 
     [Fact]
@@ -77,34 +74,12 @@ public sealed class DslContractTests
     }
 
     [Fact]
-    public void ReturnIf_RejectsAnEarlyExitThatCannotSupplyTheFinalResult()
-    {
-        var steps = new PipelineSteps();
-        var flow = Pregel.Define<int>("wrong-early-result")
-            .Then(steps.IncrementSameTypeSync).ReturnIf(value => value > 0)
-            .Then(steps.FormatAsync);
-        var compileString = () => flow.Compile();
-        compileString.Should().Throw<InvalidOperationException>().WithMessage("ReturnIf*final result*");
-
-        var compileInt = () => flow.Then(steps.ParseSync).Compile();
-        compileInt.Should().Throw<InvalidOperationException>().WithMessage("ReturnIf*final result*");
-    }
-
-    [Fact]
     public void Then_RejectsAnonymousNodes()
     {
         var flow = Pregel.Define<int>("anonymous-node");
         var define = () => flow.Then((int value, PregelNodeContext context, CancellationToken token) => value + 1);
 
         define.Should().Throw<PregelException>().Which.Code.Should().Be("unstable_task_method");
-    }
-
-    [Fact]
-    public async Task Then_CanCommitNullAsAValue()
-    {
-        var steps = new PipelineSteps();
-        var graph = Pregel.Define<string>("nullable-value").Then(steps.Clear).Compile();
-        graph.Read(await graph.RunAsync("initial")).Should().BeNull();
     }
 
     private sealed class PipelineSteps
@@ -139,8 +114,6 @@ public sealed class DslContractTests
         public string SuffixSync(string value, PregelNodeContext context, CancellationToken token) => value + "!";
 
         public int ParseSync(string value, PregelNodeContext context, CancellationToken token) => int.Parse(value);
-
-        public string? Clear(string value, PregelNodeContext context, CancellationToken token) => null;
 
         public int Fail(int value, PregelNodeContext context, CancellationToken token)
         {

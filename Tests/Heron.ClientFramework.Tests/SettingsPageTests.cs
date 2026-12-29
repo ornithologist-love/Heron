@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Runtime;
@@ -14,7 +13,7 @@ public sealed class SettingsPageTests
 
     [Fact]
     [Anchor("Docs/client-framework.md#settings-pages")]
-    public void PluginPagesAreLazyScopedAndReleasedOnRemoval()
+    public void SettingsPagesRespectOwnerLifetimeAndWaitForReleaseBeforeReopening()
     {
         HeadlessAppSupport.EnsureInitialized();
         var registry = new ClientPluginRegistry();
@@ -27,7 +26,14 @@ public sealed class SettingsPageTests
             return new(new TextBlock(), new Button(), () => { released++; return ValueTask.CompletedTask; });
         }
         void Refresh() => nav.SetPluginGroups(registry.ImportVisible<ClientSettingsGroup>());
-        nav.AddPage("home", "Home", () => new(new TextBlock()));
+        var closed = new TaskCompletionSource();
+        object? owner = new object();
+        var homeCreated = 0;
+        nav.AddPage("home", "Home", () =>
+        {
+            homeCreated++;
+            return new(new TextBlock(), Release: () => new ValueTask(closed.Task));
+        }, () => owner);
         registry.Changed += Refresh;
         using var first = registry.Export("one", "1.0.0", new ClientSettingsGroup("One", [new("page", "Page", Create)]));
         using var second = registry.Export("two", "1.0.0", new ClientSettingsGroup("Two", [new("page", "Page", Create)]));
@@ -44,30 +50,14 @@ public sealed class SettingsPageTests
         second.Dispose();
         Assert.Equal("home", nav.Selected);
         Assert.Equal(2, released);
-    }
 
-    [Fact]
-    [Anchor("Docs/client-framework.md#settings-pages")]
-    public void ReopeningWaitsForPreviousReleaseAndLastPageCanDisappear()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        var nav = new ShellSettingsNavigator();
-        var closed = new TaskCompletionSource();
-        object? owner = new object();
-        var created = 0;
-        nav.AddPage("only", "Only", () =>
-        {
-            created++;
-            return new(new TextBlock(), Release: () => new ValueTask(closed.Task));
-        }, () => owner);
-        nav.RefreshPages();
         var closing = nav.SuspendPagesAsync();
         nav.ResumePages();
-        Assert.Equal(1, created);
+        Assert.Equal(1, homeCreated);
         closed.SetResult();
         Dispatcher.UIThread.RunJobs();
         Assert.True(closing.IsCompletedSuccessfully);
-        Assert.Equal(2, created);
+        Assert.Equal(2, homeCreated);
         owner = null;
         nav.RefreshPages();
         Assert.Null(nav.Selected);

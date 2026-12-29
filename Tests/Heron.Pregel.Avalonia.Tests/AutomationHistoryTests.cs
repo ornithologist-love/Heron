@@ -52,7 +52,7 @@ public sealed class AutomationHistoryTests : IDisposable
     }
 
     [Fact]
-    public void LiveProgressIsVisibleAcrossStoresWithoutRewritingOtherRuns()
+    public void LiveUpdatesAndHistoryPruningPreserveUnfinishedAndUnreportedRuns()
     {
         var writer = new AutomationStore(_root);
         var reader = new AutomationStore(_root);
@@ -75,6 +75,26 @@ public sealed class AutomationHistoryTests : IDisposable
         Assert.Equal(4, reader.FindRemoteRun(Initial.TaskId, Initial.RemoteRequestId!)!.Revision);
         Assert.Equal(other.Steps[0].Detail, reader.FindRun(other.TaskId, other.RunId)!.Steps.Single().Detail);
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(journal)!));
+
+        var unfinished = running with { RunId = "unfinished", RemoteRequestId = null };
+        writer.Upsert(unfinished);
+        var originalLine = File.ReadAllLines(journal).Single(line => line.Contains("\"unfinished\""));
+        var completed = Initial with
+        {
+            Status = AutomationRunStatus.Succeeded, RemoteRequestId = null,
+            Steps = [new() { Key = "stage", Children = [new() { Key = "leaf", Detail = "preserved" }] }]
+        };
+        var limit = AutomationStore.HistoryLimit;
+        for (var i = 0; i <= limit; i++)
+            writer.Upsert(completed with { RunId = $"done-{i}", QueuedAt = Initial.QueuedAt.AddMinutes(i + 1) });
+
+        Assert.Contains(originalLine, File.ReadAllLines(journal));
+        var history = reader.History(Initial.TaskId);
+        Assert.Equal(limit + 3, history.Count);
+        Assert.Contains(history, r => r.RunId == unfinished.RunId && r.Steps[0].Detail == "梨");
+        Assert.Contains(history, r => r.RunId == other.RunId && !r.RemoteReportComplete);
+        Assert.DoesNotContain(history, r => r.RunId == "done-0");
+        Assert.Contains(history, r => r.RunId == $"done-{limit}" && r.Steps[0].Children[0].Detail == "preserved");
     }
 
     [Fact]

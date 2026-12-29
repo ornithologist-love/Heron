@@ -34,7 +34,7 @@ public sealed class SingleInstanceGuardTests
 
     [Fact]
     [Anchor("Docs/client-framework.md")]
-    public void TryAcquireRejectsDuplicatesAndCleansUpPidFileOnDispose()
+    public void DuplicateInstancesSignalTheOwnerAndCanTakeOverAfterDisposal()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-guard-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -52,15 +52,26 @@ public sealed class SingleInstanceGuardTests
                 false);
 
             SingleInstanceGuard.TryAcquire(options, out var guard).Should().BeTrue();
-            guard.Should().NotBeNull();
-            File.ReadAllText(pidFile).Should().Be(Environment.ProcessId.ToString());
+            using (guard)
+            {
+                File.ReadAllText(pidFile).Should().Be(Environment.ProcessId.ToString());
+                SingleInstanceGuard.TryAcquire(options, out var duplicate).Should().BeFalse();
+                duplicate.Should().BeNull();
+                File.Exists(pidFile).Should().BeTrue();
+                if (OperatingSystem.IsWindows())
+                {
+                    SingleInstanceGuard.TrySignalExisting(options.ActivationEventName).Should().BeTrue();
 
-            // Duplicate primary acquisition is rejected without deleting the running PID file.
-            SingleInstanceGuard.TryAcquire(options, out var duplicate).Should().BeFalse();
-            duplicate.Should().BeNull();
-            File.Exists(pidFile).Should().BeTrue();
+                    using var delivered = new ManualResetEventSlim(false);
+                    guard!.SetActivationCallback(() => delivered.Set());
+                    delivered.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
 
-            guard!.Dispose();
+                    SingleInstanceGuard.RequestActivation(options, options.ExecutablePath, 123, _ => true, () => true).Should().BeTrue();
+                    SingleInstanceGuard.RequestActivation(options, Path.Combine(root, "Other.exe"), 123, _ => true, () => true).Should().BeFalse();
+                    SingleInstanceGuard.IsMainWindowCandidate("TestHost", "TestHost", hasOwner: false).Should().BeTrue();
+                    SingleInstanceGuard.IsMainWindowCandidate("TestHost", "TestHost", hasOwner: true).Should().BeFalse();
+                }
+            }
             File.Exists(pidFile).Should().BeFalse();
 
             // After release, acquisition succeeds again.
@@ -70,40 +81,6 @@ public sealed class SingleInstanceGuardTests
         finally
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    [Anchor("Docs/client-framework.md")]
-    public void ActivationChannelCoalescesEarlySignalsAndDeliversToRegisteredCallback()
-    {
-        if (!OperatingSystem.IsWindows()) return;
-
-        var id = Guid.NewGuid().ToString("N");
-        var root = Path.Combine(Path.GetTempPath(), "heron-act-" + Guid.NewGuid().ToString("N"));
-        var options = new SingleInstanceOptions(
-            "test",
-            $"Local\\HeronTestActMutex_{id}",
-            $"Local\\HeronTestActEvent_{id}",
-            Environment.ProcessPath ?? Path.Combine(root, "Test.exe"),
-            null,
-            "TestHost",
-            false);
-
-        SingleInstanceGuard.TryAcquire(options, out var guard).Should().BeTrue();
-        using (guard)
-        {
-            // Signal before callback registration: must remain pending until SetActivationCallback.
-            SingleInstanceGuard.TrySignalExisting(options.ActivationEventName).Should().BeTrue();
-
-            using var delivered = new ManualResetEventSlim(false);
-            guard!.SetActivationCallback(() => delivered.Set());
-            delivered.Wait(TimeSpan.FromSeconds(3)).Should().BeTrue();
-
-            SingleInstanceGuard.RequestActivation(options, options.ExecutablePath, 123, _ => true, () => true).Should().BeTrue();
-            SingleInstanceGuard.RequestActivation(options, Path.Combine(root, "Other.exe"), 123, _ => true, () => true).Should().BeFalse();
-            SingleInstanceGuard.IsMainWindowCandidate("TestHost", "TestHost", hasOwner: false).Should().BeTrue();
-            SingleInstanceGuard.IsMainWindowCandidate("TestHost", "TestHost", hasOwner: true).Should().BeFalse();
         }
     }
 }

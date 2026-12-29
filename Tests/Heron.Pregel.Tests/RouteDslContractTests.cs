@@ -40,26 +40,6 @@ public sealed class RouteDslContractTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReturnIf_CommitsTheCurrentResult_AndOnlyStopsWhenItsPredicateMatches(bool stopEarly)
-    {
-        var input = stopEarly ? -11 : 11;
-        var nodes = new ResultNodes();
-        var graph = Pregel.Define<int>("fast-return-contract")
-            .Stage("check", "Check", stage => stage.Then(nodes.Negate).ReturnIf(value => value > 0))
-            .Stage("next", "Next", stage => stage.Then(nodes.Double))
-            .Compile();
-        var run = graph.Prepare(input);
-
-        var result = await run.RunAsync();
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        nodes.NextRan.Should().Be(!stopEarly, "ReturnIf must suppress successors only when its predicate matches");
-        run.Read().Should().Be(stopEarly ? -input : -2 * input, "the result must be committed even when the flow ends early");
-    }
-
-    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -90,27 +70,30 @@ public sealed class RouteDslContractTests
         graph.Read(result, output).Should().Be(0);
     }
 
-    [Fact]
-    public async Task ReturnIf_YieldsToAnInterruptAndCommitsTheResultAfterResume()
+    [Theory]
+    [InlineData(1, 2, false)]
+    [InlineData(-3, -4, true)]
+    public async Task ReturnIfEvaluatesTheCommittedValueOnlyAfterResume(int input, int expected, bool continueRun)
     {
         var nodes = new ResultNodes();
         var evaluations = 0;
         var graph = Pregel.Define<int>("interrupt-before-return")
-            .Then(nodes.InterruptOnce).ReturnIf(value => { evaluations++; return value > 0; })
-            .Then(nodes.Double)
+            .Stage("check", "Check", stage => stage.Then(nodes.InterruptOnce)
+                .ReturnIf(value => { evaluations++; return value > 0; }))
+            .Stage("next", "Next", stage => stage.Then(nodes.Double))
             .Compile();
         var engine = new PregelEngine();
 
-        var interrupted = await graph.RunAsync(1, new() { Engine = engine });
+        var interrupted = await graph.RunAsync(input, new() { Engine = engine });
         interrupted.Status.Should().Be(PregelRunStatus.Interrupted);
         evaluations.Should().Be(0);
-        graph.Read(interrupted).Should().Be(1);
+        graph.Read(interrupted).Should().Be(input);
 
         var completed = await engine.ResumeAsync(graph.Compiled, interrupted.RunId, interrupted.Interrupt!.InterruptId);
         completed.Status.Should().Be(PregelRunStatus.Completed);
         evaluations.Should().Be(1);
-        graph.Read(completed).Should().Be(2);
-        nodes.NextRan.Should().BeFalse();
+        graph.Read(completed).Should().Be(expected);
+        nodes.NextRan.Should().Be(continueRun);
     }
 
     private sealed class ConditionalNodes
@@ -132,8 +115,6 @@ public sealed class RouteDslContractTests
         public bool NextRan { get; private set; }
 
         public int Identity(int input, PregelNodeContext context, CancellationToken token) => input;
-
-        public int Negate(int input, PregelNodeContext context, CancellationToken token) => -input;
 
         public int InterruptOnce(int input, PregelNodeContext context, CancellationToken token)
         {
