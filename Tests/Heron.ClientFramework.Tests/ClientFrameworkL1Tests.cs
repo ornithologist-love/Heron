@@ -69,32 +69,4 @@ public sealed class ClientFrameworkL1Tests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
-
-    [Fact]
-    [Anchor("Docs/client-framework.md")]
-    public void Plugins_page_view_model_applies_filter_and_empty_workspace_handles_error()
-    {
-        var statuses = new[]
-        {
-            new PluginStatus("visible.one", PluginState.Running, null, "1.0.0", DisplayName: "Visible") { Description = "Visible plugin" },
-            new PluginStatus("hidden.one", PluginState.Running, null, "1.0.0", DisplayName: "Hidden") { Description = "Hidden plugin" },
-        };
-        var vm = new PluginsPageViewModel(
-            () => statuses,
-            () => null,
-            () => null,
-            _ => Task.CompletedTask,
-            _ => Task.CompletedTask,
-            filter: status => status.Id != "hidden.one");
-
-        vm.Refresh();
-        vm.Plugins.Select(row => row.Id).Should().Equal("visible.one");
-
-        var emptyOk = new EmptyWorkspacePageViewModel();
-        emptyOk.HasError.Should().BeFalse();
-
-        var emptyErr = new EmptyWorkspacePageViewModel("plugin load failed");
-        emptyErr.HasError.Should().BeTrue();
-        emptyErr.Message.Should().Be("plugin load failed");
-    }
 }

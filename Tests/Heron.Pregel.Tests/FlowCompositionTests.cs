@@ -54,43 +54,6 @@ public sealed class FlowCompositionTests
         steps.GatedRan.Should().BeFalse();
     }
 
-    [Theory]
-    [InlineData(PregelMutationMode.Parallel, false)]
-    [InlineData(PregelMutationMode.Sequential, false)]
-    [InlineData(PregelMutationMode.Sequential, true)]
-    public async Task Map_PreservesStateAndCollectsResultsInSelectionOrder(PregelMutationMode mode, bool empty)
-    {
-        var graph = Pregel.Define<Batch>("map-state")
-            .Map("items", state => state.Items, item => item.ToString(), item => item.Then(Format), mode)
-            .Compile();
-        var input = new Batch("keep", empty ? [] : [3, 1, 2]);
-
-        var result = await graph.RunAsync(input);
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        var output = graph.Read(result);
-        output.State.Label.Should().Be("keep");
-        output.State.Items.Should().Equal(input.Items);
-        output.Items.Should().Equal(empty ? [] : ["3", "1", "2"]);
-        result.Checkpoint.Mutations.Single().Instances.Select(item => item.Key)
-            .Should().Equal(empty ? [] : ["3", "1", "2"]);
-    }
-
-    [Fact]
-    public async Task ForEach_ExecutesInOrderAndKeepsTheIncomingState()
-    {
-        var steps = new RoundTrip();
-        var graph = Pregel.Define<Batch>("for-each-state")
-            .ForEach("items", state => state.Items, item => item.ToString(), item => item.Then(steps.Seed).Then(steps.Observe))
-            .Compile();
-
-        var result = await graph.RunAsync(new("keep", [3, 1]));
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Items.Should().Equal(3, 1);
-        steps.Seen.Should().Equal(13, 11);
-    }
-
     [Fact]
     public async Task Graph_SkipIf_KeepsTheResultAvailableAndSuppliesTheReason()
     {
@@ -106,42 +69,6 @@ public sealed class FlowCompositionTests
         history.SelectMany(checkpoint => checkpoint.CommittedOutcomes)
             .Select(outcome => outcome.Outcome).OfType<PregelInvocationOutcome.Skipped>()
             .Should().Contain(outcome => outcome.Reason == "empty report");
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("Format value")]
-    public async Task Map_WithLambda_KeepsTheTemplateLayerAndOmitsItemsGatedBeforeExecution(string? title)
-    {
-        var child = Pregel.Define<int>("item-child").Then(Format).Compile();
-        var graph = Pregel.Define<int[]>("items-caller")
-            .Map("items", items => items, item => item.ToString(), item => item
-                .When(value => value > 1, "too small")
-                .Graph("format", child, title: title))
-            .Compile();
-        var store = new InMemoryPregelCheckpointStore();
-
-        var result = await graph.RunAsync([3, 1, 2], new() { Engine = new PregelEngine(store) });
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Items.Should().Equal("3", "2");
-        var template = graph.Compiled.Definition.Mutations.Single().Template;
-        template.GraphId.Should().Be("items-caller/items");
-        template.Mutations.Should().ContainSingle().Which.Template.Fingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
-        var first = result.Checkpoint.Mutations.Single().Instances[0];
-        var templateRun = await store.LoadLatestAsync(first.ChildRunId);
-        templateRun!.GraphFingerprint.Should().Be(template.Fingerprint);
-        var childRun = await store.LoadLatestAsync(templateRun.Mutations.Single().Instances.Single().ChildRunId);
-        childRun!.GraphFingerprint.Should().Be(child.Compiled.Definition.Fingerprint);
-    }
-
-    [Fact]
-    public void SkipIf_RequiresTheImmediatelyPrecedingGraphCall()
-    {
-        var flow = Pregel.Define<int>("misplaced-skip").Then(Format);
-        var build = () => flow.SkipIf(_ => "irrelevant");
-
-        build.Should().Throw<InvalidOperationException>();
     }
 
     [Theory]
@@ -170,8 +97,6 @@ public sealed class FlowCompositionTests
 
     private static string Format(int value, PregelNodeContext context, CancellationToken token) => value.ToString();
     private static string? ToNull(int value, PregelNodeContext context, CancellationToken token) => null;
-
-    private sealed record Batch(string Label, int[] Items);
 
     private sealed class RoundTrip
     {

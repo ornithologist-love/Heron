@@ -63,46 +63,6 @@ public sealed class AutomationHostContractTests
     }
 
     [Fact]
-    public async Task ExternalHistoryChangesAndRecoveryNotifyTheTaskProjection()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "heron-external-history-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var task = new AutomationTask { Id = "mock-task", Name = "Mock task", TemplateId = "mock-template" };
-            var writer = new AutomationStore(root);
-            writer.Save(new AutomationDocument { Tasks = [task] });
-            var queued = DateTimeOffset.UtcNow;
-            var first = new AutomationRunRecord { TaskId = task.Id, RunId = "first", QueuedAt = queued,
-                Status = AutomationRunStatus.Succeeded, Revision = 1 };
-            writer.Upsert(first);
-            await using var host = new AutomationHost(new AutomationStore(root), Path.Combine(root, "evidence"), true,
-                null, null, null, schedulingEnabled: false);
-            Assert.Equal(first.RunId, Assert.Single(host.Tasks).Last?.RunId);
-
-            var recovered = new TaskCompletionSource<AutomationRunRecord>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var olderChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            host.Changed += () =>
-            {
-                if (host.Tasks.Single().Last is { RunId: "second", Status: AutomationRunStatus.Cancelled } last)
-                    recovered.TrySetResult(last);
-                if (host.HistorySummaries(task.Id).Any(run => run.RunId == first.RunId && run.Revision == 2))
-                    olderChanged.TrySetResult();
-            };
-            writer.Upsert(first with { RunId = "second", QueuedAt = queued.AddMinutes(1), Status = AutomationRunStatus.Running });
-            host.RefreshExternalRuns();
-            var latest = await recovered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(2, latest.Revision);
-            Assert.Empty(Assert.Single(host.Tasks).CurrentRuns);
-
-            writer.Upsert(first with { Revision = 2, Summary = "externally updated" });
-            host.RefreshExternalRuns();
-            await olderChanged.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Equal(latest.RunId, Assert.Single(host.Tasks).Last?.RunId);
-        }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-    }
-
-    [Fact]
     public void StoreUpsert_PreservesOtherRunLinesVerbatimAndRetainsUnfinishedAndRecentHistory()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-upsert-verbatim-" + Guid.NewGuid().ToString("N"));

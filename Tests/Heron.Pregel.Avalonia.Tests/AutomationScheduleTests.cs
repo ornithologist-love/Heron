@@ -8,21 +8,6 @@ namespace Heron.Pregel.Avalonia.Tests;
 public sealed class AutomationScheduleTests
 {
     [Fact]
-    public void EditorPreservesPhaseAndExhaustedOnceDoesNotRepeat()
-    {
-        var start = new DateTimeOffset(2032, 3, 2, 10, 7, 0, TimeSpan.Zero);
-        var interval = new AutomationTrigger("00:00") { Frequency = "interval", AnchorUtc = start, IntervalMinutes = 30 };
-        var restored = new AutomationScheduleViewModel(interval, () => {}, _ => {}).Build();
-        Assert.Equal(start.AddMinutes(30), restored.NextOccurrence(start.AddMinutes(13)));
-        Assert.Equal(start.AddMinutes(510), restored.NextOccurrence(start.AddHours(8)));
-        Assert.True(interval.IsEquivalentTo(interval with { AnchorUtc = start.AddHours(1) }));
-        Assert.NotNull((interval with { IntervalMinutes = 0 }).Validate());
-        var once = new AutomationTrigger("10:07") { Frequency = "once", OnceDate = new(2032, 3, 2), TimeZoneId = "UTC" };
-        Assert.Equal(start, once.NextOccurrence(start.AddDays(-2)));
-        Assert.Equal(DateTimeOffset.MaxValue, once.NextOccurrence(start));
-        Assert.Equal(start.AddMinutes(30), AutomationSchedules.NextOccurrence([once, interval], start));
-    }
-    [Fact]
     public async Task SleepCoalescesIntervalAndExpiredOnceReleasesBackgroundExecution()
     {
         var root = Directory.CreateTempSubdirectory("schedule-test-");

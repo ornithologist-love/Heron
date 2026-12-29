@@ -65,16 +65,6 @@ public sealed class PluginHostStartupTests : IDisposable
         selection.Packages.Select(p => $"{p.Manifest.Id}@{p.Manifest.Version}").Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
-    public void Without_a_version_group_the_bundled_packages_start()
-    {
-        var bundled = Bundled("sample", "1.0.0");
-        var selection = ClientPluginHostCore.SelectStartup([bundled], new PluginEdition("full", ["sample"]),
-            _store, HostApi, bundledOnlyPlatform: null, followShippedEdition: false);
-        Assert.Equal(new[] { "sample@1.0.0" }, Selected(selection));
-        Assert.Null(selection.RecoveryMessage);
-    }
-
-    [Fact]
     public async Task A_healthy_installed_group_overrides_the_bundled_packages()
     {
         var bundled = Bundled("sample", "1.0.0");

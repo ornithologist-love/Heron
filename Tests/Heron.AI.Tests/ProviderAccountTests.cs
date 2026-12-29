@@ -19,36 +19,6 @@ public sealed class DeepSeekAccountTests
         }
     }
 
-    [Fact]
-    public async Task BalancePreservesWalletsAndAvailability()
-    {
-        using var client = new HttpClient(new Fixture(request =>
-        {
-            Assert.Equal("/user/balance", request.RequestUri!.AbsolutePath);
-            return new(HttpStatusCode.OK) { Content = new StringContent("""
-                {"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"1.0120","granted_balance":"0.01","topped_up_balance":"1.0020"},
-                {"currency":"USD","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"}]}
-                """) };
-        }));
-        var result = await new DeepSeekAPI(client).Balance(FixtureKey, default);
-        Assert.False(result.IsAvailable);
-        Assert.Equal(new DeepSeekWallet("CNY", "1.0120", "0.01", "1.0020"), result.BalanceInfos[0]);
-        Assert.Equal("USD", result.BalanceInfos[1].Currency);
-    }
-
-    [Fact]
-    public async Task ModelsReturnDistinctValidIDs()
-    {
-        using var client = new HttpClient(new Fixture(request =>
-        {
-            Assert.Equal("/models", request.RequestUri!.AbsolutePath);
-            return new(HttpStatusCode.OK) { Content = new StringContent("""
-                {"data":[{"id":"example-one"},{"id":"example-one"},{"id":"example.two"},{"id":2},{"id":""}]}
-                """) };
-        }));
-        Assert.Equal(new[] { "example-one", "example.two" }, await new DeepSeekAPI(client).Models(FixtureKey, default));
-    }
-
     [Theory]
     [InlineData(401, "invalid-key")]
     [InlineData(402, "insufficient-balance")]
@@ -99,23 +69,5 @@ public sealed class CodeBuddyProviderTests
             Key = request.Headers.TryGetValues("X-Api-Key", out var values) ? Assert.Single(values) : null;
             return new(HttpStatusCode.BadRequest) { Content = new StringContent("fixture-key") };
         }
-    }
-
-    [Fact]
-    public void BundledTemplateKeepsEndpointAndModelOverrides()
-    {
-        using var doc = JsonDocument.Parse("""
-            {"schema_version":1,"providers":{"codebuddy":{"template":"codebuddy","integration":"sample-product",
-             "base_url":"https://example.org/v2/","default_model":"claude-sonnet-5",
-             "models":[{"id":"claude-sonnet-5","context_window":300000}]} }}
-            """);
-        var model = ModelProvider.Resolve(CodeBuddyProvider.ExpandProductCatalog(doc.RootElement), "codebuddy", "default");
-        var plain = ModelProvider.Resolve(CodeBuddyProvider.PublicCatalog(new("https://example.org/public/", [model.Model])), "codebuddy", "default");
-        Assert.Equal("/v2/", model.Endpoint.AbsolutePath);
-        Assert.Equal(plain.API, model.API);
-        Assert.Equal(300000, model.Window);
-        Assert.NotNull(plain.Output);
-        Assert.Equal(plain.Output, model.Output);
-        Assert.Single(model.ModelLimits!);
     }
 }

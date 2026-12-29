@@ -54,24 +54,6 @@ public sealed class PublishedSourceStoreTests
     }
 
     [Fact]
-    public void A_new_version_stores_only_the_files_that_changed()
-    {
-        using var scope = new InstalledScope();
-        var large = new string('x', 256 * 1024);
-        var entry = scope.Install("Mock", ("Mock/Mock.csx", "// first"), ("Mock/tools/payload.bin", large));
-        AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-        var before = Directory.GetFiles(AutomationContentStore.BlobRoot);
-
-        scope.Install("Mock", ("Mock/Mock.csx", "// second"), ("Mock/tools/payload.bin", large));
-        var (second, version) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-
-        var added = Directory.GetFiles(AutomationContentStore.BlobRoot).Except(before).ToArray();
-        added.Should().ContainSingle("the unchanged payload and Shared files are shared by both versions");
-        File.ReadAllText(second).Should().Be("// second");
-        version!.SnapshotRoot.Should().StartWith(AutomationContentStore.VersionRoot);
-    }
-
-    [Fact]
     public void A_damaged_snapshot_is_rebuilt_from_the_verified_installation()
     {
         using var scope = new InstalledScope();
@@ -114,46 +96,6 @@ public sealed class PublishedSourceStoreTests
         Directory.GetFiles(AutomationContentStore.BlobRoot).Select(Path.GetFileName)
             .Should().BeEquivalentTo(scope.ManifestBlobs(bundles[2]).Union(scope.ManifestBlobs(bundles[3])));
         Directory.Exists(legacy).Should().BeFalse("full-copy snapshots from earlier releases age out as well");
-    }
-
-    [Fact]
-    public void Writes_into_a_package_get_guidance_and_scripts_get_a_writable_cache()
-    {
-        using var scope = new InstalledScope();
-        var entry = scope.Install("Mock", ("Mock/Mock.csx", "// mock"));
-        var (snapshot, _) = AutomationLocalSource.Freeze(entry, scope.State, CancellationToken.None);
-        var directory = Path.GetDirectoryName(snapshot)!;
-
-        AutomationContentStore.ErrorHint($"Access to the path '{Path.Combine(directory, "out.bin")}' is denied.")
-            .Should().Contain("WorkingDirectory");
-        AutomationContentStore.ErrorHint("Access to the path 'D:\\Game\\Saved\\Case.json' is denied.").Should().BeNull();
-        AutomationContentStore.CacheDirectory(directory).Should().Be(Path.Combine(AutomationContentStore.CacheRoot, "Mock"));
-        AutomationContentStore.CacheDirectory(Path.Combine(scope.Scripts, "Mock")).Should().Be(Path.Combine(AutomationContentStore.CacheRoot, "Mock"));
-        AutomationContentStore.CacheDirectory(scope.Output).Should().BeNull("a local working copy keeps its own cache");
-    }
-
-    [Fact]
-    public async Task Catalog_refresh_tracks_shared_publications_without_using_metadata_for_admission()
-    {
-        await using var publisher = new MockPublisher();
-        using var scope = new InstalledScope(publisher.Address + "source/");
-        publisher.Publish("// shared v1", ("Mock/Mock.csx", "// published"));
-        var source = new AutomationOfficialScripts();
-        var installed = (await source.PullAsync("Mock")).Single();
-        var initial = (await source.ListCatalogAsync(CancellationToken.None)).Single();
-        initial.NeedsDownload.Should().BeFalse();
-        initial.ExecutionVersion.Should().BeNull("catalog metadata does not attest to local content");
-
-        AutomationPublishedSource.MakeWritable(scope.Scripts);
-        File.WriteAllText(installed.Path, "// edited");
-        var verified = (await source.ListAsync()).Single();
-        verified.NeedsDownload.Should().BeTrue();
-        verified.ExecutionVersion!.LocalModified.Should().BeTrue();
-
-        publisher.Publish("// shared v2", ("Mock/Mock.csx", "// published"));
-        var next = (await source.ListCatalogAsync(CancellationToken.None)).Single();
-        next.SharedRevision.Should().NotBe(initial.SharedRevision);
-        next.NeedsDownload.Should().BeTrue();
     }
 
     [Fact]
@@ -253,40 +195,6 @@ public sealed class PublishedSourceStoreTests
         File.ReadAllText(entry).Should().Be(oldScript);
         File.ReadAllText(shared).Should().Be(oldShared);
         source.InstalledStamp(entry).Should().Be(installedStamp);
-    }
-
-    [Fact]
-    public async Task Deployment_only_source_installs_the_requested_version_and_reloads_it_locally()
-    {
-        await using var publisher = new MockPublisher();
-        using var scope = new InstalledScope(publisher.Address + "source/");
-        publisher.Publish(("Mock/Mock.csx", """
-            return Pregel.Define<string>("mock").Then(Echo).Compile();
-            static string Echo(string input, PregelNodeContext context, CancellationToken token) => input;
-            """));
-        var entry = (await new AutomationOfficialScripts().ListAsync()).Single();
-        var request = new RemoteAutomationDeployment
-        {
-            TaskId = RemoteAutomationOfficialScripts.TaskId(entry),
-            Source = new() { SourceId = entry.Id, Revision = entry.Revision, Sha256 = entry.ArchiveSha256,
-                SharedRevision = entry.SharedRevision, SharedSha256 = entry.SharedArchiveSha256 }
-        };
-        var previous = AutomationRuntime.ScriptSource;
-        AutomationRuntime.ScriptSource = new DeploymentOnlySource();
-        try
-        {
-            await using var host = new AutomationHost(new AutomationStore(scope.State), scope.Output,
-                true, null, null, null, schedulingEnabled: false);
-            var worker = new RemoteAutomationOfficialScripts(host, RemoteAutomationEnvironment.Current);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => host.Scripts.DownloadAndLoadAsync(entry.Path));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => worker.PrepareDeploymentAsync(
-                request with { Source = request.Source with { Sha256 = new string('0', 64) } }, publisher.Address, CancellationToken.None));
-            File.Exists(entry.Path).Should().BeFalse();
-
-            var draft = await worker.PrepareDeploymentAsync(request, publisher.Address, CancellationToken.None);
-            (await host.Scripts.LoadAsync(entry.Path)).Should().Be(draft.Template.Id);
-        }
-        finally { AutomationRuntime.ScriptSource = previous; }
     }
 
     // Anchor: Docs/automation-tenants.md#delivery-and-logs

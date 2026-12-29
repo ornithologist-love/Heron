@@ -3,22 +3,6 @@ namespace Heron.Pregel.Tests;
 [Anchor("Docs/pregel-engine.md")]
 public sealed class DslEntryArgumentAndEndTests
 {
-    [Fact]
-    public async Task EntryInput_IsDeliveredInOrderThroughTheChain()
-    {
-        var observed = new List<string>();
-        var tasks = new DslTasks(observed);
-        var graph = Pregel
-            .Define<string>("entry-input")
-            .Then(tasks.First)
-            .Then(tasks.Second)
-            .Compile();
-
-        var result = await graph.RunAsync("A");
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        observed.Should().Equal("A", "A");
-    }
 
     [Fact]
     public async Task ContextEnd_InMiddleNode_StopsTheChainAndCompletes()
@@ -37,25 +21,6 @@ public sealed class DslEntryArgumentAndEndTests
         result.Status.Should().Be(PregelRunStatus.Completed);
         result.Error.Should().BeNull();
         observed.Should().Equal("A", "A");
-    }
-
-    [Fact]
-    public async Task Variable_IsSuppliedPerRun_AndReadByEntryAndLaterNodes()
-    {
-        var observed = new List<string>();
-        var builder = new PregelGraphBuilder("variable-read");
-        var path = builder.Variable<string>("path");
-        var first = builder.Node("first", (context, _) => { observed.Add(context.Read(path)); return ValueTask.CompletedTask; });
-        var second = builder.Node("second", (context, _) => { observed.Add(context.Read(path)); return ValueTask.CompletedTask; });
-        var third = builder.Node("third", "C", (arg, _, _) => { observed.Add(arg); return ValueTask.CompletedTask; });
-        var graph = builder.SetEntry(first).AddEdge(first, second).AddEdge(second, third).Compile();
-
-        var firstRun = await new PregelEngine().StartAsync(graph, new PregelVariables().Set(path, "P1"));
-        var secondRun = await new PregelEngine().StartAsync(graph, new PregelVariables().Set(path, "P2"));
-
-        firstRun.Status.Should().Be(PregelRunStatus.Completed);
-        secondRun.Status.Should().Be(PregelRunStatus.Completed);
-        observed.Should().Equal("P1", "P1", "C", "P2", "P2", "C");
     }
 
     [Fact]

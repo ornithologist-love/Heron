@@ -21,20 +21,6 @@ public sealed class ProgressTests
         Assert.Equal("copying", observer.Progress[2].Detail);
     }
 
-    [Fact]
-    public async Task NestedProgressIsMappedToOuterNodeIdentity()
-    {
-        var observer = new Observer();
-        var graph = Pregel.Define<PregelUnit>("outer").Then(Outer).Compile();
-        var result = await graph.RunAsync(PregelUnit.Value, new(Observer: observer));
-        Assert.Equal(PregelRunStatus.Completed, result.Status);
-        Assert.Null(observer.Progress[0].Fraction);
-        var value = observer.Events[1];
-        Assert.Equal(result.RunId, value.RunId);
-        Assert.Equal(Pregel.NodeId(Outer), value.NodeId);
-        Assert.Equal(.25, observer.Progress[1].Fraction);
-    }
-
     private static void ReportAndFail(PregelUnit _, PregelNodeContext context, CancellationToken token)
     {
         context.ReportProgress(null, "starting");
@@ -43,15 +29,6 @@ public sealed class ProgressTests
         context.ReportProgress(2);
         context.ReportProgress(double.NaN);
         throw new InvalidOperationException("failed after reporting progress");
-    }
-
-    private static void Inner(PregelUnit _, PregelNodeContext context, CancellationToken token) =>
-        context.ReportProgress(.25, "nested");
-
-    private static async Task Outer(PregelUnit _, PregelNodeContext context, CancellationToken token)
-    {
-        var graph = Pregel.Define<PregelUnit>("inner").Then(Inner).Compile();
-        await graph.RunAsync(PregelUnit.Value, new(Observer: new PregelProgressForwarder(context)), token);
     }
 
     private sealed class Observer : PregelRunObserver

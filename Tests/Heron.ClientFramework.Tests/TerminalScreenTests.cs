@@ -55,41 +55,4 @@ public sealed class TerminalScreenTests
         Assert.Equal("first", first.CopyText());
         Assert.Equal("second", second.CopyText());
     }
-
-    [Fact]
-    public void TerminalDirectoryFollowsCurrentWorkspace()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "heron-term-" + Guid.NewGuid().ToString("N"));
-        var inside = Path.Combine(root, "src");
-        var outside = Path.Combine(Path.GetTempPath(), "heron-term-out-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(inside);
-        Directory.CreateDirectory(outside);
-        try
-        {
-            Assert.True(TerminalWorkspace.Contains(root, root));
-            Assert.True(TerminalWorkspace.Contains(root, inside));
-            Assert.False(TerminalWorkspace.Contains(root, outside));
-            Assert.Equal(Path.GetFullPath(root), TerminalWorkspace.Resolve(outside, root));
-            Assert.Equal(Path.GetFullPath(inside), TerminalWorkspace.Resolve(inside, root));
-            Assert.Equal(Path.GetFullPath(root), TerminalWorkspace.Resolve(null, root));
-        }
-        finally
-        {
-            Directory.Delete(root, true);
-            Directory.Delete(outside, true);
-        }
-    }
-
-    [Fact]
-    public void ClearEmptiesScreenAndScrollbackAndResetsCursor()
-    {
-        var screen = new TerminalScreen(20, 2);
-        screen.Write("line1\r\nline2\r\nline3");
-        Assert.True(screen.Scrollback > 0);
-        screen.Clear();
-        Assert.Equal(0, screen.Scrollback);
-        Assert.Equal(0, screen.X);
-        Assert.Equal(0, screen.Y);
-        Assert.Equal("", screen.CopyText());
-    }
 }

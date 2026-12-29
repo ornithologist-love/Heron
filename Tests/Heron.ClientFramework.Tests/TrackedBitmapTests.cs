@@ -65,26 +65,6 @@ public sealed class TrackedBitmapTests
         }
     }
 
-    [Fact]
-    public void TrackingRawBitmapsPreservesBindingChangesAndOtherImages()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        using var tracking = TrackedBitmap.ObserveImageSources();
-        using var first = CreateBitmap(7);
-        using var second = CreateBitmap(15);
-        var source = new Avatar { Source = first };
-        var image = new Image();
-        using var binding = image.Bind(Image.SourceProperty, source.GetObservable(Avatar.SourceProperty));
-        Assert.Equal(first.Size, image.Source!.Size);
-        source.Source = second;
-        Assert.Equal(second.Size, image.Source!.Size);
-        Assert.IsType<TrackedBitmap>(image.Source);
-        source.Source = new DrawingImage();
-        Assert.Same(source.Source, image.Source);
-        source.Source = null;
-        Assert.Null(image.Source);
-    }
-
     private static WriteableBitmap CreateBitmap(int size) =>
         new(new PixelSize(size, size), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
 

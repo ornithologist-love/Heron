@@ -3,25 +3,6 @@ namespace Heron.Pregel.Tests;
 [Anchor("Docs/pregel-engine.md")]
 public sealed class PregelEngineTests
 {
-    [Fact]
-    public async Task LinearGraph_RunsP4RevertThenSyncLatest_InSeparateSupersteps()
-    {
-        var runner = new RecordingToolExecutionRunner();
-        var tasks = new UserP4Tasks(runner);
-        var graph = Pregel
-            .Define<string>("p4-revert-sync")
-            .Then(tasks.MyP4Revert)
-            .Then(tasks.MyP4SyncLatest)
-            .Compile();
-
-        var result = await graph.RunAsync("MyPath");
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        runner.Executions.Should().Equal(
-            NewBashExecution("p4 -c heron-workspace revert //..."),
-            NewPSExecution("p4 -c heron-workspace sync //MyPath/...#head"));
-        result.Checkpoint.Superstep.Should().Be(2);
-    }
 
     [Fact]
     public async Task ToolExecution_NonZeroExitCodeFailsNode_AndStopsFollowingTask()

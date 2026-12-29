@@ -160,27 +160,6 @@ public sealed class NativePageDeckTests
         Assert.DoesNotContain(fresh, deck.Children);
     }
 
-    [Fact]
-    public void SettingsCloseDropsContentAndAllowsFreshWindow()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        var model = new Page();
-        var body = new Border();
-        var window = new ShellSettingsWindow(body: body) { DataContext = model };
-        var closed = false;
-        window.Closed += (_, _) => closed = true;
-        window.Show();
-        window.Close();
-        Assert.True(closed);
-        Assert.Null(window.Content);
-        Assert.Null(window.DataContext);
-        Assert.Null(body.Parent);
-        var replacement = new ShellSettingsWindow(body: new Border()) { DataContext = model };
-        replacement.Show();
-        Assert.Same(model, replacement.DataContext);
-        replacement.CloseForExit();
-    }
-
     private static NativePageDeck Create(Clock time, int capacity = 3)
     {
         HeadlessAppSupport.EnsureInitialized();

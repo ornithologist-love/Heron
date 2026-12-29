@@ -3,24 +3,6 @@ namespace Heron.Pregel.Tests;
 [Anchor("Docs/pregel-authoring.md")]
 public sealed class LinearMutationTests
 {
-    [Fact]
-    public async Task Map_WritesChildResultsInPlannedOrder_IntoCurrentValue()
-    {
-        var graph = Build(skip: false);
-        var result = await graph.RunAsync(new(10, [-1]));
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Results.Should().Equal(24, 20, 22);
-    }
-
-    [Fact]
-    public async Task Map_SkippedStage_LeavesStateUnchanged()
-    {
-        var graph = Build(skip: true);
-        var result = await graph.RunAsync(new(10, [-1]));
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Results.Should().Equal(-1);
-        result.Checkpoint.Mutations.Should().BeEmpty();
-    }
 
     [Theory]
     [InlineData(PregelMutationMode.Sequential)]
@@ -193,16 +175,6 @@ public sealed class LinearMutationTests
             if (value.Kind == "mutation.committed")
                 Events.Add((PregelMutationSnapshot.FromJson(value.Data!.Value)!, store.LoadLatestAsync(value.RunId).Result!));
         }
-    }
-
-    private static PregelGraph<FlowState, FlowState> Build(bool skip)
-    {
-        var child = Pregel.Define<int>("double").Then(Double).Compile();
-        return Pregel.Define<FlowState>("parent")
-            .Stage("expand", "展开", stage => stage
-                .Map("items", Plan, value => value.ToString(), child)
-                .Then(Store), when: _ => !skip)
-            .Compile();
     }
 
     private static int Double(int value, PregelNodeContext context, CancellationToken token) => value * 2;

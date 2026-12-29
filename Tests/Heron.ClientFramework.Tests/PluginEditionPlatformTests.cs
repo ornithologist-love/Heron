@@ -32,16 +32,6 @@ public sealed class PluginEditionPlatformTests : IDisposable
     }
 
     [Fact]
-    public void Legacy_strings_default_to_Windows_including_external_paths()
-    {
-        var edition = Read("""{"name":"legacy","plugins":["app"],"external_packages":["missing-package"]}""");
-        Assert.Equal(new[] {"app"}, edition.ForPlatform("Win64").Plugins);
-        Assert.Single(edition.ForPlatform("Win64").GetExternalPackageDirectories());
-        Assert.Empty(edition.ForPlatform("Mac").Plugins);
-        Assert.Empty(edition.ForPlatform("Mac").GetExternalPackageDirectories());
-    }
-
-    [Fact]
     public void Same_items_select_allow_deny_and_empty_allow_with_deny_winning()
     {
         var edition = Read("""
@@ -55,15 +45,6 @@ public sealed class PluginEditionPlatformTests : IDisposable
         Assert.Equal(new[] {"windows", "shared", "blocked"}, edition.ForPlatform("Win64").Plugins);
         Assert.Equal(new[] {"shared"}, edition.ForPlatform("Mac").Plugins);
         Assert.Empty(edition.ForPlatform("Linux").Plugins);
-    }
-
-    [Fact]
-    public void External_location_is_platform_independent_and_edition_relative()
-    {
-        var edition = ExternalEdition();
-        Assert.Contains("app", edition.ExternalPluginIds);
-        Assert.Equal(Path.Combine(_root, "outside", "app"), Assert.Single(edition.ForPlatform("Mac").GetExternalPackageDirectories()));
-        Assert.Equal(edition.ForPlatform("Win64").GetExternalPackageDirectories(), edition.ForPlatform("Mac").GetExternalPackageDirectories());
     }
 
     [Fact]

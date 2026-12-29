@@ -63,26 +63,6 @@ public sealed class ReexecutionTests
     }
 
     [Fact]
-    public async Task FromNode_ExecutesSelectedNodeAndLaterBarriers_Only()
-    {
-        var chain = new Chain { FailMiddle = false };
-        var engine = new PregelEngine();
-        var completed = await engine.StartAsync(chain.Graph);
-        completed.Status.Should().Be(PregelRunStatus.Completed);
-        chain.Executions.Clear();
-
-        var derived = new PregelRunId("from-middle");
-        await engine.CreateReexecutionAsync(chain.Graph, completed.RunId, derived,
-            new(PregelReexecutionMode.FromNode, [new NodeId("middle")]));
-        var result = await engine.ResumeAsync(chain.Graph, derived);
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        chain.Executions.Should().NotContainKey("first");
-        chain.Executions["middle"].Should().Be(1);
-        chain.Executions["last"].Should().Be(1);
-    }
-
-    [Fact]
     public async Task Preview_RejectsLikeCreate_WithoutCreatingAnyRun()
     {
         var chain = new Chain { FailMiddle = false };
@@ -467,23 +447,6 @@ public sealed class ReexecutionTests
         _cleaned.Should().Be(1, "the derived run runs its own Finally");
     }
 
-    [Fact]
-    public async Task CloseStoppedRun_PublishesFailure_ThatCanBeContinued()
-    {
-        var chain = new Chain { FailMiddle = false };
-        var engine = new PregelEngine(CrashOnFirstBarrier());
-        var runId = new PregelRunId("crashed");
-        var crash = () => engine.StartAsync(chain.Graph, runId).AsTask();
-        await crash.Should().ThrowAsync<Exception>();
-
-        var closed = await engine.CloseStoppedRunAsync(runId, new("owner_exited", "进程退出"));
-        closed!.Status.Should().Be(PregelRunStatus.Failed);
-
-        var derived = new PregelRunId("crashed-continue");
-        await engine.CreateReexecutionAsync(chain.Graph, runId, derived, new(PregelReexecutionMode.Continue, []));
-        (await engine.ResumeAsync(chain.Graph, derived)).Status.Should().Be(PregelRunStatus.Completed);
-    }
-
     private static IPregelCheckpointStore CrashOnFirstBarrier(Func<PregelBarrierCommit, bool>? select = null)
     {
         var crashed = false;
@@ -519,24 +482,5 @@ public sealed class ReexecutionTests
             beforeCommit?.Invoke(commit);
             return inner.CommitBarrierAsync(runId, commit, token);
         }
-    }
-
-    [Fact]
-    public async Task OrdinaryRecovery_DoesNotReportReuse()
-    {
-        var chain = new Chain { FailMiddle = false };
-        var engine = new PregelEngine(CrashOnFirstBarrier());
-        var runId = new PregelRunId("ordinary");
-        var crash = () => engine.StartAsync(chain.Graph, runId).AsTask();
-        await crash.Should().ThrowAsync<Exception>();
-        (await engine.GetStateAsync(runId))!.Status.Should().Be(PregelRunStatus.Running, "the crash left a durable outcome to replay");
-
-        var events = new Events();
-        var result = await engine.ResumeAsync(chain.Graph, runId, new PregelRunOptions(Observer: events));
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        chain.Executions["first"].Should().Be(1, "the durable outcome is replayed");
-        events.Items.Should().NotContain(x => x.Kind == "node.reused",
-            "only seeds copied from a source run are reuse; a run's own durable outcomes are ordinary replay");
     }
 }

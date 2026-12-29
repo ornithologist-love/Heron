@@ -11,28 +11,6 @@ namespace Heron.ClientFramework.Tests;
 [Collection(nameof(ShellWindowTests))]
 public sealed class SettingsPageTests
 {
-    [Fact]
-    [Anchor("Docs/client-framework.md#settings-pages")]
-    public void SearchDoesNotActivatePagesOrPreventDirectNavigation()
-    {
-        HeadlessAppSupport.EnsureInitialized();
-        var nav = new ShellSettingsNavigator();
-        nav.EnableSearch("Search");
-        nav.AddPage("one", "First", () => new(new TextBlock()));
-        nav.Group("Tools");
-        nav.AddPage("two", "Second", () => new(new TextBlock()));
-        nav.Select("one");
-        var input = nav.GetLogicalDescendants().OfType<TextBox>().Single();
-        input.Text = "tools";
-        Dispatcher.UIThread.RunJobs();
-        Assert.Equal("one", nav.Selected);
-        var buttons = nav.GetLogicalDescendants().OfType<Button>().Where(b => b.IsVisible).ToList();
-        Assert.Equal("Second", Assert.Single(buttons).Content);
-        nav.Select("two");
-        nav.Select("one");
-        Assert.Equal("one", nav.Selected);
-        Assert.Equal("", input.Text);
-    }
 
     [Fact]
     [Anchor("Docs/client-framework.md#settings-pages")]

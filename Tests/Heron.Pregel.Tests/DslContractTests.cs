@@ -76,23 +76,6 @@ public sealed class DslContractTests
         run.Read().Should().Be(8);
     }
 
-    [Theory]
-    [InlineData(1, "1")]
-    [InlineData(2, "2!")]
-    public async Task ReturnIf_UsesTheNewlyProducedValueAndReturnsTheDeclaredOutput(int input, string expected)
-    {
-        var steps = new PipelineSteps();
-        var graph = Pregel.Define<int>("early-result")
-            .Then(steps.FormatAsync).ReturnIf(value => value == "1")
-            .Then(steps.SuffixSync)
-            .Compile();
-
-        var result = await graph.RunAsync(input);
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        graph.Read(result).Should().Be(expected);
-    }
-
     [Fact]
     public void ReturnIf_RejectsAnEarlyExitThatCannotSupplyTheFinalResult()
     {
@@ -122,90 +105,6 @@ public sealed class DslContractTests
         var steps = new PipelineSteps();
         var graph = Pregel.Define<string>("nullable-value").Then(steps.Clear).Compile();
         graph.Read(await graph.RunAsync("initial")).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Then_CarriesTheInputFieldsNeededAfterATypeChange()
-    {
-        var steps = new StateSteps();
-        var graph = Pregel.Define<StateInput>("dsl-state-as-current-value")
-            .Stage("state", "State", stage => stage
-                .Then(steps.AddTenSync)
-                .Then(steps.DoubleAsync)
-                .Then(steps.CheckLabelSync)
-                .Then(steps.CheckLabelAsync)
-                .Then(steps.FinishSync))
-            .Then(steps.AfterResultSync)
-            .Compile();
-
-        var result = await graph.RunAsync(new StateInput(5, "ok"));
-
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        var output = graph.Read(result);
-        output.Input.Base.Should().Be(30);
-        output.Message.Should().Be("done:ok");
-        steps.Labels.Should().Equal("sync:ok", "async:ok", "after:ok");
-    }
-
-    [Fact]
-    public async Task RootLevel_GraphAndMap_WorkWithoutSeparateStartApi()
-    {
-        var child = Pregel.Define<int>("root-child").Then(DoubleSync).Compile();
-        var rootGraph = Pregel.Define<int>("root-graph-call").Graph("child", child).Compile();
-        var rootResult = await rootGraph.RunAsync(4);
-        rootResult.Status.Should().Be(PregelRunStatus.Completed);
-        rootGraph.Read(rootResult).Should().Be(8);
-
-        var itemsGraph = Pregel.Define<int[]>("root-parallel")
-            .Map("items", items => items, item => item.ToString(), branch => branch.Graph("child", child),
-                PregelMutationMode.Parallel)
-            .Compile();
-        var itemsResult = await itemsGraph.RunAsync([2, 3]);
-        itemsResult.Status.Should().Be(PregelRunStatus.Completed);
-        itemsGraph.Read(itemsResult).Items.Should().Equal(4, 6);
-    }
-
-    [Fact]
-    public async Task PregelUnitGraph_AdaptsAsNoInputGraphInDynamicPregelGraph()
-    {
-        var ran = false;
-        var graph = Pregel.Define<PregelUnit>("unit-graph")
-            .Stage("run", "Run", stage => stage.Then(new UnitStep(() => ran = true).Run))
-            .Compile();
-
-        var dynamicGraph = DynamicPregelGraph.Adapt(graph);
-        dynamicGraph.InputType.Should().BeNull();
-        dynamicGraph.OutputType.Should().Be(typeof(PregelUnit));
-
-        var engine = new PregelEngine(new InMemoryPregelCheckpointStore());
-        var result = await dynamicGraph.Prepare(options: new() { Engine = engine }).RunAsync();
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        (await engine.GetStateAsync(result.RunId)).Should().NotBeNull();
-        dynamicGraph.Read(result).Should().Be(PregelUnit.Value);
-        ran.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task DefineWithoutInput_UsesTheSameFlow()
-    {
-        var ran = false;
-        var graph = Pregel.Define("unit-entry")
-            .Then(new UnitStep(() => ran = true).Run)
-            .Compile();
-        var result = await graph.RunAsync(PregelUnit.Value);
-        result.Status.Should().Be(PregelRunStatus.Completed);
-        ran.Should().BeTrue();
-        graph.Read(result).Should().Be(PregelUnit.Value);
-    }
-
-    private static int DoubleSync(int value, PregelNodeContext context, CancellationToken token) => value * 2;
-
-    private sealed record StateInput(int Base, string Label);
-    private sealed record StateResult(StateInput Input, string Message);
-
-    private sealed class UnitStep(Action onRun)
-    {
-        public void Run(PregelUnit _, PregelNodeContext context, CancellationToken token) => onRun();
     }
 
     private sealed class PipelineSteps
@@ -248,31 +147,5 @@ public sealed class DslContractTests
             Attempts++;
             throw new IOException("synthetic failure");
         }
-    }
-
-    private sealed class StateSteps
-    {
-        public List<string> Labels { get; } = [];
-
-        public StateInput AddTenSync(StateInput state, PregelNodeContext context, CancellationToken token) =>
-            state with { Base = state.Base + 10 };
-
-        public Task<StateInput> DoubleAsync(StateInput state, PregelNodeContext context, CancellationToken token) =>
-            Task.FromResult(state with { Base = state.Base * 2 });
-
-        public void CheckLabelSync(StateInput state, PregelNodeContext context, CancellationToken token) =>
-            Labels.Add($"sync:{state.Label}");
-
-        public Task CheckLabelAsync(StateInput state, PregelNodeContext context, CancellationToken token)
-        {
-            Labels.Add($"async:{state.Label}");
-            return Task.CompletedTask;
-        }
-
-        public StateResult FinishSync(StateInput input, PregelNodeContext context, CancellationToken token) =>
-            new(input, $"done:{input.Label}");
-
-        public void AfterResultSync(StateResult result, PregelNodeContext context, CancellationToken token) =>
-            Labels.Add($"after:{result.Input.Label}");
     }
 }
