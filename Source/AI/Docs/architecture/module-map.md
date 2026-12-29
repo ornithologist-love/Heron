@@ -5,23 +5,7 @@ covers: [packages, Facade, Runtime]
 
 # 客户端模块地图
 
-浏览器和桌面宿主共用 [DSH Web](dsh-customization.md) 和 .NET 服务。图源见 [module-map.mmd](module-map.mmd)。
-
-~~~mermaid
-flowchart TB
-  Browser[浏览器或 WebView2] --> UI[packages/dsh-web]
-  UI --> Clients[clients.json]
-  Clients --> Bridge[dsh-web/bridge]
-  Bridge -->|HTTP / SSE| Web[Runtime/Web]
-  Web --> Runtime[Heron.AI.MAF]
-  Web --> External[ACP / Codex / AG-UI]
-  Runtime --> Harness[MAF Harness]
-  Runtime --> Workflow[Runtime/Workflow]
-  Workflow --> Graph[Heron.Pregel]
-  Runtime --> MCP[MCP 与 Skills]
-  AgentPlugins[packages/agent-plugins] --> MCP
-  Runtime --> Sessions[工作区与会话]
-~~~
+浏览器和 WebView 共用 [DSH Web](dsh-customization.md)。[调用关系图](module-map.mmd)展示页面、.NET 服务和 Pregel 之间的关系。
 
 ## 内置功能归属
 
@@ -30,13 +14,11 @@ flowchart TB
 | 模块 | Web | 宿主或工具 |
 | --- | --- | --- |
 | brand、ui、toolbar | 品牌定义、样式、输入栏和工具栏，图片与字体放在 `dsh-web/assets` | 产品构建提供品牌，宿主维护会话和权限 |
-| agents、agent-protocols、acp、codex、ag-ui | `agents` 与 `providers` 展示宿主声明的外部 Agent 和模型 | `ACP/`、`AGUI/` 负责协议、续接和取消，`Web/BrowserRun.cs` 驱动回合 |
+| agents、codex、providers | 选择宿主声明的外部 Agent、模型和选项 | `ACP/`、`AGUI/` 负责协议、续接和取消，`Web/BrowserRun.cs` 驱动回合 |
 | archived-sessions、quota | 归档列表、额度面板 | `Web/WebChat.cs`、`Web/WebHost.cs`、`Web/Quota.cs` |
-| docking、markdown-editor、browser | 原版工作台、编辑器与浏览器 Tab | `Web/Docking*.cs`、`Web/WebTerminals.cs`，原生浏览器由桌面 Facade 提供 |
+| docking、markdown-editor、browser | 工作台、编辑器与浏览器 Tab | `Web/Docking*.cs`、`Web/WebTerminals.cs`，原生浏览器由桌面 Facade 提供 |
 | capabilities、mcp-manager、skill-manager | 连接器、技能与导入面板 | `Web/WebCapabilities.cs`、`Plugins/` 和 `MCPHost.cs` 处理来源、启停、凭据和调用 |
-| runtime | `project-workspaces`、`providers` 及 `dsh-web/bridge/` | `Web/Workspaces.cs`、`Web/WebModels.cs`、`Providers/` 和 MAF 回合执行 |
+| project-workspaces、页面桥接 | [多目录工作区](../guides/multi-folder-workspaces.md)、`dsh-web/bridge/` | `Web/Workspaces.cs`、`Web/WebModels.cs`、`Providers/` |
+| 编排与委派 | 会话页显示步骤与子任务 | `Workflow/` 定义[编排工具](../../../../Docs/pregel.md#agent-编排工具)，调度和检查点由 Heron.Pregel 维护 |
 
-## 构建与验证
-
-- 产品只装配 `packages/dsh-web`、`Runtime`、`packages/agent-plugins` 和宿主显式选择的内容。稳定的浏览器模块 ID 供原组件互相查找，见[扩展架构](extensions.md#5-稳定标识)。
-- `tools/` 下的内容包转换只在显式调用时运行。`npm test` 先通过标准构建校验并复用或更新产物，再运行现行测试。直接运行 MAF 测试时，缺失运行时会使测试失败。
+新增模块应核对 [clients.json](../../packages/dsh-web/clients.json) 的入口和依赖，保留用于组件查找的[稳定标识](extensions.md#5-稳定标识)。构建与验证见[本地开发](../../DEVELOPMENT.md)。

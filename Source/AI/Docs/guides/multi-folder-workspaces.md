@@ -5,16 +5,12 @@ covers: [Runtime/Web/Workspaces.cs, packages/dsh-web/clients/project-workspaces]
 
 # 多目录工作区
 
-## 预设与界面入口
+## 目录从哪里来
 
-宿主通过[工作区控制接口](../architecture/HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)推送项目和目录。来源标识限定宿主能更新的项目集合，本地登记和其他来源的项目独立保存。宿主管理的项目由对应宿主更新。
+宿主通过[工作区控制接口](../architecture/HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)按来源更新项目。第一项是主目录。用户可以为项目追加目录，刷新宿主列表时按工作区 ID 和主路径匹配这些选择。每个新增目录须为通过准入检查的绝对路径，追加后总数不能超过 8 个。目录登记不改变会话和沙箱的读写权限。
 
-本地项目可通过工作区入口登记、重命名或移除。工作区内仍有运行中的会话时，宿主会拒绝移除。移除登记保留磁盘目录和历史会话。
+用户可重命名默认工作区和本地项目，只有本地登记的项目可以从界面移除。移除同时取消其子项目登记，保留磁盘目录和会话。变更成员目录前须停止该工作区的运行回合，移除项目时还会检查子项目。
 
-## 目录语义与写权限边界
+## 保存位置
 
-项目的第一个目录是主要目录。每个成员目录都须满足宿主的工作区准入规则。工作区列表记录在 `<stateDir>/web/workspaces.json`。文件与命令的权限由会话和沙箱策略决定，目录展示本身不授予写权限。
-
-## 实现与维护
-
-入口在 `packages/dsh-web/clients/project-workspaces/` 和 `packages/dsh-web/bridge/workspaces.js`。宿主通过 [Workspaces.cs](../../Runtime/Web/Workspaces.cs) 处理目录校验、登记、持久化和会话准入。
+[Workspaces.cs](../../Runtime/Web/Workspaces.cs) 将登记列表写入 `<stateDir>/maf/web/workspaces.json`，用户追加的目录单独保存在同目录的 `workspace-members.json`。界面入口见 [project-workspaces](../../packages/dsh-web/clients/project-workspaces/) 和[工作区桥接](../../packages/dsh-web/bridge/workspaces.js)。

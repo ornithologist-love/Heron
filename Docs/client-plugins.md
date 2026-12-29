@@ -1,30 +1,41 @@
 ---
 type: guide
-covers: [Examples/ClientControls/Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework/Abstractions/IClientPluginModule.cs, Source/ClientFramework/Desktop/Runtime/ClientPluginRegistry.cs]
+covers: [Source/ClientFramework/PluginSupport/**, Source/ClientFramework/Packaging/Publish-ApplicationPlugin.ps1, Examples/ClientControls/Gallery.Plugin/**, Source/Client.Host/**, Source/ClientFramework/Abstractions/IClientPluginModule.cs, Source/ClientFramework/Desktop/Runtime/ClientPluginRegistry.cs]
 ---
 
 # 客户端插件：规则、写法与装配
 
-客户端插件的交付单元是一个**独立的包目录**：根目录放置 `plugin.json` 清单，内部包含插件主程序集及其私有依赖。宿主应用既不直接引用插件源码，也不扫描任意目录自动加载，而是严格只装配版型（Edition）清单中显式点名的插件 ID。
-
-本篇以控件示例插件 `Examples/ClientControls/Gallery.Plugin` 为例，说明编写与装配客户端插件的完整规范；底层加载与隔离机制见 [ClientFramework 插件模型](client-framework.md)。
+一个插件包由根目录的 `plugin.json`、入口程序集和私有依赖组成。宿主通过版型或显式包路径选择插件。完整示例见 [Gallery.Plugin](../Examples/ClientControls/Gallery.Plugin/)。
 
 ## 规则
 
-1. **只依赖框架契约与共享库**：插件编译期只能引用 `Heron.ClientFramework.Abstractions`（模块、页面、命令、状态栏契约）以及宿主在 `host-api.json` 中声明共享的程序集（如 `Heron.ClientControls`、Avalonia 等），严禁引用宿主可执行文件或宿主私有源码。
-2. **插件间零直接引用，协作走可选服务句柄**：插件之间不得互相添加项目或程序集引用。需要跨插件协作时，提供方通过 `context.Export<T>` 导出共享契约接口，使用方通过 `ImportOptional<T>(pluginId)` 获取服务句柄并在每次操作时读取 `handle.Value`。句柄会动态跟踪提供方的注册、撤销与依赖版本范围；当提供方未启用、已卸载或版本不兼容时，`Value` 返回 `null`，使用方据此优雅降级。
-3. **共享库不打包，私有库自包含隔离**：对宿主共享的程序集必须声明 `Private="false"` 或 `ExcludeAssets="runtime"`，不在插件包内保留副本；若插件包内残留了身份不一致的共享 DLL，装配阶段会直接拒绝。其余私有依赖随插件包分发，在插件专属的 `AssemblyLoadContext` 中隔离运行；若插件携带了比宿主运行时更新的框架扩展库（如在 8.0 运行时上使用 9.0 扩展包），运行时会优先加载插件自带的版本。
-4. **`host_api` 主版本一致、次版本向后兼容**：`host_api` 的主版本（major）必须与宿主完全一致，且宿主的次版本（minor）必须不低于插件声明的次版本。只有发生破坏性契约变更时才提升主版本。
-5. **UI 布局归宿主，插件只做声明式贡献**：插件通过上下文注册页面、命令和底栏状态项，由宿主统一决定呈现位置与显隐时机；插件不得自行篡改宿主的标题栏或用户菜单。
-6. **注册即撤销，卸载零残留**：每次调用 `RegisterPage`、`RegisterCommand`、`RegisterStatus` 或 `Export` 均返回 `IDisposable`；插件必须在 `StopAsync` 中释放所有句柄（若 `StartAsync` 中途抛错，框架也会自动回滚撤销），确保停用或升级后不留残余入口。
+- 依赖[插件契约](../Source/ClientFramework/Abstractions/IClientPluginModule.cs)和宿主 SDK，禁止直接引用宿主程序或其他插件。共享程序集引用用 `Private="false"` 或 `ExcludeAssets="runtime"`，私有库随插件分发。提交前核对 [host_api](client-framework.md#host-interface-identity) 和[依赖隔离](client-framework.md#shared-assembly-compatibility)。
+- 插件声明页面、命令、底栏状态与可选侧栏动作，宿主决定如何呈现。标题栏、登录与用户菜单由宿主管理。
+- 跨插件服务使用共享契约。提供方调用 `context.Export<T>(service)`，该方法返回 `void`，运行时负责撤销。使用方先在清单中声明依赖，再用 `ImportOptional<T>(pluginId)` 获取句柄。每次操作读取 `handle.Value`，提供方未启用、已卸载或版本不兼容时按 `null` 处理。未声明依赖会抛出异常。
 
 ## 最小实现范式
 
-一个插件模块只需实现 `IClientPluginModule` 接口：
+参照 [GalleryModule](../Examples/ClientControls/Gallery.Plugin/GalleryModule.cs) 实现 `IClientPluginModule`。
 
-- **`ConfigureServices`**：向插件私有的 `IServiceCollection` 注册内部服务，该容器与其他插件完全隔离。
-- **`StartAsync` / `StopAsync`**：在 `StartAsync` 中调用 `context.RegisterPage(...)` 注册页面（指定图标名、排序权重 `Order`；若包含原生 WebView 等不可重建视图，可设 `KeepMounted: true`），并在 `StopAsync` 中释放注册句柄。完整代码可直接参考 `Examples/ClientControls/Gallery.Plugin/GalleryModule.cs`。
-- **工程配置与打包输出**：包目录根部的 `plugin.json` 声明 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode`（如 `hot_reload` 或 `restart_required`）及 `modules` 入口列表。项目文件（参考 `Heron.Plugin.Gallery.csproj`）开启 `EnableDynamicLoading`、将共享引用设为不复制，并在构建后自动生成 `plugin.json`。执行 `dotnet build Examples/ClientControls/Gallery.Plugin -c Release` 即可将完整插件包输出至 `Binaries/Heron/Plugins/<id>/<version>/`。
+1. `ConfigureServices` 注册插件私有服务。
+2. `StartAsync` 调用 `RegisterPage`、`RegisterCommand` 或 `RegisterStatus`，保存返回的 `IDisposable`。原生 WebView 页面可声明 `KeepMounted`。
+3. `StopAsync` 释放这些注册。启动失败时由[运行时](client-framework.md#plugin-host-core)回滚。
+
+[示例工程](../Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj) 开启 `EnableDynamicLoading`，构建后生成清单。核对 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode` 和 `modules` 中的程序集与入口类型。
+
+<a id="application-plugin"></a>
+
+## 启动独立应用的插件
+
+产品实现 `IClientPluginModule`，选择平台、应用名、启动参数、页面内容和侧栏动作。Windows x64 插件可将下列源码编入本项目。
+
+- [PluginApplication](../Source/ClientFramework/PluginSupport/PluginApplication.cs) 解析包内可执行文件，按独立参数启动进程。模块停止时释放注册与图标，应用进程由用户管理。
+- [PluginActionPage](../Source/ClientFramework/PluginSupport/PluginActionPage.cs) 显示可用操作和错误。
+
+产品构建在 Windows 上调用 [Publish-ApplicationPlugin.ps1](../Source/ClientFramework/Packaging/Publish-ApplicationPlugin.ps1)，提供应用和插件工程、必需文件与输出目录。脚本适用于单模块且无需额外私有 DLL 的启动插件。每个产品单独输出 `<id>-<version>-win-x64.zip`。
+
+- 包根只放 `plugin.json`、`icon.png`、`navigation.png`、入口程序集与 `.deps.json`。
+- `App/` 保存独立应用及其自包含运行时。这里的依赖按进程隔离，不能按宿主共享程序集清单裁剪。解包后验证启动、参数和退出。
 
 ## 侧栏图标
 
@@ -34,17 +45,22 @@ covers: [Examples/ClientControls/Gallery.Plugin/**, Source/Client.Host/**, Sourc
 
 ## 装配与独立运行
 
-把插件包放进目录不会使其自动生效，必须通过命令行参数或版型配置显式装配：
+从 Heron 仓根执行。先按 [AI 本地开发](../Source/AI/DEVELOPMENT.md)构建 `Source/AI/dist/app`。以下命令会替换独立宿主输出目录里的插件组合。`--data` 将验证状态单独保存。
 
-- **使用 Heron 独立启动器直接冒烟单测插件包**（无需任何业务产品宿主）：
-  ```powershell
-  dotnet run --project Source/Client.Host -- --plugins ../Binaries/Heron/Plugins/heron.gallery/0.2.12 --smoke
-  ```
-  `--plugins` 可重复传入多个包目录或包根目录；不传 `--edition` 时默认启用找到的全部插件。
-- **使用版型（Edition）选择与排序插件**：在版型 JSON 的 `plugins` 数组中列出目标插件项（包含 `id`、`title`、`enabled_by_default`；外部包附加 `is_external_package: true` 与相对版型文件的 `package_path`），随后通过 `dotnet run --project Source/Client.Host -- --edition my-edition.json` 启动。版型点名但缺失插件包时，组装与启动直接失败，绝不静默回退到旧产物。
+```powershell
+$project = "Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj"
+dotnet build $project -c Release
+$version = dotnet msbuild $project -nologo -p:Configuration=Release -getProperty:Version
+$package = (Resolve-Path "../Binaries/Heron/Plugins/heron.gallery/$version").Path
+$state = Join-Path ([IO.Path]::GetTempPath()) ("heron-smoke-" + [guid]::NewGuid())
+dotnet run --project Source/Client.Host -- --plugins "$package" --data "$state" --smoke
+```
+
+`--plugins` 可重复指定包目录或递归搜索的根目录。不指定 `--edition` 时启用找到的全部插件。需要选择和排序时用 `--edition <文件>`，普通包仍由 `--plugins` 提供。版型声明的外部包设 `is_external_package: true`，`package_path` 相对版型文件解析。缺少选定的包会终止装配。
+
+[版型解析器](../Source/ClientFramework/Plugins/PluginEdition.cs) 允许只写插件 ID。若提供展示元数据，`title`、`description`、布尔值 `enabled_by_default` 必须同时出现。
 
 ## 验证清单
 
-- **`--smoke` 启动冒烟**：自动完成组装、启动各插件并打印每个插件的运行状态与已注册页面；任一插件激活失败时进程以非零退出码终止。
-- **`--capture <目录>` 双主题无头截图**：在 Headless 模式下渲染窗口并输出浅色、深色两张截图，用于快速核对插件页面在宿主外壳中的视觉表现。
-- **职责解耦验证**：插件只验证自身页面与功能；宿主的标题栏品牌、登录态与全局菜单由宿主工程独立验证。
+- `--smoke` 检查默认 AI 工作区、AI 页面就绪和自动化调度状态，随后报告插件状态与已注册页面。除退出码外，核对目标插件 ID、版本和页面。
+- `--capture <目录>` 在无头窗口输出 `host-light.png` 和 `host-dark.png`，用于核对宿主当前页面的双主题布局。原生窗口、WebView 和应用启动仍在实际宿主验证。

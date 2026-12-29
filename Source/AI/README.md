@@ -46,4 +46,4 @@ $runtime = 'dist/app/AIHost/HeronAI.exe'
 - [产品架构](Docs/architecture/ARCHITECTURE.md)与[模块地图](Docs/architecture/module-map.md)
 - [模型目录与执行接入](Docs/guides/provider-catalog.md)
 - [远程会话](Docs/guides/phone-remote-access.md)与[多目录工作区](Docs/guides/multi-folder-workspaces.md)
-- [依赖来源](Docs/guides/dependencies.md)、[Git 工作流](Docs/guides/git-workflow.md)与[发布](Docs/guides/release.md)
+- [Git 工作流与依赖来源](Docs/guides/git-workflow.md)与[发布](Docs/guides/release.md)

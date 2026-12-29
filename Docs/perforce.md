@@ -5,19 +5,16 @@ covers: [Source/Perforce/**]
 
 # Heron.Perforce
 
-`Heron.Perforce` 是可选的独立 Perforce 传输与会话池库（`net8.0`），不合入 `Heron.Core`，避免不需要 Perforce 的消费方携带 `p4api.net` 原生库体积。日志仅依赖 `Microsoft.Extensions.Logging.Abstractions`，由宿主通过 `P4Logging.LoggerFactory` 或构造参数按需接入。
+`Heron.Perforce` 是独立的 .NET 8 传输与会话池库，按需引入 `p4api.net` 原生依赖。宿主通过 `P4Logging.LoggerFactory` 或构造参数提供日志。
 
 <a id="session-pool"></a>
 
 ## 会话池与连接边界
 
-- **显式身份复用与隔离（`P4NetSessionPool<TSession>`）**：
-  - 显式指定 `(port, user, client)` 时，同一工作区及其子目录复用同一个连接；账号、服务地址或工作区任一不同均严格隔离。
-  - 环境身份未完全解析（缺 `port`、`user` 或 `client` 任一项）时，保留工作目录边界，不在子目录间共享连接。
-- **容量、排队与释放**：
-  - 最大容量为 `Capacity`（5）；满池时新身份请求异步排队，取消等待者不影响已租出的会话，相同身份仍可排队复用。
-  - 空闲会话按 LRU 淘汰，并在空闲超时后清理释放；正在租出的会话不会被后台清理回收。
-  - 池释放后，排队中的请求以 `ObjectDisposedException` 结束，且每个会话资源仅释放一次。
+[P4NetSessionPool](../Source/Perforce/Net/P4NetSessionPool.cs) 按 `(port, user, client)` 复用连接。任一身份字段缺失时，键还包含规范化工作目录，避免不同目录下的 `P4CONFIG` 相互影响。
+
+- 相同键直接复用现有会话。新键遇到 5 个槽位已满时，先淘汰最久未用的空闲会话。只有全部租出时才异步等待，取消等待不影响已有租约。
+- 后台每分钟检查一次，回收空闲至少 5 分钟的会话。释放池会唤醒等待者并以 `ObjectDisposedException` 结束请求，每个会话只释放一次。
 
 <a id="live-client-files"></a>
 
@@ -39,6 +36,6 @@ Client View 与 Stream 的编号字段按数值顺序读取；View 解析保留�
 
 ## 环境修正与本地配置合并
 
-- `P4NetTransport.MergeConfigText` 按键大小写不敏感替换托管键（`P4USER`、`P4PORT`、`P4CLIENT` 等），保留用户注释、无等号行与原换行符，并裁剪追加前的多余尾随空行。
-- `P4NetTransport.DeleteBackups` 容忍缺失文件，清理失败仅记录错误列表而不抛出，避免掩盖主流程异常。
-- `RepairEnvironment` 在写入任何文件前拒绝含换行符的身份参数、不存在的工作区根目录或越出根目录范围的子目录路径。
+- `RepairEnvironment` 在写入前拒绝包含换行符的身份参数、不存在的根目录或越出根目录的子目录。
+- [MergeConfigText](../Source/Perforce/Net/P4NetTransport.Environment.cs) 按调用方提供的键集合替换 `P4USER`、`P4PORT`、`P4CLIENT` 等托管项。保留注释和其他配置，去除尾部空行，沿用原换行符。
+- `DeleteBackups` 容忍缺失文件，清理失败只追加到调用方提供的错误列表，保留原始异常。

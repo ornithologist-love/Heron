@@ -1,55 +1,79 @@
 ---
 type: guide
-covers: [Source/Pregel/Core/Dsl/**, Source/Pregel/Core/PregelGraph.cs, Source/Pregel/Automation/Scripting/PregelScript.cs]
+covers: [Source/Pregel/Core/Tooling/**, Source/Pregel/Core/PregelEngine.Finally.cs, Source/Pregel/Core/Dsl/**, Source/Pregel/Core/PregelGraph.cs, Source/Pregel/Automation/Scripting/PregelScript.cs]
 ---
 
 # Pregel 编写范式
 
-编写 Pregel 自动化图的核心原则是**将数据契约、构图声明与节点副作用彻底分离**：
-- **构图阶段纯声明**：定义图结构（`Pregel.Define`）与装载可信 CSX 脚本顶层代码时，只声明数据流向、阶段与资源规则，**严禁在构图阶段启动进程、读写业务文件或发起网络请求**。
-- **节点操作可重入**：外部副作用全部放在节点方法内执行；由于阶段（`Stage`）不是数据库事务，且取消或 `Finally` 不会自动回滚已落地的文件或远端请求，节点内的外部操作应保持幂等或支持重试覆盖。
+在 `Pregel.Define` 和可信 CSX 顶层代码中声明数据、步骤和资源。进程、业务文件和网络操作放到节点内。`Stage`、取消和 `Finally` 都不会自动回滚外部操作，节点应能安全重试。
 
 ## 节点串联与条件控制
 
-使用 `Pregel.Define<TInput>(id)` 定义有输入图（无输入图使用 `Pregel.Define(id)`），通过 `.Then(Node)` 串联具名节点方法：
+有输入图用 `Pregel.Define<TInput>(id)`，无输入图用 `Pregel.Define(id)`。`.Then(Node)` 串联具名方法。节点接收 `(current, context, token)`，返回 `void` 或 `Task` 时保留 `current`，返回 `T` 或 `Task<T>` 时传递新值。跨节点状态须可序列化。
 
-- **统一的节点方法签名**：
-  - 节点方法统一接收 `(current, context, token)`，支持同步或异步返回。
-  - 返回 `void` 或 `Task` 时，节点执行完毕后继续向下游传递原 `current` 值；返回 `T` 或 `Task<T>` 时，下游节点接收该新结果。需要跨节点传递的状态统一放入可序列化的流转值中。
-- **前置跳过条件（`When`）与失败继续（`ContinueOnError`）**：
-  - `.When(predicate)` 只读评估上游传入的当前值；若返回 `false`，该节点直接记为带原因的 `Skipped`，下游继续使用此前已提交的值。
-  - `.Retry(policy)` 为当前节点配置局部重试策略；`.ContinueOnError()` 允许节点在重试耗尽后记录错误并沿用上游已提交值继续推进。
-  - **类型保持约束**：改变数据流类型的转换节点（`A → B`）若被跳过或失败，下游将缺少合法的 `B` 类型实例，因此转换节点使用 `When` 或 `ContinueOnError` 会在编译构图期直接报错。
-- **后置提前结束条件（`ReturnIf`）**：
-  - `.ReturnIf(predicate)` 在节点成功执行后只读检查其输出值；若命中，引擎在当前屏障提交该输出并立即正常结束正文流程（跳过后续未执行的正文节点，直接进入 `Finally`）。
-  - 若节点内部发起了人工审核中断（`Interrupt`），则优先暂停等待审核，恢复后才评估 `ReturnIf`。每个声明了 `ReturnIf` 的提前结束点都必须能产出与图最终输出类型一致的结果，否则编译期报错。
+| 写法 | 行为与限制 |
+| --- | --- |
+| `.When(predicate)` | 执行前只读检查输入。条件为假时记 `Skipped`，传递原值 |
+| `.Retry(policy)` 与 `.ContinueOnError()` | 局部重试耗尽后，启用失败继续的节点记录错误并传递原值。改变流类型的节点不能使用 `When` 或 `ContinueOnError`，否则下游缺少目标类型的值 |
+| `.ReturnIf(predicate)` | 成功后只读检查输出，命中时在屏障提交并结束正文，随后执行收尾。提前返回值须与图的最终输出类型一致。人工中断先暂停，恢复后再判断 |
 
 ## 编译与运行
 
-调用 `.Compile()` 生成不可变的 `PregelGraph<TInput, TOutput>`：
-- 宿主可通过 `graph.Prepare(input, options)` 创建待运行句柄，或调用 `graph.RunAsync(input, options, token)` 直接执行，并在完成后通过 `graph.Read(result)` 读取强类型输出。
-- `PregelRunOptions` 统一注入 `Engine` 与 `Observer`（默认使用内存检查点引擎，需要跨进程断点续跑时由宿主注入持久化文件引擎）。在 CSX 脚本中，顶层代码直接返回编译好的图或自动化模板交由宿主托管执行。
+`.Compile()` 返回不可变的 `PregelGraph<TInput,TOutput>`。直接执行用 `graph.RunAsync(input, options, token)`，结束后用 `graph.Read(result)` 读取输出。需要控制暂停时用 `graph.Prepare(input, options)` 创建句柄。CSX 顶层将编译图或自动化模板返回宿主。
+
+`PregelRunOptions` 可注入 `Engine` 和 `Observer`，跨进程恢复须配置[持久化检查点](pregel-engine.md#文件检查点)。同一运行句柄只能串行执行。`RunUntilAsync` 在目标节点前暂停，随后对同一句柄调用 `RunAsync` 继续。节点用 `context.Interrupt` 请求决策，恢复时重新核对外部状态。终态再次运行返回已有结果。更换输入要创建新运行。
+
+## 资源互斥 `[MutexRule]`
+
+资源约束属于图，与模板身份无关。在图类、属性或构图方法上标注规则后，构图时须显式调用 `.MutexRules(typeof(图类), nameof(图属性))` 读取。
+
+- 键可用常量或初始输入路径，如 `{Resource.Name}`。显式变量图也可用 `{workspace}`。路径必须解析为非空标量，不能依赖界面、任务对象或节点的中间输出。
+- `MaxConcurrency` 是同一键跨图共享的容量，最小为 1，默认独占。同一标注内的键共用上限。同键声明与运行或排队中的上限冲突时报 `mutex_limit_conflict`。`MaxDegreeOfParallelism` 单独限制图内节点并发。
+- 默认通过本机应用数据目录的 `Pregel/resource-locks` 跨进程协调。将 `ResourceLockDirectory` 设为 `null` 则仅在进程内协调。执行前一次性申请全部资源，等待时发出 `run.waiting`，可取消。`ResourceQueueTimeout` 只限制申请阶段，超时报 `mutex_queue_timeout`。
+- 用 `ResourceCoordinator` 或 `PregelResourceScope.Enter` 指定协调器。子图可借用父图已持有的同容量资源，最后一个借用者退出后释放。父图应声明全程所需资源，避免持有部分名额再等待其他资源。
+- 恢复时按检查点中的初始键和上限重新申请。规则与上限进入图指纹，变更后不能沿用旧图的中断检查点。
 
 ## 阶段（Stage）、子图复用与 Finally 收尾
 
-- **顺序阶段（`Stage`）**：
-  - `Stage(id, title, body, when)` 将一组连续步骤归入同一逻辑阶段。阶段内部允许历经中间类型转换（如 `A → B → A`），但带 `when` 跳过条件的阶段必须保证入口与出口类型相同，以便整段跳过时下游仍能拿到合法的入口值。
-- **静态方法复用 vs 独立子图边界（`.Graph`）**：
-  - 若只需复用几步通用逻辑且共享当前图的生命周期，直接编写普通 C# 辅助方法拼装 `Stage` 即可。
-  - 若需要独立的运行实例边界（如独立声明 `Finally`、独立申请 `Mutex` 资源锁，或派发到远端机器执行），使用 `.Graph(id, childGraph, target?)` 调用已编译的子图。调用处可通过 `target: state => state.Machine` 动态指定目标机器，或紧跟 `SkipIf` 根据子图返回结果标记跳过状态（详见[引擎 Mutation 设计](pregel-engine.md#mutation预编译规则与运行拓扑)）。
-- **收尾阶段（`Finally`）**：
-  - `Finally(cleanup)` 在正文完成、失败或取消后固定执行一次，接收包含原始输入 `Input`、正文终态 `Status`、错误 `Error` 及是否有最终结果 `HasValue` 的 `PregelOutcome`。
-  - **幂等收尾原则**：`Finally` 失败、超时或被停止时整次运行记为 `Failed`；若进程在运行中途崩溃退出，重启时不会补跑旧进程的 `Finally`，而是等用户发起“从失败处继续”时在新派生的运行中重新执行正文剩余步骤与新运行的 `Finally`。因此 `Finally` 代码必须对“资源尚未创建”或“资源已被释放”的情况安全幂等，且恢复点之后的节点不应假设上一次运行创建的临时进程或句柄仍然存活。
+`Stage(id, title, body, when)` 对连续步骤分组。带条件的阶段要求首尾类型相同，内部可转换类型。复用当前图生命周期时，用 C# 辅助方法拼装阶段。需要独立运行、收尾、资源申请或跨机执行时，用 `.Graph(id, childGraph, target?)`。`target: state => state.Machine` 可动态选择目标。`.SkipIf` 紧跟 `.Graph`，按子图结果标记跳过。
+
+### Finally 收尾
+
+`Finally(cleanup)` 在正文完成、失败或取消后执行一次，人工中断时等恢复后执行。`PregelOutcome` 提供原始输入 `Input`、正文终态 `Status`、错误 `Error` 和是否有最终结果 `HasValue`。
+
+收尾成功时沿用正文状态，失败、超时或停止时通常记为 `Failed`。正文已取消且 `FinalizationCancellationToken` 停止收尾时，若无其他收尾错误，结果仍是 `Cancelled`。详见[终态判定](../Source/Pregel/Core/PregelEngine.Finally.cs)。
+
+收尾默认预算两分钟，超时或被停止后最多再等五秒。独立清理步骤可用 `ContinueOnError` 记录错误并继续。进程崩溃后不会补跑旧运行的收尾。派生运行拥有自己的收尾，需要处理资源尚未创建、已经释放或旧句柄失效的情况。
 
 ## 并行与按集合展开
 
-固定分支与动态集合分支均使用 `x => x.Then(...)` 编写分支体：
+| 结构 | 汇合后向下游传递的值 |
+| --- | --- |
+| `Parallel(a => ..., b => ...)` | 固定分支从同一值并发执行，汇合后保留分叉前的值 |
+| `ForEach` | 每项执行一条分支，汇合后保留父状态 |
+| `Map` | 返回 `PregelMapResult<TState,TItemOutput>`，`State` 保留父状态，`Items` 按选择顺序排列，空集合也保留 `State` |
 
-- **固定并行分支（`Parallel`）**：`Parallel(a => ..., b => ...)` 让多条固定分支从同一份分叉前的值并发执行，全部到达屏障汇合后，继续向下游传递分叉前的值。
-- **动态集合展开（`ForEach` 与 `Map`）**：
-  - `ForEach` 对集合中的每个条目执行分支，汇合后沿用进入展开前的父状态；`Map` 则额外收集每个条目的输出，向下游返回 `PregelMapResult<TState, TItemOutput>`（包含进入展开前的 `State` 与按选择顺序排列的 `Items`，即使集合为空也保留 `State`）。两者默认为串行执行，传入 `mode: PregelMutationMode.Parallel` 可开启并行执行。
-  - **选择器纯粹性与稳定业务 `Key`**：`items` 选择器只做纯内存读取（至多附加一层 `.Where(...)` 过滤），复杂分组或数据拼装应放在上游具名节点中完成。选择器仅在到达展开入口时执行一次并随展开计划持久化，崩溃恢复时直接复用该计划。每项的 `key` 选择器必须返回稳定的业务标识，由“展开规则 ID + `key`”共同锁定子运行的持久化身份。
-  - **分支级 `When` 与单步 `When` 的区别**：紧跟在分支开头写的 `.When(...)` 控制整条分支——条件为假时在展开计划中记录跳过原因，该实例直接以 `Skipped` 汇合，且 `Map` 的结果列表只收集实际执行过的条目；写在某个具体 `.Then(...)` 后面的 `.When(...)` 则只跳过那一个节点。
-  - **直接绑定已编译子图**：当集合中的每个条目只需执行一张现成的编译图时，可直接将该 `PregelGraph` 传给 `ForEach` 或 `Map`（无需再包一层 lambda 模板图），并支持按条目指定 `target`（跨机派发）与 `skipIf`（按结果标记跳过，跳过项的结果仍可由 `Map` 收集）。
+`ForEach` 和 `Map` 默认串行，`mode: PregelMutationMode.Parallel` 开启并行。`items` 应只读取内存中的输入，复杂分组放在上游节点。每项的 `key` 须稳定且唯一。只有[展开计划已提交](pregel-engine.md#mutation预编译规则与运行拓扑)后，恢复才可直接复用该计划。
+
+分支开头的 `.When(...)` 跳过整项，`Map` 不收集该项。紧跟 `.Then(...)` 的条件只跳过一个节点。直接传编译好的子图时还可按项指定 `target` 和 `skipIf`。后者按执行结果标记跳过，`Map` 仍可收集返回值。
+
+## 事件、日志与进度
+
+- `context.Log(text)` 发节点日志，`context.Output(text, source)` 发输出块，`context.Notify(kind, message, data)` 发结构化通知；Engine 补 run/node/invocation/attempt/时间/序号。一次 Start/Resume 有独立 `ExecutionId`，`Sequence` 在其内递增，恢复不重放旧输出。事件只是观察信息，不进 checkpoint，不参与调度或恢复。
+- 同一执行段串行通知 `IPregelRunObserver`，多个运行可以并发通知同一实例。共享观察者要同步状态，界面更新切到 UI 线程。回调异常写入诊断日志，不改变节点结果。需要文件记录时显式提供 `FilePregelRunObserver(root)`。
+- `context.ReportProgress` 接收 0 到 1 的进度，未知时传 `null`。进度不进入检查点，完成与否看运行结果。`PregelProgressForwarder` 转发当前内部操作的进度，整图权重由调用方计算。高频更新可节流，保留首次与末次通知，避免用 `long.MinValue` 参与时间差运算。
+
+## 进程与文件来源（Tooling）
+
+- `ProcessExecution.RunAsync`：等退出、并行读两路输出、取消时终止自己启动的进程；退出码由节点解释，`RunCheckedAsync` 非零即失败；只消费流时 `captureOutput: false`。`RunScriptAsync(path, workingDirectory, context, token)` 统一处理批处理的 cmd 路径引用、实时输出、取消收尾，不依赖业务 `GraphInput`。
+- `ProcessExecution.Start` 用于用户拥有的长驻进程：不留无人读取的重定向管道，取消不强杀；返回的 `StartedProcess` 含 PID 与启动时间，`Open()` 验证身份，**PID 本身不能作为安全重连依据**；句柄由调用者释放。等待用户进程退出用 `WaitForExitAsync(process, context, token)`（取消等待不杀进程）。
+- `FileOutputReader.ReadAsync/ForwardAsync` 读追加文本，处理可检测的替换/截断；读到的是文本块，不保证每块一行，解析完整行要处理跨块。忽略运行前内容：先 `Capture(path)`，启动生产者后把 cursor 传给读取器。轮询间完全消失的内容无法恢复。跟读**必须在节点退出前停止并等待结束**，不能让后台任务在所属 attempt 结束后继续发布输出。
+- 实时输出需要实现带输出回调的执行接口，只有返回值的执行器在结束时才提供结果。
+
+## 产物归档
+
+归档是 Tooling 内置节点（[ArtifactNodes](../Source/Pregel/Core/Tooling/Artifacts/ArtifactNodes.cs)）：业务准备 `ArtifactArchiveRequest`，图显式 `.Then(ArtifactNodes.Archive)`；Kernel 不引入隐式附件机制，Core 不认识产物类别（类别仅供展示）。归档复制文件并记录原路径、字节数、SHA-256，产出 `manifest.json`；缺必需文件直接失败，同位置重入时校验而不覆盖不同版本；先写暂存目录，全部成功后整体提交。
+
+手动派生运行时，归档目标改为新运行工作目录下的独立节点目录，避免冻结输入中的旧归档路径覆盖原制品；始终使用节点返回的实际 manifest/文件路径，不自行拼接原请求目录。`context.Reexecution` 可读取派生来源；外部工作文件和远端副作用仍由业务遵守幂等契约，详见 [内核派生运行契约](pregel-engine.md#手动继续与从节点重新运行)。
 
 独立 CLI 的完整脚本示例见 [Agent 编写指南](../Skills/heron-pregel/references/authoring.md)，命令行操作与生命周期管理见 [操作指南](../Skills/heron-pregel/references/operations.md)。

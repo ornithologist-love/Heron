@@ -7,22 +7,19 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ## 1. 功能归属
 
+内置页面与 .NET 服务的分工见[模块地图](module-map.md)。扩展根据所需权限选择交付方式。
+
 | 需求 | 实现位置 | 生效方式 |
 | --- | --- | --- |
-| 品牌、模型选择、工作区、连接器、额度、Docking 工作台 | `packages/dsh-web/clients/` | 由 `clients.json` 声明浏览器模块，随 DSH Web 编译 |
-| 把会话、工作区、审批和工具进度接入原界面 | `packages/dsh-web/bridge/` | 使用 .NET 的 HTTP 接口和会话事件流 |
-| 模型、外部 Agent、工具、权限与状态 | `Runtime/` | C# 宿主持有会话和执行生命周期 |
 | 业务目录、身份策略、品牌资源、可选页面 | 发行方随包内容和浏览器模块 | 构建时显式选择 |
 | 产品专属服务 | 发行方的 `IWebProduct` 实现 | 与可信宿主一同部署 |
 | 可移植技能和 MCP 声明 | 标准 Agent Plugin | 随包交付或本机安装 |
-
-独立 App 和嵌入式宿主共用这套产品。浏览器保留原有 DSH 模块、插槽和设置标识。宿主启动时不执行 Node 入口、Cordis 服务或 DSH profile 补丁。构建和离线工具使用 Node。公共构建不搜索相邻私有仓，也不依赖其他发行方的账号或服务器。
 
 ## 2. 装配
 
 ### 发行方内容
 
-`scripts/plugin-bundles.mjs` 读取显式组合清单并按平台筛选。条目可以是包路径，也可声明 `{ path, skills?, mcpServers?, excludeFiles? }`。构建器先检查所选技能、服务与文件是否存在，再按选择生成载荷。排除文件时，随包 Markdown 中链接到该文件的整行也会删除。未选中的服务无需提供构建凭据。
+[组合清单](../guides/release.md#选择随包插件)的条目可以是包路径或 `{ path, skills?, mcpServers?, excludeFiles?, excludePlatforms? }`。构建器校验所选技能、服务和文件，再生成运行包。排除文件时，随包 Markdown 中链接到该文件的整行也会删除。
 
 内容包通过 `package.json` 中的 `heronAI` 声明交付内容。
 
@@ -39,7 +36,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 产品宿主可提供 `AIHost/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
 
-已启用的随包内容可通过 `/api/plugins/{name}/data/{key}` 读写本机界面状态。每项为不超过 2 MiB 的 JSON 对象，按包名和键分开存储。凭据交给宿主的凭据存储。
+已启用的随包内容可通过 `/api/plugins/{name}/data/{key}` 保存界面状态。[HostFeatures](../../Runtime/Web/HostFeatures.cs) 校验访问来源、包和键，每项限 2 MiB 的 JSON 对象，按包名和键隔离。凭据由宿主保护存储。
 
 ### 身份与模型通道集成
 
@@ -47,11 +44,13 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ### 本机 Agent
 
-`Runtime/ACP/` 发现和运行本机 Codex、Cursor 及显式配置的进程。`Runtime/AGUI/` 调用宿主登记的 HTTP Agent。浏览器通过 `externalProtocol` 区分三种协议，用户可在模型选择器或「设置 → Agent 工具」新建会话或继续最近会话。会话保留远端线程标识，工具活动和助手文本分别展示。登录、安装和更新本机 CLI 由用户所在环境管理。配置、插话与续接限制见[宿主契约](HOST-INTEGRATION.md#h10-acp)。
+[本机进程](../../Runtime/ACP/)由目标机安装、登录和更新，[AG-UI](../../Runtime/AGUI/)连接宿主登记的 HTTP 服务。模型选择、协议和续接限制见[宿主契约](HOST-INTEGRATION.md#web-调用本机-agent)。
 
 ### 技能与工具
 
-MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互还读取用户目录下 `.agents/skills`、`.claude/skills`、`.codex/skills`，不复制或修改源文件；按技能名去重，个人版本优先。远端与计划任务不读取这些个人目录。连接器技能页、`/skills` 选择器与本机模型的技能加载共用目录。`/skills` 打开可搜索的逐条列表；选中仅替换当前草稿的命令标记，不发送消息、不覆盖其他文字。只读技能工具可自动批准，工作区写入和 Shell 仍按会话授权执行。Web Agent 通过 `tool_search` 按需发现工具，详见[无头 MCP](ARCHITECTURE.md#无头-mcp)。
+MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。仅本机交互回合还可读取当前用户的 `.agents/skills`、`.claude/skills`、`.codex/skills`。按名称去重，个人版本优先，源文件保持不变。
+
+连接器技能页、MAF 的 `/skills` 和模型共用目录。选择技能只替换草稿中的命令标记。只读技能工具可自动批准，写入和 Shell 仍受会话授权限制。Web Agent 的 `tool_search` 见[工作区工具与发现](ARCHITECTURE.md#工作区工具与发现)。
 
 ### 插件声明连接器
 
@@ -82,7 +81,7 @@ MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互�
 
 Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大小写，重名时依次优先采用**宿主配置、已启用的自定义服务、已启用包的服务**。插件之间重复声明服务名会被拒绝。合并后按协议、主机与端口过滤宿主保留地址，回环主机按同一主机处理。
 
-- 连接器与技能目录、连接检测、自定义服务管理及 OAuth 授权只对已认证本机请求开放。浏览目录不会启动进程、访问服务或发起授权。显式检测只接受已启用的服务名，成功后返回工具名。
+- [WebCapabilities](../../Runtime/Web/WebCapabilities.cs) 仅对已认证的本机请求开放目录、连接检测、自定义服务管理和 OAuth。浏览目录不启动进程或发起授权。显式检测只接受已启用的服务名，成功后返回工具名。
 - 目录返回显示信息和状态。自定义服务最多展示协议、主机和端口。完整地址、命令、参数、环境变量、凭据和回调参数不进入目录响应。
 - 自定义服务初始停用，支持 `streamable-http` 和 `sse`。地址限 HTTPS 或回环 HTTP，禁止内嵌账号、查询和片段。新增和启用时检查重名及保留地址。可信本机命令通过宿主 MCP 配置提供。
 - 可信宿主或随包 MCP 配置可给无需鉴权的可选回环 `streamable-http` 服务设置 `keepAlive: true`。非独占网关的 Web 宿主在后台连接和探活，失败后退避重试；回合与连接器共用已建立的连接，离线不阻塞回合，也不重放已发出的工具调用。停用包、配置变更或宿主退出会释放离开的连接。个人插件和自定义服务不能启用后台连接。
@@ -108,7 +107,7 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 
 ## 3. 工作区数据流
 
-宿主推送预设目录，C# 保存工作区和会话归属。每轮启动前重新检查工作区。目录选择、工作台与工具使用同一份工作区登记。接口见[宿主控制](HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)。
+宿主和工作台共用[工作区登记](../guides/multi-folder-workspaces.md)，每轮开始前重新检查访问条件。
 
 ### 工作区装饰
 
@@ -130,4 +129,4 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 
 ## 5. 稳定标识
 
-工作区、会话、插件名和 Web 模块标识用于关联已有状态。个人安装位于 `<stateDir>/maf/agent-plugins/`，启停选择与连接状态分别位于 `<stateDir>/maf/plugins.json` 和 `<stateDir>/maf/connectors.json`。C# 也读取旧 `<stateDir>/dsh/agent-plugins/` 和 `<stateDir>/dsh/profiles/web/agent-plugins.json` 的选择，新设置优先。移动源码不更改用户数据目录。
+工作区 ID、会话 ID、插件名和 Web 模块标识关联已有状态。移动源码时保留这些标识与用户目录。个人安装与启停选择的[保存位置](ARCHITECTURE.md#4-数据与历史迁移)独立于运行包。读取旧版插件和 `<stateDir>/dsh/profiles/web/agent-plugins.json` 时，以新设置为准。

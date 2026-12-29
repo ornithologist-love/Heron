@@ -1,6 +1,6 @@
 # Heron.AI 本地开发
 
-从 Heron 仓根进入 `Source/AI`，本页的命令和生成目录均以此处为基准。DSH Web、Docking、MCP Manager 与 Skill Manager 随 Heron.AI 源码维护。来源和许可证见[依赖来源](Docs/guides/dependencies.md)。
+从 Heron 仓根进入 `Source/AI`，本页的命令和生成目录均以此处为基准。DSH Web、Docking、MCP Manager 与 Skill Manager 随 Heron.AI 源码维护。来源和许可证见[依赖来源](Docs/guides/git-workflow.md#依赖来源)。
 
 ## 拉取与启动
 

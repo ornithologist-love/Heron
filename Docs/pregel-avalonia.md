@@ -5,23 +5,17 @@ covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 
 # Pregel Avalonia 自动化工作台
 
-`Heron.Pregel.Avalonia` 提供可复用的原生 Avalonia 自动化工作台界面，涵盖任务与模板选择、基于 Schema 的动态参数表单、定时触发器管理、图拓扑导航、运行历史、实时日志、产物浏览、人工审核（Review）以及从断点继续/从节点重跑交互。
-
-工作台纯粹作为 `AutomationHost` 的视图投影层运行，自身不引入第二套执行引擎或状态存储。包依赖 `Heron.Pregel.Automation`、`Heron.ClientControls`、`Heron.ClientFramework.Desktop` 与 `Heron.AutomationTenants` 的展示模型，不耦合任何具体业务宿主、登录鉴权或内部服务地址。底层图契约见 [Heron Pregel](pregel.md)，远程派发协议见 [AutomationTenants](automation-tenants.md)。
+`Heron.Pregel.Avalonia` 在 `AutomationHost` 之上显示任务、模板、动态表单、触发器、图、日志、审核和产物。执行与状态存储归[自动化宿主](pregel.md)，远端连接和协议见 [AutomationTenants](automation-tenants.md)。
 
 ## 宿主扩展贡献（Host Contributions）
 
-嵌入方宿主围绕其持有的 `AutomationHost` 单例创建一个 `AutomationPageViewModel`，并可通过可选的 `AutomationPageExtensions` 工厂注入两类宿主定制面板：
+嵌入方将持有的 `AutomationHost` 传给 `AutomationPageViewModel`。通过 [AutomationPageExtensions](../Source/Pregel/Avalonia/AutomationPageExtensions.cs) 可分别提供历史面板 `CreateHistoryPanel`、全局设置 `CreateSettingsPanel` 和流程上传 `CreateWorkflowUploadPanel`。没有对应工厂时隐藏该入口。框架提供弹窗，宿主负责内容、初始化和保存校验，设置变更后刷新参数编辑器的默认值。
 
-- **全局参数设置面板与流程上传面板**：框架负责承载模态弹窗外壳，面板内部的内容、初始化、校验与外部副作用由宿主实现；当未提供对应工厂时，界面自动隐藏该入口。设置面板保存关闭后会通知工作台是否发生了配置变更，以便当前参数编辑器立即刷新显示的默认值。
-- **存储与路径复用**：共享参数、脚本根目录与可选的发布器继续由 `AutomationRuntime` 托管；导出的界面诊断日志写入 `ClientHostProfile.LogsDirectory`。挂载或迁移该工作台不会改变既有的任务 ID、运行 ID、检查点格式或本地文件布局。
+共享参数、脚本根目录与可选发布器由 `AutomationRuntime` 提供。导出的诊断日志写入 `ClientHostProfile.LogsDirectory` 下的 `Automation`。更换页面不改变任务和运行 ID、检查点格式或数据布局。
 
 ## 执行与页面生命周期
 
-**后台自动化执行与 UI 页面生命周期严格分离——页面视图绝不拥有后台运行的所有权：**
-
-- **离页取消前景探测，不断后台运行**：通过 `NativePageActivity` 将工作台视图与宿主页面激活态绑定。当用户切换到其他页面、最小化窗口或隐藏主窗口（触发 `SetPageActive(false)`）时，工作台立即暂停高频 UI 刷新，并自动取消正在挂起的动态表单字段发现（Field Discovery）与脚本版本检查（同时丢弃失活后迟到返回的异步选项结果，防止污染当前编辑器）；但**绝不销毁 `AutomationHost`，也绝不中断正在执行的自动化任务或定时触发器**。
-- **重返页面即时同步**：当页面重新激活（`SetPageActive(true)`）时，工作台重新从 `AutomationHost` 投影最新运行状态与进度。销毁工作台视图模型仅释放事件订阅与日志读取器，后台服务与远端连接仍归原宿主服务管理。
+宿主用 `NativePageActivity` 传递页面激活状态。`SetPageActive(false)` 暂停刷新、取消脚本检查和表单选项加载，忽略迟到结果。正在执行的任务和定时触发器继续运行。`SetPageActive(true)` 重新读取脚本目录、任务进度与运行记录。销毁视图模型只释放页面资源，后台服务由宿主关闭。
 
 ## 阶段与节点图
 
@@ -31,12 +25,7 @@ covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 
 ## 独立宿主与设计期预览
 
-- **在 `Client.Host` 中独立运行真实工作台**：
-  [ClientFramework 独立启动器](client-framework.md)内置了真实的 `Heron.Pregel.Avalonia` 工作台与本地自动化运行时，并通过 `IAutomationRegistry` 向插件暴露：
-  - `--data <dir>`：指定独立的本地自动化数据目录。
-  - `--script <path.csx>`：启动后直接打开并装载指定的 CSX 脚本（仅装载预览，不自动触发运行）。
-- **Gallery 内存 Mock 与设计期隔离**：
-  控件库 Gallery 中的自动化页面始终保持为纯内存 Mock，不启动真实 `AutomationHost`。工作台提供的设计期投影辅助方法仅消费隔离的静态样本数据，不会在预览器中拉起后台运行时。`Debug` 构建保留物理源码路径以支持 AXAML 热重载，`Release` 包不包含任何热重载依赖。
+[Heron.App](client-framework.md#heron-client-launcher) 持有本地运行时，通过 `IAutomationRegistry` 向插件开放注册。`--data <目录>` 指定宿主状态根，自动化使用其 `automation/` 子目录。`--script <文件.csx>` 可重复传入，启动时打开所在目录并装载脚本，不直接发起运行。设计期预览和 [Gallery](client-controls.md#gallery-边界) 使用隔离的内存样例，不启动 `AutomationHost`。
 
 <a id="artifact-markdown-preview"></a>
 

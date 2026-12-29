@@ -7,42 +7,42 @@ covers: [Source/ClientControls/Controls/**, Examples/ClientControls/Gallery/**, 
 
 # ClientControls 与控件 Gallery
 
-`Heron.ClientControls` 承载通用 Avalonia 控件、颜色 Token、语义样式以及自动化工作台的通用布局样式。控件库保持严格的单向依赖：不引用任何产品宿主、业务插件、Pregel 自动化引擎或服务端工程；品牌标识、业务图标、登录状态、页面导航与桌面通知服务均由宿主应用提供。
-
-源码位于 `Source/ClientControls/Controls`，程序集、命名空间与 NuGet 包名统一为 `Heron.ClientControls`。主资源入口为 `Themes/Controls.axaml`，语义样式入口为 `Themes/HeronTheme.axaml`。所有颜色 Token 与组件样式均通过动态资源（`DynamicResource`）同时支持浅色（Light）与深色（Dark）两套主题变体，接入方直接使用语义资源键，无需复制主题定义。
+[Heron.ClientControls](../Source/ClientControls/Controls/) 提供公共 Avalonia 控件、语义资源和工作台布局。控件库不引用产品、业务插件、Pregel 引擎或服务端。宿主提供品牌、业务图标、登录状态、导航和通知服务。
 
 ## 语义样式与控件契约
 
-- **双主题对称与 Accent 映射**：
-  - `Light` 与 `Dark` 主题字典声明完全一致的资源键集合，每个语义画刷在两套主题下均支持动态资源绑定。
-  - 输入框焦点边框（`TextBoxFocusBorderBrush`）、文本选区背景（`TextBoxSelectionBackground`）与 Tab 选中指示条（`TabItemLinePipeSelectedBackground`）均绑定到当前主题的 `AccentBrush`，在运行时切换明暗主题后自动同步更新。
-- **文本语义分级**：
-  - 8 种文本角色类（`textPageTitle`、`textSectionTitle`、`textBody`、`textFieldLabel`、`textSecondary`、`textMeta`、`textValue`、`textCode`）同时支持 `TextBlock` 与 `SelectableTextBlock`，字号不小于 11，且不使用 `Light` 字重以保证跨屏可读性。
-  - 普通数据字段使用 `textValue`，继承宿主的界面字体。代码、命令与日志使用 `textCode`，由 `CodeFonts.Mono` 统一选择等宽字体，Windows 首选 Consolas，macOS 首选 IBM Plex Mono。`TextBox.textCode` 只设置字体，保留输入框原有排版。
-- **按钮角色与模板呈现层覆盖**：
-  - `IconButton` 的短类名（`primary`、`success`、`secondary`、`quiet`、`danger`、`pause`、`link`）与完整按钮角色类（`buttonPrimary` 等）语义等价；主操作（`primary`）与成功操作（`success`）统一使用 `FgOnAccentBrush` 作为前景色。
-  - Semi.Avalonia 会在按钮模板内部的 `ContentPresenter`（`PART_ContentPresenter`）上覆盖悬停与按下背景，因此 `buttonPrimary` 同时覆盖外层按钮与内层呈现器：悬停时使用 `ButtonPrimaryHoverBrush`，按下时使用 `ButtonPrimaryPressedBrush`，前景始终保持 `FgOnAccentBrush`。
-  - 内容按钮、`IconButton` 与窗口标题栏按钮在禁用态（`IsEnabled = false`）下保持不透明（`Opacity = 1`），通过禁用语义画刷（`ButtonDisabledBrush`、`TextDisabledBrush`）表达状态；`link` 与 `flat` 变体禁用时保持透明背景与透明边框。键盘焦点统一使用 2px 的 `BorderFocusBrush` 描边。
-- **加载态（Loading）防抖与宽度保持**：
-  - `IconButton` 进入 `IsLoading = true` 时保留进入前的最小宽度（防止按钮文案切换引发相邻布局抖动），显示加载指示器与可选的 `LoadingText`，并拦截重复的 `Click` 与 `Command` 触发。
-  - 普通 `Button` 可附加 `isLoading` 样式类禁用交互并高亮加载边框。
-- **无障碍名称（Accessibility）回退链**：
-  - `IconButton`、`TitleBarButton`、`StatusBadge`、`MenuCardItem`、`Avatar` 与 `ConfirmDialog` 自动从自身可见标签、首字母、标题或 `ToolTip` 推导默认的 `AutomationProperties.Name`，并在来源属性变化时自动同步；当调用方显式设置了 `AutomationProperties.Name`（含数据绑定）时，始终以显式值为准。
-  - `ToastCard`（`PART_CloseButton`）与 `ModalDialog`（`PART_Close`）的关闭按钮自带可独立识别的无障碍名称。
+从 [Controls.axaml](../Source/ClientControls/Controls/Themes/Controls.axaml) 引入控件资源，从 [HeronTheme.axaml](../Source/ClientControls/Controls/Themes/HeronTheme.axaml) 引入语义样式。`Light` 与 `Dark` 字典保持键集合一致，控件通过 `DynamicResource` 响应主题切换。输入框焦点边框、选区背景和 Tab 选中指示条跟随 `AccentBrush`。
+
+### 文本与按钮
+
+`TextBlock`、`SelectableTextBlock` 共用 `textPageTitle`、`textSectionTitle`、`textBody`、`textFieldLabel`、`textSecondary`、`textMeta`、`textValue` 和 `textCode`。字号至少 11，不用 Light 字重。字段值继承界面字体。代码、命令和日志用 `CodeFonts.Mono`，Windows 首选 Consolas，macOS 首选 IBM Plex Mono，其他平台首选 Cascadia Mono。`TextBox.textCode` 只改字体。
+
+- `IconButton` 的 `primary`、`success`、`secondary`、`quiet`、`danger`、`pause`、`link` 与完整按钮角色等价。主操作和成功操作用 `FgOnAccentBrush`。Semi.Avalonia 会在 `PART_ContentPresenter` 覆盖背景，主按钮的悬停与按下画刷须同时应用到按钮和呈现器。
+- 禁用的内容按钮、图标按钮与标题栏按钮保持 `Opacity=1`，用 `ButtonDisabledBrush` 和 `TextDisabledBrush` 表示状态。`link` 与 `flat` 保持背景、边框透明。键盘焦点用 2 DIP 的 `BorderFocusBrush` 描边。
+- `IconButton.IsLoading` 保持原最小宽度，显示进度和可选 `LoadingText`，阻止重复点击和命令。普通按钮可用 `isLoading` 类禁用交互并高亮边框。
+
+### 无障碍名称
+
+- `IconButton`、`TitleBarButton`、`StatusBadge`、`MenuCardItem`、`Avatar` 与 `ConfirmDialog` 自动从自身可见标签、首字母、标题或 `ToolTip` 推导默认的 `AutomationProperties.Name`，并在来源属性变化时自动同步；当调用方显式设置了 `AutomationProperties.Name`（含数据绑定）时，始终以显式值为准。
+- `ToastCard`（`PART_CloseButton`）与 `ModalDialog`（`PART_Close`）的关闭按钮自带可独立识别的无障碍名称。
 
 <a id="render-as-edit"></a>
 
 ## 原生 Markdown 编辑（RenderAsEdit）
 
-`Heron.ClientControls.Text.RenderAsEdit` 基于 AvaloniaEdit 和 Markdig，不使用 WebView。`Text` 可双向绑定；渲染、源码共用同一份文档、光标和撤销历史，切换 `ShowSource` 不改写原文，也不改变换行符。`IsReadOnly` 同时约束文字与表格编辑。需要把 YAML 作为文档顶部区块呈现时，显式启用 `ShowYamlFrontMatter`。`Compact` 为窄栏减少留白。列数规整的 Markdown 表格（首尾竖线可省略）在原生网格中编辑，列宽不足时仅表格横向滚动；单元格修改保留原有分隔符和单元格留白。未投影的语法仍可在源码模式查看。
+[RenderAsEdit](../Source/ClientControls/Controls/Text/RenderAsEdit.cs) 基于 AvaloniaEdit 和 Markdig。`Text` 支持双向绑定，渲染与源码模式共用文档、光标和撤销历史。切换 `ShowSource` 保留原文和换行符。`IsReadOnly` 同时限制文本与表格编辑。
 
-表格遵循分隔行的左／中／右列对齐；宿主可用 `ShowSourceLineNumbers` 控制源码行号。控件不会自行访问文件、网络或打开链接。图片由宿主按需提供 `ImageResolver`，返回的 Bitmap 归控件管理；不提供解析器时只显示占位。保存、查找 UI、文件策略和业务状态由宿主管理；保存前可调用 `CommitPendingEdit()` 合并仍在编辑的表格单元格。桌面控件 Gallery 的「Markdown」页提供渲染、源码和只读切换的样例。
+- `ShowSourceLineNumbers` 控制源码行号，`ShowYamlFrontMatter` 显示文档顶部的 YAML 区块，`Compact` 减少窄栏留白。未渲染的语法可切到源码查看。
+- 列数一致的表格由原生网格编辑，首尾竖线可省略。列对齐取自分隔行，单元格编辑保留分隔符和留白，空间不足时只有表格横向滚动。
+- 保存、查找和外部链接由宿主管理。保存前调用 `CommitPendingEdit()` 提交当前单元格。用 [Gallery](#gallery-边界) 的 Markdown 页验证渲染、源码和只读切换。
 
 会话等长只读内容可通过 `SetReadOnlyDocument(text, sectionOffsets)` 装入一个编辑器。各段在换行处独立解析，未闭合的代码围栏不会影响后续段；选择和复制仍使用同一个原文坐标系，可以跨段。替换文档时重置选择和滚动。只读表格随可见行创建，不保留已经滚出视口的网格。
 
-GitHub 风格的 `> [!NOTE]`、`TIP`、`IMPORTANT`、`WARNING`、`CAUTION` 显示紧凑直角提示标题、Fluent 图标与主题语义色，不改写 Markdown。`![Codex](heron-icon:Codex)` 等引用内置 AI 工具图集，不访问文件或网络。图片按可用宽度等比缩小、不放大，用替代文本作无障碍名称和失败占位。宿主可用 `MediaResolver` 提供位图或矢量 `DrawingImage`，旧的 `ImageResolver` 仍可用。
+GitHub 风格的 `> [!NOTE]`、`TIP`、`IMPORTANT`、`WARNING` 和 `CAUTION` 使用 Fluent 图标与主题语义色，保留原文。`![Codex](heron-icon:Codex)` 引用内置工具图集。
 
-`MarkdownSvg.Load` 将宿主已授权的流转换为原生静态矢量，支持 `viewBox`、分组、路径、矩形、圆、椭圆、线段和纯色填充／描边。它不是完整 SVG 引擎：拒绝脚本、事件属性、外部引用、DTD、CSS、渐变、滤镜及未支持的属性或节点，不执行内联 HTML，也不负责打开文件。
+其他图片先由 `MediaResolver` 返回位图或 `DrawingImage`，无结果时再查 `ImageResolver`。控件自行释放解析器返回的可释放资源，宿主应提供独立实例。图片等比缩小，替代文本用作无障碍名称和失败占位。控件不自行访问文件或网络。
+
+`MarkdownSvg.Load` 读取宿主授权的流，支持 `viewBox`、分组、路径、基本几何形状和纯色填充或描边。脚本、事件属性、外部引用、DTD、CSS、渐变、滤镜和未知节点或属性均会被拒绝。内联 HTML 不执行。
 
 围栏代码在正文中原位编辑，不新建第二个编辑器。原生块头显示语言和 `⋯` 操作，语言可就地更改，操作菜单可复制不含围栏的代码；只读时不提供语言修改或编辑。渲染模式下光标在代码正文，按 `Ctrl+A`／`Cmd+A` 先选代码，再按一次选整篇文档。更改语言只改围栏首行的语言标识，保留围栏字符、额外参数和换行，并与正文共用撤销历史。未知语言可保留原标识并按纯文本显示。
 
@@ -68,7 +68,9 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 `Source/ClientControls/Syntax.Native` 是独立的 Rust Tree-sitter 库。它只接收语言和源码，输出按原始文本定位的有序、互不重叠的 UTF-16 半开区间和语法类别，不访问文件、不返回颜色、不依赖 UI 或产品。路径识别只读取传入字符串。同一份源码可作为 Rust 库直接引用，也可经 `heron_syntax` C ABI 供 .NET 调用；ABI v1 用固定宽度的区间字段和明确的分配／释放接口。
 
-`TextCanvas`（通过 `SyntaxFileName` 声明语法文件或扩展名）与 `RenderAsEdit` 的围栏在原生库可用时使用同一语法后端（公开入口 `TextSyntax`）和 Heron 主题角色；AvaloniaEdit 基础模板由 `Themes/Controls.axaml` 统一引入，调用方无需逐控件合并 `Base.xaml`。C# 保有文档与撤销历史；AvaloniaEdit 负责文字布局、输入与绘制。分词在后台进行，编辑、替换 `Document` 或离开控件后过期结果不再应用，Markdown 只为进入视口的代码块发起分词。切换主题不重新分词。原生库不可用、语言不支持或文本超出限制时，有现成托管语法定义则使用它，否则保留纯文本。宿主可以继续使用自己的配色；例如源码差异视图可通过 `TextSyntax` 复用同一份 `heron_syntax` 原生库并保留原有的主题和差异标记。
+[TextSyntax](../Source/ClientControls/Controls/Text/TextSyntax.cs) 为 `TextCanvas` 和 `RenderAsEdit` 代码围栏提供分词。前者用 `SyntaxFileName` 指定文件名或扩展名，后者只处理可见代码块。`Themes/Controls.axaml` 统一引入 AvaloniaEdit 的 `Base.xaml`。
+
+C# 持有文档和撤销历史，AvaloniaEdit 负责布局、输入与绘制。编辑、替换 `Document` 或离开控件后丢弃过期分词结果。切换主题只更新配色。原生库不可用、语言不支持或文本超限时优先使用托管语法定义，否则显示纯文本。差异视图可复用分词并保留自身配色和差异标记。
 
 源码构建可加 `-p:HeronBuildNativeSyntax=true` 开启 Cargo 编译；可用 `-p:HeronSyntaxCargo="cargo +stable"` 选择本机工具链。启用时原生库随对应 RID 的构建或发布输出；打包时进入 `runtimes/<rid>/native/`。未启用时普通 .NET 构建和包不要求 Rust。验证原生路径时设置 `HERON_REQUIRE_NATIVE_SYNTAX=1`，缺少兼容库即测试失败。
 
@@ -82,11 +84,15 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## 窗口外壳控件
 
-`Chrome/` 目录提供拼装宿主主窗口所需的通用外壳控件，样式定义在 `Themes/Chrome.axaml` 并随 `HeronTheme.axaml` 一并加载：
+[Chrome.axaml](../Source/ClientControls/Controls/Themes/Chrome.axaml) 随 `HeronTheme` 加载，提供 `TitleBarButton`、`ThemeModeFlyout`、`Avatar`、`PopupCard`、`MenuCardItem` 和 `StatusBadge`。`TitleBarButton` 支持胶囊与 `iconOnly` 两种样式，按下按钮不拖动窗口。主题菜单在创建呈现器前填充条目，每次打开刷新文案和勾选。只在首次 `Opening` 才填充会导致空白菜单。
 
-- **控件组成**：标题栏按钮（`TitleBarButton`，支持胶囊态与纯图标态 `iconOnly`，在标题栏按下时不触发窗口拖拽）、三态主题切换菜单（`ThemeModeFlyout`）、头像控件（`Avatar`，支持位图或首字母缩写）、弹出卡片（`PopupCard`）、菜单卡片项（`MenuCardItem`）以及带呼吸光点的状态徽标（`StatusBadge`）。
-- **无漏色原生弹出菜单**：菜单采用透明 `PopupRoot` 承载自绘圆角卡片，而不使用标准 `FlyoutPresenter`，避免原生 Flyout 在圆角外缘漏出矩形底色。组装这些外壳件的主窗口为 [`ShellWindow`](client-framework.md#shell-window)。
-- **三态主题菜单初始化时机**：菜单项集合必须在菜单呈现器创建前完成初始化，并在每次打开时刷新宿主自定义文案与当前勾选态；若延迟到 `Opening` 事件才首次填充集合，Avalonia 的菜单呈现器会绑定到初始空集合而弹出空白菜单。
+<a id="native-popup-region"></a>
+
+### Windows 弹出卡片与窗口区域
+
+`PopupRoot` 通过 `NativeSurface.ClipToCard` 启用裁剪。在窗口不透明或宿主设置 `NativeSurface.UseOpaqueSwapChain` 时，[NativeSurface](../Source/ClientControls/Controls/Chrome/NativeSurface.cs) 按卡片的实际边界和窗口缩放率设置 HWND 区域。阴影留白不参与绘制和命中测试。其余透明窗口保留合成效果。
+
+弹窗从内容根节点沿唯一子项查找首个有可见背景的 `Border`、`ContentPresenter` 或 `Panel`。遇到多个子项时停止查找，因此多个控件应共用一张有背景的外层卡片。四角半径一致才做圆角裁剪，非统一圆角按矩形保留内容。独立[桌面通知](client-framework.md#desktop-notifications)按窗口本身裁剪。
 
 <a id="workspace-tabs"></a>
 
@@ -100,29 +106,19 @@ Windows UI Automation 通过文档的 `ValuePattern` 读取 Markdown 原文；�
 
 ## 侧边浮层（SidePeek）
 
-`Overlays/SidePeek` 是嵌在页面根面板最后一个子节点上的**非模态**侧边浮层：贴右缘滑入，背景页面保持可交互（模板根不铺背景，不拦截命中测试），`ZIndex` 抬高层级。控件负责外壳、宽度策略、滑入滑出与调宽手柄；内容、头部自定义操作与业务数据由调用方提供。样式定义在 `Themes/SidePeek.axaml`，随 `Themes/Controls.axaml` 一并加载。
+`SidePeek` 放在页面根面板末尾，贴右侧滑入。模板根不铺背景，未被面板覆盖的页面仍能交互。控件负责外壳、宽度与动画，调用方提供内容和头部操作。
 
 - **开合时序**：`IsOpen` 双向绑定，另提供 `Open()` 与 `Close(bool animate = true)`。滑入前先把面板摆到裁剪容器之外再恢复 `Transitions`，避免首帧闪入。`Closing` 在开始关闭时立即触发，供调用方取消进行中的加载；`Closed` 在面板真正隐藏后触发，是释放内容的时机。滑出动画期间重新 `Open()` 会作废上一次的收尾；在滑出途中调用 `Close(animate: false)` 会立即收尾。
-- **宽度策略**：`PaneWidth` 为 `NaN` 时取宿主宽度的一半；否则以调用方给定的宽度优先，并夹到 `[Min(最小宽度, 可用宽度), Bounds.Width - ReservedHostWidth]`。`ReservedHostWidth` 是留给背景页面的宽度，宿主变窄时浮层随之收缩。拖拽或方向键改宽度后，回写 `PaneWidth` 为夹取后的实际值。
-- **调宽手柄**：左缘手柄可用指针拖拽（按下即捕获指针并加 `dragging` 类），也可聚焦后用左右方向键按 24px 步进；`IsResizable = false` 时隐藏手柄。手柄与关闭按钮自带可独立识别的无障碍名称。
-- **状态面板**：`StatusMessage` 非空时在内容区叠加居中的状态面板，`IsBusy` 控制其中的不确定进度条；两者都由调用方写入，控件不推断加载状态。
-- **键盘**：焦点在浮层内按 Esc 关闭。控件不接管全局 Esc，非模态语义下不抢背景页面的按键。
+- **宽度**　`PaneWidth` 为 `NaN` 时取宿主宽度的一半。可用宽度为宿主宽度减 `ReservedHostWidth`，实际宽度限制在 `MinPaneWidth` 与可用宽度之间，空间不足时取可用宽度。拖拽或按键调整后回写实际宽度。
+- **输入**　左缘手柄捕获指针并添加 `dragging` 类。键盘左右键每次调整 24 DIP，`IsResizable=false` 时隐藏手柄。手柄和关闭按钮各有无障碍名称。只有焦点在浮层内时 Esc 才关闭浮层。
+- **状态**　`StatusMessage` 非空时显示居中面板，`IsBusy` 控制进度条。
 
 ## Gallery 边界
 
-`Examples/ClientControls/Gallery` 是独立可运行的控件工作台，仅依赖 `Heron.ClientControls` 与公共 UI 包，不引用任何宿主应用源码或插件 SDK：
+在 Heron 仓根运行 `dotnet run --project Examples/ClientControls/Gallery --configuration Debug`。独立 Gallery 按需创建当前页，离开 Toast 页时清理通知。自动化示例只用内存数据，不加载脚本、插件或执行引擎。Debug 引入 HotAvalonia 与 XAML Loader，Release 不带这两项依赖。
 
-- **按需实例化与内存隔离**：工作台按两级 Tab 组织，切换分类时仅创建当前展示页；离开 Toast 演示页时自动清理已弹出的通知。唯一的综合布局演示页为纯内存驱动的自动化工作台 Mock，不加载真实脚本、参数编辑器、插件或自动化引擎。
-- **双形态交付（独立应用 + 插件包）**：
-  - 本地直接启动独立 Gallery（输出至 `Binaries/Heron/Gallery/`）：
-    ```powershell
-    dotnet run --project Examples/ClientControls/Gallery --configuration Debug
-    ```
-  - 同一套页面源码同时编译为客户端插件 `heron.gallery`（`Examples/ClientControls/Gallery.Plugin`，输出至 `Binaries/Heron/Plugins/heron.gallery/<版本>/`）。宿主在版型（Edition）中声明该 ID 即可将 Gallery 作为内置页面挂载，此时主题跟随宿主，隐藏 Gallery 自带的主题切换器（插件写法见[客户端插件](client-plugins.md)）。
-- **热重载门控**：`Debug` 构建启用原生 AXAML 热重载；`Release` 构建完全剥离 `HotAvalonia` 与运行时 XAML Loader 依赖。
+同一套页面也可构建为 [Gallery 插件](client-plugins.md#装配与独立运行)，主题跟随宿主。Gallery 不随 NuGet 库发布。
 
 ## 包交付与源码引用
 
-控件包遵循统一的[包交付流程](package-workflow.md)，内置主题资源、控件实现与第三方开源声明（`THIRD-PARTY-NOTICES.md`），Gallery 本身不随 NuGet 库发布。项目开发默认通过 `ProjectReference` 相对引用仓内 `Heron/Source`；NuGet 产物用于发布线并输出到 `Publish/Heron`。
-
-宿主与所有插件必须共享同一份 `Heron.ClientControls` 程序集实例。若宿主迁移或重命名共享程序集，必须同步更新 `avares://` 资源 URI、`host-api.json` 共享程序集名单、SDK 导出列表与构建输入指纹。
+源码开发用 `ProjectReference` 引用控件工程。主题资源、开源声明和字体裁剪清单按[框架打包流程](package-workflow.md#包组成与仓库约定)交付。

@@ -1,4 +1,5 @@
-﻿// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#随包-ag-ui-适配器
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pickerModels } from '../packages/dsh-web/bridge/modelCatalog.js'

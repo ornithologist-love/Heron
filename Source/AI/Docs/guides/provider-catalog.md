@@ -28,13 +28,13 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 }
 ```
 
-`WebModels` 按以下顺序加载。
+[WebModels.LoadAsync](../../Runtime/Web/WebModels.cs) 分开处理通用目录和发行方的模型更新。
 
-1. 先从已启用的内容包读取模型目录。至多一个包可以提供该文件。
-2. 如配置了在线目录，再从该地址加载。地址依次取 `--config` 的 `providerCatalogUrl`、环境变量 `HERON_MAF_PROVIDER_CATALOG`，或由 `--server-url` / `serverUrl` 推导出的同协议、同主机、端口 8792 的 `/api/ai/providers`。无在线地址且没有内容包目录时读取程序旁的公共目录。在线读取失败时保留已加载的随包模型。
-3. 非独占网关模式还会加载个人配置与宿主登记的外部 Agent。上次保存的默认模型仍然可用时优先选中，否则按目录中的 `default_provider` 和 `default_model` 选择。
+1. 读取已启用内容包中的 `provider-catalog.json`，只允许一个包提供。若同包 `product.json` 声明 `providerCatalogUrl`，且未另指定目录或地址一致，则仅用该地址更新已有渠道中 API 匹配的模型列表和默认模型。端点和认证保留随包值，获取失败沿用本地目录。
+2. 通用在线目录依次取 `--config` 的 `providerCatalogUrl`、`HERON_MAF_PROVIDER_CATALOG`，或按 `--server-url` / `serverUrl` 推导出的同协议、同主机、端口 8792 的 `/api/ai/providers`。上一步已处理的地址不重复加载。没有在线地址和随包目录时读取程序旁的公共目录。
+3. 非独占网关模式再加载个人配置与宿主登记的外部 Agent。优先选中仍可用的上次默认模型，否则按目录的 `default_provider` 和 `default_model` 选择。
 
-普通模型地址和在线目录限 HTTPS 或回环 HTTP，不能带用户信息、查询或片段。目录请求不跟随重定向。渠道 ID、端点、API 与模型 ID 共同标识一条模型路由。
+普通模型和通用在线目录只接受 HTTPS 或回环 HTTP，禁止用户信息、查询和片段。随包更新地址可用 HTTP 或 HTTPS，不允许内嵌用户信息。目录请求不跟随重定向。渠道 ID、端点、API 和模型 ID 共同标识一条模型路由。
 
 ## 身份与凭据
 
@@ -53,7 +53,7 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 ### CodeBuddy
 
-独立部署在可信的 `--config` 中设置 `codeBuddy`：`endpoint` 为 Chat Completions 基址（不带 `/chat/completions`），`models` 为该端点启用的模型 ID，`defaultModel` 可选。`auth` 为 `x-api-key`（默认，见 [官方认证文档](https://www.codebuddy.ai/docs/cli/iam)）或 `bearer`（适用于明确支持该方式的网关）。然后在「设置 → 模型 → CodeBuddy」填写密钥。不设置默认地址：官方文档介绍客户端认证和覆盖方式，但没有确认供本集成直连的公共 API 基址。请求使用 OpenAI Chat Completions 格式，密钥只发送到配置的聊天端点，不跟随重定向。
+在可信的 `--config` 中设置 `codeBuddy`。`endpoint` 是不带 `/chat/completions` 的基址，`models` 列出启用的模型 ID，`defaultModel` 可选。`auth` 默认为 `x-api-key`，也可为明确支持它的网关选择 `bearer`。在「设置 → 模型 → CodeBuddy」填写密钥。运行时按 OpenAI Chat Completions 格式请求配置的聊天端点，不跟随重定向。
 
 可信随包目录可声明 `template: "codebuddy"` 复用公共协议和模型元数据，并覆盖每个已列出模型的字段。目录不自动加入公共模板里的其他模型。企业的模型清单、端点、登录查询参数、账号域和请求头由随包配置提供；已加载的发行渠道优先于独立配置。在线目录更新模型清单和默认模型，不得改变该端点或认证配置。
 
@@ -61,4 +61,4 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 Web 宿主从配置 `modelGatewayUrl` 或环境变量 `HERON_AI_MODEL_GATEWAY_URL` 读取网关地址。地址限制与普通模型相同，路径须以 `/api/model-gateway/` 结尾。默认使用独占网关，设置 `modelGatewayMode: "remote"` 后仅远程回合使用网关，本机保留普通模型、账号渠道和外部 Agent。
 
-网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。延后执行的消息不保留原请求授权。无头自动化使用自己的服务凭据。
+网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。[排队消息](../architecture/ARCHITECTURE.md#web-插话与排队)不保留原请求授权。无头自动化使用自己的服务凭据。
