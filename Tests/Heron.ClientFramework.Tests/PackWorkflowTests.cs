@@ -79,7 +79,7 @@ public sealed class PackWorkflowTests
         [
             "Heron.AutomationTenants", "Heron.ClientControls", "Heron.ClientFramework.Abstractions",
             "Heron.ClientFramework.Desktop", "Heron.ClientFramework.Desktop.AI", "Heron.ClientFramework.Packaging", "Heron.ClientFramework.Plugins", "Heron.Core",
-            "Heron.Perforce", "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
+            "Heron.Pregel", "Heron.Pregel.Automation", "Heron.Pregel.Avalonia"
         ];
         private readonly FrameworkTestDirectory _fixture = new();
         private string Repository => Path.Combine(_fixture.Path, "repository");

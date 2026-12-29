@@ -144,7 +144,7 @@ internal sealed class RemoteAutomationOfficialScripts(AutomationHost automation,
     private async Task<Draft> PrepareEntryAsync(string taskId, AutomationOfficialScript entry, bool deployment, CancellationToken token)
     {
         using var admission = new AutomationStore(AutomationStore.DefaultRoot).TryAcquireExecution()
-            ?? throw new InvalidOperationException("构建机正在维护或安装更新，请稍后重试。");
+            ?? throw new InvalidOperationException("执行端正在维护或安装更新，请稍后重试。");
         var templateId = deployment ? await automation.Scripts.DeployAndLoadAsync(entry.Path, token)
             : await automation.Scripts.LoadAsync(entry.Path, token);
         token.ThrowIfCancellationRequested();
@@ -187,7 +187,7 @@ internal sealed class RemoteAutomationOfficialScripts(AutomationHost automation,
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
                 using var admission = new AutomationStore(AutomationStore.DefaultRoot).TryAcquireExecution()
-                    ?? throw new InvalidOperationException("构建机正在维护或安装更新，请稍后重试。");
+                    ?? throw new InvalidOperationException("执行端正在维护或安装更新，请稍后重试。");
                 // Reload the bound entry without replacing its saved ID, parameters or triggers.
                 var templateId = await automation.Scripts.LoadAsync(path, deadline.Token);
                 var current = automation.Tasks.FirstOrDefault(view => view.Task.Id == saved.Id)

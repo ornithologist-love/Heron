@@ -12,11 +12,15 @@ func poolChildHoldsMachine(run RemoteRun) bool {
 		(run.ArchiveSHA256 == "" || !run.LogsComplete || !terminal(run.State) || run.State == "unknown")
 }
 
+func (pool poolConfig) allowsSubgraphPull(machine string) bool {
+	return pool.PullSubgraphs && slices.ContainsFunc(pool.MachineNames, func(name string) bool {
+		return strings.EqualFold(name, machine)
+	})
+}
+
 // The caller holds store.mu. The poll commits ownership and the delivery in the same state write.
 func poolClaim(state *tenantState, pool poolConfig, machine Machine, expired map[string]*subgraphHeader) (RemoteRun, error) {
-	if !pool.PullSubgraphs || !slices.ContainsFunc(pool.MachineNames, func(name string) bool {
-		return strings.EqualFold(name, machine.MachineName)
-	}) || !slices.Contains(machine.Capabilities, subgraphCapability) || !slices.Contains(machine.Capabilities, mutexCapability) {
+	if !pool.allowsSubgraphPull(machine.MachineName) || !slices.Contains(machine.Capabilities, subgraphCapability) || !slices.Contains(machine.Capabilities, mutexCapability) {
 		return RemoteRun{}, nil
 	}
 	var next RemoteRun
@@ -65,7 +69,7 @@ func poolClaim(state *tenantState, pool poolConfig, machine Machine, expired map
 	next.UpdatedAt = machine.LastSeen
 	next.Revision++
 	next.State = "accepted"
-	next.Detail = "评测机已接单，等待本地执行记录"
+	next.Detail = "执行端已接单，等待本地执行记录"
 	return next, nil
 }
 

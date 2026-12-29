@@ -190,6 +190,12 @@ internal sealed class PluginCatalog
         lock (_sync) return _servers.Values.Where(s => _entries[s.Plugin].Enabled && Connected(s.Server))
             .Select(s => s.Server with { Enabled = true, ActivatedByLogin = !s.Server.Enabled }).ToArray();
     }
+    // Host policy is shipped with the product and must not depend on user plugin toggles.
+    internal string? BundledContentFile(string name)
+    {
+        lock (_sync) return _entries.Values.Where(e => e.Bundled && e.Package.Kind == "content")
+            .Select(e => Path.Combine(e.Root, name)).Where(File.Exists).SingleOrDefault();
+    }
     public string[] Files(string name, bool directories = false)
     {
         lock (_sync) return _entries.Values.Where(e => e.Enabled && (directories || e.Package.Kind == "content"))

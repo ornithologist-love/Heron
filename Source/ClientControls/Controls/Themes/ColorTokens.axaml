@@ -7,7 +7,7 @@
     3. 组件 Token            ButtonPrimaryBrush 等既有名称（HeronTheme.axaml），迁移时改为指向语义层。
 
   颜色职责：
-    Jade     亮色品牌区域与类别色；暗色导航使用中性暖灰
+    Jade     亮色品牌区域；暗色导航使用中性暖灰
     Neutral  正文、辅助文字、内容背景、边框、分隔线（文字阶饱和度 < 6%，保持灰黑）
     玉绿     主操作、链接、焦点；Light 深玉绿 / Dark 翠绿，选中底色保持中性
     Success / Warning / Danger / Info  有明确业务含义的状态反馈
@@ -188,22 +188,6 @@
   <SolidColorBrush x:Key="NeutralStatusBgBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="NeutralStatusBorderBrush" Color="{StaticResource Neutral200Color}" />
 
-  <!-- 类别：只表达“是哪一类”，不表达状态好坏。
-       开发 = 石板靛，美术 = 玉色；类别色保持独立，不跟随操作色替换。
-       用法：列表左侧 3px 色条 + 图标 + 浅底标签；不得用于按钮或状态。 -->
-  <Color x:Key="CategoryCode50Color">#F1F2F9</Color>
-  <Color x:Key="CategoryCode200Color">#D3D6EA</Color>
-  <Color x:Key="CategoryCode500Color">#6B72A8</Color>
-  <Color x:Key="CategoryCode700Color">#454B7E</Color>
-  <SolidColorBrush x:Key="CategoryCodeBgBrush" Color="{StaticResource CategoryCode50Color}" />
-  <SolidColorBrush x:Key="CategoryCodeBorderBrush" Color="{StaticResource CategoryCode200Color}" />
-  <SolidColorBrush x:Key="CategoryCodeStripeBrush" Color="{StaticResource CategoryCode500Color}" />
-  <SolidColorBrush x:Key="CategoryCodeFgBrush" Color="{StaticResource CategoryCode700Color}" />
-  <SolidColorBrush x:Key="CategoryArtBgBrush" Color="{StaticResource Jade50Color}" />
-  <SolidColorBrush x:Key="CategoryArtBorderBrush" Color="{StaticResource Jade300Color}" />
-  <SolidColorBrush x:Key="CategoryArtStripeBrush" Color="{StaticResource Jade600Color}" />
-  <SolidColorBrush x:Key="CategoryArtFgBrush" Color="{StaticResource Jade800Color}" />
-
   <!-- ===== 3. 组件 Token（自 HeronTheme.axaml Styles.Resources 迁入，键名不变） ===== -->
 
   <!-- 文字 -->
@@ -382,7 +366,7 @@
   <SolidColorBrush x:Key="ButtonDefaultPointeroverBorderBrush">Transparent</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonDefaultPressedBorderBrush">Transparent</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonDefaultDisabledBorderBrush">Transparent</SolidColorBrush>
-  <!-- ===== 1. 原始色阶：中性暖灰；Jade 仅用于类别色 ===== -->
+  <!-- ===== 1. 原始色阶：中性暖灰与品牌色 ===== -->
 
   <!-- Jade 玉色：深色反转，600-800 变亮作为品牌强调，900 最亮用于深底文字 -->
   <Color x:Key="Jade50Color">#1D231C</Color>
@@ -525,20 +509,6 @@
   <SolidColorBrush x:Key="NeutralStatusIconBrush">#92928C</SolidColorBrush>
   <SolidColorBrush x:Key="NeutralStatusBgBrush">#30302E</SolidColorBrush>
   <SolidColorBrush x:Key="NeutralStatusBorderBrush">#373734</SolidColorBrush>
-
-  <!-- 类别：开发 = 石板靛，美术 = 玉色（复用 JadeDark 对应阶） -->
-  <Color x:Key="CategoryCode50Color">#1E2330</Color>
-  <Color x:Key="CategoryCode200Color">#333B54</Color>
-  <Color x:Key="CategoryCode500Color">#8B93C9</Color>
-  <Color x:Key="CategoryCode700Color">#B9C0E8</Color>
-  <SolidColorBrush x:Key="CategoryCodeBgBrush" Color="{StaticResource CategoryCode50Color}" />
-  <SolidColorBrush x:Key="CategoryCodeBorderBrush" Color="{StaticResource CategoryCode200Color}" />
-  <SolidColorBrush x:Key="CategoryCodeStripeBrush" Color="{StaticResource CategoryCode500Color}" />
-  <SolidColorBrush x:Key="CategoryCodeFgBrush" Color="{StaticResource CategoryCode700Color}" />
-  <SolidColorBrush x:Key="CategoryArtBgBrush" Color="{StaticResource Jade50Color}" />
-  <SolidColorBrush x:Key="CategoryArtBorderBrush" Color="{StaticResource Jade300Color}" />
-  <SolidColorBrush x:Key="CategoryArtStripeBrush" Color="{StaticResource Jade600Color}" />
-  <SolidColorBrush x:Key="CategoryArtFgBrush" Color="{StaticResource Jade800Color}" />
 
   <!-- ===== 3. 组件 Token（与 Light 分支同名键，墨玉取值） ===== -->
 

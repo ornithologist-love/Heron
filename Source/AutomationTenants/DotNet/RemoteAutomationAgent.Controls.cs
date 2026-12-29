@@ -126,7 +126,7 @@ public sealed partial class RemoteAutomationAgent
 
     private void StartReview(RemoteAutomationControl request, AutomationReviewDecision decision, Delivery delivery)
     {
-        if (!File.Exists(settings.CliExecutablePath)) throw new FileNotFoundException("当前安装缺少 CLI，请更新构建机包。");
+        if (!File.Exists(settings.CliExecutablePath)) throw new FileNotFoundException(MissingCliMessage);
         var directory = RequestDirectory(request.Id);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "review.json");

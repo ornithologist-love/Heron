@@ -8,9 +8,9 @@ namespace Heron.ClientControls.Gallery.Pages;
 public sealed partial class TypographyEdgePage : UserControl
 {
     private const string AssetPath =
-        "//ProjectH/Mainline/Client/Content/Maps/OrkneyIslands/Sublevels/Landscape_StreamingProxy_LOD0_Section_12_34_VeryLongAssetName.uasset";
+        "//example.org/archives/catalog/publications/illustrations/collections/annual/Volume_012_Section_034_VeryLongDocumentName.svg";
     private const string Command =
-        "--output=Artifacts/Windows/Shipping/Preview/OrkneyIslands/Build_2026_11_29_x64_WithDebugSymbols_AndContentManifest";
+        "--output=Artifacts/Export/Preview/Illustrations/AnnualCollection/Volume_012_Section_034_WithIndexAndReferences";
     private const string AddressAndSerial =
         "[2001:db8:abcd:1234:5678:9abc:def0:1234]/ORCHARD-QA-DEVICE-20261129-00000000000000004812";
 

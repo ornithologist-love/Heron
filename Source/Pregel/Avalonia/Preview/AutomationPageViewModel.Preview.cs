@@ -29,7 +29,7 @@ public sealed partial class AutomationPageViewModel
         SelectedTask = Tasks[0];
         Editor = new AutomationEditorViewModel(template, rows[0].Task, _ => { }, () => { });
         Editor.SetCloudTask(new Heron.AutomationTenants.RemoteAutomationTaskDefinition
-            { Id = "preview.workflow.environment", Name = "构建机环境初始化" });
+            { Id = "preview.workflow.environment", Name = "执行环境初始化" });
         if (showError)
             Editor.ShowViolations([AutomationRuleViolation.Error(AutomationRules.ParametersInvalid,
                 "工作区参数已失效。请选择可用的工作区；这是一条仅用于观察错误提示换行的预览信息。")]);
@@ -135,7 +135,7 @@ public sealed partial class AutomationPageViewModel
                 Step("resolve", "解析参数", AutomationStepState.Succeeded, []) with { StartedAt = at, EndedAt = at.AddSeconds(1) },
                 Step("pull", "拉取 Dev 包", AutomationStepState.Succeeded, ["resolve"]) with { StartedAt = at, EndedAt = at.AddMinutes(2) },
                 Step("check", "校验包体", AutomationStepState.Failed, ["pull"]) with
-                    { StartedAt = at.AddMinutes(2), EndedAt = at.AddMinutes(3), Attempt = 3, Error = "文件被占用：Package.pak" },
+                    { StartedAt = at.AddMinutes(2), EndedAt = at.AddMinutes(3), Attempt = 3, Error = "文件被占用：Package.zip" },
                 Step("launch", "启动 Client 预热", AutomationStepState.NotRun, ["check"]),
                 Step("notify", "发送通知", AutomationStepState.NotRun, ["launch"])
             ]
@@ -150,7 +150,7 @@ public sealed partial class AutomationPageViewModel
                 Step("resolve", "解析参数", AutomationStepState.Succeeded, []) with { IsReused = true },
                 Step("pull", "拉取 Dev 包", AutomationStepState.Succeeded, ["resolve"]) with { IsReused = true },
                 Step("check", "校验包体", AutomationStepState.Succeeded, ["pull"]) with
-                    { StartedAt = later, EndedAt = later.AddSeconds(18), Attempt = 2, RetryError = "文件被占用：Package.pak" },
+                    { StartedAt = later, EndedAt = later.AddSeconds(18), Attempt = 2, RetryError = "文件被占用：Package.zip" },
                 Step("launch", "启动 Client 预热", AutomationStepState.Running, ["check"]) with
                     { StartedAt = later.AddSeconds(18), Detail = "3 秒后第 2 次尝试", RetryError = "进程未就绪" },
                 Step("notify", "发送通知", AutomationStepState.Pending, ["launch"])

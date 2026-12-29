@@ -424,29 +424,29 @@ const tasks: TaskDef[] = [
     ],
   },
   {
-    id: 'daily-perf-audit',
-    name: 'Daily Perf & Telemetry Audit',
+    id: 'daily-service-audit',
+    name: 'Daily Service Audit',
     revision: 'sha256:7c19d442',
-    successDetail: '3 scenes audited; ShadowDepths +1.8 ms regression flagged.',
+    successDetail: '3 services audited; search latency increased by 1.8 ms.',
     fields: [
       field({ key: 'window_hours', label: 'Lookback window (hours)', kind: 'text', default_value: '24' }),
-      field({ key: 'scenes', label: 'Scenes', kind: 'multi_choice', default_value: '["UrbanCenter","DenseFoliage","LumenInterior"]',
-        choices: [{ value: 'UrbanCenter', label: 'UrbanCenter' }, { value: 'DenseFoliage', label: 'DenseFoliage' }, { value: 'LumenInterior', label: 'LumenInterior' }] }),
+      field({ key: 'services', label: 'Services', kind: 'multi_choice', default_value: '["Catalog","Search","Storage"]',
+        choices: [{ value: 'Catalog', label: 'Catalog' }, { value: 'Search', label: 'Search' }, { value: 'Storage', label: 'Storage' }] }),
       field({ key: 'max_concurrency', label: 'Agent mutex MaxConcurrency', kind: 'choice', default_value: '2',
         choices: [{ value: '1', label: '1' }, { value: '2', label: '2' }, { value: '5', label: '5' }], hint: 'Cross-process mutex shared by every flow that calls an LLM agent.' }),
     ],
     plan: withSubDurations([
       { key: 'stage-ingest', title: 'Ingest telemetry', stage: [
-        { key: 'pull-metrics', title: 'Fetch frame, GPU & memory series', dur: 3000, progress: true, out: ['Querying 24h of PerfDog + UE stat captures', 'Loaded 3 scenes · 41,280 frames'], done: '41,280 frames' },
+        { key: 'pull-metrics', title: 'Fetch latency and memory metrics', dur: 3000, progress: true, out: ['Querying 24h of service metrics', 'Loaded 3 services · 41,280 requests'], done: '41,280 requests' },
       ] },
-      { key: 'stage-analyze', title: 'Scene attribution (mutex = 2)', stage: [
-        { key: 'scene-city', title: 'UrbanCenter', dur: 4000, deps: [], out: ['MutexRule("AIAgent", 2): acquired slot 1/2', 'P95 frame time +0.4 ms (within budget)'], done: 'P95 +0.4 ms' },
-        { key: 'scene-forest', title: 'DenseFoliage', dur: 5200, deps: [], flaky: 'Agent session timed out after 30s (transient); retrying with backoff', out: ['MutexRule("AIAgent", 2): acquired slot 2/2', 'ShadowDepths pass +1.8 ms vs 7-day baseline'], done: 'ShadowDepths +1.8 ms' },
-        { key: 'scene-indoor', title: 'LumenInterior', dur: 3500, deps: ['scene-city'], out: ['MutexRule("AIAgent", 2): slot released by UrbanCenter, acquired', 'VRAM steady at 6.1 GB'], done: 'VRAM 6.1 GB' },
+      { key: 'stage-analyze', title: 'Service analysis (mutex = 2)', stage: [
+        { key: 'service-catalog', title: 'Catalog', dur: 4000, deps: [], out: ['MutexRule("AIAgent", 2): acquired slot 1/2', 'P95 latency +0.4 ms (within budget)'], done: 'P95 +0.4 ms' },
+        { key: 'service-search', title: 'Search', dur: 5200, deps: [], flaky: 'Agent session timed out after 30s (transient); retrying with backoff', out: ['MutexRule("AIAgent", 2): acquired slot 2/2', 'Search latency +1.8 ms vs 7-day baseline'], done: 'Latency +1.8 ms' },
+        { key: 'service-storage', title: 'Storage', dur: 3500, deps: ['service-catalog'], out: ['MutexRule("AIAgent", 2): slot released by Catalog, acquired', 'Memory steady at 6.1 GB'], done: 'Memory 6.1 GB' },
       ] },
       { key: 'stage-report', title: 'Report', stage: [
         { key: 'build-html', title: 'Render audit report', dur: 2500, out: ['Rendering daily-audit-report.html'], done: 'daily-audit-report.html' },
-        { key: 'notify', title: 'Post to webhook', dur: 1200, out: ['POST https://hooks.example.com/perf → 200'], done: 'Delivered' },
+        { key: 'notify', title: 'Post to webhook', dur: 1200, out: ['POST https://hooks.example.com/audit → 200'], done: 'Delivered' },
       ] },
     ]),
     artifacts: [
@@ -454,14 +454,14 @@ const tasks: TaskDef[] = [
     ],
   },
   {
-    id: 'legacy-p4-sync',
-    name: 'Legacy P4 Mirror Sync',
+    id: 'retired-archive',
+    name: 'Retired Archive Job',
     revision: 'sha256:11aa02ce',
-    successDetail: 'Mirror synced.',
-    failureDetail: 'p4 sync failed: the depot path no longer exists. This flow has since been retired.',
+    successDetail: 'Archive created.',
+    failureDetail: 'The source folder no longer exists. This flow has since been retired.',
     fields: [],
     plan: withSubDurations([
-      { key: 'p4-sync', title: 'p4 sync //depot/legacy/...', dur: 3000, failOn: true, error: '//depot/legacy/... - no such file(s).', out: ['p4 -p ssl:p4.example.com:1666 sync //depot/legacy/...'] },
+      { key: 'archive', title: 'Archive files', dur: 3000, failOn: true, error: 'Source folder not found.', out: ['Reading archive inputs'] },
     ]),
     artifacts: [],
   },
@@ -776,12 +776,12 @@ function seed(id: string, taskId: string, machine: string, startOffset: number, 
   sims.push(sim)
   return sim
 }
-seed('run-0412', 'legacy-p4-sync', 'runner-win-01', 3 * 24 * HOUR, { source: 'local', trigger: 'manual', fail: true })
-seed('run-0517', 'daily-perf-audit', 'runner-linux-02', 25 * HOUR, { source: 'local', trigger: 'schedule' })
+seed('run-0412', 'retired-archive', 'runner-win-01', 3 * 24 * HOUR, { source: 'local', trigger: 'manual', fail: true })
+seed('run-0517', 'daily-service-audit', 'runner-linux-02', 25 * HOUR, { source: 'local', trigger: 'schedule' })
 seed('run-0521', 'pr-code-review', 'runner-win-01', 26 * HOUR, { createdBy: 'alice', approveAfter: 40 * SECOND, params: { pr_number: '138' } })
 seed('run-0530', 'multi-target-ci', SERVER, 22 * HOUR, { createdBy: 'ci-bot' })
 seed('run-0544', 'multi-target-ci', SERVER, 2 * HOUR, { createdBy: 'fanxiang', params: { branch: 'feature/foreach-barrier', inject_failure: 'true' } })
-seed('run-0551', 'daily-perf-audit', 'runner-linux-02', HOUR, { source: 'local', trigger: 'schedule' })
+seed('run-0551', 'daily-service-audit', 'runner-linux-02', HOUR, { source: 'local', trigger: 'schedule' })
 seed('run-0558', 'pr-code-review', 'runner-win-01', 150 * SECOND, { createdBy: 'fanxiang' })
 seed('run-0560', 'multi-target-ci', SERVER, 6 * SECOND, { createdBy: 'fanxiang' })
 let nextRunNumber = 561
@@ -801,11 +801,11 @@ function findSim(id: string) {
 
 const organization: RemoteAutomationOrganization = {
   groups: [{ id: 'grp-agent', name: 'AI agent flows' }, { id: 'grp-ci', name: 'CI & telemetry' }],
-  assignments: { 'pr-code-review': 'grp-agent', 'daily-perf-audit': 'grp-ci', 'multi-target-ci': 'grp-ci' },
+  assignments: { 'pr-code-review': 'grp-agent', 'daily-service-audit': 'grp-ci', 'multi-target-ci': 'grp-ci' },
   starred: ['pr-code-review'],
 }
 const schedules: RemoteAutomationTeamSchedule[] = [{
-  task_id: 'daily-perf-audit',
+  task_id: 'daily-service-audit',
   machine_name: 'runner-linux-02',
   enabled: true,
   entries: [{ time: '08:30', frequency: 'daily', week_days: 0, month_day: 1, last_day_of_month: false }],
@@ -825,11 +825,11 @@ function machineTask(id: string): RemoteAutomationTask {
 function machines(now: number): RemoteAutomationMachine[] {
   return [
     { tenant_id: TENANT, pool_id: 'default', machine_name: SERVER, host_version: '0.2.24', last_seen: iso(now - 2000),
-      capabilities: ['pregel.server.v1', ...CAPS, 'linux', 'go'], tasks: ['multi-target-ci', 'daily-perf-audit'].map(machineTask) },
+      capabilities: ['pregel.server.v1', ...CAPS, 'linux', 'go'], tasks: ['multi-target-ci', 'daily-service-audit'].map(machineTask) },
     { tenant_id: TENANT, pool_id: 'default', machine_name: 'runner-win-01', host_version: '0.2.24', last_seen: iso(now - 4000),
       capabilities: [...CAPS, 'windows', 'dotnet8', 'gpu'], tasks: ['pr-code-review', 'multi-target-ci'].map(machineTask) },
     { tenant_id: TENANT, pool_id: 'default', machine_name: 'runner-linux-02', host_version: '0.2.24', last_seen: iso(now - 6000),
-      capabilities: [...CAPS, 'linux', 'docker'], tasks: ['multi-target-ci', 'daily-perf-audit'].map(machineTask) },
+      capabilities: [...CAPS, 'linux', 'docker'], tasks: ['multi-target-ci', 'daily-service-audit'].map(machineTask) },
     { tenant_id: TENANT, pool_id: 'default', machine_name: 'runner-mac-03', host_version: '0.2.19', last_seen: iso(boot - 2 * 24 * HOUR),
       capabilities: ['pregel.control.v1', 'macos'], tasks: ['multi-target-ci'].map(machineTask) },
   ]
@@ -884,7 +884,7 @@ export async function inspectRemoteAutomation(draft: RemoteAutomationRunDraft, _
   const parameters = Object.fromEntries(fields.map(f => [f.key, f.value]))
   let validation_error = ''
   if (task.id === 'pr-code-review' && !/^\d+$/.test(parameters.pr_number ?? '')) validation_error = 'Pull request must be a number.'
-  if (task.id === 'daily-perf-audit' && !(Number(parameters.window_hours) > 0)) validation_error = 'Lookback window must be a positive number of hours.'
+  if (task.id === 'daily-service-audit' && !(Number(parameters.window_hours) > 0)) validation_error = 'Lookback window must be a positive number of hours.'
   return { machine_name: draft.machine_name, fields, plan_steps: task.plan.map(previewStep), validation_error, parameters }
 }
 

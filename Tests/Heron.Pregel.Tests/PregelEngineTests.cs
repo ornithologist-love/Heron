@@ -8,11 +8,11 @@ public sealed class PregelEngineTests
     public async Task ToolExecution_NonZeroExitCodeFailsNode_AndStopsFollowingTask()
     {
         var runner = new RecordingToolExecutionRunner { ExitCode = 17 };
-        var tasks = new UserP4Tasks(runner);
+        var tasks = new ExampleTasks(runner);
         var graph = Pregel
-            .Define<string>("p4-tool-failure")
-            .Then(tasks.MyP4Revert)
-            .Then(tasks.MyP4SyncLatest)
+            .Define<string>("tool-failure")
+            .Then(tasks.Prepare)
+            .Then(tasks.Publish)
             .Compile();
 
         var result = await graph.RunAsync("MyPath");
@@ -251,13 +251,13 @@ public sealed class PregelEngineTests
         }
     }
 
-    private sealed class UserP4Tasks(IToolExecutionRunner runner)
+    private sealed class ExampleTasks(IToolExecutionRunner runner)
     {
-        public Task MyP4Revert(string _, PregelNodeContext context, CancellationToken token) =>
-            RunCheckedAsync(NewBashExecution("p4 -c heron-workspace revert //..."), context, token);
+        public Task Prepare(string _, PregelNodeContext context, CancellationToken token) =>
+            RunCheckedAsync(NewBashExecution("exit 17"), context, token);
 
-        public Task MyP4SyncLatest(string path, PregelNodeContext context, CancellationToken token) =>
-            RunCheckedAsync(NewPSExecution($"p4 -c heron-workspace sync //{path}/...#head"), context, token);
+        public Task Publish(string path, PregelNodeContext context, CancellationToken token) =>
+            RunCheckedAsync(NewPSExecution($"Write-Output {path}"), context, token);
 
         private async Task RunCheckedAsync(ToolExecution execution, PregelNodeContext context, CancellationToken token)
         {

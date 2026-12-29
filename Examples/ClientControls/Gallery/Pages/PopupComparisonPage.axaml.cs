@@ -4,7 +4,7 @@ namespace Heron.ClientControls.Gallery.Pages;
 
 public partial class PopupComparisonPage : UserControl
 {
-    private static readonly string[] EnginePathSuggestions =
+    private static readonly string[] WorkspacePathSuggestions =
     {
         "C:\\Dev\\ExampleProject",
         "D:\\Projects\\Meadow",
@@ -14,6 +14,6 @@ public partial class PopupComparisonPage : UserControl
     public PopupComparisonPage()
     {
         InitializeComponent();
-        EnginePathAutoComplete.ItemsSource = EnginePathSuggestions;
+        WorkspacePathAutoComplete.ItemsSource = WorkspacePathSuggestions;
     }
 }

@@ -14,7 +14,7 @@ const controlCapability = "pregel.control.v1"
 func queueControl(state *tenantState, run RemoteRun, actor string, request ReviewRequest) (RemoteRun, error) {
 	machine := state.Machines[strings.ToLower(run.MachineName)]
 	if !slices.Contains(machine.Capabilities, controlCapability) {
-		return run, fault(409, "这台构建机需要更新 Agent 后才能在网页处理本次运行。")
+		return run, fault(409, "此执行端需要更新 Agent 后才能在网页处理本次运行。")
 	}
 	if run.LocalRunID == "" {
 		return run, fault(409, "机器尚未上报本次运行记录，请稍后再试。")

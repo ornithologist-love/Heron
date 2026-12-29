@@ -15,43 +15,6 @@ import (
 )
 
 const maxPoolArchiveSize = 1 << 30
-const maxPoolPackageSize = 64 << 20
-
-func (s *service) poolPackage(id, machine, question, filename string) (resourceResponse, error) {
-	validQuestion := (len(question) == 2 || len(question) == 3 && question[2] >= 'A' && question[2] <= 'Z') &&
-		question[0] >= '0' && question[0] <= '9' && question[1] >= '0' && question[1] <= '9'
-	hash, hasSuffix := strings.CutSuffix(filename, ".zip")
-	digest, err := poolArchiveHash(hash)
-	if !validQuestion || !hasSuffix || err != nil || digest != hash {
-		return resourceResponse{}, fault(400, "题包路径无效。")
-	}
-	s.store.mu.Lock()
-	assigned, _, err := s.poolArchiveRun(id, machine)
-	directory := s.config.tenantByID[assigned.TenantID].PoolPackageDirectory
-	s.store.mu.Unlock()
-	if err != nil {
-		return resourceResponse{}, err
-	}
-	if directory == "" {
-		return resourceResponse{}, fault(404, "租户尚未配置评测题包目录。")
-	}
-	file, err := os.Open(filepath.Join(directory, "packages", question, filename))
-	if errors.Is(err, os.ErrNotExist) {
-		return resourceResponse{}, fault(404, "题包不存在。")
-	}
-	if err != nil {
-		return resourceResponse{}, err
-	}
-	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, maxPoolPackageSize+1))
-	if err != nil {
-		return resourceResponse{}, err
-	}
-	if len(content) > maxPoolPackageSize {
-		return resourceResponse{}, fault(413, "题包超过 64 MiB。")
-	}
-	return resourceResponse{Status: 200, ContentType: "application/zip", Body: content}, nil
-}
 
 type poolArchiveReceipt struct {
 	SHA256 string `json:"sha256"`
@@ -170,7 +133,7 @@ func (s *service) poolArchiveRun(id, machine string) (assignment, RemoteRun, err
 	}
 	run := s.store.states[assigned.TenantID].Runs[id]
 	if !run.PullFromPool || run.AcceptedAt == nil {
-		return assigned, RemoteRun{}, fault(409, "只有已领单的机器池运行可以接收评测归档。")
+		return assigned, RemoteRun{}, fault(409, "只有已领单的机器池运行可以接收运行归档。")
 	}
 	return assigned, run, nil
 }

@@ -17,18 +17,9 @@ public static class InstallRootHolders
 {
     /// <summary>Throws with holding processes when any process outside the host's tree holds the install root.</summary>
     /// <remarks>A query that cannot run is logged and does not block the update.</remarks>
-    public static Task EnsureFreeAsync(
-        string? rootDirectory = null,
-        string? fileLocksmithCliPath = null,
-        CancellationToken cancellationToken = default) =>
-        CheckAsync(rootDirectory, fileLocksmithCliPath, null, cancellationToken);
-
-    /// <summary>Check for unrelated blockers before interrupting known processes. Call EnsureFreeAsync after they exit.</summary>
-    public static Task EnsureNoOtherHoldersAsync(IReadOnlySet<int> pendingExit, CancellationToken cancellationToken) =>
-        CheckAsync(null, null, pendingExit, cancellationToken);
-
-    private static async Task CheckAsync(string? rootDirectory, string? fileLocksmithCliPath,
-        IReadOnlySet<int>? pendingExit, CancellationToken cancellationToken)
+    /// <param name="pendingExit">Known processes about to exit. Omit for the final check after they exit.</param>
+    public static async Task EnsureFreeAsync(string fileLocksmithCliPath, CancellationToken cancellationToken,
+        IReadOnlySet<int>? pendingExit = null, string? rootDirectory = null)
     {
         if (!OperatingSystem.IsWindows()) return;
         var root = rootDirectory;
@@ -39,13 +30,12 @@ public static class InstallRootHolders
             root = appRoot;
         }
 
-        var cli = fileLocksmithCliPath ?? Path.Combine(AppContext.BaseDirectory, "Tools", "FileLocksmith", "FileLocksmithCLI.exe");
-        if (!File.Exists(cli)) return;
+        if (!File.Exists(fileLocksmithCliPath)) return;
 
         List<InstallRootHolder> holders;
         try
         {
-            holders = await QueryAsync(cli, Path.TrimEndingDirectorySeparator(root), cancellationToken).ConfigureAwait(false);
+            holders = await QueryAsync(fileLocksmithCliPath, Path.TrimEndingDirectorySeparator(root), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException
                                           or Win32Exception

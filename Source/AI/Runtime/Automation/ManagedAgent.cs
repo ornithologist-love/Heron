@@ -20,16 +20,6 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
     public string Scope => TurnStore.Hash(new { kind, profile = settings.Scope(selected, Workspace, access == "none", servers, includeLogins: true),
         access, skills, restricted, synthesisOnly, instructions });
 
-    public static async Task<ManagedAgent> CreateAsync(string stateRoot, string workspace, string? providerCatalogUrl,
-        string? provider, string? model, string access, string[]? skills, string[]? mcp, bool restricted,
-        bool synthesisOnly, string? systemPrompt, CancellationToken token, string? localRoot = null, string? hostEdition = null)
-    {
-        var args = new[] { "--state-dir", stateRoot, "--workspace", workspace };
-        var config = WebSettings.Parse(args) with { LocalRoot = localRoot, HostEdition = hostEdition };
-        if (providerCatalogUrl != null) config = config with { ProviderCatalogUrl = providerCatalogUrl };
-        return await FromSettingsAsync(config, provider, model, access, skills, mcp, restricted, synthesisOnly, systemPrompt, token);
-    }
-
     public static async Task<ManagedAgent> FromSettingsAsync(WebSettings config, string? provider, string? model, string access,
         string[]? skills, string[]? mcp, bool restricted, bool synthesisOnly, string? systemPrompt, CancellationToken token, string kind = "automation")
     {

@@ -14,12 +14,12 @@ public sealed class VelopackHostUpdateLifecycle : IClientHostUpdateLifecycle
     public VelopackHostUpdateLifecycle(
         Func<string> resolveFeedUrl,
         Func<Action, Task> exitForUpdateAsync,
-        Func<CancellationToken, Task>? ensureInstallRootFreeAsync = null)
+        Func<CancellationToken, Task> ensureInstallRootFreeAsync)
     {
         _resolveFeedUrl = resolveFeedUrl ?? throw new ArgumentNullException(nameof(resolveFeedUrl));
         _exitForUpdateAsync = exitForUpdateAsync ?? throw new ArgumentNullException(nameof(exitForUpdateAsync));
         _ensureInstallRootFreeAsync = ensureInstallRootFreeAsync
-            ?? (static cancellationToken => InstallRootHolders.EnsureFreeAsync(cancellationToken: cancellationToken));
+            ?? throw new ArgumentNullException(nameof(ensureInstallRootFreeAsync));
     }
 
     public string PackagesDirectory => VelopackLocator.Current.PackagesDir

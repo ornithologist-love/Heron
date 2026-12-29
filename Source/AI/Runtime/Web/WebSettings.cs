@@ -99,13 +99,6 @@ internal sealed record WebSettings
         if (gateway != null && !ModelProvider.Server(gateway).AbsolutePath.EndsWith("/api/model-gateway/", StringComparison.Ordinal))
             throw new ArgumentException("Invalid model gateway.");
         var catalog = config.ProviderCatalogUrl ?? Environment.GetEnvironmentVariable("HERON_MAF_PROVIDER_CATALOG");
-        if (catalog == null && (values.GetValueOrDefault("--server-url") ?? config.ServerUrl) is { } server)
-        {
-            // DirectoryAsync validates transport. An unsupported directory must not stop
-            // the desktop from opening local history or configuring a local model.
-            catalog = new UriBuilder(new Uri(new Uri(server), "/api/ai/providers"))
-                { Port = 8792, UserName = "", Password = "" }.Uri.AbsoluteUri;
-        }
         return config with
         {
             StateDir = state, Workspace = workspace, Port = port, ShellToken = token,
@@ -118,6 +111,7 @@ internal sealed record WebSettings
             ReservedMcpEndpoints = [.. config.ReservedMcpEndpoints, .. reserved],
             HostTheme = values.GetValueOrDefault("--host-theme", config.HostTheme),
             DevelopmentHmr = values.GetValueOrDefault("--development-hmr") == "true",
+            ServerUrl = values.GetValueOrDefault("--server-url") ?? config.ServerUrl,
             ModelGatewayUrl = gateway, ProviderCatalogUrl = catalog
         };
     }

@@ -29,7 +29,7 @@ Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 
 | `--workspace <dir>` | 默认 `<stateDir>/workspace`，与运行时状态隔离 |
 | `--port <n>` | 绑定 127.0.0.1，0 由系统分配 |
 | `--host-theme light\|dark` | 首屏主题 |
-| `--server-url <url>` | 推导模型目录，JSON 的 `providerCatalogUrl` 可覆盖 |
+| `--server-url <url>` | 随包配置启用 `useServerHost` 时提供模型目录的协议和主机，JSON 的 `providerCatalogUrl` 可覆盖 |
 | `--config <file>` | JSON 配置文件。相对路径以其所在目录为基准 |
 | `--skills-dir <dir>` | 允许自动读取的技能目录 |
 | `--mcp-config <file>` | 工作区外的可信 MCP 配置文件 |
@@ -37,6 +37,8 @@ Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 
 | `--reserved-mcp-endpoint <url>` | 可重复，按协议、主机与端口排除保留的服务，回环主机归一化 |
 
 ### H2.2 宿主身份
+
+自动化宿主的版型由随包 `product.json` 的 `automationEditions` 声明。`allowed` 限定可用版型，`default` 指定缺省值。请求中的 `hostEdition` 必须与启动环境一致。只有在随包绑定的 `machineEditions` 中声明的版型才能使用机器身份，请求头携带该版型原值。
 
 | 参数 | 用途 |
 | --- | --- |

@@ -3,27 +3,17 @@ using System.Diagnostics;
 
 namespace Heron.Core.Process;
 
-public static class OwnedProcessDomains
-{
-    public const string General = "general";
-    public const string P4 = "p4";
-    public const string Pcg = "pcg";
-    public const string Editor = "editor";
-    public const string Adb = "adb";
-    public const string WebView = "webview";
-    public const string Rdp = "rdp";
-    public const string AI = "ai";
-}
-
 /// <summary>
 ///     Tracks processes started by this host instance. Identity includes PID, start time and
 ///     executable path so a recycled PID can never make an update kill an unrelated process.
 /// </summary>
 public static class OwnedProcessRegistry
 {
+    public const string DefaultDomain = "general";
+
     private static readonly ConcurrentDictionary<int, OwnedProcessIdentity> Processes = new();
 
-    public static void Register(System.Diagnostics.Process process, string domain = OwnedProcessDomains.General) =>
+    public static void Register(System.Diagnostics.Process process, string domain = DefaultDomain) =>
         Register(process, domain, stopOnHostExit: true);
 
     public static void Register(System.Diagnostics.Process process, string domain, bool stopOnHostExit)
@@ -114,7 +104,7 @@ public static class OwnedProcessRegistry
         try { executablePath = process.MainModule?.FileName ?? string.Empty; }
         catch (System.ComponentModel.Win32Exception) { executablePath = string.Empty; }
         return new OwnedProcessIdentity(process.Id, process.StartTime.ToUniversalTime(), executablePath,
-            string.IsNullOrWhiteSpace(domain) ? OwnedProcessDomains.General : domain.Trim());
+            string.IsNullOrWhiteSpace(domain) ? DefaultDomain : domain.Trim());
     }
 
     private static bool Matches(System.Diagnostics.Process process, OwnedProcessIdentity identity)

@@ -28,7 +28,7 @@ public sealed class DefaultProcessRunner : IProcessRunner
 {
     private readonly string _processDomain;
 
-    public DefaultProcessRunner(string processDomain = OwnedProcessDomains.General)
+    public DefaultProcessRunner(string processDomain = OwnedProcessRegistry.DefaultDomain)
     {
         _processDomain = processDomain;
     }

@@ -9,7 +9,7 @@ using Heron.ClientFramework.Runtime;
 namespace Heron.ClientFramework.Shell;
 
 /// <summary>
-///     Borderless sharp-cornered startup splash window (Unreal Editor style) that surfaces live
+///     Borderless sharp-cornered startup splash window that surfaces live
 ///     initialization stages in a compact bottom bar while recording per-plugin timings for logs.
 /// </summary>
 public sealed partial class StartupSplashWindow : Window, IStartupProgress

@@ -5,7 +5,7 @@ using Avalonia.Media.Imaging;
 namespace Heron.ClientControls.Files;
 
 // The maps and sheets are built together by Tools/BuildFileIcons.mjs.
-// File names are relative to Git roots or P4 depots. Never query the filesystem.
+// File names may be virtual or relative to a workspace. Never query the filesystem.
 internal static class FileIconAtlas
 {
     internal readonly record struct Tile(int Dark, int Light);

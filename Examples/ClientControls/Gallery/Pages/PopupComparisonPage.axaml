@@ -121,7 +121,7 @@
                         <TextBlock Classes="textSectionTitle" Text="运行环境" />
                         <TextBlock Text="sample-workspace · /example/data"
                                    Classes="textBody" Foreground="{DynamicResource InfoFgBrush}" TextWrapping="Wrap" />
-                        <TextBlock Text="Root: C:\p4" Classes="textCode" />
+                        <TextBlock Text="Root: C:\Workspace" Classes="textCode" />
                       </StackPanel>
                     </Border>
                   </Flyout>
@@ -146,11 +146,11 @@
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBlock Classes="textMeta ruleTag" Text="输入建议型" />
-            <TextBlock Classes="textMeta" Foreground="{DynamicResource FgMetaBrush}" Text="AutoCompleteBox · 可编辑 + 联想下拉，对应引擎路径选择" />
+            <TextBlock Classes="textMeta" Foreground="{DynamicResource FgMetaBrush}" Text="AutoCompleteBox · 可编辑 + 联想下拉，选择工作区路径" />
           </StackPanel>
           <Border Classes="demoSlot">
             <StackPanel Spacing="8">
-              <AutoCompleteBox x:Name="EnginePathAutoComplete" PlaceholderText="点击输入框选择本机已注册的引擎目录"
+              <AutoCompleteBox x:Name="WorkspacePathAutoComplete" PlaceholderText="输入或选择工作区目录"
                                HorizontalAlignment="Stretch" FilterMode="Contains" />
             </StackPanel>
           </Border>
@@ -160,7 +160,7 @@
           </StackPanel>
           <Border Classes="snippetBlock">
             <SelectableTextBlock Classes="textCode" TextWrapping="Wrap"
-                                  Text="&lt;AutoCompleteBox PlaceholderText=&quot;点击输入框选择本机已注册的引擎目录&quot; ItemsSource=&quot;{Binding EnginePathSuggestions}&quot; FilterMode=&quot;Contains&quot; Text=&quot;{Binding EnginePath}&quot; /&gt;" />
+                                  Text="&lt;AutoCompleteBox PlaceholderText=&quot;输入或选择工作区目录&quot; ItemsSource=&quot;{Binding WorkspacePathSuggestions}&quot; FilterMode=&quot;Contains&quot; Text=&quot;{Binding WorkspacePath}&quot; /&gt;" />
           </Border>
         </StackPanel>
       </Border>
@@ -177,9 +177,9 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="textMeta ruleTag" Text="ComboBox（自动上翻，无需处理）" />
                 <ComboBox Classes="dropdownStretch" HorizontalAlignment="Stretch" PlaceholderText="靠近底部展开试试">
-                  <ComboBoxItem Content="Map015" />
-                  <ComboBoxItem Content="OrkneyIslands" />
-                  <ComboBoxItem Content="SampleComponent_08" />
+                  <ComboBoxItem Content="选项 1" />
+                  <ComboBoxItem Content="选项 2" />
+                  <ComboBoxItem Content="选项 3" />
                   <ComboBoxItem Content="选项 4" />
                   <ComboBoxItem Content="选项 5" />
                 </ComboBox>

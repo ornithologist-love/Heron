@@ -58,7 +58,7 @@ export function parseRemoteLog(line: RemoteAutomationLogLine): RemoteLogEntry {
   let message = outcome
   if (error && !message.includes(error)) message += `${message ? '\n' : ''}${error}${errorCode ? ` (${errorCode})` : ''}`
   if (!structured) message = line.text
-  const warning = kind === 'node.retry' || kind === 'p4.sync_warning'
+  const warning = kind === 'node.retry' || kind === 'run.warning'
   const failed = (kind === 'node.finished' || kind === 'run.finished') && outcome === 'Failed'
   const level: RemoteLogLevel = warning ? 'warning' : (failure && outcome !== 'Cancelled') || failed ? 'error' : kind === 'node.output' ? 'output' : 'event'
   return {
@@ -108,7 +108,7 @@ export function remoteLogNodeFilter(path: RemoteAutomationStep[] | null): ((entr
 const kindLabels: Record<string, string> = {
   'run.started': 'Run started', 'run.finished': 'Run finished', 'run.waiting': 'Waiting for resources', 'run.finalizing': 'Finalizing',
   'node.started': 'Node started', 'node.finished': 'Node finished', 'node.output': 'Output', 'node.progress': 'Progress',
-  'node.retry': 'Retry', 'node.reused': 'Reused result', 'process.exited': 'Process exited', 'p4.sync_warning': 'Sync warning',
+  'node.retry': 'Retry', 'node.reused': 'Reused result', 'process.exited': 'Process exited', 'run.warning': 'Warning',
   'mutation.committed': 'Graph expanded',
 }
 export function remoteLogKind(kind: string): string { return (kindLabels[kind] ?? kind) || 'Log' }

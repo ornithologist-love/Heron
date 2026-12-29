@@ -20,6 +20,7 @@ namespace Heron.AutomationTenants;
 public sealed partial class RemoteAutomationAgent(AutomationHost automation, RemoteAutomationAgentSettings settings,
     RemoteAutomationEnvironment environment)
 {
+    private const string MissingCliMessage = "当前安装缺少 CLI，请更新执行端。";
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -140,7 +141,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 var task = item.view.Task;
                 var graph = DescribeCatalogGraph(item.view, item.path);
                 var reason = item.path == null ? "原生任务可查看流程和执行进度，当前仅 CSX 任务支持远程调用。"
-                    : !cliAvailable ? "当前安装缺少 CLI，请更新构建机包。"
+                    : !cliAvailable ? MissingCliMessage
                     : !File.Exists(item.path) && !_officialScripts.IsPublished(task.Id) ? "本机任务脚本不存在。"
                     : !task.ManualEnabled ? "任务未启用手动触发。"
                     : task.TriggerConfigurationError ?? _officialScripts.Conflict(task) ?? "";
@@ -159,7 +160,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             {
                 Id = RemoteAutomationOfficialScripts.TaskId(entry), Name = entry.Title, DefinitionId = entry.Id,
                 ScriptRevision = entry.Revision + ":shared:" + entry.SharedRevision,
-                CanRun = cliAvailable, UnavailableReason = cliAvailable ? "" : "当前安装缺少 CLI，请更新构建机包。"
+                CanRun = cliAvailable, UnavailableReason = cliAvailable ? "" : MissingCliMessage
             });
         // Until this server confirms its registry, publish neither local inputs
         // nor names. The first empty poll obtains the authoritative catalog.
@@ -351,7 +352,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         var admission = new AutomationStore(AutomationStore.DefaultRoot).TryAcquireExecution();
         if (admission == null)
         {
-            await ReportStateAsync(request.Id, "accepted", "构建机正在维护或安装更新，等待维护结束", false, token);
+            await ReportStateAsync(request.Id, "accepted", "执行端正在维护或安装更新，等待维护结束", false, token);
             return;
         }
         try
@@ -702,12 +703,6 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory
         };
-        if (request.PullFromPool)
-        {
-            start.Environment["HERON_EVAL_REMOTE_RUN"] = request.Id;
-            start.Environment["HERON_EVAL_CONTROL_URL"] = _server;
-            start.Environment["HERON_EVAL_ATTEMPT_ROOT"] = Path.Combine(directory, "eval-attempt");
-        }
         if (request.DeploymentCatalogPath is { Length: > 0 } catalog)
             start.Environment[AutomationRemoteSource.DeploymentCatalogVariable] = catalog;
         if (request.DeploymentSource is { Entry.Length: > 0 } pin)

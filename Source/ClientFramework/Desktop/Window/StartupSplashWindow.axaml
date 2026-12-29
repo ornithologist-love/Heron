@@ -65,7 +65,7 @@
                            Margin="0,4,0,0" />
             </Grid>
 
-            <!-- Bottom docked status bar: Unreal-style inline progress & timing -->
+            <!-- Bottom docked status bar: inline progress and timing -->
             <Border Grid.Row="1"
                     Background="{DynamicResource BgSurfaceBrush}"
                     BorderBrush="{DynamicResource DividerBrush}"

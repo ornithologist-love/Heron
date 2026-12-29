@@ -15,7 +15,7 @@ namespace Heron.ClientControls.Files;
 public sealed record WorkspaceFileEntry(string FullPath, string Name, bool IsDirectory, string? Status = null);
 public sealed record WorkspaceFileRow(WorkspaceFileEntry Entry, int Level, bool Expanded);
 
-/// <summary>HeronSourceControl's virtualized project tree. Consumers supply roots, enumeration and commands.</summary>
+/// <summary>Virtualized workspace tree. Consumers supply roots, enumeration and commands.</summary>
 public sealed class WorkspaceFileTree : UserControl
 {
     private readonly ListBox _list;

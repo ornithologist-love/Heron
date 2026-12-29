@@ -60,7 +60,6 @@ public sealed class WorkerReconnectTests
             await second.WaitAsync(TimeSpan.FromSeconds(10));
 
             peer.Received.ToArray().Should().Equal(original);
-            peer.ReportedFingerprint.Should().Be("mock-revision");
             peer.UploadOffsets.Count.Should().BeGreaterThanOrEqualTo(2);
             peer.UploadOffsets.Take(2).Should().OnlyContain(offset => offset == 0, "the first acknowledgement was lost before persistence");
             if (deltaReports)
@@ -125,7 +124,6 @@ public sealed class WorkerReconnectTests
         public string Address { get; } = LocalEndpoint.Address();
         public MemoryStream Received { get; } = new();
         public List<long> UploadOffsets { get; } = [];
-        public string? ReportedFingerprint { get; private set; }
         public int SnapshotReports { get; private set; }
         public TaskCompletionSource LostAcknowledgement { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -178,8 +176,7 @@ public sealed class WorkerReconnectTests
                             TaskId = _task.Id, RunId = "mock-local-run", TaskSnapshot = _task,
                             RemoteRequestId = _dispatched ? RemoteId : null,
                             QueuedAt = DateTimeOffset.UtcNow, Status = AutomationRunStatus.Succeeded,
-                            Revision = 1, EvidenceDirectories = [_evidence],
-                            EnvironmentFingerprint = new Dictionary<string, string> { ["config_revision"] = "mock-revision" }
+                            Revision = 1, EvidenceDirectories = [_evidence]
                         });
                     }
                     response = new
@@ -220,11 +217,7 @@ public sealed class WorkerReconnectTests
                             context.Response.Close();
                             return;
                         }
-                        if (body.RootElement.TryGetProperty("snapshot", out var snapshot))
-                        {
-                            SnapshotReports++;
-                            ReportedFingerprint = snapshot.GetProperty("environment_fingerprint").GetProperty("config_revision").GetString();
-                        }
+                        if (body.RootElement.TryGetProperty("snapshot", out _)) SnapshotReports++;
                         if (body.RootElement.TryGetProperty("logs_complete", out var complete) && complete.GetBoolean())
                         {
                             if (body.RootElement.TryGetProperty("completed_revision", out var revision))

@@ -22,8 +22,8 @@ external: [.heron-ai/build-secrets/]
 
 ~~~powershell
 $nodeDir = Split-Path -Parent (Get-Command node.exe).Source
-npm run release -- plan --version 2.3.0-preview.1 --editions user --distribution bundle
-npm run release -- build --version 2.3.0-preview.1 --editions user --distribution bundle --node-dir "$nodeDir"
+npm run release -- plan --version 2.3.0-preview.1 --editions desktop --distribution bundle
+npm run release -- build --version 2.3.0-preview.1 --editions desktop --distribution bundle --node-dir "$nodeDir"
 npm run release -- verify --version 2.3.0-preview.1
 ~~~
 

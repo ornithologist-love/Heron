@@ -31,7 +31,7 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 [WebModels.LoadAsync](../../Runtime/Web/WebModels.cs) 分开处理通用目录和发行方的模型更新。
 
 1. 读取已启用内容包中的 `provider-catalog.json`，只允许一个包提供。若同包 `product.json` 声明 `providerCatalogUrl`，且未另指定目录或地址一致，则仅用该地址更新已有渠道中 API 匹配的模型列表和默认模型。端点和认证保留随包值，获取失败沿用本地目录。
-2. 通用在线目录依次取 `--config` 的 `providerCatalogUrl`、`HERON_MAF_PROVIDER_CATALOG`，或按 `--server-url` / `serverUrl` 推导出的同协议、同主机、端口 8792 的 `/api/ai/providers`。上一步已处理的地址不重复加载。没有在线地址和随包目录时读取程序旁的公共目录。
+2. 通用在线目录依次取 `--config` 的 `providerCatalogUrl`、`HERON_MAF_PROVIDER_CATALOG`，再按随包 `product.json` 的声明解析。只有启用 `useServerHost` 才使用 `--server-url` / `serverUrl` 的协议和主机，端口与路径仍取随包 `providerCatalogUrl`。上一步已处理的地址不重复加载。没有在线地址和随包目录时读取程序旁的公共目录。
 3. 非独占网关模式再加载个人配置与宿主登记的外部 Agent。优先选中仍可用的上次默认模型，否则按目录的 `default_provider` 和 `default_model` 选择。
 
 普通模型和通用在线目录只接受 HTTPS 或回环 HTTP，禁止用户信息、查询和片段。随包更新地址可用 HTTP 或 HTTPS，不允许内嵌用户信息。目录请求不跟随重定向。渠道 ID、端点、API 和模型 ID 共同标识一条模型路由。

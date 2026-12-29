@@ -36,7 +36,7 @@ covers: [Source/AutomationTenants/Server/**, Pack.Server.ps1]
 
 ### 按池认领
 
-仅租户配置的服务器宿主可指定 `pool:<pool-id>`，目标池须开启 `pull_subgraphs`。[认领逻辑](../Source/AutomationTenants/Server/internal/automation/pool_dispatch.go)要求机器显式列在池内，具备子图和资源两项能力，且已安装的任务与根图指纹一致。按入队时间、运行 ID 依次选取可执行子图，机器归属和派发记录在同一事务提交。每台机器在该租户内同时只能执行一个从池中认领的子图。
+仅租户配置的服务器宿主可指定 `pool:<pool-id>`，目标池须开启 `pull_subgraphs`。只有显式列在该池内的机器可在部署时通过 `register_graph` 登记图指纹。[认领逻辑](../Source/AutomationTenants/Server/internal/automation/pool_dispatch.go)还要求机器具备子图和资源两项能力，且已安装的任务与根图指纹一致。按入队时间、运行 ID 依次选取可执行子图，机器归属和派发记录在同一事务提交。每台机器在该租户内同时只能执行一个从池中认领的子图。
 
 1. Worker 向 `/api/agent/automation/pool-evidence/{id}/archive` 上传证据 ZIP。[归档校验](../Source/AutomationTenants/Server/internal/automation/pool_archive.go)核对长度和 SHA-256，不符返回 `409`。空包、非法路径、重复条目或特殊文件返回 `400`。校验通过后才保存收据。
 2. Worker 完成本地清理，向 `/api/agent/automation/pool-evidence/{id}/cleanup` 提交相同的 SHA-256。重复确认同一份归档有效，缺少对应收据或摘要冲突返回 `409`。

@@ -80,14 +80,6 @@ public sealed partial class ColorSystemPage : UserControl
             ("NeutralStatusFgBrush", "Neutral600", "中性状态"),
             ("NeutralStatusBgBrush", "Neutral100", "中性浅底、分组标签"),
         ]),
-        ("类别（不表达状态）", [
-            ("CategoryCodeBgBrush", "CategoryCode50", "开发类标签浅底"),
-            ("CategoryCodeFgBrush", "CategoryCode700", "开发类标签文字 / 图标"),
-            ("CategoryCodeStripeBrush", "CategoryCode500", "开发类图标色"),
-            ("CategoryArtBgBrush", "Jade50", "美术类标签浅底"),
-            ("CategoryArtFgBrush", "Jade800", "美术类标签文字 / 图标"),
-            ("CategoryArtStripeBrush", "Jade600", "美术类图标色"),
-        ]),
     ];
 
     private static readonly (string Fg, string Bg, string Usage, double Required)[] Pairs =
@@ -110,10 +102,6 @@ public sealed partial class ColorSystemPage : UserControl
         ("DangerFgBrush", "DangerBgBrush", "危险徽标 / 按钮", 4.5),
         ("FgOnAccentBrush", "DangerSolidBrush", "危险实心（二次确认）", 4.5),
         ("NeutralStatusFgBrush", "NeutralStatusBgBrush", "中性徽标 / 分组标签", 4.5),
-        ("CategoryCodeFgBrush", "CategoryCodeBgBrush", "开发类别标签", 4.5),
-        ("CategoryArtFgBrush", "CategoryArtBgBrush", "美术类别标签", 4.5),
-        ("CategoryCodeStripeBrush", "BgSurfaceBrush", "开发类色条（图形 3:1）", 3.0),
-        ("CategoryArtStripeBrush", "BgSurfaceBrush", "美术类色条（图形 3:1）", 3.0),
     ];
 
     public ColorSystemPage()

@@ -16,10 +16,10 @@ internal sealed class HostedIdentity
     public Uri Endpoint { get; }
     private readonly ModelBinding _binding;
     private readonly string? _file;
-    private readonly bool _machine;
+    private readonly string? _machineEdition;
     public string Hint => _binding.LoginHint ?? "请先登录宿主账户。";
-    public bool Available => _machine || Token() != null;
-    public bool UsesMachineIdentity => _machine;
+    public bool Available => UsesMachineIdentity || Token() != null;
+    public bool UsesMachineIdentity => _machineEdition != null;
 
     public HostedIdentity(WebSettings settings, ModelBinding binding, Uri server)
     {
@@ -32,8 +32,9 @@ internal sealed class HostedIdentity
         if (Endpoint.Scheme is not ("http" or "https") || Endpoint.GetLeftPart(UriPartial.Authority) != server.GetLeftPart(UriPartial.Authority) ||
             Endpoint.UserInfo != "" || Endpoint.Query != "" || Endpoint.Fragment != "")
             throw new InvalidDataException("Invalid product model endpoint.");
-        _machine = settings.HostEdition != null && binding.MachineEditions?.Contains(settings.HostEdition) == true;
-        var headers = _machine ? new[] {binding.MachineHeader, binding.EditionHeader} : new[] {binding.Header};
+        if (settings.HostEdition != null && binding.MachineEditions?.Contains(settings.HostEdition) == true)
+            _machineEdition = settings.HostEdition;
+        var headers = UsesMachineIdentity ? new[] {binding.MachineHeader, binding.EditionHeader} : new[] {binding.Header};
         if (headers.Any(h => h == null || !Regex.IsMatch(h, @"\Ax-[a-z0-9-]{1,64}\z")))
             throw new InvalidDataException("Invalid identity header.");
         _file = settings.IdentityFile ?? (settings.LocalRoot == null ? null : Path.Combine(settings.LocalRoot, binding.IdentityPath));
@@ -91,9 +92,9 @@ internal sealed class HostedIdentity
             var expected = quota ? identity.QuotaEndpoint : web ?? new Uri(identity.Endpoint.AbsoluteUri.TrimEnd('/') + "/chat/completions");
             if (request.Method != (quota ? HttpMethod.Get : HttpMethod.Post) || request.RequestUri != expected) throw new UnauthorizedAccessException();
             request.Headers.Authorization = null;
-            if (identity._machine)
+            if (identity._machineEdition is { } edition)
             {
-                request.Headers.Add(identity._binding.EditionHeader!, "agent");
+                request.Headers.Add(identity._binding.EditionHeader!, edition);
                 request.Headers.Add(identity._binding.MachineHeader!, Regex.Replace(Environment.MachineName.ToLowerInvariant(), "[^a-z0-9_.-]", "_"));
             }
             else request.Headers.Add(identity._binding.Header!, identity.Token() ?? throw new InvalidOperationException(identity.Hint));

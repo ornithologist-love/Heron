@@ -31,7 +31,7 @@ public sealed partial class RemoteAutomationAgent
             }
             var savedView = automation.Tasks.FirstOrDefault(view => view.Task.Id == request.TaskId);
             var saved = savedView?.Task ?? draft.Task;
-            var reason = !File.Exists(settings.CliExecutablePath) ? "当前安装缺少 CLI，请更新构建机包。"
+            var reason = !File.Exists(settings.CliExecutablePath) ? MissingCliMessage
                 : !saved.ManualEnabled ? "任务未启用手动触发。"
                 : settings.IsObserveOnly(saved.Id) ? "此任务在本机运行，云端仅接收记录。"
                 : saved.TriggerConfigurationError ?? "";

@@ -1,7 +1,6 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <P4NetVersion>2026.1.299.3959</P4NetVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Microsoft.Agents.AI.Harness" Version="1.28.0" />
@@ -33,7 +32,6 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.0.0" />
     <PackageVersion Include="Serilog" Version="4.2.0" />
     <PackageVersion Include="Serilog.Sinks.File" Version="6.0.0" />
-    <PackageVersion Include="p4api.net" Version="$(P4NetVersion)" />
     <PackageVersion Include="Velopack" Version="1.2.0" />
     <PackageVersion Include="Avalonia.Controls.WebView" Version="12.1.0" />
     <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3240.44" />

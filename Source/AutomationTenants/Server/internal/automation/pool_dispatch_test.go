@@ -71,21 +71,27 @@ func TestWorkerPollCommitsChildQueueTimeoutBeforeDispatch(t *testing.T) {
 func TestPoolDeploymentRequiresGraphFingerprint(t *testing.T) {
 	s := mockService(t)
 	tenant := s.config.tenantByID["orchard"]
-	tenant.PoolPackageDirectory = t.TempDir()
-	s.config.tenantByID[tenant.ID] = tenant
 	poll := PollRequest{MachineName: "orchard-box", Capabilities: []string{deploymentCapability}}
 	if _, err := s.poll(poll); err != nil {
 		t.Fatal(err)
 	}
+	request := DeployRequest{MachineName: poll.MachineName, TaskID: "job", RequestID: "disabled", RegisterGraph: true}
+	source := DeploymentSource{SourceID: "mock-source"}
+	_, err := s.putDeployment(s.store.states[tenant.ID], tenant, "operator", request, source)
+	if failure, ok := err.(*apiFault); !ok || failure.status != http.StatusBadRequest {
+		t.Fatalf("graph registration outside a pull pool: %v", err)
+	}
+	tenant.ServerMachine = "orchestrator"
+	tenant.Pools[0].PullSubgraphs = true
+	s.config.tenantByID[tenant.ID] = tenant
 	for _, test := range []struct{ id, fingerprint, state string }{
 		{"missing", "", "failed"}, {"reported", "compiled", "ready"},
 	} {
 		var job Deployment
 		if err := s.store.change(tenant.ID, func(state *tenantState) error {
 			var err error
-			job, err = s.putDeployment(state, tenant, "operator", DeployRequest{
-				MachineName: poll.MachineName, TaskID: "job", RequestID: test.id, RegisterGraph: true,
-			}, DeploymentSource{SourceID: "Q1"})
+			request.RequestID = test.id
+			job, err = s.putDeployment(state, tenant, "operator", request, source)
 			return err
 		}); err != nil {
 			t.Fatal(err)

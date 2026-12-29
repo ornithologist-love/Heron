@@ -8,6 +8,8 @@ using Microsoft.Extensions.AI;
 internal static class AutomationHost
 {
     private sealed class RequestError(string message) : Exception(message);
+    private sealed record Product(EditionPolicy? AutomationEditions);
+    private sealed record EditionPolicy(string Default, string[] Allowed);
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
         "request.json", "generation.json", "models.json", "capabilities.json", "error.json",
@@ -123,9 +125,6 @@ internal static class AutomationHost
                 throw new RequestError("AI model 与 provider 不一致。");
             provider = route[0];
         }
-        var edition = Environment.GetEnvironmentVariable("HERON_AI_HOST_EDITION") ?? Text("hostEdition") ?? "user";
-        if (edition is not ("user" or "agent" or "eval" or "FL") || Text("hostEdition") is { } declared && edition != declared)
-            throw new RequestError("AI 宿主版型无效或与启动环境不一致。");
         if (Text("modelGatewayUrl") != null)
             throw new RequestError("模型网关须由宿主设置，不能通过请求文件指定。");
         var gateway = AutomationGateway.Read();
@@ -157,25 +156,35 @@ internal static class AutomationHost
         workspace = string.IsNullOrWhiteSpace(workspace) ? run : Path.GetFullPath(workspace, directory);
         if (!Directory.Exists(workspace)) throw new RequestError("AI 工作目录不存在。");
 
+        var settings = WebSettings.Parse(["--state-dir", state, "--workspace", workspace]);
+        var editions = settings.Plugins.BundledContentFile("product.json") is { } product
+            ? TurnStore.Read<Product>(product)?.AutomationEditions : null;
+        var declared = Text("hostEdition");
+        var edition = Environment.GetEnvironmentVariable("HERON_AI_HOST_EDITION") ?? declared ?? editions?.Default;
+        if (declared != null && edition != declared ||
+            editions != null && editions.Allowed?.Contains(edition, StringComparer.Ordinal) != true ||
+            edition != null && !Regex.IsMatch(edition, @"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z"))
+            throw new RequestError("AI 宿主版型无效或与启动环境不一致。");
+
         var skills = List("skills");
         var instructions = Text("systemPrompt");
         ManagedAgent agent;
         ModelConnection? gatewayConnection = null;
         if (gateway == null)
         {
-            var catalog = Text("providerCatalogUrl") ?? Environment.GetEnvironmentVariable("HERON_MAF_PROVIDER_CATALOG");
-            if (catalog == null && Text("serverUrl") is { Length: > 0 } server)
-                catalog = new UriBuilder(new Uri(new Uri(server), "/api/ai/providers"))
-                    { Port = 8792, UserName = "", Password = "" }.Uri.AbsoluteUri;
-            agent = await ManagedAgent.CreateAsync(state, workspace, catalog, provider, model, access,
-                skills, mcp, tools != null, synthesis, instructions, token, local, edition);
+            settings = settings with
+            {
+                LocalRoot = local, HostEdition = edition, ServerUrl = Text("serverUrl"),
+                ProviderCatalogUrl = Text("providerCatalogUrl") ?? settings.ProviderCatalogUrl
+            };
+            agent = await ManagedAgent.FromSettingsAsync(settings, provider, model, access,
+                skills, mcp, tools != null, synthesis, instructions, token);
         }
         else
         {
-            var settings = WebSettings.Parse(["--state-dir", state, "--workspace", workspace]);
             if (!settings.IsWorkspace(workspace)) throw new UnauthorizedAccessException();
             var servers = settings.Servers(workspace).Where(s => mcp == null || mcp.Contains(s.ServerName)).ToArray();
-            var channel = await gateway.ConnectAsync(settings, provider, model, edition == "eval", token);
+            var channel = await gateway.ConnectAsync(settings, provider, model, token);
             gatewayConnection = channel.Connection;
             agent = new(settings, channel.Channel, channel.Models, access, skills, servers, tools != null, synthesis, instructions, gatewayConnection);
         }
@@ -273,7 +282,7 @@ internal static class AutomationHost
         }
 
         public async Task<(ChannelModel Channel, ManagedModel[] Models, ModelConnection Connection)> ConnectAsync(
-            WebSettings config, string? requested, string? model, bool strict, CancellationToken token)
+            WebSettings config, string? requested, string? model, CancellationToken token)
         {
             // Authenticate with the same quota endpoint as the product's automation adapter.
             using var probe = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
@@ -297,11 +306,7 @@ internal static class AutomationHost
             if (shared.Length > 1 && channel.ValueKind == JsonValueKind.Undefined)
                 throw new RequestError("请明确选择一个公共模型渠道。");
             var id = channel.ValueKind == JsonValueKind.Undefined ? "automation" : selected.Name;
-            if (requested != null && requested != id)
-            {
-                if (strict && !string.IsNullOrEmpty(model)) throw new RequestError("评测指定的渠道不能通过公共模型网关执行。");
-                model = null;
-            }
+            if (requested != null && requested != id) model = null;
             if (model?.StartsWith(id + "/", StringComparison.Ordinal) == true) model = model[(id.Length + 1)..];
             if (channel.ValueKind != JsonValueKind.Undefined)
             {

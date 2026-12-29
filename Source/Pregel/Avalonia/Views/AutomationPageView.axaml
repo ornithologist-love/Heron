@@ -716,7 +716,7 @@
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
 <Grid RowDefinitions="Auto,*">
                   <StackPanel Orientation="Horizontal" Spacing="6" Margin="22,14,10,8"><TextBlock Classes="sectionLabel" Text="运行记录" /><TextBlock Classes="meta" Text="近 50 次" /></StackPanel>
-                  <!-- 固定第一项：查看当前任务的完整编排（含隐藏的预检节点，如 校验并修正 P4 环境）。 -->
+                  <!-- 固定第一项：查看当前任务的完整编排（含隐藏的预检节点）。 -->
 
                   <ListBox Grid.Row="1" Classes="flat" ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun, Mode=TwoWay}" IsVisible="{Binding HasRuns}" Margin="10,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>

@@ -83,7 +83,7 @@ if (@($packages.Id | Sort-Object -Unique).Count -ne $packages.Count) {
 $feedPackageIds = @(
     'Heron.AutomationTenants', 'Heron.ClientControls', 'Heron.ClientFramework.Abstractions',
     'Heron.ClientFramework.Desktop', 'Heron.ClientFramework.Desktop.AI', 'Heron.ClientFramework.Packaging', 'Heron.ClientFramework.Plugins', 'Heron.Core',
-    'Heron.Perforce', 'Heron.Pregel', 'Heron.Pregel.Automation', 'Heron.Pregel.Avalonia'
+    'Heron.Pregel', 'Heron.Pregel.Automation', 'Heron.Pregel.Avalonia'
 )
 foreach ($id in $feedPackageIds) {
     if ($id -notin $packages.Id) { throw "Consumer feed package is missing: $id" }

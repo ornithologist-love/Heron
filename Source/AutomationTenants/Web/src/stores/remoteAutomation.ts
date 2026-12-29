@@ -16,7 +16,7 @@ export interface RemoteAutomationTaskEntry {
   targets: { machine: RemoteAutomationMachine; task: RemoteAutomationTask }[]
 }
 
-/** The no-machine target: no build machine or Agent is chosen. Whatever hosts it today (the tenant's
+/** The no-machine target: no execution machine or Agent is chosen. Whatever hosts it today (the tenant's
  * server_machine) is an implementation detail, so the console never names that host as the target. */
 export const AGENTLESS_LABEL = 'Serverless'
 

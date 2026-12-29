@@ -31,8 +31,7 @@ type tenantConfig struct {
 	DefaultPool           string   `json:"default_pool"`
 	ServerMachine         string   `json:"server_machine"`
 	ResourceServerURL     string   `json:"resource_server_url,omitempty"` // Ignored legacy configuration.
-	PoolPackageDirectory  string   `json:"pool_package_directory,omitempty"`
-	// ScriptSourceURL selects this tenant's published catalog (for example an eval question bank);
+	// ScriptSourceURL selects this tenant's published catalog;
 	// empty means the global script_source_url.
 	ScriptSourceURL string            `json:"script_source_url,omitempty"`
 	Pools           []poolConfig      `json:"pools"`
@@ -171,9 +170,6 @@ func loadConfig(filename string) (config, error) {
 				return c, errors.New("server_machine 配置无效")
 			}
 		}
-		if tenant.PoolPackageDirectory != "" && !filepath.IsAbs(tenant.PoolPackageDirectory) {
-			tenant.PoolPackageDirectory = filepath.Join(filepath.Dir(filename), tenant.PoolPackageDirectory)
-		}
 		if tenant.ScriptSourceURL == "" {
 			tenant.ScriptSourceURL = c.ScriptSourceURL
 		} else if !validSourceURL(tenant.ScriptSourceURL) {
@@ -194,7 +190,7 @@ func loadConfig(filename string) (config, error) {
 				return c, fmt.Errorf("租户 %s 机器池 %s 的 max_parallel 已停用；请将容量约束迁入 Pregel MutexRule，并移除该字段或设为 0", tenant.ID, pool.ID)
 			}
 			if pool.PullSubgraphs && (len(pool.MachineNames) == 0 || tenant.ServerMachine == "") {
-				return c, fmt.Errorf("租户 %s 机器池 %s 启用领单需要显式评测机和服务器宿主", tenant.ID, pool.ID)
+				return c, fmt.Errorf("租户 %s 机器池 %s 启用领单时必须指定执行机器和服务器宿主", tenant.ID, pool.ID)
 			}
 			pools[pool.ID] = true
 			if pool.Name == "" {

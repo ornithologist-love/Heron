@@ -125,9 +125,9 @@ func (s *service) workflowIdentity(actor string, request workflowIdentityRequest
 			return nil, assignErr
 		}
 		if !known {
-			return nil, fault(403, "构建机虚拟用户只允许已登记机器提交。")
+			return nil, fault(403, "只有已登记的机器可以使用执行端虚拟用户提交。")
 		}
-		kind, user = "build_machine", "machine:"+strings.ToLower(name)
+		kind, user = "machine", "machine:"+strings.ToLower(name)
 	} else if user == "" {
 		return nil, fault(401, "请登录后上传流程。")
 	}

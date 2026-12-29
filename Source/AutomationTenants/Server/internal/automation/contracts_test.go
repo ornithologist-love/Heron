@@ -460,16 +460,16 @@ func TestEachTenantDeploysOnlyFromItsOwnPublishedLibrary(t *testing.T) {
 			`"scripts":[{"id":"Q1","taskId":"job","tenantId":"` + owner + `","revision":"r1","sha256":"` + strings.Repeat("a", 64) + `"}]}`
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
 	}
-	official, eval := feed("orchard"), feed("meadow")
+	official, otherFeed := feed("orchard"), feed("meadow")
 	defer official.Close()
-	defer eval.Close()
+	defer otherFeed.Close()
 	root := t.TempDir()
 	c := config{Directory: filepath.Join(root, "state"), DefaultTenant: "orchard", Protocol: mockProtocol(), ScriptSourceURL: official.URL + "/normal/catalog.json"}
 	for _, id := range []string{"orchard", "meadow"} {
 		tenant := tenantConfig{ID: id, Admins: []string{"operator"}, Tasks: []TaskDefinition{{ID: "job", Name: "Mock job"}},
 			Pools: []poolConfig{{Pool: Pool{ID: "pool"}, MachineNames: []string{id + "-box"}}}}
 		if id == "meadow" {
-			tenant.ScriptSourceURL = eval.URL + "/other/catalog.json"
+			tenant.ScriptSourceURL = otherFeed.URL + "/other/catalog.json"
 			tenant.ApprovedWorkflowsPath = filepath.Join(root, "published.json")
 			ledger := `{"schema":1,"published":{"approved":{"tenant_id":"meadow","task_id":"job","title":"Mock job","definition_id":"mock-graph"}}}`
 			if err := os.WriteFile(tenant.ApprovedWorkflowsPath, []byte(ledger), 0600); err != nil {
@@ -518,7 +518,7 @@ func TestEachTenantDeploysOnlyFromItsOwnPublishedLibrary(t *testing.T) {
 	}
 	// A library owned by another tenant never resolves, even if a tenant is pointed at it.
 	wrong := c.tenantByID["orchard"]
-	wrong.ScriptSourceURL = eval.URL
+	wrong.ScriptSourceURL = otherFeed.URL
 	if _, err := s.deploymentSource(context.Background(), wrong, "job"); err == nil {
 		t.Fatal("deployed a package owned by another tenant")
 	}

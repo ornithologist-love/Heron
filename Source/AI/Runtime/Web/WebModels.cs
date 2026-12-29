@@ -152,7 +152,7 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
 
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
         Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels,
-        string[]? HistoryCompactionModels);
+        string[]? HistoryCompactionModels, bool UseServerHost = false);
 
     private string[] _titleModels = [];
     private ChannelModel[] _historyModels = [];
@@ -331,8 +331,12 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
             var product = TurnStore.Read<Product>(Path.Combine(folder, "product.json"));
             using var catalog = JsonDocument.Parse(await File.ReadAllBytesAsync(bundled, token));
             var directory = CodeBuddyProvider.ExpandProductCatalog(catalog.RootElement);
-            if (Uri.TryCreate(product?.ProviderCatalogUrl, UriKind.Absolute, out var url) &&
-                url.Scheme is "http" or "https" && url.UserInfo == "" && (source == null || source == url.AbsoluteUri))
+            var url = Uri.TryCreate(product?.ProviderCatalogUrl, UriKind.Absolute, out var catalogUrl) &&
+                catalogUrl.Scheme is "http" or "https" && catalogUrl.UserInfo == "" ? catalogUrl : null;
+            if (source == null && url != null && product?.UseServerHost == true && settings.ServerUrl is { } server)
+                source = new UriBuilder(new Uri(new Uri(server), url.AbsolutePath))
+                    { Port = url.Port, UserName = "", Password = "" }.Uri.AbsoluteUri;
+            if (url != null && (source == null || source == url.AbsoluteUri))
             {
                 source = null;
                 try { directory = CodeBuddyProvider.ExpandProductCatalog(await ProductDirectory(directory, url, token)); }
@@ -365,7 +369,7 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
         {
             try
             {
-                using var doc = await ModelProvider.DirectoryAsync(settings.ProviderCatalogUrl, token);
+                using var doc = await ModelProvider.DirectoryAsync(source, token);
                 AddCatalog(doc.RootElement, null, null);
             }
             catch (Exception error) when (!token.IsCancellationRequested && error is IOException or HttpRequestException or TaskCanceledException
@@ -648,13 +652,13 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
         if (model.RemoteMachine(access))
         {
             if (settings.ModelGatewayUrl != null || access.ModelGrant)
-                throw new InvalidOperationException("此构建机由个人模型网关管理，请选择个人渠道。");
+                throw new InvalidOperationException("当前宿主由个人模型网关管理，请选择个人渠道。");
             return model.Identity!.Connect(model.Provider);
         }
         if (access.SharedMachine && !access.ModelGrant)
         {
             if (model.RemoteOwner(access) is not { } owner)
-                throw new InvalidOperationException("无法确认当前账号与构建机登录一致，请切换到宿主应用后重试。");
+                throw new InvalidOperationException("无法确认当前账号与宿主登录账号一致，请切换到宿主应用后重试。");
             return model.Login!.Connect(model.Provider, owner);
         }
         var grant = request.Headers["x-dsh-model-grant"].ToString();

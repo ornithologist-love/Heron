@@ -142,9 +142,6 @@ func (s *service) putDeployment(state *tenantState, tenant tenantConfig, actor s
 	if previous, found, err := deploymentRetry(state, actor, request); found || err != nil {
 		return previous, err
 	}
-	if request.RegisterGraph && tenant.PoolPackageDirectory == "" {
-		return Deployment{}, fault(400, "此租户尚未配置机器池题包目录。")
-	}
 	machine, ok := state.Machines[strings.ToLower(request.MachineName)]
 	if !ok {
 		return Deployment{}, fault(404, "目标机器尚未接入自动化 Agent。")
@@ -152,6 +149,11 @@ func (s *service) putDeployment(state *tenantState, tenant tenantConfig, actor s
 	assigned, err := s.assignMachine(machine.MachineName, tenant.ID)
 	if err != nil || assigned.PoolID != machine.PoolID {
 		return Deployment{}, fault(409, "目标机器归属已变化，请刷新目录。")
+	}
+	if request.RegisterGraph && !slices.ContainsFunc(tenant.Pools, func(pool poolConfig) bool {
+		return pool.ID == machine.PoolID && pool.allowsSubgraphPull(machine.MachineName)
+	}) {
+		return Deployment{}, fault(400, "仅允许为已列入子图领单池的机器登记图指纹。")
 	}
 	if !slices.Contains(machine.Capabilities, deploymentCapability) {
 		return Deployment{}, fault(409, "目标 Agent 尚不支持云端流程部署，请先升级客户端；无需手动或通过远程会话安装 worker。")

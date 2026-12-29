@@ -57,7 +57,7 @@ func (s *service) inspectRun(ctx context.Context, tenant tenantConfig, request C
 		}
 		return report.Result, nil
 	case <-deadline.Done():
-		return nil, fault(504, "构建机未及时返回参数与流程图，请检查机器连接后重试。")
+		return nil, fault(504, "执行端未及时返回参数与流程图，请检查机器连接后重试。")
 	}
 }
 
@@ -76,7 +76,7 @@ func (s *service) queueInspection(tenant, name string, request CreateRequest) (*
 		return nil, fault(409, "机器归属已变更，请刷新目录。")
 	}
 	if !slices.Contains(machine.Capabilities, "pregel.inspect.v1") {
-		return nil, fault(409, "此机器尚不支持参数与流程图预览，请先更新构建机。")
+		return nil, fault(409, "此机器尚不支持参数与流程图预览，请先更新执行端。")
 	}
 	task := executionTask(machine, request.TaskID, false)
 	if task == nil {

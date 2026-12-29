@@ -403,7 +403,7 @@
         <StackPanel Spacing="14">
           <StackPanel Spacing="4">
             <TextBlock Classes="h2" Text="5 · 按钮" />
-            <TextBlock Classes="note" Text="本节为新规范预览（可悬停、按下、Tab 聚焦）。buttonSuccess 绿色执行按钮在快速启动中改为 Primary；绿色只留给成功状态。" />
+            <TextBlock Classes="note" Text="可悬停、按下或用 Tab 聚焦。主要操作使用 Primary，绿色用于成功状态。" />
           </StackPanel>
 
           <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
@@ -522,16 +522,8 @@
 
             <TextBlock Grid.Row="2" Classes="h3" Text="分组标签" VerticalAlignment="Center" />
             <WrapPanel Grid.Row="2" Grid.Column="1">
-              <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,14,0" VerticalAlignment="Center">
-                <Ellipse Width="8" Height="8" Fill="{DynamicResource CategoryCodeStripeBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="主分支工作区" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource CategoryCodeFgBrush}" />
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,14,0" VerticalAlignment="Center">
-                <Ellipse Width="8" Height="8" Fill="{DynamicResource CategoryArtStripeBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="发布分支工作区" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource CategoryArtFgBrush}" />
-              </StackPanel>
-              <Border Classes="badge neutral" Margin="0,0,8,0"><TextBlock Text="其他分组" FontWeight="Medium" /></Border>
-              <TextBlock Classes="note" VerticalAlignment="Center" Text="类别用 Category* Token：无底色无描边，类别色只上在图标（实际页面为 CodeBlock / DesignIdeas），文字用对应 Fg。不做色条、色块，不用于按钮和状态。无类别含义的分组用 neutral。" TextWrapping="Wrap" MaxWidth="420" />
+              <Border Classes="badge neutral" Margin="0,0,8,0"><TextBlock Text="默认分组" FontWeight="Medium" /></Border>
+              <TextBlock Classes="note" VerticalAlignment="Center" Text="通用分组使用中性标签。业务类别的颜色由页面定义。" />
             </WrapPanel>
 
             <TextBlock Grid.Row="3" Classes="h3" Text="提示条" VerticalAlignment="Top" Margin="0,8,0,0" />

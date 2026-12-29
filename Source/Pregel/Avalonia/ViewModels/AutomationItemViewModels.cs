@@ -917,7 +917,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
     internal bool TrySave()
     {
         if (_ifError.Length > 0) { Error = _ifError; return false; }
-        // 只物化真正的存储默认值（如拉包目录）；「全局设置」的值不写进任务，留空即沿用全局。
+        // 只物化真正的存储默认值；「全局设置」的值不写进任务，留空即沿用全局。
         foreach (var field in Fields.Where(f => f.IsVisible && !f.Field.IsReadOnly && string.IsNullOrWhiteSpace(f.Value) && f.Field.EmptyValue != null))
             field.Value = field.Field.EmptyValue!;
         var task = BuildDraft();

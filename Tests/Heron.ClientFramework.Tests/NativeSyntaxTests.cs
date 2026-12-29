@@ -27,7 +27,7 @@ public sealed class NativeSyntaxTests
         Assert.Null(TextSyntax.LanguageForFence("unknown"));
         Assert.Null(TextSyntax.Highlight(fence, new string('中', 1024 * 1024)));
         Assert.Equal("cpp", TextSyntax.LanguageForPath("Shader.usf"));
-        Assert.Equal("json", TextSyntax.LanguageForPath("ProjectH.uproject"));
+        Assert.Equal("json", TextSyntax.LanguageForPath("Example.uproject"));
         Assert.Equal("SyntaxKeywordBrush", TextSyntax.BrushKey(SyntaxTokenKind.Namespace));
     }
 

@@ -27,7 +27,7 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 
 ## 包组成与仓库约定
 
-- `Source/` 下显式启用 `IsPackable` 的框架项目使用 `Heron.` 包名。示例和 Gallery 不打包。共享属性将 README 和 MIT 许可证放入 NuGet 包，控件与 Perforce 另附第三方声明。
+- `Source/` 下显式启用 `IsPackable` 的框架项目使用 `Heron.` 包名。示例和 Gallery 不打包。共享属性将 README 和 MIT 许可证放入 NuGet 包，控件另附第三方声明。
 - `Heron.ClientFramework.Desktop` 必须包含 WebView2 Core 与许可证，`HeronAI.Facade.dll` 只随 `Heron.ClientFramework.Desktop.AI` 交付。
 - `Heron.ClientControls` 和 `Heron.Pregel.Avalonia` 在打包时按 [Directory.Build.targets](../Directory.Build.targets) 扫描 AXAML 和 XAML，生成 `build/Heron.FontCharacters.txt`。UTF-8 文件每行一个 `U+XXXX`，按码点升序去重，供宿主合并字体子集。
 

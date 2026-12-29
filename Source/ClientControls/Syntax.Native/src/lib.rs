@@ -473,7 +473,7 @@ mod tests {
             ("include/foo.hpp", Some("cpp")),
             ("Shaders/Private/Lighting.usf", Some("cpp")),
             ("Engine/Core/Math.inl", Some("cpp")),
-            ("ProjectH.uproject", Some("json")),
+            ("Example.uproject", Some("json")),
             ("Cargo.lock", Some("toml")),
             ("docs/README.md", Some("markdown")),
             ("Makefile", None),

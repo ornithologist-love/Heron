@@ -14,7 +14,7 @@ internal static partial class AIReleaseCommand
         {
             if (args.Length == 0 || args[0] is "--help" or "help")
             {
-                Console.WriteLine("ai-release plan|build --version <joint-version> --editions user,agent,FL [--distribution bundle] [--node-dir <verified Node directory>] [--notes <text>] [--signing-certificate <thumbprint>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directories, ';' separated>]\nai-release verify --version <joint-version>\n[--output <publication directory>] [--product <stable-product-id>]\nOutputs: dist/releases/<version>/; intermediate payload for joint releases only.");
+                Console.WriteLine("ai-release plan|build --version <joint-version> --editions <id>[,<id>...] [--distribution bundle] [--node-dir <verified Node directory>] [--notes <text>] [--signing-certificate <thumbprint>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directories, ';' separated>]\nai-release verify --version <joint-version>\n[--output <publication directory>] [--product <stable-product-id>]\nOutputs: dist/releases/<version>/; intermediate payload for joint releases only.");
                 return 0;
             }
             var options = new Dictionary<string, string>();
@@ -32,7 +32,7 @@ internal static partial class AIReleaseCommand
             {
                 var editions = options.GetValueOrDefault("--editions")?.Split(',') ?? [];
                 if (editions.Length == 0 || editions.Any(e => !AIRelease.ValidEdition(e)) || editions.Distinct().Count() != editions.Length)
-                    throw new ArgumentException("必须显式指定不重复的 --editions user,agent,FL 目标");
+                    throw new ArgumentException("--editions 必须显式指定有效且不重复的目标版型");
                 if (options.GetValueOrDefault("--distribution", "bundle") != "bundle"
                     || Version.Parse(version.Split('-')[0]) < new Version(2, 3, 0))
                     throw new ArgumentException("仅构建 2.3.0 起的联合发布 AI 载荷，distribution 必须为 bundle。");

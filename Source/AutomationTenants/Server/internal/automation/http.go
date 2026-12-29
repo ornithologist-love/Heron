@@ -316,9 +316,6 @@ func (s *service) route(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 	case strings.HasPrefix(path, agent+"/pool-evidence/") && r.Method == http.MethodPost:
 		parts := strings.Split(strings.TrimPrefix(path, agent+"/pool-evidence/"), "/")
-		if len(parts) == 4 && parts[1] == "packages" {
-			return s.poolPackage(parts[0], r.URL.Query().Get("machine_name"), parts[2], parts[3])
-		}
 		if len(parts) == 2 && parts[1] == "archive" {
 			return s.receivePoolArchive(parts[0], r)
 		}

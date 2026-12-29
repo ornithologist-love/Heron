@@ -28,7 +28,7 @@
         <Setter Property="ContentAlignment" Value="Center" />
     </Style>
 
-    <!-- ===== 共享无卡片工作台原语（对齐自动化 / RDP / 一键下包） ===== -->
+    <!-- ===== 共享无卡片工作台原语 ===== -->
     <Style Selector="Border.workbenchVLine">
         <Setter Property="Width" Value="1" />
         <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
