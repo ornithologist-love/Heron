@@ -124,9 +124,7 @@ public sealed partial class AutomationFlowView : UserControl
             HorizontalContentAlignment = global::Avalonia.Layout.HorizontalAlignment.Stretch,
             VerticalContentAlignment = global::Avalonia.Layout.VerticalAlignment.Stretch,
         }).ToArray();
-        bool plan = steps[0].IsPlan;
-        double height = (plan ? 42 : 54) + (_graph.Nodes.Any(n => n.HasTag) ? 26 : 0);
-        Canvas.SetGraph(controls, _graph.Edges, new Size(228, height));
+        Canvas.SetGraph(controls, _graph.Edges, new Size(236, 52));
         Summary.Text = $"{controls.Length} 个节点 · {_graph.Edges.Count} 条连接";
         RecoveryLegend.IsVisible = _graph.Edges.Any(edge => edge.Conditional);
         UpdateToolbar();

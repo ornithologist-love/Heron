@@ -40,10 +40,18 @@
                 </fi:FluentIcon.IsVisible>
               </fi:FluentIcon>
             </Panel>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+            <Grid Grid.Column="1" VerticalAlignment="Center" RowDefinitions="Auto,Auto">
               <TextBlock Classes="stepTitle" Text="{Binding Title}" />
-              <TextBlock Classes="stepMeta" Text="{Binding MetaLine}" IsVisible="{Binding HasMeta}" />
-            </StackPanel>
+              <DockPanel Grid.Row="1" HorizontalAlignment="Left">
+                <Border DockPanel.Dock="Right" Classes="flowTag" Classes.recovery="{Binding IsRecovery}" Classes.afterMeta="{Binding HasMeta}"
+                        MaxWidth="72" Padding="5,0" CornerRadius="4">
+                  <TextBlock Text="{Binding $parent[ContentControl].Tag}" ToolTip.Tip="{Binding $parent[ContentControl].Tag}"
+                             FontSize="11" LineHeight="16"
+                             TextTrimming="CharacterEllipsis" MaxLines="1" />
+                </Border>
+                <TextBlock Classes="stepMeta" Margin="0,2,0,0" Text="{Binding MetaLine}" IsVisible="{Binding HasMeta}" />
+              </DockPanel>
+            </Grid>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <Button Classes="graphAction retry" IsVisible="{Binding CanRetry}" AutomationProperties.Name="重试"
                       IsEnabled="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution.CanContinue}" ToolTip.ShowOnDisabled="True"
@@ -143,15 +151,9 @@
       </Panel>
     </DataTemplate>
     <DataTemplate x:Key="FlowNodeTemplate" x:DataType="vm:AutomationFlowNode">
-      <Panel>
-        <ContentControl Classes="flowNode" Classes.tagged="{Binding HasTag}" Content="{Binding Step}"
-                        ContentTemplate="{StaticResource GraphStepTemplate}"
-                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-        <Border IsVisible="{Binding HasTag}" Classes="flowTag" Classes.recovery="{Binding Step.IsRecovery}"
-                HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,12,8" Padding="7,1" CornerRadius="4">
-          <TextBlock Classes="textMeta" Text="{Binding Tag}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Tag}" />
-        </Border>
-      </Panel>
+      <ContentControl Classes="flowNode" Classes.tagged="{Binding HasTag}" Tag="{Binding Tag}"
+                      Content="{Binding Step}" ContentTemplate="{StaticResource GraphStepTemplate}"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     </DataTemplate>
   </UserControl.Resources>
   <Grid RowDefinitions="Auto,Auto" RowSpacing="9">

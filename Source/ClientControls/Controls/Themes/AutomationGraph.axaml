@@ -229,25 +229,23 @@
     <Setter Property="Opacity" Value="0.88" />
   </Style>
 
-  <!-- 节点图沿用步骤卡片。阶段标签在卡内，进度条始终贴底。 -->
-  <Style Selector="ContentControl.flowNode Border.graphStep">
-    <Setter Property="Height" Value="NaN" />
-  </Style>
-  <Style Selector="ContentControl.flowNode.tagged Grid.stepHeader">
-    <Setter Property="VerticalAlignment" Value="Top" />
-    <Setter Property="Height" Value="50" />
-  </Style>
-  <Style Selector="ContentControl.flowNode.tagged Border.graphStep.plan Grid.stepHeader">
-    <Setter Property="Height" Value="38" />
-  </Style>
-  <Style Selector="ContentControl.flowNode Border.graphStep:pointerover">
-    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-  </Style>
+  <!-- 节点图把所属阶段放在状态行，和阶段视图共用同一张 52px 步骤卡。 -->
   <Style Selector="Border.flowTag">
+    <Setter Property="Margin" Value="0,2,0,0" />
+    <Setter Property="IsVisible" Value="False" />
     <Setter Property="Background" Value="{DynamicResource NeutralStatusBgBrush}" />
+  </Style>
+  <Style Selector="ContentControl.flowNode.tagged Border.flowTag">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="Border.flowTag.afterMeta">
+    <Setter Property="Margin" Value="6,2,0,0" />
   </Style>
   <Style Selector="Border.flowTag.recovery">
     <Setter Property="Background" Value="{DynamicResource WarningBgBrush}" />
+  </Style>
+  <Style Selector="Border.flowTag TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
   </Style>
   <Style Selector="Border.flowTag.recovery TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource WarningFgBrush}" />

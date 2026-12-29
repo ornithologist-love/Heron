@@ -2,18 +2,14 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using FluentIcons.Avalonia;
 using FluentIcons.Common;
 using Heron.ClientControls.Files;
 using Heron.ClientControls.Graphs;
@@ -30,8 +26,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
 
     private readonly AIRuntime _runtime;
     private readonly AIView _conversation;
-    private readonly NodeGraphCanvas _graph = new() { InitialMinimumZoom = .56, PreserveViewportOnUpdate = true };
-    private readonly Border _graphHost = new();
+    private readonly NodeGraphCanvas _graph = new() { InitialMinimumZoom = .64, PreserveViewportOnUpdate = true };
     private readonly AIOrchestrationStages _stages = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" } };
     private readonly TextBlock _state = GitHistoryLayout.Label("", "FgMetaBrush", 12);
@@ -52,7 +47,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     private readonly TextBox _search = new() { PlaceholderText = "搜索子任务", MinWidth = 0, MinHeight = 26, FontSize = 12, Padding = new Thickness(8, 3) };
     private readonly Button _fit = WorkspaceHeaderTab.Tool(Icon.ArrowFit, "适应编排图");
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
-    private readonly List<(Button Button, FluentIcon Icon, TextBlock Title, TextBlock Status)> _cards = [];
+    private readonly List<AIOrchestrationCard> _cards = [];
     private readonly HashSet<string> _collapsed = new(StringComparer.Ordinal);
     private AIOrchestrationNode[] _nodes = [], _graphNodes = [];
     private AIOrchestrationProjection.Row[] _rows = [];
@@ -69,12 +64,11 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         _conversation = conversation;
         _sessionID = initialSession ?? conversation.DockSessionID;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
-        _graphHost.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgContentBrush"));
-        _graphHost.Child = _graph;
         _detail.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _text.Bind(TextBox.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _text.Bind(TextBox.ForegroundProperty, new DynamicResourceExtension("FgDefaultBrush"));
-        AddNodeCardStyles();
+        var graphStyles = new Uri("avares://Heron.ClientControls/Themes/AutomationGraph.axaml");
+        Styles.Add(new StyleInclude(graphStyles) { Source = graphStyles });
 
         var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新子任务");
         _fit.Click += (_, _) => _graph.Fit();
@@ -121,7 +115,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         SetDock(_state, Dock.Top);
         Children.Add(_state);
         Children.Add(_body);
-        _body.Children.Add(new Grid { Children = { _graphHost, _stages, _list } });
+        _body.Children.Add(new Grid { Children = { _graph, _stages, _list } });
         Grid.SetRow(_splitter, 1);
         Grid.SetRow(_detail, 2);
         _body.Children.Add(_splitter);
@@ -234,7 +228,10 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     private void RenderProjection(bool resetView)
     {
         var projection = AIOrchestrationProjection.Filter(_nodes, _search.Text, _filter, _collapsed);
-        var nodes = projection.Graph;
+        // A phase reflects all its workers, including those hidden by the current filter.
+        var members = _nodes.Where(n => n.Kind == "agent").ToLookup(n => n.ParentID, StringComparer.Ordinal);
+        var nodes = projection.Graph.Select(node => node.Kind == "phase"
+            ? node with { Status = AIOrchestrationStages.PhaseStatus(members[node.ID]) } : node).ToArray();
         var geometryChanged = !SameTopology(_graphNodes, nodes);
         _graphNodes = nodes;
         _stagesDirty |= geometryChanged;
@@ -252,12 +249,12 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
                 {
                     var node = nodes[i];
                     if (node.ParentID is { } parent && indices.TryGetValue(parent, out var from)) edges.Add(new(from, i));
-                    _cards.Add(CreateCard(node));
+                    _cards.Add(new AIOrchestrationCard(node.ID, Select));
                 }
-                _graph.SetGraph(_cards.Select(card => (Control)card.Button).ToArray(), edges, new Size(204, 58));
+                _graph.SetGraph(_cards.Select(card => (Control)card.Frame).ToArray(), edges, new Size(236, 52));
                 if (resetView) _graph.ResetView();
             }
-            for (var i = 0; i < nodes.Length; i++) UpdateCard(nodes[i], _cards[i]);
+            for (var i = 0; i < nodes.Length; i++) _cards[i].Update(nodes[i], KindLabel(nodes[i]));
             if (_mode == ViewMode.Stages) SyncStages();
             if (!_rows.SequenceEqual(projection.Tree))
             {
@@ -281,73 +278,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
             _stages.Rebuild(_nodes, _graphNodes, Select, _resetStageScroll);
             _stagesDirty = _resetStageScroll = false;
         }
-        var members = _nodes.Where(n => n.Kind == "agent").ToLookup(n => n.ParentID, StringComparer.Ordinal);
-        foreach (var node in _graphNodes)
-            _stages.Update(node.Kind == "phase" ? node with { Status = AIOrchestrationStages.PhaseStatus(members[node.ID]) } : node);
-    }
-
-    private (Button Button, FluentIcon Icon, TextBlock Title, TextBlock Status) CreateCard(AIOrchestrationNode node)
-    {
-        var icon = new FluentIcon { Icon = StatusIcon(node), IconSize = IconSize.Size16, VerticalAlignment = VerticalAlignment.Center };
-        var title = Label(node.Title, 12.5, true);
-        var summary = Label(Subtitle(node), 11);
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title, summary } };
-        var layout = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            ColumnSpacing = 8,
-            Children = { icon, text },
-        };
-        Grid.SetColumn(text, 1);
-        var button = new Button
-        {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(10, 6),
-            Classes = { "orchestrationNode" },
-            Content = layout,
-        };
-        button.Click += (_, _) => Select(node.ID);
-        return (button, icon, title, summary);
-    }
-
-    private static void UpdateCard(AIOrchestrationNode node, (Button Button, FluentIcon Icon, TextBlock Title, TextBlock Status) card)
-    {
-        var subtitle = Subtitle(node);
-        if (AutomationProperties.GetName(card.Button) == $"{node.Title} · {subtitle}") return;
-        card.Icon.Icon = StatusIcon(node);
-        card.Title.Text = node.Title;
-        card.Status.Text = subtitle;
-        var brush = StatusBrush(node);
-        if (!Equals(card.Status.Tag, brush))
-        {
-            card.Status.Tag = brush;
-            card.Status[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(brush);
-            card.Icon[!FluentIcon.ForegroundProperty] = new DynamicResourceExtension(brush);
-        }
-        AutomationProperties.SetName(card.Button, $"{node.Title} · {subtitle}");
-        ToolTip.SetTip(card.Button, node.Title);
-    }
-
-    private void AddNodeCardStyles()
-    {
-        var card = new Style(s => s.OfType<Button>().Class("orchestrationNode"));
-        card.Setters.Add(new Setter(TemplatedControl.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush")));
-        card.Setters.Add(new Setter(TemplatedControl.BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush")));
-        card.Setters.Add(new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)));
-        card.Setters.Add(new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)));
-        card.Setters.Add(new Setter(CursorProperty, new Cursor(StandardCursorType.Hand)));
-        Styles.Add(card);
-
-        var hover = new Style(s => s.OfType<Button>().Class("orchestrationNode").Class(":pointerover").Template().OfType<ContentPresenter>());
-        hover.Setters.Add(new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("BgHoverBrush")));
-        hover.Setters.Add(new Setter(ContentPresenter.BorderBrushProperty, new DynamicResourceExtension("BorderStrongBrush")));
-        Styles.Add(hover);
-
-        var pressed = new Style(s => s.OfType<Button>().Class("orchestrationNode").Class(":pressed").Template().OfType<ContentPresenter>());
-        pressed.Setters.Add(new Setter(ContentPresenter.BackgroundProperty, new DynamicResourceExtension("BgPressedBrush")));
-        pressed.Setters.Add(new Setter(ContentPresenter.BorderBrushProperty, new DynamicResourceExtension("BorderStrongBrush")));
-        Styles.Add(pressed);
+        foreach (var node in _graphNodes) _stages.Update(node);
     }
 
     internal static FuncDataTemplate TreeTemplate(Action<string> toggleBranch) =>
@@ -452,19 +383,22 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
             count == 0 ? "本会话还没有子任务。" : HasFilter ? (_matchCount == 0 ? "没有匹配的子任务或编排。" : $"{_matchCount} 项匹配 · 保留上级链路") :
             $"{_nodes.Count(n => n.Kind == "run")} 次编排 · {count} 项子任务 · {_nodes.Count(n => n.Kind == "agent" && n.IsBusy)} 项进行中";
         var hasResults = count > 0 && _graphNodes.Length > 1;
-        _graphHost.IsVisible = hasResults && _mode == ViewMode.Graph;
+        _graph.IsVisible = hasResults && _mode == ViewMode.Graph;
         _stages.IsVisible = hasResults && _mode == ViewMode.Stages;
         _list.IsVisible = hasResults && _mode == ViewMode.Tree;
-        _fit.IsEnabled = _graphHost.IsVisible;
+        _fit.IsEnabled = _graph.IsVisible;
         _search.IsEnabled = _active.IsEnabled = _issues.IsEnabled = _hasSnapshot;
     }
 
-    private static string Subtitle(AIOrchestrationNode node)
-    {
-        var kind = node.Kind switch { "main" => "主会话", "run" => node.Operation switch
+    private static string KindLabel(AIOrchestrationNode node) =>
+        node.Kind switch { "main" => "主会话", "run" => node.Operation switch
         {
             "Spawn" => "派发", "Fanout" => "并行", "GroupChat" => "多轮协作", "Handoff" => "交接", "ContinueAgent" => "续接", _ => "编排",
         }, "phase" => "阶段", _ => "子任务" };
+
+    private static string Subtitle(AIOrchestrationNode node)
+    {
+        var kind = KindLabel(node);
         var status = node.Status switch
         {
             "running" or "approved" => "运行中", "waiting" => "等待中", "completed" => "已完成", "failed" => "失败",
@@ -477,14 +411,6 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     {
         "completed" => "SuccessFgBrush", "running" or "approved" => "InfoFgBrush", "failed" or "rejected" or "denied" => "DangerFgBrush",
         "waiting" or "interrupted" or "cancelled" => "WarningFgBrush", _ => "FgSecondaryBrush",
-    };
-
-    private static Icon StatusIcon(AIOrchestrationNode node) => node.Status switch
-    {
-        "completed" => Icon.CheckmarkCircle, "running" or "approved" => Icon.ArrowSync,
-        "failed" or "rejected" or "denied" => Icon.DismissCircle,
-        "interrupted" or "cancelled" => Icon.RecordStop, "waiting" => Icon.Clock,
-        _ => node.Kind == "main" ? Icon.Chat : Icon.Flowchart,
     };
 
     private static TextBlock Label(string text, double size, bool bold = false) =>

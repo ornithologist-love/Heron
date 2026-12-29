@@ -211,7 +211,7 @@ public class GraphViewport : Decorator
         base.OnPointerCaptureLost(e);
     }
 
-    public override void Render(DrawingContext context)
+    private protected virtual void DrawBackground(DrawingContext context)
     {
         context.FillRectangle(GraphBrush("BgSurfaceSubtleBrush"), new Rect(Bounds.Size));
         double step = 28 * ZoomFactor;
@@ -223,6 +223,11 @@ public class GraphViewport : Decorator
                 for (double y = _offset.Y % step; y < Bounds.Height; y += step)
                     context.DrawEllipse(dot, null, new(x, y), .85, .85);
         }
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        DrawBackground(context);
         using var transform = context.PushTransform(_transform.Matrix);
         DrawGraph(context, new Rect(World(default), World(new Point(Bounds.Width, Bounds.Height))));
     }

@@ -8,7 +8,7 @@ namespace Heron.ClientControls.Graphs;
 public sealed class NodeGraphCanvas : GraphViewport
 {
     private readonly Canvas _layer = new();
-    private readonly List<(GraphEdge Edge, StreamGeometry Curve, Point Start, Point End, bool EnterBottom)> _wires = [];
+    private readonly List<(GraphEdge Edge, StreamGeometry Path, Point End, bool EnterBottom)> _wires = [];
     private Rect[] _boxes = [];
     private int _hover = -1;
     public int SelectedIndex { get; private set; } = -1;
@@ -45,7 +45,7 @@ public sealed class NodeGraphCanvas : GraphViewport
         _layer.Children.Clear();
         _wires.Clear();
         _hover = SelectedIndex = -1;
-        _boxes = LayeredGraphLayout.Arrange(nodes.Count, edges, nodeSize);
+        _boxes = LayeredGraphLayout.Arrange(nodes.Count, edges, nodeSize, columnGap: 40, rowGap: 16);
         bool Bypass(GraphEdge e) => _boxes[e.To].X <= _boxes[e.From].X
             || _boxes[e.To].X > _boxes[e.From].Right + nodeSize.Width;
         bool hasBypass = edges.Any(e => !e.Conditional && Bypass(e));
@@ -68,6 +68,7 @@ public sealed class NodeGraphCanvas : GraphViewport
             bottom = Math.Max(bottom, box.Bottom);
         }
 
+        var crossings = CrossingColumns(edges.Where(e => !e.Conditional && !Bypass(e)));
         int above = 0, below = 0;
         foreach (var edge in edges)
         {
@@ -84,7 +85,10 @@ public sealed class NodeGraphCanvas : GraphViewport
                 : new Point(target.Left, edge.Conditional ? target.Bottom - 14 : target.Center.Y);
             double? lane = edge.Conditional ? bottom + 28 + 9 * (below++ % 3)
                 : Bypass(edge) ? 8 + 9 * (above++ % 3) : null;
-            _wires.Add((edge, GraphConnector.Curve(start, end, lane, exitBottom, enterBottom), start, end, enterBottom));
+            var path = lane != null && !(exitBottom && enterBottom)
+                ? GraphConnector.Curve(start, end, lane, exitBottom, enterBottom)
+                : StepPath(start, end, lane, crossings.Contains(source.X));
+            _wires.Add((edge, path, end, enterBottom));
         }
 
         _layer.Width = right + sideMargin;
@@ -108,28 +112,87 @@ public sealed class NodeGraphCanvas : GraphViewport
         return -1;
     }
 
+    // A shared vertical segment is unambiguous for a fork or a join. If unrelated
+    // branches overlap in the same gap, separate their paths with diagonals.
+    private HashSet<double> CrossingColumns(IEnumerable<GraphEdge> adjacent)
+    {
+        double Top(GraphEdge e) => Math.Min(_boxes[e.From].Center.Y, _boxes[e.To].Center.Y);
+        double Bottom(GraphEdge e) => Math.Max(_boxes[e.From].Center.Y, _boxes[e.To].Center.Y);
+        var result = new HashSet<double>();
+        foreach (var column in adjacent.GroupBy(e => _boxes[e.From].X))
+        {
+            double bottom = double.NegativeInfinity;
+            int from = -1, to = -1;
+            foreach (var edge in column.OrderBy(Top))
+            {
+                if (Top(edge) > bottom) (from, to) = (edge.From, edge.To);
+                if (edge.From != from) from = -1;
+                if (edge.To != to) to = -1;
+                if (from < 0 && to < 0)
+                {
+                    result.Add(column.Key);
+                    break;
+                }
+                bottom = Math.Max(bottom, Bottom(edge));
+            }
+        }
+        return result;
+    }
+
+    private static StreamGeometry StepPath(Point start, Point end, double? bottomLane, bool crossing)
+    {
+        var path = new StreamGeometry();
+        using var context = path.Open();
+        context.BeginFigure(start, false);
+        if (bottomLane is { } y)
+        {
+            context.LineTo(new Point(start.X, y));
+            context.LineTo(new Point(end.X, y));
+        }
+        else if (start.Y != end.Y)
+        {
+            double inset = crossing ? 8 : (end.X - start.X) / 2;
+            context.LineTo(new Point(start.X + inset, start.Y));
+            context.LineTo(new Point(end.X - inset, end.Y));
+        }
+        context.LineTo(end);
+        context.EndFigure(false);
+        return path;
+    }
+
+    private protected override void DrawBackground(DrawingContext context) =>
+        context.FillRectangle(GraphBrush("BgContentBrush"), new Rect(Bounds.Size));
+
     protected override void DrawGraph(DrawingContext context, Rect visible)
     {
         int focus = _hover >= 0 ? _hover : SelectedIndex;
         var accent = GraphBrush("AccentBrush");
-        foreach (var (edge, curve, start, end, enterBottom) in _wires)
-        {
-            if (!visible.Intersects(curve.Bounds.Inflate(12))) continue;
-            bool active = focus == edge.From || focus == edge.To;
-            var brush = edge.Conditional ? GraphBrush("WarningIconBrush") : active ? accent : GraphBrush("TextSecondaryBrush");
-            double thickness = active ? 2.5 : 1.6;
-            using var opacity = context.PushOpacity(active ? 1 : focus >= 0 ? .28 : .85);
-            context.DrawGeometry(null, new Pen(brush, thickness, edge.Conditional ? DashStyle.Dash : null), curve);
-            GraphConnector.Arrow(context, new Pen(brush, thickness), end, enterBottom);
-            context.DrawEllipse(brush, null, start, 3.5, 3.5);
-            context.DrawEllipse(brush, null, end, 3.5, 3.5);
-        }
+        double stroke = Math.Clamp(1 / ZoomFactor, 1, 2);
+        DrawEdges(false);
+        if (focus >= 0) DrawEdges(true);
 
         if (SelectedIndex >= 0)
+            context.DrawRectangle(null, new Pen(accent, 1.5 * stroke), _boxes[SelectedIndex].Inflate(3), 9, 9);
+
+        // Draw highlighted branches last so a shared segment keeps its emphasis.
+        void DrawEdges(bool active)
         {
-            using (context.PushOpacity(.13))
-                context.DrawRectangle(accent, null, _boxes[SelectedIndex].Inflate(5), 10, 10);
-            context.DrawRectangle(null, new Pen(accent, 2), _boxes[SelectedIndex].Inflate(1), 7, 7);
+            double width = active ? stroke * 1.5 : stroke;
+            var normal = new Pen(active ? accent : GraphBrush("BorderStrongBrush"), width);
+            var conditional = new Pen(GraphBrush("WarningIconBrush"), width, DashStyle.Dash);
+            var arrow = new Pen(active ? accent : GraphBrush("NeutralStatusIconBrush"), width);
+            var conditionalArrow = new Pen(conditional.Brush, width);
+            using var opacity = context.PushOpacity(!active && focus >= 0 ? .75 : 1);
+            foreach (var (edge, path, end, enterBottom) in _wires)
+            {
+                if (active != (focus == edge.From || focus == edge.To) || !visible.Intersects(path.Bounds.Inflate(6))) continue;
+                context.DrawGeometry(null, edge.Conditional ? conditional : normal, path);
+                var pen = edge.Conditional ? conditionalArrow : arrow;
+                var back = enterBottom ? new Vector(0, 4) : new Vector(-4, 0);
+                var side = enterBottom ? new Vector(3, 0) : new Vector(0, 3);
+                context.DrawLine(pen, end, end + back + side);
+                context.DrawLine(pen, end, end + back - side);
+            }
         }
     }
 }

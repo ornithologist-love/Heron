@@ -5,11 +5,9 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FluentIcons.Avalonia;
-using FluentIcons.Common;
 using Heron.ClientControls.Graphs;
 
 namespace Heron.ClientFramework.AI;
@@ -17,10 +15,9 @@ namespace Heron.ClientFramework.AI;
 internal sealed class AIOrchestrationStages : ScrollViewer
 {
     internal sealed record LaneItem(string Key, IReadOnlyList<string> DependsOn) : IGraphItem;
-    private sealed record Card(Button Button, TextBlock Title, TextBlock Status, FluentIcon StateIcon, Border Frame);
 
     private readonly StackPanel _root = new() { Spacing = 12, Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Left };
-    private readonly Dictionary<string, Card> _cards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AIOrchestrationCard> _cards = new(StringComparer.Ordinal);
     private string? _selected;
     private int _revision;
     protected override Type StyleKeyOverride => typeof(ScrollViewer);
@@ -31,8 +28,6 @@ internal sealed class AIOrchestrationStages : ScrollViewer
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = _root;
-        var graphStyles = new Uri("avares://Heron.ClientControls/Themes/AutomationGraph.axaml");
-        Styles.Add(new StyleInclude(graphStyles) { Source = graphStyles });
         var selected = new Style(selector => selector.OfType<Button>().Class("subagentDetails").Class("selected").Template().OfType<ContentPresenter>());
         selected.Setters.Add(new Setter(BackgroundProperty, new DynamicResourceExtension("AccentSubtleBrush")));
         selected.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension("BorderSelectedBrush")));
@@ -141,35 +136,12 @@ internal sealed class AIOrchestrationStages : ScrollViewer
         }
     }
 
-    // Direct port of AutomationFlowView's GraphStageTemplate / GraphStepTemplate.
-    // Pregel commands are intentionally replaced by a read-only details action.
-    private Card CreateCard(AIOrchestrationNode node, Action<string> pick, bool stage)
+    private AIOrchestrationCard CreateCard(AIOrchestrationNode node, Action<string> pick, bool stage)
     {
-        var title = new TextBlock { Classes = { stage ? "stageTitle" : "stepTitle" } };
-        var status = new TextBlock { Classes = { stage ? "stageState" : "stepMeta" } };
-        var icon = new FluentIcon { Classes = { "stateIcon" }, IconSize = IconSize.Size16 };
-        var line = new Grid { Margin = new Thickness(12, 0, 8, 0), ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = stage ? 8 : 10, Children = { icon } };
-        var button = new Button
-        {
-            Classes = { "graphAction", "iconOnly", "subagentDetails" },
-            Content = new FluentIcon { Icon = Icon.DocumentText, IconSize = IconSize.Size16 },
-        };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = stage ? 8 : 4, VerticalAlignment = VerticalAlignment.Center };
-        if (stage) actions.Children.Add(status);
-        actions.Children.Add(button);
-        Control caption = stage ? title : new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { title, status } };
-        Grid.SetColumn(caption, 1);
-        Grid.SetColumn(actions, 2);
-        line.Children.Add(caption);
-        line.Children.Add(actions);
-        if (!stage) line.Classes.Add("stepHeader");
-        var frame = new Border { Classes = { stage ? "graphStage" : "graphStep" }, MinWidth = stage ? 236 : 0,
-            Child = stage ? new StackPanel { Children = { new WidthNeutralDecorator { Height = 40, Child = line } } } : line };
-        // Keep the caption clickable without putting another button or hover background around it.
-        caption.PointerPressed += (_, e) => { if (e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) pick(node.ID); };
-        button.Click += (_, _) => pick(node.ID);
-        return _cards[node.ID] = new(button, title, status, icon, frame);
+        var card = new AIOrchestrationCard(node.ID, pick, stage);
+        // In the node graph the viewport handles clicks after distinguishing them from drags.
+        card.Caption.PointerPressed += (_, e) => { if (e.GetCurrentPoint(card.Caption).Properties.IsLeftButtonPressed) pick(node.ID); };
+        return _cards[node.ID] = card;
     }
 
     internal static string? PhaseStatus(IEnumerable<AIOrchestrationNode> members)
@@ -184,32 +156,7 @@ internal sealed class AIOrchestrationStages : ScrollViewer
 
     internal void Update(AIOrchestrationNode node)
     {
-        if (!_cards.TryGetValue(node.ID, out var card)) return;
-        var (state, icon, label) = node.Status switch
-        {
-            "running" or "approved" => ("running", Icon.ArrowSync, "进行中"),
-            "completed" => ("succeeded", Icon.CheckmarkCircle, "已完成"),
-            "failed" => ("failed", Icon.DismissCircle, "失败"),
-            "rejected" or "denied" => ("failed", Icon.DismissCircle, "已拒绝"),
-            "interrupted" or "cancelled" => ("cancelled", Icon.RecordStop, "已中断"),
-            "waiting" => ("pending", Icon.Clock, "等待"),
-            _ => ("pending", Icon.Clock, ""),
-        };
-        var accessibleName = $"查看详情：{node.Title}" + (label.Length == 0 ? "" : $" · {label}");
-        if (AutomationProperties.GetName(card.Button) == accessibleName) return;
-        card.Title.Text = node.Title;
-        card.Status.Text = label;
-        card.Status.IsVisible = label.Length > 0;
-        card.StateIcon.Icon = icon;
-        foreach (var key in new[] { "pending", "running", "succeeded", "failed", "cancelled" })
-        {
-            card.Frame.Classes.Set(key, key == state);
-            card.Status.Classes.Set(key, key == state);
-            card.StateIcon.Classes.Set(key, key == state);
-        }
-        AutomationProperties.SetName(card.Button, accessibleName);
-        ToolTip.SetTip(card.Button, accessibleName);
-        ToolTip.SetTip(card.Title, node.Title);
+        if (_cards.TryGetValue(node.ID, out var card)) card.Update(node);
     }
 
     internal void Select(string? id)
