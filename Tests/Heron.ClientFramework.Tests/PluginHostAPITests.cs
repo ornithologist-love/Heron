@@ -68,6 +68,19 @@ public sealed class PluginHostAPITests
     }
 
     [Fact]
+    public void SharedPreloadLeavesPlatformAssembliesToRuntimeBinding()
+    {
+        using var fixture = new FrameworkTestDirectory();
+        var platform = typeof(object).Assembly;
+        var contract = typeof(IClientPluginModule).Assembly;
+        foreach (var assembly in new[] { platform, contract })
+            File.Copy(assembly.Location, Path.Combine(fixture.Path, Path.GetFileName(assembly.Location)));
+
+        var policy = new PluginHostPolicy("7.2", [platform.GetName().Name!, contract.GetName().Name!], []);
+        Assert.Same(contract, Assert.Single(policy.LoadSharedAssemblies(fixture.Path)));
+    }
+
+    [Fact]
     public async Task CurrentSharedContractsResolveByIdentityAndActivatePluginsCompiledAgainstPreviousVersions()
     {
         var policy = PluginHostPolicy.Read(Path.Combine(AppContext.BaseDirectory, "host-api.json"));

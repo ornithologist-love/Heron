@@ -15,9 +15,14 @@ public sealed class PluginAssemblySession : IDisposable
         IEnumerable<Assembly> sharedAssemblies,
         IEnumerable<string>? compatiblePatchPrefixes = null,
         IReadOnlyDictionary<string, string>? compatibleAssemblyVersions = null)
+        : this(package, sharedAssemblies, compatiblePatchPrefixes, compatibleAssemblyVersions, null) { }
+
+    public PluginAssemblySession(PluginPackage package, IEnumerable<Assembly> sharedAssemblies,
+        IEnumerable<string>? compatiblePatchPrefixes, IReadOnlyDictionary<string, string>? compatibleAssemblyVersions,
+        IReadOnlyDictionary<string, Lazy<Assembly>>? deferredShared)
     {
         _package = package;
-        _context = new PluginLoadContext(package, sharedAssemblies, compatiblePatchPrefixes, compatibleAssemblyVersions);
+        _context = new PluginLoadContext(package, sharedAssemblies, compatiblePatchPrefixes, compatibleAssemblyVersions, deferredShared);
         UnloadReference = new WeakReference(_context);
     }
 
@@ -40,18 +45,23 @@ public sealed class PluginAssemblySession : IDisposable
     internal sealed class PluginLoadContext : AssemblyLoadContext
     {
         private readonly Dictionary<string, Assembly> _shared;
+        private readonly IReadOnlyDictionary<string, Lazy<Assembly>>? _deferredShared;
         private readonly AssemblyDependencyResolver[] _resolvers;
         private readonly string[] _compatiblePatchPrefixes;
         private readonly IReadOnlyDictionary<string, string> _compatibleAssemblyVersions;
         private static readonly HashSet<string> PlatformAssemblies = GetPlatformAssemblies();
 
+        internal static bool IsPlatformAssembly(string name) => PlatformAssemblies.Contains(name);
+
         public PluginLoadContext(
             PluginPackage package,
             IEnumerable<Assembly> shared,
             IEnumerable<string>? compatiblePatchPrefixes,
-            IReadOnlyDictionary<string, string>? compatibleAssemblyVersions) : base(package.Manifest.Id, isCollectible: true)
+            IReadOnlyDictionary<string, string>? compatibleAssemblyVersions,
+            IReadOnlyDictionary<string, Lazy<Assembly>>? deferredShared) : base(package.Manifest.Id, isCollectible: true)
         {
             _shared = shared.Distinct().ToDictionary(a => a.GetName().Name!, StringComparer.OrdinalIgnoreCase);
+            _deferredShared = deferredShared;
             _resolvers = package.Manifest.Modules.Select(m => new AssemblyDependencyResolver(package.ResolveFile(m.Assembly))).ToArray();
             _compatiblePatchPrefixes = compatiblePatchPrefixes?.Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
             _compatibleAssemblyVersions = compatibleAssemblyVersions ?? new Dictionary<string, string>();
@@ -64,14 +74,17 @@ public sealed class PluginAssemblySession : IDisposable
             // host runs 8.0, and deferring to the default context mirrors plain .NET unification.
             // A plugin may carry a newer out-of-band build of a framework library (e.g. a 9.0 package on an 8.0
             // runtime); only then its private copy wins, so the plugin does not wait for a host upgrade.
-            if (PlatformAssemblies.Contains(name.Name!))
+            if (IsPlatformAssembly(name.Name!))
             {
                 if (!PrefersPrivateFramework(name.Version, HostFrameworkVersion(name.Name!))) return null;
                 foreach (var resolver in _resolvers)
                     if (resolver.ResolveAssemblyToPath(name) is { } privateFramework) return LoadFromAssemblyPath(privateFramework);
                 return null;
             }
-            if (_shared.TryGetValue(name.Name!, out var shared))
+            _shared.TryGetValue(name.Name!, out var shared);
+            if (shared == null && _deferredShared?.TryGetValue(name.Name!, out var deferred) == true)
+                shared = deferred.Value;
+            if (shared != null)
             {
                 if (!PluginAssemblyCompatibility.CanShare(name, shared.GetName(), _compatiblePatchPrefixes, _compatibleAssemblyVersions))
                     throw new FileLoadException($"Shared assembly mismatch: requested {name.FullName}, host has {shared.FullName}.");

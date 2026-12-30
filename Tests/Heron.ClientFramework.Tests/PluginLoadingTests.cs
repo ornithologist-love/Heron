@@ -30,6 +30,24 @@ public sealed class PluginLoadingTests
     }
 
     [Fact]
+    [Anchor("Docs/client-framework.md#shared-assembly-compatibility")]
+    public void DeferredSharedContractResolvesOnceAcrossPluginSessions()
+    {
+        var contract = typeof(IProbe).Assembly;
+        var loads = 0;
+        var shared = new Dictionary<string, Lazy<Assembly>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [contract.GetName().Name!] = new(() => { loads++; return contract; })
+        };
+        using var first = new PluginAssemblySession(Package("Managed1"), [], null, null, shared);
+        using var second = new PluginAssemblySession(Package("Managed2"), [], null, null, shared);
+        Assert.Equal(0, loads);
+        Assert.IsAssignableFrom<IProbe>(first.Create<IProbe>("main"));
+        Assert.IsAssignableFrom<IProbe>(second.Create<IProbe>("main"));
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
     public void PrivateDependenciesRemainIsolatedAndStoppingReleasesWorkersAndContexts()
     {
         var references = LoadBoth();

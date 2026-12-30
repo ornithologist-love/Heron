@@ -28,6 +28,7 @@ public sealed record ClientPluginHostOptions
 
     /// <summary>Host assembly whose shared contracts plugins bind to.</summary>
     public string? HostAssemblyPath { get; init; }
+    public IReadOnlySet<string>? DeferredSharedAssemblies { get; init; }
 
     /// <summary>
     ///     When set, the host consumes only the bundled packages filtered for this platform: no user-installed
@@ -171,12 +172,18 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
 
         await progress.ReportAndYieldAsync("正在加载共享运行时程序集…", 0.22);
         var sharedSw = System.Diagnostics.Stopwatch.StartNew();
-        var shared = policy.LoadSharedAssemblies(_options.BaseDirectory, _options.HostAssemblyPath);
+        var deferred = new Dictionary<string, Lazy<System.Reflection.Assembly>>(StringComparer.OrdinalIgnoreCase);
+#if DEBUG
+        var shared = policy.LoadSharedAssemblies(_options.BaseDirectory, _options.HostAssemblyPath, Log, _options.DeferredSharedAssemblies, deferred);
+#else
+        var shared = policy.LoadSharedAssemblies(_options.BaseDirectory, _options.HostAssemblyPath, null, _options.DeferredSharedAssemblies, deferred);
+#endif
         sharedSw.Stop();
         progress?.RecordTiming(new StartupTimingEntry("stage", "shared-assemblies", "加载共享程序集", sharedSw.ElapsedMilliseconds));
 
         _createInstance = package => new ClientPluginInstance(package, shared, _registry,
-            _services(package.Manifest), Log, policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions);
+            _services(package.Manifest), Log, policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions)
+            { DeferredShared = deferred };
         _runtime = new PluginLifecycle(resolution, FactoryFor(packages), _disabled);
 
         var startupPlugins = resolution.LoadOrder

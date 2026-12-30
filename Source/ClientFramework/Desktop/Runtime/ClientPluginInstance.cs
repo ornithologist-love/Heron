@@ -12,6 +12,7 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
 {
     private readonly PluginPackage _package;
     private readonly Assembly[] _shared;
+    internal IReadOnlyDictionary<string, Lazy<Assembly>>? DeferredShared { get; init; }
     private readonly string[] _compatiblePatchPrefixes;
     private readonly IReadOnlyDictionary<string, string>? _compatibleAssemblyVersions;
     private readonly ClientPluginRegistry _registry;
@@ -44,7 +45,7 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_assembly != null) throw new InvalidOperationException("Instance already started.");
-        _assembly = new PluginAssemblySession(_package, _shared, _compatiblePatchPrefixes, _compatibleAssemblyVersions);
+        _assembly = new PluginAssemblySession(_package, _shared, _compatiblePatchPrefixes, _compatibleAssemblyVersions, DeferredShared);
         var services = new ServiceCollection();
         // Every plugin gets its own ILogger<T> wired into the same host-wide Serilog pipeline
         // (bounded file segments for the process session, see ClientLogging.Initialize in
