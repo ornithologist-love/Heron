@@ -56,6 +56,23 @@ public sealed class HostMemoryBudgetTests
     }
 
     [Fact]
+    public async Task DelayedReleaseBelowBudgetResetsGrowthBaseline()
+    {
+        ulong commit = 2000;
+        var count = 0;
+        using var budget = New(new Clock(), () => commit, () => count++);
+        await budget.CheckAsync();
+        commit = Options.PrivateCommitBytes - 1;
+        await budget.CheckAsync();
+        commit += Options.GrowthBytes - 1;
+        await budget.CheckAsync();
+        Assert.Equal(1, count);
+        commit++;
+        await budget.CheckAsync();
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
     public async Task GrowthIsMeasuredAgainstPostCollectionPrivateCommit()
     {
         var clock = new Clock();

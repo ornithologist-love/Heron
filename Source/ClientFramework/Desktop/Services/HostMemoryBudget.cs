@@ -110,6 +110,9 @@ public sealed class HostMemoryBudget : IDisposable
     internal async ValueTask<TimeSpan> CheckAsync(CancellationToken token = default)
     {
         if (_read() is not { } before) return _options.SampleInterval;
+        // Native buffers can be released after GC returns. Once below budget,
+        // measure new growth from the lower sample, not the startup peak.
+        if (before < _options.PrivateCommitBytes && before < _after) _after = before;
         var now = _clock.GetTimestamp();
         if (before < _options.PrivateCommitBytes || (_lastCollection is { } last &&
             _clock.GetElapsedTime(last, now) < _options.Cooldown &&
