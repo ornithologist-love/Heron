@@ -11,7 +11,7 @@ namespace Heron.ClientFramework.Tests;
 [Anchor("Docs/client-framework.md")]
 public sealed class PluginHostStartupTests : IDisposable
 {
-    private const string HostApi = "1";
+    private const string HostAPI = "1";
     private static readonly JsonSerializerOptions ManifestJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private readonly string _root = Path.Combine(Path.GetTempPath(), "heron-plugin-host-tests", Guid.NewGuid().ToString("N"));
     private readonly PluginVersionStore _store;
@@ -28,7 +28,7 @@ public sealed class PluginHostStartupTests : IDisposable
     }
 
     private static PluginManifest Manifest(string id, string version) =>
-        new() { Id = id, Version = version, HostApi = HostApi, Modules = [new("Main", "main.dll", "Main")] };
+        new() { Id = id, Version = version, HostAPI = HostAPI, Modules = [new("Main", "main.dll", "Main")] };
 
     private PluginPackage Bundled(string id, string version)
     {
@@ -55,7 +55,7 @@ public sealed class PluginHostStartupTests : IDisposable
 
     private void Activate(params PluginPackage[] packages)
     {
-        _store.Stage(new PluginEditionLock("full", HostApi,
+        _store.Stage(new PluginEditionLock("full", HostAPI,
             packages.Select(p => new PluginLockEntry(p.Manifest.Id, p.Manifest.Version)).ToArray()), packages);
         _store.BeginStartup();
         _store.MarkHealthy();
@@ -76,7 +76,7 @@ public sealed class PluginHostStartupTests : IDisposable
         if (!installed) Directory.Delete(Path.Combine(_root, "store", "versions"), true);
 
         var edition = new PluginEdition("full", ["sample"]) { PlatformAllowList = ["Win64", "Mac"] };
-        var selection = ClientPluginHostCore.SelectStartup([bundled], edition, _store, HostApi,
+        var selection = ClientPluginHostCore.SelectStartup([bundled], edition, _store, HostAPI,
             bundledOnlyPlatform, followShippedEdition: false, new ClientPluginHostText { RecoveredPrefix = "recovered: " });
         Assert.Equal(expected, Assert.Single(Selected(selection)));
         Assert.Equal(installed, _store.ReadState().HasActive);
@@ -91,7 +91,7 @@ public sealed class PluginHostStartupTests : IDisposable
         var bundled = Bundled("sample", "1.2.0");
         Activate(await InstallAsync("sample", "1.0.0"), await InstallAsync("extra", "1.0.0"));
         var selection = ClientPluginHostCore.SelectStartup([bundled], new PluginEdition("full", ["sample"]),
-            _store, HostApi, bundledOnlyPlatform: null, followShippedEdition: follow);
+            _store, HostAPI, bundledOnlyPlatform: null, followShippedEdition: follow);
         string[] expected = follow ? ["sample@1.2.0"] : ["extra@1.0.0", "sample@1.0.0"];
         Assert.Equal(expected, Selected(selection));
     }
@@ -107,7 +107,7 @@ public sealed class PluginHostStartupTests : IDisposable
         AssembleFixtures(stock, unselected);
         var oldStore = new PluginVersionStore(Path.Combine(_root, "user", "full"));
         var legacyArchive = WriteArchive(stock with { Version = "9.0.0" });
-        await oldStore.InstallAndStageAsync([new(legacyArchive, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(legacyArchive))))], [], HostApi);
+        await oldStore.InstallAndStageAsync([new(legacyArchive, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(legacyArchive))))], [], HostAPI);
         oldStore.BeginStartup();
         oldStore.MarkHealthy();
 
@@ -175,7 +175,7 @@ public sealed class PluginHostStartupTests : IDisposable
     private string AppDirectory => Path.Combine(_root, "app");
     private static PluginManifest LocalFixture(string id, string version) => new()
     {
-        Id = id, Version = version, HostApi = HostApi,
+        Id = id, Version = version, HostAPI = HostAPI,
         Modules = [new("Main", "main.dll", "Main", Load: "on_demand")],
     };
 
@@ -190,7 +190,7 @@ public sealed class PluginHostStartupTests : IDisposable
         }
         var edition = new PluginEdition("full", [primary.Id]) { TargetPlatform = "Win64" };
         File.WriteAllText(Path.Combine(AppDirectory, "edition.json"), edition.ToJson());
-        var policy = new PluginHostPolicy(HostApi, [], []);
+        var policy = new PluginHostPolicy(HostAPI, [], []);
         File.WriteAllText(Path.Combine(AppDirectory, "host-api.json"), JsonSerializer.Serialize(policy, ManifestJson));
     }
 

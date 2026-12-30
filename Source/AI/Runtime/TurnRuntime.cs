@@ -46,7 +46,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         await using var connections = _mcp;
         var external = browser as BrowserRun;
         if (external?.External != true && direct?.NoTools != true && (direct?.MCP ?? web?.Servers) is { Length: > 0 } servers)
-            await connections.ConnectAsync(servers, token, direct?.PersistentMcp,
+            await connections.ConnectAsync(servers, token, direct?.PersistentMCP,
                 external is { LocalAgents: true } && direct is { Interactive: true, Scheduled: false } ? direct.Workspace : null);
         var owner = store.Previous.Owner;
         var leader = _catalog.Roles[owner];

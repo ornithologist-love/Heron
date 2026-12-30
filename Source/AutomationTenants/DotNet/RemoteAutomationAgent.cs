@@ -20,7 +20,7 @@ namespace Heron.AutomationTenants;
 public sealed partial class RemoteAutomationAgent(AutomationHost automation, RemoteAutomationAgentSettings settings,
     RemoteAutomationEnvironment environment)
 {
-    private const string MissingCliMessage = "当前安装缺少 CLI，请更新执行端。";
+    private const string MissingCLIMessage = "当前安装缺少 CLI，请更新执行端。";
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -132,7 +132,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
 
     private RemoteAutomationTask[] Catalog(IReadOnlyList<AutomationTaskRegistration> tasks)
     {
-        var cliAvailable = File.Exists(settings.CliExecutablePath);
+        var cliAvailable = File.Exists(settings.CLIExecutablePath);
         foreach (var id in _catalogGraphs.Keys.Except(tasks.Select(view => view.Task.Id)).ToArray())
             _catalogGraphs.Remove(id);
         var saved = tasks.Select(view => (view, path: automation.Scripts.SavedScriptPath(view.Task.TemplateId)))
@@ -141,7 +141,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
                 var task = item.view.Task;
                 var graph = DescribeCatalogGraph(item.view, item.path);
                 var reason = item.path == null ? "原生任务可查看流程和执行进度，当前仅 CSX 任务支持远程调用。"
-                    : !cliAvailable ? MissingCliMessage
+                    : !cliAvailable ? MissingCLIMessage
                     : !File.Exists(item.path) && !_officialScripts.IsPublished(task.Id) ? "本机任务脚本不存在。"
                     : !task.ManualEnabled ? "任务未启用手动触发。"
                     : task.TriggerConfigurationError ?? _officialScripts.Conflict(task) ?? "";
@@ -160,7 +160,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             {
                 Id = RemoteAutomationOfficialScripts.TaskId(entry), Name = entry.Title, DefinitionId = entry.Id,
                 ScriptRevision = entry.Revision + ":shared:" + entry.SharedRevision,
-                CanRun = cliAvailable, UnavailableReason = cliAvailable ? "" : MissingCliMessage
+                CanRun = cliAvailable, UnavailableReason = cliAvailable ? "" : MissingCLIMessage
             });
         // Until this server confirms its registry, publish neither local inputs
         // nor names. The first empty poll obtains the authoritative catalog.
@@ -699,7 +699,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
         var parameters = Path.Combine(directory, "parameters.json");
         File.WriteAllText(parameters, JsonSerializer.Serialize(request.Parameters, Json));
         var instance = environment.ClientInstance();
-        var start = new ProcessStartInfo(settings.CliExecutablePath)
+        var start = new ProcessStartInfo(settings.CLIExecutablePath)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory
         };
@@ -709,7 +709,7 @@ public sealed partial class RemoteAutomationAgent(AutomationHost automation, Rem
             start.Environment[AutomationRemoteSource.RunSourceVariable] = JsonSerializer.Serialize(pin, AutomationRemoteSource.Json);
         if (request.ResourceCoordinationEnabled && request.TenantId is { Length: > 0 } tenant)
             start.Environment[RemotePregelResourceCoordinator.TenantVariable] = tenant;
-        foreach (var argument in settings.CliArguments) start.ArgumentList.Add(argument);
+        foreach (var argument in settings.CLIArguments) start.ArgumentList.Add(argument);
         foreach (var argument in new[] { "graph", "run", "--task", request.TaskId,
                      "--remote-request", request.Id, "--remote-parameters-file", parameters,
                      "--remote-output-file", Path.Combine(directory, "launch.log"), "--yes", "--client-instance", instance })

@@ -1,14 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <PackageId>Heron.Pregel.Cli</PackageId>
-    <AssemblyName>Heron.Pregel.Cli</AssemblyName>
-    <RootNamespace>Heron.Pregel.Cli</RootNamespace>
+    <PackageId>Heron.Pregel.CLI</PackageId>
+    <AssemblyName>Heron.Pregel.CLI</AssemblyName>
+    <RootNamespace>Heron.Pregel.CLI</RootNamespace>
     <IsPackable>true</IsPackable>
-    <Description>Reusable durable graph execution: Pregel.Cli.</Description>
+    <Description>Reusable durable graph execution: Pregel.CLI.</Description>
     <OutputType>Exe</OutputType>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>heron-pregel</ToolCommandName>
-    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Pregel.Cli/</BaseOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Pregel.CLI/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Automation/Heron.Pregel.Automation.csproj" />

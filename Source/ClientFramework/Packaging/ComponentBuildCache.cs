@@ -4,7 +4,7 @@ namespace Heron.ClientFramework.Plugins;
 
 public static class ComponentBuildCache
 {
-    private static readonly Lazy<string> SdkVersion = new(() =>
+    private static readonly Lazy<string> SDKVersion = new(() =>
     {
         using var process = Process.Start(new ProcessStartInfo("dotnet", "--version")
             { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })
@@ -19,7 +19,7 @@ public static class ComponentBuildCache
         IEnumerable<string> outputs, string options, Func<Task> build)
     {
         var directories = outputs.Select(Path.GetFullPath).ToArray();
-        var context = options + ":sdk=" + SdkVersion.Value;
+        var context = options + ":sdk=" + SDKVersion.Value;
         var input = Hash(inputs, context);
         string OutputDigest() => Hash(directories.SelectMany(directory =>
             Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)), "output");

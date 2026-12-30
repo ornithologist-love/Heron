@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Source/Pregel/Core/**, Source/Pregel/Automation/**, Source/Pregel/Cli/**]
+covers: [Source/Pregel/Core/**, Source/Pregel/Automation/**, Source/Pregel/CLI/**]
 ---
 
 # Heron Pregel 自动化框架
@@ -13,7 +13,7 @@ covers: [Source/Pregel/Core/**, Source/Pregel/Automation/**, Source/Pregel/Cli/*
 | [AutomationTenants](automation-tenants.md) | Worker、跨机派发和分布式资源协调 |
 | [AI 编排](#agent-编排工具) | 公共 AI 依赖 Pregel，用运行时子图实现委派。图内核不依赖 AI 或 UI |
 
-独立 CLI `heron-pregel` 输出到 `Binaries/Heron/Pregel.Cli/`，也可安装为 .NET 工具。数据根按 `--home`、`HERON_PREGEL_HOME`、`~/.heron-pregel` 依次选择。`apply` 只保存任务，`run` 执行，`serve` 常驻并触发计划。见[命令行操作](../Skills/heron-pregel/references/operations.md)。
+独立 CLI `heron-pregel` 输出到 `Binaries/Heron/Pregel.CLI/`，也可安装为 .NET 工具。数据根按 `--home`、`HERON_PREGEL_HOME`、`~/.heron-pregel` 依次选择。`apply` 只保存任务，`run` 执行，`serve` 常驻并触发计划。见[命令行操作](../Skills/heron-pregel/references/operations.md)。
 
 ## 身份与宿主边界
 

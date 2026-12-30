@@ -5,7 +5,7 @@ using System.Runtime.Loader;
 namespace Heron.ClientFramework.Plugins;
 
 public sealed record PluginHostPolicy(
-    string HostApi,
+    string HostAPI,
     string[] SharedAssemblies,
     string[] SharedPrefixes,
     string[]? CompatiblePatchPrefixes = null,
@@ -18,7 +18,7 @@ public sealed record PluginHostPolicy(
         var policy = JsonSerializer.Deserialize<PluginHostPolicy>(File.ReadAllText(path),
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })
             ?? throw new InvalidDataException("Host plugin policy is null.");
-        PluginHostApiVersion.Parse(policy.HostApi);
+        PluginHostAPIVersion.Parse(policy.HostAPI);
         return policy;
     }
     public Assembly[] LoadSharedAssemblies(string directory) => LoadSharedAssemblies(directory, null);

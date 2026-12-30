@@ -11,13 +11,13 @@ public static class PluginEditionAssemblyCache
         IEnumerable<PluginPackage> packages,
         string destination,
         IPluginFileFilter? fileFilter = null,
-        string hostApi = "1")
+        string hostAPI = "1")
     {
         var root = Path.GetFullPath(destination);
-        var plan = new PluginAssemblyPlan(edition, packages, hostApi);
+        var plan = new PluginAssemblyPlan(edition, packages, hostAPI);
         var locked = plan.Lock;
         var stampPath = Path.Combine(root, ".plugin-assembly.fingerprint");
-        var input = InputDigest(edition, plan.Selected, root, fileFilter, hostApi);
+        var input = InputDigest(edition, plan.Selected, root, fileFilter, hostAPI);
         if (Matches(stampPath, input, () => OutputDigest(root)))
         {
             foreach (var file in new[] { stampPath, Path.Combine(root, "edition.json"), Path.Combine(root, "plugins.lock.json") })
@@ -31,10 +31,10 @@ public static class PluginEditionAssemblyCache
         return locked;
     }
 
-    private static string InputDigest(PluginEdition edition, IReadOnlyList<PluginPackage> packages, string hostRoot, IPluginFileFilter? fileFilter, string hostApi)
+    private static string InputDigest(PluginEdition edition, IReadOnlyList<PluginPackage> packages, string hostRoot, IPluginFileFilter? fileFilter, string hostAPI)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendText(hash, "plugin-assembly-v5:" + PluginHostApiVersion.Parse(hostApi) + ":" + fileFilter?.Fingerprint);
+        AppendText(hash, "plugin-assembly-v5:" + PluginHostAPIVersion.Parse(hostAPI) + ":" + fileFilter?.Fingerprint);
         AppendText(hash, edition.ToJson());
         AppendFile(hash, "assembler", typeof(PluginEditionAssembler).Assembly.Location);
         AppendFile(hash, "resolver", typeof(PluginAssemblyCompatibility).Assembly.Location);

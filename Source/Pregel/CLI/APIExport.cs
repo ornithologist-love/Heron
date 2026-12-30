@@ -4,9 +4,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace Heron.Pregel.Cli;
+namespace Heron.Pregel.CLI;
 
-internal static partial class ApiExport
+internal static partial class APIExport
 {
     private sealed record Section(string Title, string Directory, string[] Types);
 
@@ -45,7 +45,7 @@ internal static partial class ApiExport
     {
         var wanted = names.ToHashSet(StringComparer.Ordinal);
         var parts = new List<TypePart>();
-        var assembly = typeof(ApiExport).Assembly;
+        var assembly = typeof(APIExport).Assembly;
         var prefix = $"api/{directory}/";
         foreach (var resource in assembly.GetManifestResourceNames().Where(name => name.Replace('\\', '/').StartsWith(prefix, StringComparison.Ordinal)).OrderBy(name => name, StringComparer.Ordinal))
         {

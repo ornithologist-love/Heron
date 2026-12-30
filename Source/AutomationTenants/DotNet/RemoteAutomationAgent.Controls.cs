@@ -126,19 +126,19 @@ public sealed partial class RemoteAutomationAgent
 
     private void StartReview(RemoteAutomationControl request, AutomationReviewDecision decision, Delivery delivery)
     {
-        if (!File.Exists(settings.CliExecutablePath)) throw new FileNotFoundException(MissingCliMessage);
+        if (!File.Exists(settings.CLIExecutablePath)) throw new FileNotFoundException(MissingCLIMessage);
         var directory = RequestDirectory(request.Id);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "review.json");
         File.WriteAllText(path, JsonSerializer.Serialize(decision, Json));
         var instance = environment.ClientInstance();
-        var start = new ProcessStartInfo(settings.CliExecutablePath)
+        var start = new ProcessStartInfo(settings.CLIExecutablePath)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory
         };
         if (request.TenantId is { Length: > 0 } tenant)
             start.Environment[RemotePregelResourceCoordinator.TenantVariable] = tenant;
-        foreach (var argument in settings.CliArguments) start.ArgumentList.Add(argument);
+        foreach (var argument in settings.CLIArguments) start.ArgumentList.Add(argument);
         foreach (var argument in new[] { "graph", "review", "--task", request.TaskId, "--run", request.LocalRunId,
                      "--review-file", path, "--remote-output-file", Path.Combine(directory, "launch.log"),
                      "--yes", "--client-instance", instance }) start.ArgumentList.Add(argument);

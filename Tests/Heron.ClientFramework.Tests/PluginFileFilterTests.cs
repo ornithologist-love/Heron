@@ -13,7 +13,7 @@ public sealed class PluginFileFilterTests
 {
     [Fact]
     [Anchor("Docs/client-framework.md#host-interface-identity")]
-    public void AssemblyCacheTracksFileFilterAndHostApiWithoutReusingStaleLocks()
+    public void AssemblyCacheTracksFileFilterAndHostAPIWithoutReusingStaleLocks()
     {
         var root = Path.Combine(Path.GetTempPath(), "heron-file-filter-" + Guid.NewGuid().ToString("N"));
         var source = Path.Combine(root, "package");
@@ -55,13 +55,13 @@ public sealed class PluginFileFilterTests
             var json = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
             var lockPath = Path.Combine(output, "plugins.lock.json");
             PluginEditionLock ReadLock() => JsonSerializer.Deserialize<PluginEditionLock>(File.ReadAllText(lockPath), json)!;
-            var previous = ReadLock() with { HostApi = "1" };
+            var previous = ReadLock() with { HostAPI = "1" };
             var legacy = JsonSerializer.Deserialize<PluginEditionLock>(JsonSerializer.Serialize(previous, json), json)!;
-            Assert.True(PluginHostApiVersion.Parse("1.2").Supports(PluginHostApiVersion.Parse(legacy.HostApi)));
+            Assert.True(PluginHostAPIVersion.Parse("1.2").Supports(PluginHostAPIVersion.Parse(legacy.HostAPI)));
             var current = PluginEditionAssemblyCache.Assemble(edition, [package], output,
                 PlatformRuntimeFileFilter.ForPlatform("Linux"), "1.2");
-            Assert.Equal("1.2", current.HostApi);
-            Assert.Equal(current.HostApi, ReadLock().HostApi);
+            Assert.Equal("1.2", current.HostAPI);
+            Assert.Equal(current.HostAPI, ReadLock().HostAPI);
             Assert.NotEqual(linux, File.ReadAllText(stampPath));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }

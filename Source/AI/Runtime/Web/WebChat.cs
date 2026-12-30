@@ -756,7 +756,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 turn.ReadOnly, document.Workspace, null, servers, window, output)
             {
                 Jobs = turn.Jobs ? _jobs ??= new ShellJobs(document.Workspace) : null,
-                PersistentMcp = settings.PersistentMcp, AdditionalRoots = members,
+                PersistentMCP = settings.PersistentMCP, AdditionalRoots = members,
                 Scheduled = turn.Scheduled, UnattendedChildren = turn.Scheduled, PluginRoles = settings.Plugins.RoleFiles,
                 ExtraSkills = turn.PersonalSkills ? settings.LocalSkillRoots : settings.SkillRoots,
                 FullAccess = turn.FullAccess, ReasoningEffort = document.Effort, ExplicitOffEffort = item.ExplicitOffEffort

@@ -17,7 +17,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel", "Source\Preg
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Automation", "Source\Pregel\Automation\Heron.Pregel.Automation.csproj", "{C82C8598-1A6E-405C-8AC4-332B1F7ED0E1}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.Cli", "Source\Pregel\Cli\Heron.Pregel.Cli.csproj", "{9A115AD2-CCF8-45B1-BCDF-1283561BF66D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.Pregel.CLI", "Source\Pregel\CLI\Heron.Pregel.CLI.csproj", "{9A115AD2-CCF8-45B1-BCDF-1283561BF66D}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject

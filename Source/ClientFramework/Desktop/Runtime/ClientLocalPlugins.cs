@@ -4,9 +4,9 @@ using Heron.ClientFramework.Plugins;
 namespace Heron.ClientFramework.Runtime;
 
 internal sealed class ClientLocalPlugins(PluginVersionStore store, ClientPluginStartupSelection bundled,
-    IEnumerable<string> bundledIds, string hostApi, ClientPluginHostText text)
+    IEnumerable<string> bundledIds, string hostAPI, ClientPluginHostText text)
 {
-    private readonly LocalPluginCatalog _catalog = new(store, bundled.Packages, bundled.Resolution, hostApi, bundledIds);
+    private readonly LocalPluginCatalog _catalog = new(store, bundled.Packages, bundled.Resolution, hostAPI, bundledIds);
 
     public bool HasTrial { get; private set; }
 

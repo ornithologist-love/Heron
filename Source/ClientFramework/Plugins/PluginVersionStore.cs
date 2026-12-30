@@ -153,14 +153,14 @@ public sealed class PluginVersionStore
     private void StageCore(PluginEditionLock desired, IEnumerable<PluginPackage> available)
     {
         var packages = Select(desired.Plugins, available);
-        PluginDependencyGraph.Resolve(packages.Select(p => p.Manifest), desired.Plugins.Select(p => p.Id), desired.HostApi);
+        PluginDependencyGraph.Resolve(packages.Select(p => p.Manifest), desired.Plugins.Select(p => p.Id), desired.HostAPI);
         var state = ReadState();
         if (state.Booting || state.Pending != null) throw new InvalidOperationException("A plugin activation is already pending.");
         WriteState(state with { Pending = desired.Plugins });
     }
 
     public async Task InstallAndStageAsync(IReadOnlyList<PluginArchiveSource> archives,
-        IReadOnlyList<PluginPackage> current, string hostApi, CancellationToken token = default)
+        IReadOnlyList<PluginPackage> current, string hostAPI, CancellationToken token = default)
     {
         using var updateLock = AcquireUpdateLock();
         var state = ReadState();
@@ -178,7 +178,7 @@ public sealed class PluginVersionStore
         var desired = current.Where(p => !replacements.ContainsKey(p.Manifest.Id)).Concat(replacements.Values).ToArray();
         var edition = new PluginEdition("custom", desired.Select(p => p.Manifest.Id).ToArray());
         token.ThrowIfCancellationRequested();
-        StageCore(PluginEditionLock.Resolve(edition, desired, hostApi), desired);
+        StageCore(PluginEditionLock.Resolve(edition, desired, hostAPI), desired);
     }
 
     /// <summary>Called before loading code. An interrupted trial falls back to the last healthy group.</summary>

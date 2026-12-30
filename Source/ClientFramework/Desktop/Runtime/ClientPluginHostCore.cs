@@ -83,7 +83,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
 
     /// <summary>The edition read at startup; null until the bundled packages were found.</summary>
     public PluginEdition? Edition { get; private set; }
-    public string HostApi { get; private set; } = "";
+    public string HostAPI { get; private set; } = "";
     public string? Error { get; private set; }
     public string? RecoveryMessage { get; private set; }
 
@@ -144,16 +144,16 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         Edition = edition;
         _store = new PluginVersionStore(Path.Combine(_options.PluginsRoot, edition.Name));
         var policy = PluginHostPolicy.Read(Path.Combine(_options.BaseDirectory, "host-api.json"));
-        HostApi = policy.HostApi;
+        HostAPI = policy.HostAPI;
         var bundledPlatform = _options.AllowLocalPlugins
             ? _options.BundledOnlyPlatform ?? edition.TargetPlatform ?? PluginEdition.CurrentPlatform
             : _options.BundledOnlyPlatform;
-        var selection = SelectStartup(builtin, edition, _store, policy.HostApi, bundledPlatform,
+        var selection = SelectStartup(builtin, edition, _store, policy.HostAPI, bundledPlatform,
             !_options.AllowLocalPlugins && _options.FollowShippedEdition(), _options.Text);
         if (_options.AllowLocalPlugins)
         {
             _localStore = new PluginVersionStore(Path.Combine(_options.PluginsRoot, edition.Name, "local"));
-            _localPlugins = new ClientLocalPlugins(_localStore, selection, builtin.Select(package => package.Manifest.Id), policy.HostApi, _options.Text);
+            _localPlugins = new ClientLocalPlugins(_localStore, selection, builtin.Select(package => package.Manifest.Id), policy.HostAPI, _options.Text);
             selection = _localPlugins.SelectStartup();
         }
         var packages = selection.Packages;
@@ -234,13 +234,13 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     ///     packages. An override that cannot be resolved resets the store to the bundled packages and is reported.
     /// </summary>
     public static ClientPluginStartupSelection SelectStartup(IReadOnlyList<PluginPackage> bundled, PluginEdition edition,
-        PluginVersionStore store, string hostApi, string? bundledOnlyPlatform, bool followShippedEdition,
+        PluginVersionStore store, string hostAPI, string? bundledOnlyPlatform, bool followShippedEdition,
         ClientPluginHostText? text = null)
     {
         text ??= new();
         var builtin = bundled.ToArray();
         var editionPluginIds = followShippedEdition
-            ? edition.Resolve(builtin.Select(p => p.Manifest), hostApi).LoadOrder
+            ? edition.Resolve(builtin.Select(p => p.Manifest), hostAPI).LoadOrder
                 .Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : null;
         if (editionPluginIds != null)
@@ -248,7 +248,7 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         try
         {
             if (bundledOnlyPlatform != null)
-                return new(builtin, edition.ForPlatform(bundledOnlyPlatform).Resolve(builtin.Select(p => p.Manifest), hostApi), null);
+                return new(builtin, edition.ForPlatform(bundledOnlyPlatform).Resolve(builtin.Select(p => p.Manifest), hostAPI), null);
 
             var pinned = store.BeginStartup();
             if (editionPluginIds != null)
@@ -266,13 +266,13 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
                 .GroupBy(p => (p.Manifest.Id, p.Manifest.Version)).Select(g => g.First()).ToArray();
             var packages = state.HasActive || state.Booting ? PluginVersionStore.Select(pinned, available) : builtin;
             var roots = state.HasActive || state.Booting ? pinned.Select(p => p.Id) : edition.Plugins;
-            return new(packages, PluginDependencyGraph.Resolve(packages.Select(p => p.Manifest), roots, hostApi), null);
+            return new(packages, PluginDependencyGraph.Resolve(packages.Select(p => p.Manifest), roots, hostAPI), null);
         }
         catch (Exception error) when (error is InvalidDataException or InvalidOperationException or JsonException
             or ArgumentException or FileNotFoundException or DirectoryNotFoundException)
         {
             // An incompatible override must not prevent the newly installed host from opening.
-            var resolution = edition.Resolve(builtin.Select(p => p.Manifest), hostApi);
+            var resolution = edition.Resolve(builtin.Select(p => p.Manifest), hostAPI);
             store.ResetToBuiltin();
             return new(builtin, resolution, text.RecoveredPrefix + error.Message);
         }

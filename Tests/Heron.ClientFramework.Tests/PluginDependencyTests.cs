@@ -8,7 +8,7 @@ public class PluginDependencyTests
 {
     private static PluginManifest Plugin(string id, params PluginDependency[] dependencies) => new()
     {
-        Id = id, Version = "1.0.0", HostApi = "1",
+        Id = id, Version = "1.0.0", HostAPI = "1",
         Modules = [new("Main", "main.dll", "Main")], Dependencies = dependencies
     };
 

@@ -13,10 +13,10 @@ public static partial class PluginEditionPackaging
         PluginEdition edition,
         IEnumerable<PluginPackage> packages,
         string destination,
-        string hostApi = "1",
+        string hostAPI = "1",
         string? hostDirectory = null,
         IPluginFileFilter? fileFilter = null) =>
-        Copy(new PluginAssemblyPlan(edition, packages, hostApi), destination, hostDirectory, fileFilter);
+        Copy(new PluginAssemblyPlan(edition, packages, hostAPI), destination, hostDirectory, fileFilter);
 
     internal static PluginEditionLock Copy(PluginAssemblyPlan plan, string destination, string? hostDirectory, IPluginFileFilter? fileFilter)
     {

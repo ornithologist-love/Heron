@@ -43,7 +43,7 @@ public sealed record PluginEdition(string Name, string[] Plugins)
         };
     }
 
-    public PluginResolution Resolve(IEnumerable<PluginManifest> manifests, string hostApi)
+    public PluginResolution Resolve(IEnumerable<PluginManifest> manifests, string hostAPI)
     {
         var target = TargetPlatform ?? CurrentPlatform;
         var edition = ForPlatform(target);
@@ -59,7 +59,7 @@ public sealed record PluginEdition(string Name, string[] Plugins)
                 foreach (var dependency in manifest.Dependencies.Where(d => !d.Optional)) Check(dependency.Id, id);
         }
         foreach (var id in edition.Plugins) Check(id, null);
-        return PluginDependencyGraph.Resolve(catalog.Where(m => SupportsPlugin(m.Id, target)), edition.Plugins, hostApi);
+        return PluginDependencyGraph.Resolve(catalog.Where(m => SupportsPlugin(m.Id, target)), edition.Plugins, hostAPI);
     }
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true };
@@ -258,11 +258,11 @@ public sealed record PluginEdition(string Name, string[] Plugins)
 public sealed record PluginEditionMetadata(string Title, string Description, bool EnabledByDefault);
 
 public sealed record PluginLockEntry(string Id, string Version);
-public sealed record PluginEditionLock(string Edition, string HostApi, PluginLockEntry[] Plugins)
+public sealed record PluginEditionLock(string Edition, string HostAPI, PluginLockEntry[] Plugins)
 {
-    public static PluginEditionLock Resolve(PluginEdition edition, IEnumerable<PluginPackage> packages, string hostApi)
+    public static PluginEditionLock Resolve(PluginEdition edition, IEnumerable<PluginPackage> packages, string hostAPI)
     {
-        var version = PluginHostApiVersion.Parse(hostApi).ToString();
+        var version = PluginHostAPIVersion.Parse(hostAPI).ToString();
         var resolution = edition.Resolve(packages.Select(p => p.Manifest), version);
         return new(edition.Name, version, resolution.LoadOrder.Select(p => new PluginLockEntry(p.Id, p.Version)).ToArray());
     }

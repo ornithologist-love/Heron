@@ -2,13 +2,13 @@ using System.Text.Json;
 
 namespace Heron.ClientFramework.Plugins;
 
-public sealed record ClientProductAssemblyCliProfile
+public sealed record ClientProductAssemblyCLIProfile
 {
     public string DiagnosticSource { get; init; } = "Heron.Client.Build";
     public string DiagnosticCode { get; init; } = "HRC001";
     public string SourcePluginsRelativePath { get; init; } = Path.Combine("Source", "Client", "Plugins");
     public Func<string, IEnumerable<string>>? AdditionalSources { get; init; }
-    public string HostApiRelativePath { get; init; } = Path.Combine("Source", "Client", "Client", "host-api.json");
+    public string HostAPIRelativePath { get; init; } = Path.Combine("Source", "Client", "Client", "host-api.json");
     public required string WindowsHostExecutable { get; init; }
     public string? WindowsProductExecutable { get; init; }
     public IReadOnlyList<string> AdditionalHostFiles { get; init; } = [];
@@ -18,9 +18,9 @@ public sealed record ClientProductAssemblyCliProfile
 }
 
 /// <summary>Generic MSBuild-friendly CLI entrypoint for assembling host + plugin editions.</summary>
-public static class ClientProductAssemblyCli
+public static class ClientProductAssemblyCLI
 {
-    public static int Run(string[] args, ClientProductAssemblyCliProfile profile)
+    public static int Run(string[] args, ClientProductAssemblyCLIProfile profile)
     {
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(profile);
@@ -62,7 +62,7 @@ public static class ClientProductAssemblyCli
                     packages,
                     output,
                     fileFilter: fileFilter,
-                    hostApi: PluginHostPolicy.Read(Path.Combine(repository, profile.HostApiRelativePath)).HostApi);
+                    hostAPI: PluginHostPolicy.Read(Path.Combine(repository, profile.HostAPIRelativePath)).HostAPI);
 
             if (profile.MacBundleOptionsFactory != null)
                 MacDevelopmentBundle.Ensure(output, profile.MacBundleOptionsFactory(repository));

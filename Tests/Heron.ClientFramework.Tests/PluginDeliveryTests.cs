@@ -21,7 +21,7 @@ public sealed class PluginDeliveryTests : IDisposable
     private string Manifest(string dir, string id, PluginDependency[] dependencies, params string[] modules) =>
         Write(dir + "/plugin.json", JsonSerializer.Serialize(new PluginManifest
         {
-            Id = id, Version = "1.0.0", HostApi = "1", Dependencies = dependencies,
+            Id = id, Version = "1.0.0", HostAPI = "1", Dependencies = dependencies,
             Modules = modules.Select(m => new PluginModuleDescriptor(m, m + ".dll", "Main")).ToArray()
         }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }));
 

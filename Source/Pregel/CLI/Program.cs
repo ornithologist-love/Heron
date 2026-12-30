@@ -2,15 +2,15 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Heron.Pregel;
 using Heron.Pregel.Automation;
-using Heron.Pregel.Cli;
+using Heron.Pregel.CLI;
 using Heron.Pregel.Scripting;
 using Heron.Pregel.Tooling;
 
-return await PregelCli.RunAsync(args);
+return await PregelCLI.RunAsync(args);
 
-namespace Heron.Pregel.Cli
+namespace Heron.Pregel.CLI
 {
-    internal static class PregelCli
+    internal static class PregelCLI
     {
         private static readonly JsonSerializerOptions Json = new()
         {
@@ -72,7 +72,7 @@ namespace Heron.Pregel.Cli
                 {
                     "validate" => await ValidateAsync(options),
                     "describe" => await DescribeAsync(options),
-                    "api" => Api(options),
+                    "api" => API(options),
                     "skill" => Skill(options),
                     "apply" or "run" or "tasks" or "status" or "review" or "stop" => await AutomationAsync(args[0], options),
                     "serve" => await ServeAsync(),
@@ -135,9 +135,9 @@ namespace Heron.Pregel.Cli
             return 0;
         }
 
-        private static int Api(Options options)
+        private static int API(Options options)
         {
-            var markdown = ApiExport.Export();
+            var markdown = APIExport.Export();
             if (options.Value("output") is not { Length: > 0 } output)
             {
                 Console.Write(markdown);
@@ -151,7 +151,7 @@ namespace Heron.Pregel.Cli
         private static int Skill(Options options)
         {
             var root = Path.GetFullPath(options.Value("output") is { Length: > 0 } output ? output : Path.Combine("skills", "heron-pregel"));
-            var assembly = typeof(PregelCli).Assembly;
+            var assembly = typeof(PregelCLI).Assembly;
             foreach (var resource in assembly.GetManifestResourceNames())
             {
                 var name = resource.Replace('\\', '/');
@@ -163,7 +163,7 @@ namespace Heron.Pregel.Cli
                 input.CopyTo(file);
             }
             Directory.CreateDirectory(Path.Combine(root, "references"));
-            File.WriteAllText(Path.Combine(root, "references", "api.md"), ApiExport.Export());
+            File.WriteAllText(Path.Combine(root, "references", "api.md"), APIExport.Export());
             Console.WriteLine("Wrote " + root);
             return 0;
         }

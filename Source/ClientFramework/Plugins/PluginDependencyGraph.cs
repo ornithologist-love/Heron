@@ -6,9 +6,9 @@ public sealed record PluginResolution(IReadOnlyList<PluginManifest> LoadOrder,
 /// <summary>Resolves one pinned version per plugin. Optional dependencies never pull features into an edition.</summary>
 public static class PluginDependencyGraph
 {
-    public static PluginResolution Resolve(IEnumerable<PluginManifest> manifests, IEnumerable<string> roots, string hostApi)
+    public static PluginResolution Resolve(IEnumerable<PluginManifest> manifests, IEnumerable<string> roots, string hostAPI)
     {
-        var hostVersion = PluginHostApiVersion.Parse(hostApi);
+        var hostVersion = PluginHostAPIVersion.Parse(hostAPI);
         var catalog = new Dictionary<string, PluginManifest>(StringComparer.OrdinalIgnoreCase);
         foreach (var manifest in manifests)
         {
@@ -21,7 +21,7 @@ public static class PluginDependencyGraph
         {
             if (!catalog.TryGetValue(id, out var manifest)) throw new InvalidDataException($"Required plugin '{id}' is missing.");
             if (!selected.Add(id)) return;
-            var required = PluginHostApiVersion.Parse(manifest.HostApi);
+            var required = PluginHostAPIVersion.Parse(manifest.HostAPI);
             if (!hostVersion.Supports(required))
                 throw new InvalidDataException($"Plugin '{id}' requires host_api {required}, host provides {hostVersion}; the major must match and the host minor must be at least {required.Minor}.");
             foreach (var dependency in manifest.Dependencies.Where(d => !d.Optional))
@@ -56,9 +56,9 @@ public static class PluginDependencyGraph
 
     public static void Validate(PluginManifest manifest)
     {
-        if (manifest.SchemaVersion != 1 || !ValidId(manifest.Id) || string.IsNullOrWhiteSpace(manifest.HostApi))
+        if (manifest.SchemaVersion != 1 || !ValidId(manifest.Id) || string.IsNullOrWhiteSpace(manifest.HostAPI))
             throw new InvalidDataException("Invalid plugin schema, id or host_api.");
-        PluginHostApiVersion.Parse(manifest.HostApi);
+        PluginHostAPIVersion.Parse(manifest.HostAPI);
         PluginVersion.Parse(manifest.Version);
         if (manifest.UpdateMode is not ("restart_required" or "hot_reload")) throw new InvalidDataException($"Invalid update_mode for '{manifest.Id}'.");
         if (manifest.Modules is not { Length: > 0 } || manifest.Modules.Any(m => m is null

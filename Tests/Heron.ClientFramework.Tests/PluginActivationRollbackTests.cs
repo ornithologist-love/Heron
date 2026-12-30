@@ -92,8 +92,8 @@ public sealed class PluginActivationRollbackTests
     [Fact]
     public async Task HotReloadFailureInTabFactoryRollsBackToPreviousPluginAndStopFailureThrowsPluginStopFailed()
     {
-        var v1 = new PluginManifest { Id = "fixture.hot", Version = "1.0.0", HostApi = "1", UpdateMode = "hot_reload", Modules = [new("main", "a.dll", "A")] };
-        var v2 = new PluginManifest { Id = "fixture.hot", Version = "2.0.0", HostApi = "1", UpdateMode = "hot_reload", Modules = [new("main", "b.dll", "B")] };
+        var v1 = new PluginManifest { Id = "fixture.hot", Version = "1.0.0", HostAPI = "1", UpdateMode = "hot_reload", Modules = [new("main", "a.dll", "A")] };
+        var v2 = new PluginManifest { Id = "fixture.hot", Version = "2.0.0", HostAPI = "1", UpdateMode = "hot_reload", Modules = [new("main", "b.dll", "B")] };
         var registry = new ClientPluginRegistry();
         var activeTabTitle = "";
         registry.Changed += () =>
@@ -151,7 +151,7 @@ public sealed class PluginActivationRollbackTests
     }
 
     private static PluginResolution Resolve(PluginPackage package) =>
-        PluginDependencyGraph.Resolve([package.Manifest], [package.Manifest.Id], package.Manifest.HostApi);
+        PluginDependencyGraph.Resolve([package.Manifest], [package.Manifest.Id], package.Manifest.HostAPI);
 
     private static PluginPackage WritePackage(string directory)
     {

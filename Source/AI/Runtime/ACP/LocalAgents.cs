@@ -7,7 +7,7 @@ internal static class LocalAgents
     {
         // Starting AGY for session/new may open a browser even without an auth request.
         public CodexAgent.CodexModelInfo[] Probe() => Name == "agy" ? [] : Name == "codex"
-            ? CodexAgent.ListModels(Template.Command!) : ExternalAgent.ListAcpModels(Template);
+            ? CodexAgent.ListModels(Template.Command!) : ExternalAgent.ListACPModels(Template);
 
         public IEnumerable<ExternalAgent> Bind(CodexAgent.CodexModelInfo[] catalog)
         {

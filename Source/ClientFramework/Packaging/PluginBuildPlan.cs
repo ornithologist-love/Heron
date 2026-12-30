@@ -11,20 +11,20 @@ public sealed record PluginBuildPlan(PluginEditionLock Lock, string[] Projects)
         edition.GetExternalPackageDirectories(additional)
             .Select(path => PluginPackage.Read(Path.Combine(path, "plugin.json"))).ToArray();
 
-    public static PluginBuildPlan Resolve(PluginEdition edition, string hostApi, IEnumerable<string> directories,
+    public static PluginBuildPlan Resolve(PluginEdition edition, string hostAPI, IEnumerable<string> directories,
         IEnumerable<PluginPackage> external)
     {
         var packages = external.Select(p => p.Manifest).ToArray();
         var ids = packages.Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ids.UnionWith(edition.ExternalPluginIds);
         var sources = Sources(directories).Where(p => !ids.Contains(p.Manifest.Id)).ToArray();
-        var graph = edition.Resolve(sources.Select(p => p.Manifest).Concat(packages), hostApi);
+        var graph = edition.Resolve(sources.Select(p => p.Manifest).Concat(packages), hostAPI);
         var entries = graph.LoadOrder.Select(p => new PluginLockEntry(p.Id, p.Version)).ToArray();
-        return new(new(edition.Name, hostApi, entries), SelectProjects(graph, sources));
+        return new(new(edition.Name, hostAPI, entries), SelectProjects(graph, sources));
     }
 
     // External components may still be building. Never use an earlier output as their manifest.
-    public static string[] SourceProjects(PluginEdition edition, string hostApi, IEnumerable<string> directories)
+    public static string[] SourceProjects(PluginEdition edition, string hostAPI, IEnumerable<string> directories)
     {
         var deferred = edition.ExternalPluginIds;
         var local = edition with { Plugins = edition.Plugins.Where(id => !deferred.Contains(id)).ToArray() };
@@ -33,7 +33,7 @@ public sealed record PluginBuildPlan(PluginEditionLock Lock, string[] Projects)
         {
             Dependencies = p.Manifest.Dependencies.Where(d => !deferred.Contains(d.Id)).ToArray()
         });
-        return SelectProjects(local.Resolve(manifests, hostApi), sources);
+        return SelectProjects(local.Resolve(manifests, hostAPI), sources);
     }
 
     private static IEnumerable<(string Directory, PluginManifest Manifest)> Sources(IEnumerable<string> directories)

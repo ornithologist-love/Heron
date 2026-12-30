@@ -58,7 +58,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         {
             try
             {
-                var models = ParseAcpModels(session);
+                var models = ParseACPModels(session);
                 if (models.Length > 0) TurnStore.Write(file, models);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -77,7 +77,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         : Protocol == "codex" ? Model
         : $"{(ID == "cursor" ? "Cursor" : ID == "agy" ? "Antigravity" : ID)} · {Model}");
 
-    public static string[] PrepareAcpArgs(string[] baseArgs, string? group, string permission, string[]? additionalRoots = null)
+    public static string[] PrepareACPArgs(string[] baseArgs, string? group, string permission, string[]? additionalRoots = null)
     {
         var list = baseArgs.ToList();
         var acpIndex = list.IndexOf("acp");
@@ -123,13 +123,13 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return baseArgs;
     }
 
-    public static CodexAgent.CodexModelInfo[] ListAcpModels(ExternalAgent template)
+    public static CodexAgent.CodexModelInfo[] ListACPModels(ExternalAgent template)
     {
-        var sess = ProbeAcpAsync(template, Path.GetTempPath(), false, default).GetAwaiter().GetResult();
-        return ParseAcpModels(sess);
+        var sess = ProbeACPAsync(template, Path.GetTempPath(), false, default).GetAwaiter().GetResult();
+        return ParseACPModels(sess);
     }
 
-    private static CodexAgent.CodexModelInfo[] ParseAcpModels(JsonElement sess)
+    private static CodexAgent.CodexModelInfo[] ParseACPModels(JsonElement sess)
     {
         if (sess.ValueKind != JsonValueKind.Object) return [];
         try
@@ -186,7 +186,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             if (!interactive || cached.Length > 0) return cached;
         }
         else if (!interactive && (ProviderGroup ?? ID) == "agy") return [];
-        var reported = await ProbeAcpAsync(this, cwd, true, token);
+        var reported = await ProbeACPAsync(this, cwd, true, token);
         if (AgyCatalog != null && reported.ValueKind == JsonValueKind.Array)
         {
             AgyCatalog.UpdateCommands(cwd, reported);
@@ -212,7 +212,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false, true)
         };
-        var effectiveArgs = Protocol == "acp" ? PrepareAcpArgs(Args ?? [], ProviderGroup ?? ID, permission, additionalRoots) : (Args ?? []);
+        var effectiveArgs = Protocol == "acp" ? PrepareACPArgs(Args ?? [], ProviderGroup ?? ID, permission, additionalRoots) : (Args ?? []);
         foreach (var arg in effectiveArgs) start.ArgumentList.Add(arg);
         // Do not forward model credentials, host control tokens or injected runtimes.
         start.Environment.Clear();
@@ -228,7 +228,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return start;
     }
 
-    private static async Task<JsonElement> ProbeAcpAsync(ExternalAgent template, string cwd, bool commands, CancellationToken token)
+    private static async Task<JsonElement> ProbeACPAsync(ExternalAgent template, string cwd, bool commands, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(template.Command) || !File.Exists(template.Command)) return default;
         try
@@ -359,7 +359,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 ((additionalRoots?.Length ?? 0) == 0 ? "" : " Additional roots: " + string.Join(", ", additionalRoots!.Select(root => WorkspaceFileStore.Prefix(root) + " = " + root)));
             context = context == null ? guide : context + "\n" + guide;
         }
-        var trustedMcp = new[] { workflow, readTools }.OfType<WorkflowMCP>().ToArray();
+        var trustedMCP = new[] { workflow, readTools }.OfType<WorkflowMCP>().ToArray();
         using var peer = Process.Start(start) ?? throw new IOException("ACP process did not start.");
         _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
         peer.StandardInput.NewLine = "\n";
@@ -430,7 +430,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             try
             {
                 if (current)
-                    (decision, denied) = await Permission(data, permission, trustedMcp, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
+                    (decision, denied) = await Permission(data, permission, trustedMCP, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
             }
             catch (Exception) { /* Cancel an invalid, withdrawn or interrupted permission. */ }
             if (denied && !promptLifetime.IsCancellationRequested) Volatile.Write(ref permissionDenied, true);
@@ -559,7 +559,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                         var kind = previousTool.Kind is "web_search" or "web_fetch"
                             ? previousTool.Kind : StringField(tool, "kind") ?? previousTool.Kind ?? "other";
                         var title = StringField(tool, "title")?.Trim();
-                        if (ExternalWeb.Acp(kind, title, tool) is { } web)
+                        if (ExternalWeb.ACP(kind, title, tool) is { } web)
                             (kind, title) = web;
                         if (string.IsNullOrEmpty(title)) title = previousTool.Title ?? "";
                         var path = ToolPath(tool) ?? previousTool.Path;
@@ -798,12 +798,12 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static bool IsTrustedMcpCall(JsonElement call, string kind, WorkflowMCP[] trustedMcp)
+    private static bool IsTrustedMCPCall(JsonElement call, string kind, WorkflowMCP[] trustedMCP)
     {
-        if (trustedMcp.Length == 0 || kind is not ("" or "other" or "read" or "search")) return false;
+        if (trustedMCP.Length == 0 || kind is not ("" or "other" or "read" or "search")) return false;
         var name = StringField(call, "name") ?? "";
         var title = StringField(call, "title") ?? "";
-        foreach (var server in trustedMcp)
+        foreach (var server in trustedMCP)
         {
             var s = server.ServerName;
             foreach (var tool in server.ToolNames)
@@ -824,7 +824,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return false;
     }
 
-    private async Task<(string? OptionId, bool Denied)> Permission(JsonElement data, string permission, WorkflowMCP[] trustedMcp,
+    private async Task<(string? OptionId, bool Denied)> Permission(JsonElement data, string permission, WorkflowMCP[] trustedMCP,
         Func<FunctionCallContent, CancellationToken, Task<bool>> approve, CancellationToken token)
     {
         var call = data.GetProperty("toolCall");
@@ -839,7 +839,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         // Do not infer a read-only shell from a sandbox flag or inherit the parent's approval authority.
         // Allow built-in read/search/think tools and Heron's own scoped MCP servers (heron / heron_workspace).
         if (permission == "read-only")
-            return kind is "read" or "search" or "think" || IsTrustedMcpCall(call, kind, trustedMcp)
+            return kind is "read" or "search" or "think" || IsTrustedMCPCall(call, kind, trustedMCP)
                 ? (allow, false) : (reject, true);
         var request = new FunctionCallContent(Guid.NewGuid().ToString("N"), "acp__" + (ProviderGroup ?? ID),
             new Dictionary<string, object?> { ["title"] = StringField(call, "title") ?? StringField(call, "name"),

@@ -7,8 +7,8 @@ internal sealed record WebSettings
     public string StateDir { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".heron-ai");
     public string Workspace { get; init; } = "";
     public string? SkillsDir { get; init; }
-    public string? McpConfigFile { get; init; }
-    public string[] ReservedMcpEndpoints { get; init; } = [];
+    public string? MCPConfigFile { get; init; }
+    public string[] ReservedMCPEndpoints { get; init; } = [];
     public string? ProviderCatalogUrl { get; init; }
     public CodeBuddyConfig? CodeBuddy { get; init; }
     public string? ServerUrl { get; init; }
@@ -24,7 +24,7 @@ internal sealed record WebSettings
     internal Bridge? DesktopTools { get; set; }
     internal Bridge? Desktop { get; set; }
     internal MCPToolPolicies? ToolPolicies { get; init; }
-    internal MCPHost.Persistent? PersistentMcp { get; set; }
+    internal MCPHost.Persistent? PersistentMCP { get; set; }
     public string? ReadyFile { get; init; }
     public string HostTheme { get; init; } = "light";
     internal bool DevelopmentHmr { get; init; }
@@ -87,7 +87,7 @@ internal sealed record WebSettings
         var workspace = Location("--workspace", string.IsNullOrEmpty(config.Workspace) ? null : config.Workspace)
             ?? Directory.CreateDirectory(Path.Combine(state, "workspace")).FullName;
         var skills = Location("--skills-dir", config.SkillsDir ?? Environment.GetEnvironmentVariable("HERON_MAF_SKILLS"));
-        var mcp = Location("--mcp-config", config.McpConfigFile ?? Environment.GetEnvironmentVariable("HERON_MAF_MCP_CONFIG"));
+        var mcp = Location("--mcp-config", config.MCPConfigFile ?? Environment.GetEnvironmentVariable("HERON_MAF_MCP_CONFIG"));
         if (!Directory.Exists(workspace) || skills != null && !Directory.Exists(skills) || mcp != null && !File.Exists(mcp))
             throw new ArgumentException("Workspace or configured tool source does not exist.");
         var token = values.GetValueOrDefault("--token") ?? config.ShellToken;
@@ -107,8 +107,8 @@ internal sealed record WebSettings
             IdentityFile = Location("--identity-file", config.IdentityFile), LocalRoot = Location("--local-root", config.LocalRoot),
             HostEdition = values.GetValueOrDefault("--host-edition") ?? config.HostEdition,
             HostIntegration = values.GetValueOrDefault("--host-integration") ?? config.HostIntegration,
-            ReadyFile = Location("--ready-file", config.ReadyFile), SkillsDir = skills, McpConfigFile = mcp,
-            ReservedMcpEndpoints = [.. config.ReservedMcpEndpoints, .. reserved],
+            ReadyFile = Location("--ready-file", config.ReadyFile), SkillsDir = skills, MCPConfigFile = mcp,
+            ReservedMCPEndpoints = [.. config.ReservedMCPEndpoints, .. reserved],
             HostTheme = values.GetValueOrDefault("--host-theme", config.HostTheme),
             DevelopmentHmr = values.GetValueOrDefault("--development-hmr") == "true",
             ServerUrl = values.GetValueOrDefault("--server-url") ?? config.ServerUrl,
@@ -163,12 +163,12 @@ internal sealed record WebSettings
     }
 
     public MCPServer[] Servers(string workspace) =>
-        Servers(MCPServer.Load(workspace, McpConfigFile), WebCapabilities.CustomServers(this));
+        Servers(MCPServer.Load(workspace, MCPConfigFile), WebCapabilities.CustomServers(this));
 
     internal MCPServer[] Servers(MCPServer[] configured, MCPServer[] custom)
     {
         static string Listener(Uri url) => $"{url.Scheme}://{(url.IsLoopback ? "localhost" : url.Host)}:{url.Port}";
-        var reserved = ReservedMcpEndpoints.Select(value => Listener(new Uri(value))).ToHashSet();
+        var reserved = ReservedMCPEndpoints.Select(value => Listener(new Uri(value))).ToHashSet();
         return configured.Concat(custom).Concat(Plugins.Servers())
             .DistinctBy(s => s.ServerName, StringComparer.OrdinalIgnoreCase)
             .Where(s => s.Url == null || !reserved.Contains(Listener(new Uri(s.Url))))

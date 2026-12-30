@@ -353,7 +353,7 @@ internal static class WebHost
                 workspaces = workspaces.List(), chats = ListChats(access),
                 personalRemote = access.Personal, sharedRemote = access.Shared, pinnedSessionIds = access.Personal ? RemotePins() : null,
                 history = access.Host ? history : [], plugins = settings.Plugins.Describe(), skills = access.Workspace,
-                mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.McpConfigFile != null ||
+                mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.MCPConfigFile != null ||
                     Environment.GetEnvironmentVariable("HERON_MAF_MCP_URL") != null
             };
         });
@@ -644,9 +644,9 @@ internal static class WebHost
             return Results.NoContent();
         });
         await app.StartAsync(stopToken);
-        await using var persistentMcp = settings.GatewayOnly ? null : new MCPHost.Persistent(
+        await using var persistentMCP = settings.GatewayOnly ? null : new MCPHost.Persistent(
             () => settings.Servers(settings.Workspace), app.Lifetime.ApplicationStopping);
-        settings.PersistentMcp = persistentMcp;
+        settings.PersistentMCP = persistentMCP;
         var origin = new Uri(app.Urls.Single());
         product?.Started(origin.Port);
         var url = origin.AbsoluteUri + "?auth=" + secret;

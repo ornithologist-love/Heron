@@ -16,7 +16,7 @@ public static class ClientProductAssembler
     {
         var policy = Path.Combine(hostDirectory, "host-api.json");
         if (!File.Exists(policy)) throw new FileNotFoundException("Built host is missing host-api.json.", policy);
-        return new PluginAssemblyPlan(edition, candidates, PluginHostPolicy.Read(policy).HostApi);
+        return new PluginAssemblyPlan(edition, candidates, PluginHostPolicy.Read(policy).HostAPI);
     }
 
     public static PluginEditionLock Assemble(PluginAssemblyPlan plan, string hostDirectory, string destination,
@@ -31,8 +31,8 @@ public static class ClientProductAssembler
             || output.StartsWith(host + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Product output must be separate from its host build input.");
         var locked = plan.Lock;
-        var hostApi = PluginHostPolicy.Read(Path.Combine(host, "host-api.json")).HostApi;
-        if (PluginHostApiVersion.Parse(hostApi).ToString() != locked.HostApi)
+        var hostAPI = PluginHostPolicy.Read(Path.Combine(host, "host-api.json")).HostAPI;
+        if (PluginHostAPIVersion.Parse(hostAPI).ToString() != locked.HostAPI)
             throw new InvalidDataException("The assembly plan targets a different host API.");
         var packages = plan.Selected;
         var hostFiles = HostFiles(host).ToDictionary(file => Path.GetRelativePath(host, file),

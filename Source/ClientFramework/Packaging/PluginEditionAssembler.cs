@@ -10,8 +10,8 @@ public static class PluginEditionAssembler
         IEnumerable<PluginPackage> packages,
         string destination,
         IPluginFileFilter? fileFilter = null,
-        string hostApi = "1") =>
-        Assemble(new PluginAssemblyPlan(edition, packages, hostApi), destination, fileFilter);
+        string hostAPI = "1") =>
+        Assemble(new PluginAssemblyPlan(edition, packages, hostAPI), destination, fileFilter);
 
     internal static PluginEditionLock Assemble(PluginAssemblyPlan plan, string destination, IPluginFileFilter? fileFilter)
     {

@@ -6,7 +6,7 @@ public sealed record LocalPluginSelection(PluginPackage[] Packages, PluginResolu
 
 /// <summary>Supplement an assembled host without loading plugin code or changing its bundled packages.</summary>
 public sealed class LocalPluginCatalog(PluginVersionStore store, IReadOnlyList<PluginPackage> bundled,
-    PluginResolution bundledResolution, string hostApi, IEnumerable<string>? reservedIds = null)
+    PluginResolution bundledResolution, string hostAPI, IEnumerable<string>? reservedIds = null)
 {
     private readonly HashSet<string> _reservedIds = bundled.Select(package => package.Manifest.Id)
         .Concat(reservedIds ?? [])
@@ -79,7 +79,7 @@ public sealed class LocalPluginCatalog(PluginVersionStore store, IReadOnlyList<P
         var manifests = packages.Select(package => package.Manifest).ToArray();
         var roots = localRoots == null ? manifests.Select(manifest => manifest.Id)
             : _selectedBundle.Select(package => package.Manifest.Id).Concat(localRoots);
-        return new(packages, PluginDependencyGraph.Resolve(manifests, roots, hostApi));
+        return new(packages, PluginDependencyGraph.Resolve(manifests, roots, hostAPI));
     }
 
     private static bool IsRecoveryError(Exception error) => error is InvalidDataException or InvalidOperationException

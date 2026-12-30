@@ -26,7 +26,7 @@ internal static class WebCapabilities
         static string Listener(Uri uri) => $"{uri.Scheme}://{(uri.IsLoopback ? "localhost" : uri.Host)}:{uri.Port}";
         return (url.Scheme == "https" || url.Scheme == "http" && url.IsLoopback) &&
             url.UserInfo == "" && url.Fragment == "" &&
-            !settings.ReservedMcpEndpoints.Any(value => Listener(new Uri(value)) == Listener(url));
+            !settings.ReservedMCPEndpoints.Any(value => Listener(new Uri(value)) == Listener(url));
     }
 
     private static bool Valid(WebSettings settings, Custom input) =>
@@ -58,14 +58,14 @@ internal static class WebCapabilities
     {
         Custom[] custom;
         lock (CustomGate) custom = CustomList(settings);
-        var configured = MCPServer.Load(settings.Workspace, settings.McpConfigFile);
+        var configured = MCPServer.Load(settings.Workspace, settings.MCPConfigFile);
         var enabled = Enabled(settings, custom);
         var active = settings.Servers(configured, enabled).ToDictionary(s => s.ServerName, StringComparer.OrdinalIgnoreCase);
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var personal = new List<Connector>();
         Connector Status(Connector row, MCPServer server)
         {
-            if (!server.KeepAlive || settings.PersistentMcp is not { } persistent) return row;
+            if (!server.KeepAlive || settings.PersistentMCP is not { } persistent) return row;
             var names = persistent.ToolNames(server);
             return row with { ConnectionStatus = names == null ? "connecting" : "connected", ToolNames = names };
         }
@@ -133,7 +133,7 @@ internal static class WebCapabilities
                 var rows = CustomList(settings).ToList();
                 int index = rows.FindIndex(s => string.Equals(s.Name, input.Name, StringComparison.OrdinalIgnoreCase));
                 if ((action is "add" or "enable") && (settings.Plugins.HasServer(input.Name) ||
-                    MCPServer.Load(settings.Workspace, settings.McpConfigFile)
+                    MCPServer.Load(settings.Workspace, settings.MCPConfigFile)
                         .Any(s => string.Equals(s.ServerName, input.Name, StringComparison.OrdinalIgnoreCase))))
                     return Results.Conflict();
                 if (action == "add")
@@ -162,7 +162,7 @@ internal static class WebCapabilities
             if (!await checks.WaitAsync(0, token)) return Results.Json(new { error = "已有连接器正在授权或检查，请稍后重试。" }, statusCode: 429);
             try
             {
-                var configured = MCPServer.Load(settings.Workspace, settings.McpConfigFile).Concat(CustomServers(settings))
+                var configured = MCPServer.Load(settings.Workspace, settings.MCPConfigFile).Concat(CustomServers(settings))
                     .FirstOrDefault(s => string.Equals(s.ServerName, input.Name, StringComparison.OrdinalIgnoreCase));
                 var server = configured ?? settings.Plugins.ForLogin(input.Name);
                 if (server.ServerName != input.Name || !UsesOAuth(server) || !Uri.TryCreate(server.Url, UriKind.Absolute, out var url)
@@ -210,7 +210,7 @@ internal static class WebCapabilities
                 var server = settings.Servers(settings.Workspace).FirstOrDefault(s => s.ServerName == probe.Name);
                 if (server == null) return Results.NotFound();
                 var rule = settings.ToolPolicies!.Get(server.ServerName);
-                if (server.KeepAlive && settings.PersistentMcp is { } persistent)
+                if (server.KeepAlive && settings.PersistentMCP is { } persistent)
                     return persistent.ToolNames(server) is { } names ? Results.Ok(new { tools = names, rule }) : Results.StatusCode(503);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));

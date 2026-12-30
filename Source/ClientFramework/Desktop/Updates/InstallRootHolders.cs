@@ -18,7 +18,7 @@ public static class InstallRootHolders
     /// <summary>Throws with holding processes when any process outside the host's tree holds the install root.</summary>
     /// <remarks>A query that cannot run is logged and does not block the update.</remarks>
     /// <param name="pendingExit">Known processes about to exit. Omit for the final check after they exit.</param>
-    public static async Task EnsureFreeAsync(string fileLocksmithCliPath, CancellationToken cancellationToken,
+    public static async Task EnsureFreeAsync(string fileLocksmithCLIPath, CancellationToken cancellationToken,
         IReadOnlySet<int>? pendingExit = null, string? rootDirectory = null)
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -30,12 +30,12 @@ public static class InstallRootHolders
             root = appRoot;
         }
 
-        if (!File.Exists(fileLocksmithCliPath)) return;
+        if (!File.Exists(fileLocksmithCLIPath)) return;
 
         List<InstallRootHolder> holders;
         try
         {
-            holders = await QueryAsync(fileLocksmithCliPath, Path.TrimEndingDirectorySeparator(root), cancellationToken).ConfigureAwait(false);
+            holders = await QueryAsync(fileLocksmithCLIPath, Path.TrimEndingDirectorySeparator(root), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException
                                           or Win32Exception

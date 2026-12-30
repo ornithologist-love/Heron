@@ -15,9 +15,9 @@ public sealed class PackWorkflowTests
     [InlineData("8.0", "item", true)]
     [InlineData("8.0", "default", true)]
     [Anchor("Docs/client-framework.md#host-interface-identity")]
-    public async Task SuppressionFileRequiresANewerHostMajor(string hostApi, string? suppressionLocation, bool allowed)
+    public async Task SuppressionFileRequiresANewerHostMajor(string hostAPI, string? suppressionLocation, bool allowed)
     {
-        using var fixture = new PackFixture(hostApi);
+        using var fixture = new PackFixture(hostAPI);
         if (suppressionLocation != null) fixture.WriteSuppression(useDefaultPath: suppressionLocation == "default");
 
         var result = await fixture.RunAsync("-List");
@@ -26,7 +26,7 @@ public sealed class PackWorkflowTests
         {
             Assert.True(result.ExitCode == 0, result.StandardError);
             using var plan = JsonDocument.Parse(result.StandardOutput);
-            Assert.Equal(hostApi, plan.RootElement.GetProperty("HostApi").GetString());
+            Assert.Equal(hostAPI, plan.RootElement.GetProperty("HostApi").GetString());
         }
         else
         {
@@ -86,7 +86,7 @@ public sealed class PackWorkflowTests
         private string Input => Path.Combine(Repository, "archives");
         public string Output => Path.Combine(_fixture.Path, "delivery");
 
-        public PackFixture(string hostApi)
+        public PackFixture(string hostAPI)
         {
             Write("Version.props", $"<Project><PropertyGroup><Version>{Version}</Version></PropertyGroup></Project>");
             Write("Compatibility/Baseline.props", $"""
@@ -95,7 +95,7 @@ public sealed class PackWorkflowTests
                   <HeronContractBaselineHostApiMajor>{BaselineMajor}</HeronContractBaselineHostApiMajor>
                 </PropertyGroup></Project>
                 """);
-            Write("Source/Client.Host/host-api.json", JsonSerializer.Serialize(new { host_api = hostApi }));
+            Write("Source/Client.Host/host-api.json", JsonSerializer.Serialize(new { host_api = hostAPI }));
             foreach (var id in PackageIds)
                 Write($"Source/{id}/{id}.csproj", "<Project />");
 

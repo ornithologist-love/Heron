@@ -12,7 +12,7 @@ public sealed record PluginManifest
     public string Id { get; init; } = "";
     public string DisplayName { get; init; } = "";
     public string Version { get; init; } = "";
-    public string HostApi { get; init; } = "";
+    public string HostAPI { get; init; } = "";
     public string UpdateMode { get; init; } = "restart_required";
     public PluginModuleDescriptor[] Modules { get; init; } = [];
     public PluginDependency[] Dependencies { get; init; } = [];
@@ -42,7 +42,7 @@ public sealed class PluginPackage
             ?? throw new InvalidDataException("Plugin manifest is null.");
         PluginDependencyGraph.Validate(manifest);
         if (manifest.SchemaVersion != 1 || string.IsNullOrWhiteSpace(manifest.Id)
-            || string.IsNullOrWhiteSpace(manifest.Version) || string.IsNullOrWhiteSpace(manifest.HostApi)
+            || string.IsNullOrWhiteSpace(manifest.Version) || string.IsNullOrWhiteSpace(manifest.HostAPI)
             || manifest.Modules is not { Length: > 0 } || manifest.Dependencies is null)
             throw new InvalidDataException("Plugin manifest requires schema 1, identity, version, host_api and modules.");
         if (manifest.Modules.Any(m => m is null || string.IsNullOrWhiteSpace(m.Name)

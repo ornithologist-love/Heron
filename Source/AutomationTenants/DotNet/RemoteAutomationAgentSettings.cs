@@ -2,7 +2,7 @@ using Heron.Pregel.Automation;
 namespace Heron.AutomationTenants;
 
 /// <summary>Host-specific process and connection settings; execution remains in AutomationHost.</summary>
-public sealed record RemoteAutomationAgentSettings(string ServerUrl, string HostVersion, string CliExecutablePath)
+public sealed record RemoteAutomationAgentSettings(string ServerUrl, string HostVersion, string CLIExecutablePath)
 {
     public bool FollowClientConfiguration { get; init; } = true;
     public bool IsServerHost { get; init; }
@@ -11,6 +11,6 @@ public sealed record RemoteAutomationAgentSettings(string ServerUrl, string Host
     public IReadOnlyList<string> LocalScheduleTaskIds { get; init; } = [];
     internal bool IsObserveOnly(string taskId) => taskId == ObserveOnlyTaskId
         || ObserveOnlyTaskIds.Contains(taskId, StringComparer.Ordinal);
-    public IReadOnlyList<string> CliArguments { get; init; } = [];
+    public IReadOnlyList<string> CLIArguments { get; init; } = [];
     public Action<string>? StatusChanged { get; init; }
 }

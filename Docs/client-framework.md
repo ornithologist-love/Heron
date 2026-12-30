@@ -16,7 +16,7 @@ covers: [Source/ClientFramework/Plugins/**, Source/ClientFramework/Packaging/**,
 | `Heron.ClientFramework` 下的库 | 职责 |
 | --- | --- |
 | `Plugins` | 纯 BCL 插件内核，解析清单与依赖图、校验版型、隔离加载程序集，管理版本与激活记录 |
-| `Packaging` | 基于 `Plugins` 提供构建计划、产物组装、缓存、平台过滤、`ClientProductAssemblyCli` 与 `MacDevelopmentBundle`。组装器处理已编译的包，应用插件发布脚本另行调用 `dotnet publish` |
+| `Packaging` | 基于 `Plugins` 提供构建计划、产物组装、缓存、平台过滤、`ClientProductAssemblyCLI` 与 `MacDevelopmentBundle`。组装器处理已编译的包，应用插件发布脚本另行调用 `dotnet publish` |
 | `Abstractions` | 定义 `IClientPluginModule`、页面、命令、状态项和可选宿主能力 |
 | `Desktop` | 程序集名为 `Heron.ClientFramework.Infrastructure.dll`。负责模块生命周期、`ShellWindow`、主题、WebView、日志诊断、通知、单实例、开机自启、Velopack 更新与占用检查 |
 | `Desktop.AI` | 依赖 Desktop、`HeronAI.Facade` 和 `Heron.Pregel.Automation`，提供 AI 侧栏、`AIChatWorkspace`、原生停靠布局、设置分组和会话模板 |
@@ -163,7 +163,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `PluginEditionPackaging` 在交付暂存目录中共享子进程依赖，移动入口前先核对所有入口和依赖内容，冲突时保留原文件。未声明文件检查合并同一插件各模块的依赖清单，子进程使用独立清单，动态加载例外按相对路径指定。
 
-`ClientProductAssemblyCli` 优先使用宿主的 `FileFilterFactory`。未提供过滤器时，仅 Debug 默认使用 `PlatformRuntimeFileFilter` 筛选 `runtimes/<rid>/`。文件复制和缓存共用过滤规则，`IPluginFileFilter.Fingerprint` 参与组装指纹。
+`ClientProductAssemblyCLI` 优先使用宿主的 `FileFilterFactory`。未提供过滤器时，仅 Debug 默认使用 `PlatformRuntimeFileFilter` 筛选 `runtimes/<rid>/`。文件复制和缓存共用过滤规则，`IPluginFileFilter.Fingerprint` 参与组装指纹。
 
 `ComponentBuildCache`、插件组装和 `ClientProductAssembler` 同时核对输入与输出内容。记录损坏或任一侧 SHA-256 变化都要重建，即便文件长度与修改时间未变。写入组件回执前再次检查构建期间输入是否改变。
 

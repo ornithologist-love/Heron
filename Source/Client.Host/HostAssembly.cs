@@ -20,8 +20,8 @@ internal static class HostAssembly
             packages.AddRange(edition.GetExternalPackageDirectories().SelectMany(Find));
         }
         else edition = new PluginEdition("host", packages.Select(p => p.Manifest.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
-        var hostApi = PluginHostPolicy.Read(Path.Combine(hostDirectory, "host-api.json")).HostApi;
-        var locked = PluginEditionAssembler.Assemble(edition, Distinct(packages), hostDirectory, hostApi: hostApi);
+        var hostAPI = PluginHostPolicy.Read(Path.Combine(hostDirectory, "host-api.json")).HostAPI;
+        var locked = PluginEditionAssembler.Assemble(edition, Distinct(packages), hostDirectory, hostAPI: hostAPI);
         Console.WriteLine($"[assemble] edition={locked.Edition} plugins=[{string.Join(", ", locked.Plugins.Select(p => p.Id + "@" + p.Version))}]");
     }
 

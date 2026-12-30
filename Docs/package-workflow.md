@@ -19,7 +19,7 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 | 本地预检 | `pwsh -File ./Pack.ps1 -ValidateOnly` 允许未提交改动，执行 .NET 打包、契约与归档检查，不交付、不构建 Go 服务 |
 | 全部交付 | `pwsh -File ./Pack.ps1` 先交付 NuGet 包，再构建 Go 归档。可用 `-Output` 改目的目录 |
 | 单独交付 | `-NuGetOnly` 只处理 .NET，`-ServerOnly` 只处理 Go。两者互斥，后者也不能与 `-ValidateOnly` 同用 |
-| 同步包源 | `-Feed <目录>` 额外复制 `FeedPackageIds` 中的消费库。独立工具包 `Heron.Pregel.Cli` 只进完整输出。相对目录按 Heron 仓根解析 |
+| 同步包源 | `-Feed <目录>` 额外复制 `FeedPackageIds` 中的消费库。独立工具包 `Heron.Pregel.CLI` 只进完整输出。相对目录按 Heron 仓根解析 |
 
 正式 .NET 打包检查整个 Heron 工作树，包括 AI 模块。Go 打包只检查服务源码、打包脚本、版本、许可证与 Go 工作区文件。相应输入有未提交变更时，正式打包会停止。
 

@@ -25,7 +25,7 @@ internal static class ExternalWeb
         return Regex.Replace(value, @"[\s\p{Cc}]+", " ");
     }
 
-    internal static (string Kind, string Title)? Acp(string kind, string? title, JsonElement tool)
+    internal static (string Kind, string Title)? ACP(string kind, string? title, JsonElement tool)
     {
         // ACP's "search" includes local files. Only a web tool name or the
         // quoted display convention identifies a web search, never "query" alone.

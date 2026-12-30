@@ -4,14 +4,14 @@ using System.Text.RegularExpressions;
 namespace Heron.ClientFramework.Plugins;
 
 /// <summary>A plugin requires the same host API major and at least its declared minor.</summary>
-public readonly record struct PluginHostApiVersion
+public readonly record struct PluginHostAPIVersion
 {
     public int Major { get; }
     public int Minor { get; }
 
-    private PluginHostApiVersion(int major, int minor) => (Major, Minor) = (major, minor);
+    private PluginHostAPIVersion(int major, int minor) => (Major, Minor) = (major, minor);
 
-    public static PluginHostApiVersion Parse(string value)
+    public static PluginHostAPIVersion Parse(string value)
     {
         var match = Regex.Match(value ?? "", @"\A(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?\z", RegexOptions.CultureInvariant);
         if (!match.Success
@@ -22,7 +22,7 @@ public readonly record struct PluginHostApiVersion
         return new(major, minor);
     }
 
-    public bool Supports(PluginHostApiVersion required) => Major == required.Major && Minor >= required.Minor;
+    public bool Supports(PluginHostAPIVersion required) => Major == required.Major && Minor >= required.Minor;
 
     public override string ToString() => FormattableString.Invariant($"{Major}.{Minor}");
 }

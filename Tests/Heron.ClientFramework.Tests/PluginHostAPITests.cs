@@ -8,11 +8,11 @@ using Xunit;
 namespace Heron.ClientFramework.Tests;
 
 [Anchor("Docs/client-framework.md#host-interface-identity")]
-public sealed class PluginHostApiTests
+public sealed class PluginHostAPITests
 {
     private static PluginManifest Manifest(string api) => new()
     {
-        Id = "fixture", Version = "1.0.0", HostApi = api,
+        Id = "fixture", Version = "1.0.0", HostAPI = api,
         Modules = [new("main", "main.dll", "Fixture")]
     };
 
@@ -37,8 +37,8 @@ public sealed class PluginHostApiTests
 
         var error = Assert.Throws<InvalidDataException>(() =>
             PluginDependencyGraph.Resolve([manifest], [manifest.Id], host));
-        Assert.Contains(PluginHostApiVersion.Parse(required).ToString(), error.Message);
-        Assert.Contains(PluginHostApiVersion.Parse(host).ToString(), error.Message);
+        Assert.Contains(PluginHostAPIVersion.Parse(required).ToString(), error.Message);
+        Assert.Contains(PluginHostAPIVersion.Parse(host).ToString(), error.Message);
     }
 
     [Theory]
@@ -48,7 +48,7 @@ public sealed class PluginHostApiTests
     [InlineData("-1")]
     [InlineData("unknown")]
     [InlineData("7.2147483648")]
-    public void BothManifestsRequireAValidHostApi(string? version)
+    public void BothManifestsRequireAValidHostAPI(string? version)
     {
         using var fixture = new FrameworkTestDirectory();
         var manifest = Path.Combine(fixture.Path, "plugin.json");

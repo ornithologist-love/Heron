@@ -9,7 +9,7 @@ public sealed record ClientUpdateOptions
 {
     public required string FeedUrl { get; init; }
     public required string InstallerDownloadUrl { get; init; }
-    public required string LatestVersionApiPath { get; init; }
+    public required string LatestVersionAPIPath { get; init; }
     public Uri? ServerBaseAddress { get; init; }
     public Func<string>? GetCurrentVersion { get; init; }
     public Func<string, string>? FormatDisplayVersion { get; init; }
@@ -46,7 +46,7 @@ public sealed class VelopackClientUpdater : IDisposable
         _options = options;
         UpdateFeedUrl = options.FeedUrl;
         InstallerDownloadUrl = options.InstallerDownloadUrl;
-        LatestVersionApiPath = options.LatestVersionApiPath;
+        LatestVersionAPIPath = options.LatestVersionAPIPath;
 
         if (options.HttpClient != null)
         {
@@ -70,7 +70,7 @@ public sealed class VelopackClientUpdater : IDisposable
     public bool IsInstalled { get; }
     public string UpdateFeedUrl { get; }
     public string InstallerDownloadUrl { get; }
-    public string LatestVersionApiPath { get; }
+    public string LatestVersionAPIPath { get; }
 
     public string PendingFullPackagePath => _pendingUpdate == null
         ? throw new InvalidOperationException("没有待应用的本体更新包。")
@@ -107,7 +107,7 @@ public sealed class VelopackClientUpdater : IDisposable
 
         currentVersion ??= _options.GetCurrentVersion?.Invoke() ?? "0.0.0";
         using var response = await _httpClient.GetAsync(
-            LatestVersionApiPath + "?localVersion=" + Uri.EscapeDataString(currentVersion)).ConfigureAwait(false);
+            LatestVersionAPIPath + "?localVersion=" + Uri.EscapeDataString(currentVersion)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);

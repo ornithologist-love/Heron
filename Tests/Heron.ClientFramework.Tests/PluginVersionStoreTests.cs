@@ -18,7 +18,7 @@ public sealed class PluginVersionStoreTests : IDisposable
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
         {
             using (var writer = new StreamWriter(zip.CreateEntry("plugin.json").Open()))
-                writer.Write(JsonSerializer.Serialize(new PluginManifest { Id = "sample", Version = version, HostApi = "1", Modules = [new("Main", "main.dll", "Main")] },
+                writer.Write(JsonSerializer.Serialize(new PluginManifest { Id = "sample", Version = version, HostAPI = "1", Modules = [new("Main", "main.dll", "Main")] },
                     new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }));
             using var dll = new StreamWriter(zip.CreateEntry(maliciousPath ?? "main.dll").Open());
             dll.Write("fixture");
