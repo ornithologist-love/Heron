@@ -21,7 +21,7 @@ internal static class AGUIAgent
 
     public static async Task<string?> RunAsync(ExternalAgent agent, string workspace, string? resumeID, string text,
         string? context, string? effort, IReadOnlyDictionary<string, JsonElement>? options,
-        ITurnChannel channel, Action<string> checkpoint, CancellationToken token)
+        ITurnChannel channel, Action<string> checkpoint, CancellationToken token, Action<string>? assistant = null)
     {
         var protocol = agent.Adapter?.Protocol;
         var threadId = resumeID ?? (protocol == null ? Guid.NewGuid().ToString("D") : null);
@@ -106,7 +106,7 @@ internal static class AGUIAgent
                     return true;
                 case "TEXT_MESSAGE_CONTENT" or "TEXT_MESSAGE_CHUNK":
                     if ((Field(frame, "delta") ?? Field(frame, "content")) is { Length: > 0 } chunk)
-                        channel.Text(chunk);
+                        (assistant ?? channel.Text)(chunk);
                     break;
                 // Like the MAF TextReasoningContent path, publish only visible text on its own channel.
                 case "REASONING_MESSAGE_CONTENT" or "REASONING_MESSAGE_CHUNK" or

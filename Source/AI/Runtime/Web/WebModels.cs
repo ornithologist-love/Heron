@@ -15,6 +15,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
     bool SupportsRemoteGateway = false, string? Description = null, string? CodeBuddyAuth = null)
 {
     public string ID => Agent?.SessionKey ?? Provider.RouteID();
+    public bool LocalHarness => Agent == null || Agent.Adapter?.Protocol.LocalHarness == true;
     // API history belongs to MAF. Native threads belong to the CLI that opened them.
     internal string Executor => Agent switch
     {
@@ -44,7 +45,7 @@ internal sealed record ChannelModel(ModelProvider Provider, bool Gateway, bool C
         var limits = Agent == null ? Provider.Limits() : default;
         var effectiveEfforts = Efforts ?? Agent?.Efforts;
         return new { id = ID, provider = Provider.ID, model = Provider.Model, api = Provider.API,
-            executor = Executor, externalProtocol = Agent?.Protocol, externalRoute = Agent?.Adapter == null ? null : Agent.ID,
+            executor = Executor, externalProtocol = Agent?.Protocol, localHarness = LocalHarness, externalRoute = Agent?.Adapter == null ? null : Agent.ID,
             accessBadge = Agent?.Adapter?.AccessBadge, pickerOrder = Agent?.Adapter?.PickerOrder,
             agentCommands = commands && Agent?.SupportsCommands == true, endpoint = Identity == null && Agent == null ? Provider.Endpoint : null,
             Window = Agent == null ? limits.Window : Provider.Window, Output = Agent == null ? limits.Output : Provider.Output,

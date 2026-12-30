@@ -63,10 +63,11 @@ function applyExternalActivity(state: ToolState, match: ConversationMatch): Tool
   const externalDetail = activity.detail?.trim() || state.externalDetail || ''
   const externalPatch = activity.patch ?? state.externalPatch
   const external = /^(ACP|Codex) · ([^·]+?)(?: · ([\s\S]*))?$/.exec(activity.title)
+  const remoteTool = /^AG-UI · (.+)$/.exec(activity.title)?.[1]
   const kind = external?.[2]
   const query = kind === 'search' ? legacyWebQuery(external?.[3]) : undefined
   const delegation = activity.delegation
-  const name = delegation ? 'subagent' : query || kind === '搜索' || kind === 'web_search' ? 'web_search'
+  const name = remoteTool ? 'AG-UI' : delegation ? 'subagent' : query || kind === '搜索' || kind === 'web_search' ? 'web_search'
     : kind === 'read' || kind === '读取' ? 'read'
     : kind === 'search' || kind === '文件搜索' ? 'grep'
     : kind === '列目录' ? 'glob'
@@ -74,13 +75,13 @@ function applyExternalActivity(state: ToolState, match: ConversationMatch): Tool
     : kind === '子 Agent' ? 'subagent'
     : kind === '命令' || activity.kind === 'command' ? 'exec_command'
     : kind === '文件修改' || activity.kind === 'file' ? 'edit' : kind ?? activity.title
-  const title = external ? query ?? external[3] : activity.title === 'ACP' ? undefined : activity.title
+  const title = remoteTool ? `远端工具 ${remoteTool}` : external ? query ?? external[3] : activity.title === 'ACP' ? undefined : activity.title
   const url = name === 'web_fetch' ? /^https?:\/\/\S+/i.exec(title ?? '')?.[0] : undefined
   // Descriptive labels are row summaries, not an expandable copy of the input.
   const input = delegation ? { title: delegation.name + (delegation.seat ? ' #' + delegation.seat : ''), task: delegation.task }
     : name === 'web_search' && title ? { query: title }
     : name === 'web_fetch' && title ? { ...(url ? { url } : {}), ...(title !== url ? { description: title } : {}) }
-    : external ? null : activity.kind === 'command' ? { command: title } : { title }
+    : external || remoteTool ? null : activity.kind === 'command' ? { command: title } : { title }
   const argsRaw = input ? jsonArguments(input) : ''
   const args = PartialArguments.fromObject(input ?? { description: title ||
     (name === 'web_search' || name === 'web_fetch' ? '' : '未提供操作详情') })
@@ -91,7 +92,7 @@ function applyExternalActivity(state: ToolState, match: ConversationMatch): Tool
       interruptible: activity.interruptible === true } }
   }
   const result = delegation?.error || externalDetail || (activity.status === 'completed' ? '' :
-    activity.status === 'failed' ? '调用失败，未记录错误详情' : '调用已中断')
+    activity.status === 'failed' ? (remoteTool ? `${title} 调用失败` : '调用失败，未记录错误详情') : '调用已中断')
   return {
     ...state, externalDetail, externalPatch,
     root: {

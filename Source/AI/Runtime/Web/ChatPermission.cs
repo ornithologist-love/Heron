@@ -10,7 +10,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         new(doc.ReadOnly, doc.ConfirmedFullAccess && !doc.Archived && !doc.Deleted && !settings.GatewayOnly);
 
     private static bool SupportsFullAccess(ChannelModel model, WebAccess access) =>
-        access.CanUseConfirmed && model.Agent is null or { Protocol: "codex" or "acp" };
+        access.CanUseConfirmed && (model.LocalHarness || model.Agent is { Protocol: "codex" or "acp" });
 
     internal static ChatPermission Create(CreateChat input, ChannelModel model, WebAccess access, Func<string?> preset)
     {
@@ -39,7 +39,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
             return new(true);
         }
         if (active) throw new InvalidOperationException("请在当前回合结束后切换权限。");
-        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
+        if (!model.LocalHarness && model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
         return input.Permission switch
         {
             "read-only" => new(true),

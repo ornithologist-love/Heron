@@ -70,8 +70,8 @@ function installModelDirectory(host) {
   }
   const sharedFull = new Set()
   host.permissionSelection = chat => {
-    const protocol = host.info.models.find(m => m.id === chat.model)?.externalProtocol
-    if (protocol === 'ag-ui') return undefined
+    const model = host.info.models.find(m => m.id === chat.model)
+    if (model?.externalProtocol === 'ag-ui' && !model.localHarness) return undefined
     if (chat.archived) sharedFull.delete(chat.id)
     return { currentValue: sharedFull.has(chat.id) ? fullAccess : chat.permission ?? (chat.readOnly ? 'read-only' : 'workspace-write') }
   }

@@ -307,7 +307,7 @@ class Journal {
       } else if (item.role === 'tool') {
         if (/^(?:codex|acp)__/.test(item.text)) continue // historical synthetic approval rows
         // Child tools keep their full owner-prefixed ID for updates and interruption.
-        const external = item.agent || orchestrationTools.has(item.text) || typeof item.id === 'string' && /(?:^|:)(?:codex\/|acp-)/.test(item.id)
+        const external = item.agent || orchestrationTools.has(item.text) || typeof item.id === 'string' && /(?:^|:)(?:codex\/|acp-|ag-ui-)/.test(item.id)
         const callId = (round.originId ?? this.id) + '/' + item.id
         // Older snapshots lack per-call clocks. Start live timers on first sight;
         // a settled call without a start time has no measurable duration.

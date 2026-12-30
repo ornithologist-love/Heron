@@ -25,6 +25,8 @@ public sealed record AGUIInput(string Model, string RunID, string? ThreadID, str
 
 public interface IAGUIProtocol
 {
+    // Only a packaged adapter can opt in. Remote activity frames never invoke host tools.
+    bool LocalHarness => false;
     // Mutate the POST's content and authentication, never its destination.
     void Prepare(HttpRequestMessage request, AGUIInput input);
     // Normalize to canonical AG-UI fields. Return default for an event to ignore.

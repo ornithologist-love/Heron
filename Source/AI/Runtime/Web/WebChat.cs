@@ -809,8 +809,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 AdditionalRoots = members,
                 AgentOptions = document.AgentOptions,
                 RemoteDesktop = turn.RemoteDesktop,
-                DesktopTools = turn.LocalAgents && item.Agent == null ? settings.DesktopTools : null,
-                Desktop = turn.Desktop && item.Agent == null && settings.Desktop is { } desktop
+                DesktopTools = turn.LocalAgents && item.LocalHarness ? settings.DesktopTools : null,
+                Desktop = turn.Desktop && item.LocalHarness && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
             WebHost.Activity(true);

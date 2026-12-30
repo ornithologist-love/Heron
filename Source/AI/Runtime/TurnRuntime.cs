@@ -347,7 +347,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         else if (direct != null && role.Model is { } route && route != direct.Provider.Model &&
             direct.Provider.ModelLimits?.TryGetValue(route, out var limits) == true)
             (window, output) = limits;
-        var compactor = window != null && transport.GetService<ModelClient>() == null
+        var compactor = window != null && transport is not AGUIChatClient && transport.GetService<ModelClient>() == null
             ? new ContextCompactor(window.Value, output!.Value)
             {
                 OnSummary = root && browser is BrowserRun liveRun ? liveRun.ReportSummary : null,
