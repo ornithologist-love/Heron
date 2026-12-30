@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui"
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:i="using:Heron.ClientControls.Localization"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:fi="using:FluentIcons.Avalonia"
                     xmlns:toast="using:Heron.ClientControls.Notifications">
@@ -81,8 +81,8 @@
                       CornerRadius="6"
                       Cursor="Hand"
                       IsVisible="{TemplateBinding ShowCloseButton}"
-                      ToolTip.Tip="关闭通知"
-                      AutomationProperties.Name="关闭通知">
+                      ToolTip.Tip="{i:Localized toast.close, Catalog={x:Static i:ControlText.Catalog}}"
+                      AutomationProperties.Name="{i:Localized toast.close, Catalog={x:Static i:ControlText.Catalog}}">
                 <fi:FluentIcon HorizontalAlignment="Center"
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource FgMetaBrush}"

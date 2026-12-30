@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui"
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:i="using:Heron.ClientControls.Localization"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:overlays="using:Heron.ClientControls.Overlays">
   <ControlTheme x:Key="{x:Type overlays:SidePeek}" TargetType="overlays:SidePeek">
@@ -27,8 +27,8 @@
             <Grid RowDefinitions="Auto,*" ColumnDefinitions="Auto,*">
               <Border x:Name="PART_ResizeHandle" Grid.RowSpan="2" Width="7"
                       Background="Transparent" Cursor="SizeWestEast" Focusable="True"
-                      AutomationProperties.Name="调整侧边浮层宽度"
-                      ToolTip.Tip="拖动调整宽度，也可使用左右方向键" />
+                      AutomationProperties.Name="{i:Localized sidePeek.resize, Catalog={x:Static i:ControlText.Catalog}}"
+                      ToolTip.Tip="{i:Localized sidePeek.resizeHint, Catalog={x:Static i:ControlText.Catalog}}" />
               <Border Grid.Column="1" Padding="5,7,12,7"
                       BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderDefaultBrush}">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
@@ -41,8 +41,8 @@
                   <ContentPresenter x:Name="PART_HeaderActions" Grid.Column="1"
                                     Content="{TemplateBinding HeaderActions}" VerticalAlignment="Center" />
                   <Button x:Name="PART_Close" Grid.Column="2" VerticalAlignment="Center"
-                          Classes="contentButton buttonQuiet buttonSmall" Content="关闭"
-                          AutomationProperties.Name="关闭侧边浮层" />
+                          Classes="contentButton buttonQuiet buttonSmall" Content="{i:Localized common.close, Catalog={x:Static i:ControlText.Catalog}}"
+                          AutomationProperties.Name="{i:Localized sidePeek.close, Catalog={x:Static i:ControlText.Catalog}}" />
                 </Grid>
               </Border>
               <Grid Grid.Row="1" Grid.Column="1">

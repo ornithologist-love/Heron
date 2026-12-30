@@ -1,0 +1,4 @@
+{
+  "sample.size": { "en": "Size {0:N1}", "zh-Hans": "大小 {0:N1}" },
+  "sample.partial": { "en": "Sample" }
+}

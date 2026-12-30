@@ -37,9 +37,9 @@ public class TextCanvas : TextEditor
     internal TextCanvas(bool useCodeFontFallback)
     {
         IsReadOnly = true;
-        var copy = new MenuItem { Header = "复制" };
+        var copy = new MenuItem { Header = ControlText.Get("edit.copy") };
         copy.Click += (_, _) => Copy();
-        var selectAll = new MenuItem { Header = "全选" };
+        var selectAll = new MenuItem { Header = ControlText.Get("edit.selectAll") };
         selectAll.Click += (_, _) => SelectAll();
         ContextMenu = new ContextMenu { Items = { copy, selectAll } };
         ContextMenu.Opening += (_, _) => copy.IsEnabled = SelectionLength > 0;

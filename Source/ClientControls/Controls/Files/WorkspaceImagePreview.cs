@@ -14,22 +14,22 @@ public sealed class WorkspaceImagePreview : Image, IDisposable
     {
         using var stream = new MemoryStream(bytes, writable: false);
         if (Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase))
-            Source = MarkdownSvg.Load(stream) ?? throw new InvalidOperationException("此 SVG 超出原生预览支持的静态绘图范围。");
+            Source = MarkdownSvg.Load(stream) ?? throw new InvalidOperationException(ControlText.Get("image.svgUnsupported"));
         else
         {
             // Probe dimensions before allocating the Avalonia bitmap; encoded size alone is not a pixel bound.
             using var data = SKData.CreateCopy(bytes);
             using var codec = SKCodec.Create(data);
-            if (codec is null) throw new InvalidOperationException("无法解码此图片。");
+            if (codec is null) throw new InvalidOperationException(ControlText.Get("image.decodeFailed"));
             var info = codec.Info;
             if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > 24_000_000)
-                throw new InvalidOperationException("图片尺寸过大，无法预览。");
+                throw new InvalidOperationException(ControlText.Get("image.tooLarge"));
             Source = new Bitmap(stream);
             ToolTip.SetTip(this, $"{info.Width} × {info.Height}");
         }
         Stretch = Stretch.Uniform;
         StretchDirection = StretchDirection.DownOnly;
-        AutomationProperties.SetName(this, "图片预览：" + Path.GetFileName(path));
+        AutomationProperties.SetName(this, ControlText.Format("image.preview", Path.GetFileName(path)));
     }
 
     public void Dispose()

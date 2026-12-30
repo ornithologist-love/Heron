@@ -1,3 +1,5 @@
+using Heron.ClientControls.Localization;
+
 namespace Heron.ClientFramework.Shell;
 
 /// <summary>
@@ -6,12 +8,12 @@ namespace Heron.ClientFramework.Shell;
 /// </summary>
 public sealed record ShellText
 {
-    public string ThemeSystem { get; init; } = "跟随系统";
-    public string ThemeLight { get; init; } = "浅色";
-    public string ThemeDark { get; init; } = "深色";
-    public string ThemeMenuName { get; init; } = "选择主题";
-    public string PinSidebar { get; init; } = "展开侧栏";
-    public string UnpinSidebar { get; init; } = "折叠侧栏";
+    public string ThemeSystem { get; init; } = ControlText.Catalog["theme.system"];
+    public string ThemeLight { get; init; } = ControlText.Catalog["theme.light"];
+    public string ThemeDark { get; init; } = ControlText.Catalog["theme.dark"];
+    public string ThemeMenuName { get; init; } = ControlText.Catalog["shell.themeMenu"];
+    public string PinSidebar { get; init; } = ControlText.Catalog["shell.pinSidebar"];
+    public string UnpinSidebar { get; init; } = ControlText.Catalog["shell.unpinSidebar"];
     public string? NavigationGroupTitle { get; init; }
-    public string NavigationReorderHint { get; init; } = "展开侧栏时，长按并拖动可调整顺序";
+    public string NavigationReorderHint { get; init; } = ControlText.Catalog["shell.reorderHint"];
 }

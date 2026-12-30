@@ -27,9 +27,9 @@ internal static class MarkdownMermaid
         var header = rows.Select(row => row.Trim()).FirstOrDefault(row => row.Length > 0 && !row.StartsWith("%%", StringComparison.Ordinal));
         var kind = header?.Split([' ', '\t', ';'], 2)[0];
         if (kind is not ("graph" or "flowchart" or "stateDiagram" or "stateDiagram-v2"))
-            return new(null, "暂不支持此图类型（目前支持流程图和状态图）");
+            return new(null, ControlText.Get("mermaid.unsupported"));
         if (rows.Any(row => row.TrimEnd().EndsWith("-->", StringComparison.Ordinal) || row.TrimEnd().EndsWith("-.->", StringComparison.Ordinal)))
-            return new(null, "连线缺少目标节点");
+            return new(null, ControlText.Get("mermaid.missingTarget"));
 
         // Bound compound nesting before invoking either parser and bound expanded graph size before layout.
         if (rows.Count(row => row.TrimStart().StartsWith("subgraph ", StringComparison.Ordinal) || row.TrimStart().StartsWith("state ", StringComparison.Ordinal) && row.TrimEnd().EndsWith('{')) > 12)
@@ -37,7 +37,7 @@ internal static class MarkdownMermaid
         try
         {
             var graph = MermaidRenderer.Parse(source);
-            if (graph.Nodes.Count == 0) return new(null, "没有可绘制的节点");
+            if (graph.Nodes.Count == 0) return new(null, ControlText.Get("mermaid.noNodes"));
             if (graph.Nodes.Count > 60 || graph.Edges.Count > 100 || graph.Edges.Any(edge => edge.MinLength > 8)) return TooLarge();
             var positioned = MermaidRenderer.LayoutProvider.LayoutFlowchart(graph, Options, null);
             if (!double.IsFinite(positioned.Width) || !double.IsFinite(positioned.Height) ||
@@ -46,14 +46,14 @@ internal static class MarkdownMermaid
             return new(positioned, null, kind.StartsWith("stateDiagram", StringComparison.Ordinal));
         }
         catch (MermaidResourceLimitException) { return TooLarge(); }
-        catch (MermaidParseException) { return new(null, "无法解析 Mermaid 语法"); }
+        catch (MermaidParseException) { return new(null, ControlText.Get("mermaid.parseFailed")); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or RegexMatchTimeoutException)
         {
-            return new(null, "无法布局 Mermaid 图形");
+            return new(null, ControlText.Get("mermaid.layoutFailed"));
         }
     }
 
-    private static Preview TooLarge() => new(null, "图表超过预览限制，可查看源码");
+    private static Preview TooLarge() => new(null, ControlText.Get("mermaid.tooLarge"));
 
     internal sealed class Canvas(Preview preview, FontFamily font, IBrush foreground, IBrush secondary,
         IBrush surface, IBrush groupFill, IBrush line, IBrush accent) : Control

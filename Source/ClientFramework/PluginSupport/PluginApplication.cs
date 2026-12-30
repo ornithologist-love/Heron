@@ -9,13 +9,15 @@ internal sealed class PluginApplication(string id, string name) : IDisposable
 {
     private readonly List<IDisposable> registrations = [];
     private Bitmap? logo;
+    public string MissingPackageMessage { get; init; } = $"请重新导入完整的 {name} 插件包。";
+    public string LaunchFailedMessage { get; init; } = $"无法启动 {name}。";
     private static string DirectoryPath => Path.GetDirectoryName(typeof(PluginApplication).Assembly.Location)!;
     private string Executable => Path.Combine(DirectoryPath, "App", name + ".exe");
 
     public void Register(IClientPluginContext context, string title, string icon, int order,
         Func<IClientPluginContext, ClientPluginCommand> registerCommands, Action<PluginActionPage> buildPage)
     {
-        if (!File.Exists(Executable)) throw new FileNotFoundException($"请重新导入完整的 {name} 插件包。", Executable);
+        if (!File.Exists(Executable)) throw new FileNotFoundException(MissingPackageMessage, Executable);
         try
         {
             var primary = registerCommands(context);
@@ -59,7 +61,7 @@ internal sealed class PluginApplication(string id, string name) : IDisposable
             WorkingDirectory = Path.GetDirectoryName(Executable)!
         };
         foreach (var arg in args) start.ArgumentList.Add(arg);
-        using var child = Process.Start(start) ?? throw new InvalidOperationException($"无法启动 {name}。");
+        using var child = Process.Start(start) ?? throw new InvalidOperationException(LaunchFailedMessage);
     }
 
     public void Dispose()

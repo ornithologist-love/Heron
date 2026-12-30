@@ -143,12 +143,12 @@ public sealed class RenderAsEdit : UserControl
             StateChanged?.Invoke();
         };
         var menu = new ContextMenu();
-        AddMenuItem("撤销", Undo, () => CanUndo);
-        AddMenuItem("重做", Redo, () => CanRedo);
-        AddMenuItem("剪切", editor.Cut, () => !IsReadOnly && editor.SelectionLength > 0);
-        AddMenuItem("复制", editor.Copy, () => editor.SelectionLength > 0);
-        AddMenuItem("粘贴", editor.Paste, () => !IsReadOnly);
-        AddMenuItem("全选", editor.SelectAll, () => true);
+        AddMenuItem(ControlText.Get("edit.undo"), Undo, () => CanUndo);
+        AddMenuItem(ControlText.Get("edit.redo"), Redo, () => CanRedo);
+        AddMenuItem(ControlText.Get("edit.cut"), editor.Cut, () => !IsReadOnly && editor.SelectionLength > 0);
+        AddMenuItem(ControlText.Get("edit.copy"), editor.Copy, () => editor.SelectionLength > 0);
+        AddMenuItem(ControlText.Get("edit.paste"), editor.Paste, () => !IsReadOnly);
+        AddMenuItem(ControlText.Get("edit.selectAll"), editor.SelectAll, () => true);
         editor.ContextMenu = menu;
 
         void AddMenuItem(string label, Action execute, Func<bool> enabled)
@@ -533,11 +533,11 @@ public sealed class RenderAsEdit : UserControl
 
     private static (string Role, string Label, FluentIcons.Common.Icon Icon) AlertStyle(MarkdownLayout.Alert alert) => alert switch
     {
-        MarkdownLayout.Alert.Tip => ("Success", "技巧", FluentIcons.Common.Icon.Lightbulb),
-        MarkdownLayout.Alert.Important => ("Info", "重要", FluentIcons.Common.Icon.Important),
-        MarkdownLayout.Alert.Warning => ("Warning", "警告", FluentIcons.Common.Icon.Warning),
-        MarkdownLayout.Alert.Caution => ("Danger", "注意", FluentIcons.Common.Icon.Warning),
-        _ => ("Info", "说明", FluentIcons.Common.Icon.Info)
+        MarkdownLayout.Alert.Tip => ("Success", ControlText.Get("alert.tip"), FluentIcons.Common.Icon.Lightbulb),
+        MarkdownLayout.Alert.Important => ("Info", ControlText.Get("alert.important"), FluentIcons.Common.Icon.Important),
+        MarkdownLayout.Alert.Warning => ("Warning", ControlText.Get("alert.warning"), FluentIcons.Common.Icon.Warning),
+        MarkdownLayout.Alert.Caution => ("Danger", ControlText.Get("alert.caution"), FluentIcons.Common.Icon.Warning),
+        _ => ("Info", ControlText.Get("alert.note"), FluentIcons.Common.Icon.Info)
     };
 
     private static Border CalloutHeader(MarkdownLayout.Alert alert)
@@ -554,7 +554,7 @@ public sealed class RenderAsEdit : UserControl
 
     private Control CreateFenceHeader(MarkdownLayout.Fence fence)
     {
-        var label = fence.Language.Length == 0 ? "纯文本" : fence.Language;
+        var label = fence.Language.Length == 0 ? ControlText.Get("code.plainText") : fence.Language;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
         if (IsReadOnly)
         {
@@ -564,11 +564,11 @@ public sealed class RenderAsEdit : UserControl
         }
         else
         {
-            var language = FenceButton(label, $"代码语言：{label}");
-            var input = new TextBox { Text = fence.Language, PlaceholderText = "如 csharp 或 python", MinWidth = 150, MaxLength = 80,
+            var language = FenceButton(label, ControlText.Format("code.language", label));
+            var input = new TextBox { Text = fence.Language, PlaceholderText = ControlText.Get("code.languagePlaceholder"), MinWidth = 150, MaxLength = 80,
                 CornerRadius = new CornerRadius(0) };
-            AutomationProperties.SetName(input, "语言标识");
-            var apply = FenceButton("应用", "应用代码语言");
+            AutomationProperties.SetName(input, ControlText.Get("code.languageId"));
+            var apply = FenceButton(ControlText.Get("code.apply"), ControlText.Get("code.applyLanguage"));
             var flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft,
                 Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { input, apply } } };
             var currentRevision = revision;
@@ -593,9 +593,9 @@ public sealed class RenderAsEdit : UserControl
             row.Children.Add(language);
         }
 
-        var actions = FenceButton("⋯", "代码块操作");
-        var copy = FenceButton("复制代码", "复制代码");
-        var edit = FenceButton("编辑代码", "编辑代码");
+        var actions = FenceButton("⋯", ControlText.Get("code.actions"));
+        var copy = FenceButton(ControlText.Get("code.copy"), ControlText.Get("code.copy"));
+        var edit = FenceButton(ControlText.Get("code.edit"), ControlText.Get("code.edit"));
         var commands = new StackPanel { Spacing = 2, Children = { copy } };
         if (!IsReadOnly) commands.Children.Add(edit);
         var menu = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft, Content = commands };
@@ -618,7 +618,7 @@ public sealed class RenderAsEdit : UserControl
         row.Children.Add(actions);
         if (fence.DiagramEnd >= 0)
         {
-            var preview = FenceButton("预览图表", "预览 Mermaid 图表");
+            var preview = FenceButton(ControlText.Get("mermaid.preview"), ControlText.Get("mermaid.previewName"));
             preview.Click += (_, _) =>
             {
                 if (revision != actionRevision || ShowSource) return;
@@ -641,7 +641,7 @@ public sealed class RenderAsEdit : UserControl
         {
             new TextBlock { Text = "Mermaid", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0) }
         } };
-        var toggle = FenceButton(IsReadOnly ? "查看源码" : "编辑图表", IsReadOnly ? "查看 Mermaid 源码" : "编辑 Mermaid 图表");
+        var toggle = FenceButton(IsReadOnly ? ControlText.Get("mermaid.viewSource") : ControlText.Get("mermaid.edit"), IsReadOnly ? ControlText.Get("mermaid.viewSourceName") : ControlText.Get("mermaid.editName"));
         toggle.Click += (_, _) =>
         {
             if (currentRevision != revision || ShowSource) return;
@@ -655,7 +655,7 @@ public sealed class RenderAsEdit : UserControl
         header.Children.Add(toggle);
 
         MarkdownMermaid.Preview preview;
-        if (length > MarkdownMermaid.MaxSourceLength) preview = new(null, "图表超过预览限制，可查看源码");
+        if (length > MarkdownMermaid.MaxSourceLength) preview = new(null, ControlText.Get("mermaid.tooLarge"));
         else
         {
             var source = editor.Document.GetText(fence.BodyStart, length);
@@ -677,7 +677,7 @@ public sealed class RenderAsEdit : UserControl
         {
             var canvas = new MarkdownMermaid.Canvas(preview, editor.FontFamily, foreground, secondary, surface,
                 groupFill, secondary, accent) { Width = graph.Width, Height = graph.Height };
-            AutomationProperties.SetName(canvas, $"Mermaid {(preview.StateDiagram ? "状态图" : "流程图")}，{graph.Nodes.Count} 个节点，{graph.Edges.Count} 条连线");
+            AutomationProperties.SetName(canvas, ControlText.Format("mermaid.summary", (preview.StateDiagram ? ControlText.Get("mermaid.stateDiagram") : ControlText.Get("mermaid.flowchart")), graph.Nodes.Count, graph.Edges.Count));
             body = new ScrollViewer { Content = canvas, MaxHeight = 360, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
@@ -718,7 +718,7 @@ public sealed class RenderAsEdit : UserControl
         };
         var line = editor.Document.GetLineByOffset(offset);
         var label = editor.Document.GetText(offset + 3, Math.Min(line.EndOffset - offset - 3, 100)).Trim();
-        AutomationProperties.SetName(toggle, label.Length == 0 ? "Markdown 任务" : $"Markdown 任务：{label}");
+        AutomationProperties.SetName(toggle, label.Length == 0 ? ControlText.Get("markdown.task") : ControlText.Format("markdown.taskNamed", label));
         var currentRevision = revision;
         toggle.IsCheckedChanged += (_, _) =>
         {
@@ -811,7 +811,7 @@ public sealed class RenderAsEdit : UserControl
                 return new InlineObjectElement(marker.End - marker.Start, CalloutHeader(callout));
             if (marker.Image is { } url)
             {
-                var alt = string.IsNullOrWhiteSpace(marker.Alt) ? "图片" : marker.Alt;
+                var alt = string.IsNullOrWhiteSpace(marker.Alt) ? ControlText.Get("markdown.image") : marker.Alt;
                 if (url.StartsWith("heron-icon:", StringComparison.OrdinalIgnoreCase))
                 {
                     var id = url["heron-icon:".Length..];
@@ -822,7 +822,7 @@ public sealed class RenderAsEdit : UserControl
                         AutomationProperties.SetName(icon, alt);
                         return new InlineObjectElement(marker.End - marker.Start, icon);
                     }
-                    return new FormattedTextElement($"［{alt} · 图标未找到］", marker.End - marker.Start);
+                    return new FormattedTextElement(ControlText.Format("markdown.iconMissing", alt), marker.End - marker.Start);
                 }
                 if (!owner.pictures.TryGetValue(url, out var picture) && owner.pictures.Count < 24)
                     owner.pictures[url] = picture = owner.mediaResolver?.Invoke(url) ?? owner.imageResolver?.Invoke(url);
@@ -840,7 +840,7 @@ public sealed class RenderAsEdit : UserControl
                     AutomationProperties.SetName(image, alt);
                     return new InlineObjectElement(marker.End - marker.Start, image);
                 }
-                return new FormattedTextElement($"［{alt} · 未加载］", marker.End - marker.Start);
+                return new FormattedTextElement(ControlText.Format("markdown.imageNotLoaded", alt), marker.End - marker.Start);
             }
             return new FormattedTextElement(marker.Replacement!, marker.End - marker.Start);
         }

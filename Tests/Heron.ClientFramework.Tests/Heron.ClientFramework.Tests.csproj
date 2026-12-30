@@ -14,6 +14,8 @@
     <ProjectReference Include="../../Source/ClientFramework/Desktop.AI/Heron.ClientFramework.Desktop.AI.csproj" />
     <ProjectReference Include="../../Source/AI/Facade/HeronAI.Facade.csproj" />
     <Compile Include="../Support/Anchor.cs" Link="Support/Anchor.cs" />
+    <HeronText Include="I18n/*.json" />
+    <EmbeddedResource Include="../../Source/ClientControls/Controls/Localization/controls.json" LogicalName="Expected.controls.json" />
     <None Include="../../Source/Client.Host/host-api.json" Link="host-api.json" CopyToOutputDirectory="PreserveNewest" />
 
     <ProjectReference Include="../PluginFixtures/Contracts/Heron.ClientFramework.PluginProbe.Contracts.csproj" />
@@ -47,4 +49,5 @@
     <Copy SourceFiles="@(BaselineContract)" DestinationFiles="@(BaselineContract->'$(OutDir)plugins/BaselineContract/%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="../PluginFixtures/BaselineContract/plugin.json" DestinationFolder="$(OutDir)plugins/BaselineContract" />
   </Target>
+  <Import Project="../../Source/ClientControls/Localization.targets" />
 </Project>

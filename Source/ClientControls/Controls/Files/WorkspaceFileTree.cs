@@ -36,7 +36,7 @@ public sealed class WorkspaceFileTree : UserControl
             ItemTemplate = new FuncDataTemplate(value => value is WorkspaceFileRow,
                 (value, _) => value is WorkspaceFileRow row ? CreateRow(row) : null),
         };
-        AutomationProperties.SetName(_list, "工作区文件树");
+        AutomationProperties.SetName(_list, ControlText.Get("files.tree"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         Content = new DockPanel { Children = { _status, _list } };
         DockPanel.SetDock(_status, Dock.Top);
@@ -52,7 +52,7 @@ public sealed class WorkspaceFileTree : UserControl
     public required Func<WorkspaceFileEntry, Task> OpenFile { get; init; }
     public Func<WorkspaceFileRow, IEnumerable<Control>>? MenuItems { get; set; }
     public Func<WorkspaceFileRow, IBrush?>? ForegroundFor { get; init; }
-    public string UnavailableMessage { get; init; } = "部分目录无法读取。";
+    public string UnavailableMessage { get; init; } = ControlText.Get("files.unavailable");
 
     public void SetRoots(IReadOnlyList<WorkspaceFileEntry> roots, IEnumerable<string>? expandDescendants = null)
     {

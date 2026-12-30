@@ -18,13 +18,13 @@ public class ThemeModeFlyout : MenuFlyout
         AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(Mode), SystemMode);
 
     public static readonly StyledProperty<string> SystemLabelProperty =
-        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(SystemLabel), "跟随系统");
+        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(SystemLabel), ControlText.Get("theme.system"));
 
     public static readonly StyledProperty<string> LightLabelProperty =
-        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(LightLabel), "浅色");
+        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(LightLabel), ControlText.Get("theme.light"));
 
     public static readonly StyledProperty<string> DarkLabelProperty =
-        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(DarkLabel), "深色");
+        AvaloniaProperty.Register<ThemeModeFlyout, string>(nameof(DarkLabel), ControlText.Get("theme.dark"));
 
     public ThemeModeFlyout()
     {

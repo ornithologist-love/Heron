@@ -1,0 +1,6 @@
+<TextBlock xmlns="https://github.com/avaloniaui"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:i="using:Heron.ClientControls.Localization"
+           xmlns:local="using:Heron.ClientFramework.Tests"
+           x:Class="Heron.ClientFramework.Tests.LocalizedView"
+           Text="{i:Localized sample.partial, Catalog={x:Static local:LocalizedView.Texts}}" />

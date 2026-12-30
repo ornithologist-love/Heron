@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="https://github.com/avaloniaui"
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:i="using:Heron.ClientControls.Localization"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:dialogs="using:Heron.ClientControls.Dialogs"
                     xmlns:fi="using:FluentIcons.Avalonia">
@@ -25,7 +25,7 @@
                   <TextBlock x:Name="PART_Description" Classes="textMeta" Text="{TemplateBinding Description}" TextWrapping="Wrap" />
                 </StackPanel>
                 <Button x:Name="PART_Close" Grid.Column="1" Classes="contentButton buttonQuiet buttonIcon"
-                        VerticalAlignment="Top" ToolTip.Tip="关闭" AutomationProperties.Name="关闭弹窗">
+                        VerticalAlignment="Top" ToolTip.Tip="{i:Localized common.close, Catalog={x:Static i:ControlText.Catalog}}" AutomationProperties.Name="{i:Localized dialog.close, Catalog={x:Static i:ControlText.Catalog}}">
                   <fi:FluentIcon Icon="Dismiss" IconSize="Size16" />
                 </Button>
               </Grid>

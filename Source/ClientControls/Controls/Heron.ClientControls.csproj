@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
+    <Using Include="Heron.ClientControls.Localization" />
+    <HeronText Include="Localization/controls.json" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Avalonia.AvaloniaEdit" />
@@ -25,4 +27,5 @@
     <None Update="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <Import Project="../Syntax.Native/Build.targets" />
+  <Import Project="../Localization.targets" />
 </Project>

@@ -269,7 +269,7 @@ internal sealed class MarkdownLayout
                         break;
                     case LinkInline { IsImage: true, Url: { Length: > 0 } url } image:
                         if (text.AsSpan(a, b - a).IndexOfAny('\r', '\n') < 0)
-                            marks.Add(new(a, b, Replacement: "［图片］", Image: url, Alt: ImageAlt(image)));
+                            marks.Add(new(a, b, Replacement: ControlText.Get("markdown.imagePlaceholder"), Image: url, Alt: ImageAlt(image)));
                         continue;
                     case LinkInline { FirstChild: { } first, LastChild: { } last }:
                         Hide(a, bodyStart + first.Span.Start, revealOnCaret: true);

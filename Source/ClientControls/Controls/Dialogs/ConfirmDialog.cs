@@ -18,7 +18,7 @@ public class ConfirmDialog : Window
     public ConfirmDialog()
     {
         AutomationNameFallback.Bind(this, TitleProperty, ToolTip.TipProperty);
-        Title = "确认";
+        Title = ControlText.Get("dialog.confirm");
         Width = 420;
         Height = 180;
         CanResize = false;
@@ -27,7 +27,7 @@ public class ConfirmDialog : Window
 
         _okButton = new Button
         {
-            Content = "确认",
+            Content = ControlText.Get("dialog.confirm"),
             MinWidth = 80,
             HorizontalContentAlignment = HorizontalAlignment.Center,
         };
@@ -40,7 +40,7 @@ public class ConfirmDialog : Window
 
         _cancelButton = new Button
         {
-            Content = "取消",
+            Content = ControlText.Get("dialog.cancel"),
             MinWidth = 80,
             HorizontalContentAlignment = HorizontalAlignment.Center,
         };
@@ -78,14 +78,14 @@ public class ConfirmDialog : Window
     public ConfirmDialog(
         string title,
         string message,
-        string confirmText = "确认",
+        string? confirmText = null,
         bool isDanger = false,
-        string cancelText = "取消") : this()
+        string? cancelText = null) : this()
     {
         Title = title;
         _messageText.Text = message;
-        _okButton.Content = confirmText;
-        _cancelButton.Content = cancelText;
+        _okButton.Content = confirmText ?? ControlText.Get("dialog.confirm");
+        _cancelButton.Content = cancelText ?? ControlText.Get("dialog.cancel");
 
         _okButton.Classes.Clear();
         _okButton.Classes.AddRange(["contentButton", isDanger ? "buttonDanger" : "buttonPrimary", "buttonMedium"]);

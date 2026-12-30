@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
@@ -100,7 +100,7 @@ internal static class MarkdownTableView
             {
                 var isLastCol = c == cols - 1;
                 var rawCell = row.Cells[c];
-                var cellLabel = $"表格第 {r + 1} 行第 {c + 1} 列";
+                var cellLabel = ControlText.Format("table.cell", r + 1, c + 1);
                 var alignment = c < spec.Alignments.Length ? spec.Alignments[c] : null;
                 var cellStart = row.Spec.Pipes[c] + 1;
                 var cellEnd = row.Spec.Pipes[c + 1];
@@ -152,7 +152,7 @@ internal static class MarkdownTableView
                         CornerRadius = new CornerRadius(0)
                     };
                     editBox.Classes.Add("multiline");
-                    AutomationProperties.SetName(editBox, "编辑" + cellLabel);
+                    AutomationProperties.SetName(editBox, ControlText.Format("table.editCell", cellLabel));
                     var finished = false;
 
                     void Finish(bool save, int moveDelta = 0)
@@ -203,7 +203,7 @@ internal static class MarkdownTableView
                 if (cellBorder is EditableCell editable)
                 {
                     editable.Edit = BeginEdit;
-                    AutomationProperties.SetName(editable, $"{cellLabel}：{display.Text ?? rawCell}");
+                    AutomationProperties.SetName(editable, ControlText.Format("table.cellValue", cellLabel, display.Text ?? rawCell));
                     cellBorder.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
                     {
                         if (cellBorder.Child != display || e.GetCurrentPoint(cellBorder).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;

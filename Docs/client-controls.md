@@ -7,6 +7,36 @@ covers: [Source/ClientControls/Controls/**, Examples/ClientControls/Gallery/**, 
 
 # ClientControls 与控件 Gallery
 
+<a id="localization"></a>
+
+## 中英文资源
+
+`Heron.ClientControls.Localization.TextCatalog` 按程序集或功能创建只读词典。每个宿主、插件自行选择设置存储和生效时机。框架不修改线程、进程或其他插件的语言。设置值为 `system`、`zh-Hans`、`en`。跟随系统时中文环境使用简体中文，其他环境使用英语。缺译时取另一种语言，缺键时显示键名。单文件重复键或两种译文都缺失时构建失败；合并多个表时遇到重复键或缺表则加载失败。
+
+在产品项目中导入构建规则。文件按功能分开，同一词典内键名唯一。
+
+```xml
+<ItemGroup>
+  <HeronText Include="I18n/*.json" />
+</ItemGroup>
+<Import Project="$(HeronSourceRoot)/Source/ClientControls/Localization.targets" />
+```
+
+```json
+{
+  "files.open": { "zh-Hans": "打开", "en": "Open" },
+  "files.count": { "zh-Hans": "{0:N0} 个文件", "en": "Files ({0:N0})" }
+}
+```
+
+构建时按语言分别生成 `I18n.*.en.htbl`、`I18n.*.zh-Hans.htbl` 并嵌入程序集，缺译回退在构建时完成。JSON 只作为源文件。`TextCatalog.Load(typeof(App).Assembly, setting)` 仅读取所选语言的二进制表，合并为按序号比较键的 `FrozenDictionary`。指定单表仍传入逻辑名（如 `I18n.files.json`）。C# 用 `catalog["files.open"]` 和 `catalog.Format("files.count", count)`，参数使用 .NET 复合格式。产品应在加载视图前初始化词典。
+
+AXAML 引入 `xmlns:i="using:Heron.ClientControls.Localization"`，将产品公开的静态词典属性传给标记扩展，例如 `Text="{i:Localized files.open, Catalog={x:Static local:App.Texts}}"`。扩展在视图创建时取值，不订阅语言变化。建议修改设置后冷重启应用，在下次启动时选择语言。
+
+控件自带的菜单、提示和无障碍名称以及 `ShellText` 的默认值来自 `ControlText.Catalog`，未配置时保持简体中文。拥有进程的宿主可在加载主题和创建控件前调用 `ControlText.Use(setting)` 选择语言。运行在其他宿主内的插件不得调用它，以免改变宿主界面。
+
+## 控件与主题
+
 [Heron.ClientControls](../Source/ClientControls/Controls/) 提供公共 Avalonia 控件、语义资源和工作台布局。控件库不引用产品、业务插件、Pregel 引擎或服务端。宿主提供品牌、业务图标、登录状态、导航和通知服务。
 
 ## 语义样式与控件契约

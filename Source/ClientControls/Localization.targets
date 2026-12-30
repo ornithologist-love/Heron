@@ -1,0 +1,49 @@
+<Project>
+  <UsingTask TaskName="CompileHeronText" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceFile Required="true" />
+      <OutputBase Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/Newtonsoft.Json.dll" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="Newtonsoft.Json" />
+      <Using Namespace="Newtonsoft.Json.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        using var reader = new JsonTextReader(File.OpenText(SourceFile)) { DateParseHandling = DateParseHandling.None };
+        var entries = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+        if (reader.Read()) throw new InvalidDataException(SourceFile + ": unexpected trailing content");
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputBase));
+        foreach (var language in new[] { "en", "zh-Hans" })
+        {
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer);
+            writer.Write("HT1");
+            writer.Write(entries.Count);
+            foreach (var entry in entries.Properties())
+            {
+                var row = entry.Value as JObject;
+                var text = row?[language];
+                if (text == null || text.Type == JTokenType.Null)
+                    text = row?[language == "en" ? "zh-Hans" : "en"];
+                if (string.IsNullOrWhiteSpace(entry.Name) || text == null || text.Type != JTokenType.String)
+                    throw new InvalidDataException(SourceFile + ": invalid translation for " + entry.Name);
+                writer.Write(entry.Name);
+                writer.Write((string)text);
+            }
+            File.WriteAllBytes(OutputBase + "." + language + ".htbl", buffer.ToArray());
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="CompileHeronCatalogs" Inputs="%(HeronText.FullPath);$(MSBuildThisFileFullPath)"
+          Outputs="$(IntermediateOutputPath)I18n/%(HeronText.Filename).en.htbl;$(IntermediateOutputPath)I18n/%(HeronText.Filename).zh-Hans.htbl">
+    <CompileHeronText SourceFile="%(HeronText.FullPath)" OutputBase="$(IntermediateOutputPath)I18n/%(HeronText.Filename)" />
+  </Target>
+  <Target Name="EmbedHeronCatalogs" BeforeTargets="AssignTargetPaths" DependsOnTargets="CompileHeronCatalogs">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)I18n/%(HeronText.Filename).en.htbl" LogicalName="I18n.%(HeronText.Filename).en.htbl" WithCulture="false" />
+      <EmbeddedResource Include="$(IntermediateOutputPath)I18n/%(HeronText.Filename).zh-Hans.htbl" LogicalName="I18n.%(HeronText.Filename).zh-Hans.htbl" WithCulture="false" />
+    </ItemGroup>
+  </Target>
+</Project>

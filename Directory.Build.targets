@@ -17,12 +17,16 @@
       <Using Namespace="System.Text.RegularExpressions" />
       <Code Type="Fragment" Language="cs"><![CDATA[
         var characters = new SortedSet<int>();
+        var localized = new Regex("\"zh-Hans\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\")");
         var attribute = new Regex("=\"([^\"]*)\"");
         var text = new Regex(">([^<>]+)<");
         foreach (var file in MarkupFiles)
         {
             var markup = File.ReadAllText(file.GetMetadata("FullPath"));
-            foreach (var match in attribute.Matches(markup).Cast<Match>().Concat(text.Matches(markup).Cast<Match>()))
+            var matches = file.ItemSpec.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? localized.Matches(markup).Cast<Match>()
+                : attribute.Matches(markup).Cast<Match>().Concat(text.Matches(markup).Cast<Match>());
+            foreach (var match in matches)
             {
                 var value = match.Groups[1].Value;
                 for (var index = 0; index < value.Length; index++)
@@ -51,7 +55,7 @@
       <_HeronFontCharacters>$(IntermediateOutputPath)Heron.FontCharacters.txt</_HeronFontCharacters>
     </PropertyGroup>
     <ItemGroup>
-      <_HeronFontMarkup Include="**/*.axaml;**/*.xaml" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+      <_HeronFontMarkup Include="**/*.axaml;**/*.xaml;Localization/*.json" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
     </ItemGroup>
     <GenerateHeronFontCharacters MarkupFiles="@(_HeronFontMarkup)" OutputFile="$(_HeronFontCharacters)" />
     <ItemGroup>
