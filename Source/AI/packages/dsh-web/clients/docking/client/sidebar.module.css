@@ -3205,12 +3205,6 @@ body[data-dsh-sidebar-dragging] .panel {
   color: var(--dsw-alias-state-business-primary);
 }
 
-/* ── Markdown preview: raw-HTML runs + table of contents ─────────────────
-   The HTML runs lifted out of the markdown source (MarkdownHtml.tsx) render
-   as sanitized block leaves; the TOC is a zero-height sticky bar keeping the
-   outline button pinned at the preview's top-right without consuming layout.
-   All visuals ride the alias tokens (skin system follows automatically). */
-
 /* Read-only paged text for files above the editable threshold. */
 .largeFile {
   display: flex;

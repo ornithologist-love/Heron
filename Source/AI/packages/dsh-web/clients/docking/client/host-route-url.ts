@@ -28,7 +28,7 @@
  *   never completes (see `desktop-env.ts`). The Host accepts the shell page's
  *   origin on those sockets.
  */
-import { hostHttpBase, hostTransportBase } from './desktop-env.ts'
+import { hostHttpBase } from './desktop-env.ts'
 
 /** Placeholder origin for the non-DOM case (specs / SSR): resolution needs an
  *  absolute base, but the caller never issues the resulting request. */
@@ -45,13 +45,6 @@ const PLACEHOLDER_ORIGIN = 'http://dsh.internal/'
  */
 export function hostRouteUrl(path: string, baseUrl: string = hostHttpBase()): URL {
   return new URL(path.replace(/^\/+/, ''), directoryBase(baseUrl))
-}
-
-/** {@link hostRouteUrl} with the `ws:`/`wss:` scheme `WebSocket` requires. */
-export function hostWebSocketUrl(path: string, baseUrl: string = hostTransportBase()): URL {
-  const url = hostRouteUrl(path, baseUrl)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  return url
 }
 
 /**

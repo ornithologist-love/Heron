@@ -62,8 +62,6 @@ const NODE_TEXT_LINE_H = 13
 const NODE_TEXT_LEAD_H = 2
 /** Lines the text tail may show at most. */
 export const NODE_TEXT_MAX_LINES = 3
-/** The most a card's text tail can add to its height. */
-export const GRAPH_TEXT_MAX_H = NODE_TEXT_MAX_LINES * NODE_TEXT_LINE_H + NODE_TEXT_LEAD_H
 /** The shared-task row: its 10px/1.3 line plus the 3px lead, sized for the
  *  `+N` chip's own 1px outline (the tallest shape the row can take). */
 const NODE_TASK_H = 15 + 3
@@ -96,8 +94,6 @@ export const GRAPH_FIT_MIN_SCALE = 0.78
 export const GRAPH_GAP_X = 28
 export const GRAPH_GAP_Y = 53
 export const GRAPH_PAD = 16
-/** The tallest row stride (the run card plus the vertical gutter). */
-export const GRAPH_ROW_STRIDE = GRAPH_NODE_H + GRAPH_GAP_Y
 
 /**
  * The row pitch one model actually needs: the tallest card it draws plus the

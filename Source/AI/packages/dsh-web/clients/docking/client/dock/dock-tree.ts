@@ -31,11 +31,6 @@ export type DockTreeNode = DockPaneNode | DockSplitNode
 
 let nextIdCounter = 0
 
-/** Advance the shared id counter past any persisted numeric suffixes. */
-export function seedIdCounter(min: number): void {
-  if (min > nextIdCounter) nextIdCounter = min
-}
-
 export function getIdCounter(): number {
   return nextIdCounter
 }

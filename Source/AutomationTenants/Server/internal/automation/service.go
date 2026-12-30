@@ -828,14 +828,3 @@ func (s *service) report(id string, request ReportRequest) (RemoteRun, error) {
 	}
 	return s.store.states[assignment.TenantID].Runs[id], nil
 }
-
-func (s *service) requireAdminRun(actor, selected, id string) (tenantConfig, error) {
-	tenant, err := s.config.tenant(actor, selected)
-	if err != nil {
-		return tenant, err
-	}
-	if _, err := requireRun(s.store.states[tenant.ID], id); err != nil {
-		return tenant, err
-	}
-	return tenant, nil
-}

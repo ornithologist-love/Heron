@@ -102,7 +102,6 @@ internal sealed class NodeRuntime<TInput>(
     public PregelRetryPolicy RetryPolicy { get; } = retryPolicy;
 
     internal PregelEncodedValue EncodeInput(TInput value) => new(codec.CodecId, codec.Encode(value));
-    internal TInput DecodeInput(ReadOnlySpan<byte> data) => codec.Decode(data);
 
     public async ValueTask InvokeAsync(
         PregelEncodedValue input,

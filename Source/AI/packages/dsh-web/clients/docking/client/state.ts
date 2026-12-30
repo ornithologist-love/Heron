@@ -295,9 +295,6 @@ export function tabOpenIn(state: SidebarState, tabId: string): boolean {
   return findTabAcrossContainers(state.panels, state.floats, tabId) !== undefined
 }
 
-/** Split a leaf by inserting a fresh leaf holding `tab` beside it. */
-export const insertLeafAt = insertPaneAt
-
 /**
  * The AvalonDock / VSCode drag gesture: move a tab out of its pane (in any
  * panel or floating window) and either merge it into the target (`'center'`)

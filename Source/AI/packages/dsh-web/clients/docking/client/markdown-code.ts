@@ -1,9 +1,6 @@
 /**
- * The ONE code-region mask the two markdown source rewriters share
- * (`markdown-images.ts` for image destinations, `markdown-navigation.ts` for
- * link destinations).
- *
- * Both rewrites are regex passes over raw markdown, so anything that LOOKS like
+ * Code-region masking for the Markdown link rewriter. The rewrite is a
+ * regex pass over raw markdown, so anything that looks like
  * a link or an image inside a code region must be left verbatim: a README that
  * documents `[x](./a.md#标题)` or `![i](./p.png)` means to show that syntax, not
  * to have it rewritten. Masking preserves the region byte for byte — the

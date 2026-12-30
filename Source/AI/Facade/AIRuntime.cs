@@ -62,7 +62,6 @@ public sealed partial class AIRuntime : IAsyncDisposable
     internal Func<Avalonia.Controls.Window, Task<(string FileName, string Markdown)?>>? PickArchivedSession => _options.PickArchivedSession;
     internal bool CanPickArchivedSession => _options.CanPickArchivedSession?.Invoke() ?? PickArchivedSession != null;
     internal AIWorkbenchLayoutStore WorkbenchLayoutStore => _workbenchLayoutStore;
-    internal AIWorkbenchLayoutStore NativeDockLayoutStore => _nativeDockLayoutStore;
     public string? LoadNativeDockLayout() => _nativeDockLayoutStore.Load();
     public void SaveNativeDockLayout(JsonElement payload) => _nativeDockLayoutStore.Save(payload);
     public string LocalRootDirectory => Path.GetFullPath(_options.LocalRoot ?? StateDirectory);

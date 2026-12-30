@@ -299,11 +299,6 @@ export function findTabLocation(
   return undefined
 }
 
-/** All leaf panes across every panel, in {@link PANEL_SIDES} order. */
-export function allPanesAcrossPanels(panels: PanelsMap): DockPaneNode[] {
-  return PANEL_SIDES.flatMap(side => allPanes(panels[side].tree))
-}
-
 /** Where a moved tab lands: a concrete pane, or the root pane of a side. */
 export type MoveTarget = string | { side: PanelSide }
 

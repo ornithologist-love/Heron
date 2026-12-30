@@ -19,19 +19,6 @@ export interface WelcomeNoticeState {
 /** The welcome section as the notice reads it. */
 export type WelcomeSection = Record<string, unknown>
 
-/**
- * Accept any object section verbatim; a malformed durable value reads as an
- * empty section, so the notice treats it as unacknowledged instead of leaving
- * the scope stuck on its previous value.
- * @param section - the wire section value.
- * @returns the section object, or an empty one for non-object values.
- */
-export function decodeWelcomeSection(section: unknown): WelcomeSection {
-  return typeof section === 'object' && section !== null && !Array.isArray(section)
-    ? section as WelcomeSection
-    : {}
-}
-
 /* v8 ignore next 3 -- closed-union default only defends future source widening */
 function assertNever(_value: never): never {
   throw new Error('unexpected welcome settings status')

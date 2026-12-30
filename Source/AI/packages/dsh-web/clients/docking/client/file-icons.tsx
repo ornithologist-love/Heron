@@ -48,14 +48,3 @@ export function builtinFileIcon(path: string, size: number): ReactNode {
 export function builtinFolderIcon(size: number): ReactNode {
   return <FileTypeIcon kind="folder" size={size} />
 }
-
-/**
- * The last-resort glyph: the host's generic document, for the resolver's leaf
- * when no registration and no built-in match applies (and for surfaces that
- * render a file row without a service).
- * @param size - the square edge in px.
- * @returns the host's generic file glyph.
- */
-export function fallbackFileIcon(size: number): ReactNode {
-  return <FileTypeIcon kind="other" size={size} />
-}

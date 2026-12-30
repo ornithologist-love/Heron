@@ -1,7 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+
+export function dotnetSdkVersion(cwd) {
+  const version = execFileSync('dotnet', ['--version'], { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  if (!version) throw Error('Cannot determine .NET SDK version in ' + cwd)
+  return version
+}
+
+export function buildToolchain(cwd) {
+  return [process.platform, process.arch, process.version, dotnetSdkVersion(cwd)].join(':')
+}
 
 // Git supplies the source inventory, including untracked files; actual bytes decide reuse.
 // Generated outputs and dependencies remain outside the source inventory.
@@ -32,9 +42,9 @@ function digest(files, context) {
   return hash.digest('hex')
 }
 
-export function buildReceipt(root, name, inputs, outputs, options = '') {
+export function buildReceipt(root, name, inputs, outputs, options = '', buildCwd = root) {
   const receipt = path.join(root, '.cache', 'components', createHash('sha256').update(name).digest('hex') + '.json')
-  const context = options + ':node=' + process.version + ':platform=' + process.platform + ':arch=' + process.arch
+  const context = buildToolchain(buildCwd) + ':' + options
   const input = digest(inputs(), context)
   const output = () => digest(outputs.flatMap(outputFiles), 'output')
   let reusable = false

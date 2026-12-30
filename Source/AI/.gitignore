@@ -5,10 +5,6 @@ heron-ai-fork.json
 /dist/
 /artifacts/
 /data/
-/packages/mcp-manager/lib/
-/packages/skill-manager/lib/
-/packages/markdown-editor/lib/
-/packages/browser/lib/
 bin/
 obj/
 *.user
@@ -19,5 +15,3 @@ obj/
 # 本地开发过程材料
 .work/
 __pycache__/
-/packages/acp/lib/
-/packages/acp/.typert/
