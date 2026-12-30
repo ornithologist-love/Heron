@@ -30,10 +30,10 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private readonly Border _details = new();
     private readonly TextBlock _state = GitHistoryLayout.Label("", "FgSecondaryBrush", 13);
     private readonly Button _more = DockChrome.ActionButton("加载更多");
-    private readonly Grid _surface = new(), _history = new();
+    private readonly Grid _surface = new();
     private readonly DockPanel _historyColumn = new();
     private readonly WorkspaceHeaderTab _git = new("Git", Icon.History), _round = new("本轮文件", Icon.Document);
-    private readonly GridSplitter _divider = GitHistoryLayout.Splitter(true);
+    private readonly GitHistoryPanel _history;
     private readonly List<Commit> _commits = [];
     private Row[] _rows = [];
     private string? _sessionID, _cursor;
@@ -59,15 +59,10 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         SetDock(subBar, Dock.Top);
         Children.Add(subBar);
         Children.Add(_surface);
+        _history = new GitHistoryPanel(_historyColumn, GitHistoryLayout.Splitter(true), _details);
         _surface.Children.Add(_history);
         _surface.Children.Add(_activity);
-        _history.ClipToBounds = true;
         ApplyHistoryLayout();
-        _history.Children.Add(_historyColumn);
-        Grid.SetColumn(_divider, 1);
-        Grid.SetColumn(_details, 2);
-        _history.Children.Add(_divider);
-        _history.Children.Add(_details);
         _history.SizeChanged += (_, _) => ApplyHistoryLayout();
 
         var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新提交历史");
@@ -106,44 +101,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private void ApplyHistoryLayout()
     {
         _search.IsVisible = _branches.IsVisible = _isRepo;
-        if (!_isRepo)
-        {
-            _divider.IsVisible = false;
-            _details.IsVisible = false;
-            if (_history.ColumnDefinitions.Count == 1 && _history.RowDefinitions.Count == 0) return;
-            _history.RowDefinitions = new RowDefinitions();
-            _history.ColumnDefinitions = new ColumnDefinitions("*");
-            Grid.SetRow(_historyColumn, 0);
-            Grid.SetColumn(_historyColumn, 0);
-            return;
-        }
-
-        _divider.IsVisible = true;
-        _details.IsVisible = true;
-        ResizeDetails();
-    }
-
-    private void ResizeDetails()
-    {
-        // Narrow Dock panes stack the same files/metadata layout below the graph.
-        var wide = _history.Bounds.Width >= 690;
-        if (wide && _history.ColumnDefinitions.Count == 3 && _history.RowDefinitions.Count == 0 ||
-            !wide && _history.RowDefinitions.Count == 3) return;
-        if (wide)
-        {
-            _history.RowDefinitions = new RowDefinitions();
-            _history.ColumnDefinitions = new ColumnDefinitions("*,Auto,296");
-            Grid.SetRow(_divider, 0); Grid.SetRow(_details, 0);
-            Grid.SetColumn(_divider, 1); Grid.SetColumn(_details, 2);
-        }
-        else
-        {
-            _history.ColumnDefinitions = new ColumnDefinitions();
-            _history.RowDefinitions = new RowDefinitions("*,Auto,0.82*");
-            Grid.SetColumn(_divider, 0); Grid.SetColumn(_details, 0);
-            Grid.SetRow(_divider, 1); Grid.SetRow(_details, 2);
-        }
-        GitHistoryLayout.SetSplitterOrientation(_divider, wide);
+        _history.ShowDetails(_isRepo, stacked: _history.Bounds.Width < GitHistoryPanel.WideWidth);
     }
 
     private void OnSessionChanged(string? sessionID)

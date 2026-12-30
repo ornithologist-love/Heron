@@ -13,6 +13,56 @@ public sealed record GitGraphEdge(int FromLane, int ToLane, GitGraphEdgePart Par
 public sealed record GitGraphRow(int Lane, int Color, IReadOnlyList<GitGraphEdge> Edges, int Width);
 public sealed record GitHistoryRef(string Name, GitHistoryRefKind Kind);
 
+/// <summary>Shared history, optional branch rail and resizable commit details.</summary>
+public sealed class GitHistoryPanel : Grid
+{
+    public const double WideWidth = 690;
+    private readonly Control _details;
+    private readonly GridSplitter _divider;
+    private bool _stacked;
+
+    public GitHistoryPanel(Control history, GridSplitter divider, Control details, Control? branches = null)
+    {
+        _details = details;
+        _divider = divider;
+        ClipToBounds = true;
+        ColumnDefinitions = new("Auto,*,Auto,296");
+        RowDefinitions = new("*,Auto,0");
+        ColumnDefinitions[1].MinWidth = 260;
+        ColumnDefinitions[3].MinWidth = 155;
+        if (branches != null) Children.Add(branches);
+        Grid.SetColumn(history, 1);
+        Grid.SetColumn(divider, 2);
+        Grid.SetColumn(details, 3);
+        Children.Add(history);
+        Children.Add(divider);
+        Children.Add(details);
+    }
+
+    public void ShowDetails(bool show, bool stacked = false)
+    {
+        if (_details.IsVisible == show && _stacked == stacked) return;
+        _details.IsVisible = _divider.IsVisible = show;
+        if (_stacked != stacked)
+        {
+            _stacked = stacked;
+            GitHistoryLayout.SetSplitterOrientation(_divider, !stacked);
+            Grid.SetColumn(_divider, stacked ? 1 : 2);
+            Grid.SetColumn(_details, stacked ? 1 : 3);
+            Grid.SetRow(_divider, stacked ? 1 : 0);
+            Grid.SetRow(_details, stacked ? 2 : 0);
+        }
+        // Keep the same grid definitions while switching modes. Reset both star
+        // tracks together since dragging a splitter can change both weights.
+        ColumnDefinitions[1].MinWidth = stacked ? 0 : 260;
+        ColumnDefinitions[1].Width = GridLength.Star;
+        ColumnDefinitions[3].MinWidth = show && !stacked ? 155 : 0;
+        ColumnDefinitions[3].Width = new(show && !stacked ? 296 : 0);
+        RowDefinitions[0].Height = GridLength.Star;
+        RowDefinitions[2].Height = show && stacked ? new GridLength(.82, GridUnitType.Star) : new GridLength(0);
+    }
+}
+
 /// <summary>The SourceControl history row, graph and commit detail layout.</summary>
 public static class GitHistoryLayout
 {
@@ -55,7 +105,11 @@ public static class GitHistoryLayout
             time.IsVisible = width >= 500;
             name.IsVisible = width >= 380;
             name.Width = Math.Clamp(width * .17, 86, 144);
-            refs.MaxWidth = Math.Max(45, Math.Min(235, width * .3));
+            // StackPanel measures each badge unconstrained along the horizontal axis.
+            var count = refs.Children.Count;
+            if (count == 0) return;
+            var available = Math.Clamp(width * .3, 45, 235) - refs.Spacing * (count - 1);
+            foreach (var badge in refs.Children) badge.MaxWidth = available / count;
         };
         ToolTip.SetTip(line, tooltip);
         return line;
