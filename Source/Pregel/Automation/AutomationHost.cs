@@ -43,7 +43,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<Task> _running = [];
     private AutomationDocument _document;
-    private CancellationTokenSource? _schedule;
+    private readonly Dictionary<string, CancellationTokenSource> _templateSchedules = new(StringComparer.Ordinal);
     private IDisposable? _backgroundExecution;
     private readonly Dictionary<string, DateTime> _scheduledTimes = new(StringComparer.Ordinal);
     private List<(AutomationTask Task, DateTime Due)>? _suspendedSchedule;
@@ -181,11 +181,11 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 NameUnnamedTasks(template);
             }
         }
-        Reschedule();
+        Reschedule(template.Id);
         return new Registration(() =>
         {
             lock (_gate) _templates.Remove(template.Id);
-            Reschedule();
+            Reschedule(template.Id);
         });
     }
 
@@ -577,7 +577,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         {
             if (_stopped) return;
             _stopped = true;
-            _schedule?.Cancel();
+            CancelSchedulesLocked();
             _lifetime.Cancel();
             UpdateBackgroundExecutionLocked();
             running = _running.ToArray();
@@ -688,33 +688,53 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
         OnProgress(record, persist);
     }
 
-    private void Reschedule()
+    private void CancelSchedulesLocked(string? templateId = null)
+    {
+        if (templateId != null)
+        {
+            if (_templateSchedules.Remove(templateId, out var existing)) existing.Cancel();
+            foreach (var task in EffectiveTasksLocked().Where(t => t.TemplateId == templateId))
+                _scheduledTimes.Remove(task.Id);
+            return;
+        }
+        foreach (var existing in _templateSchedules.Values) existing.Cancel();
+        _templateSchedules.Clear();
+        _scheduledTimes.Clear();
+    }
+
+    private void Reschedule(string? templateId = null)
     {
         if (!IsActive || !_schedulingEnabled) { Changed?.Invoke(); return; }
-        CancellationTokenSource schedule;
-        CancellationToken scheduleToken;
-        List<AutomationTask> tasks;
+        List<(AutomationTask[] Tasks, CancellationTokenSource Schedule, CancellationToken Token)> groups = [];
         lock (_gate)
         {
             if (_stopped || _suspendedSchedule != null) return;
-            _schedule?.Cancel();
-            _schedule?.Dispose();
-            _schedule = schedule = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-            scheduleToken = schedule.Token;
-            _scheduledTimes.Clear();
-            tasks = EffectiveTasksLocked().Where(t => Schedules(t) && t.TriggerConfigurationError == null
-                && CanScheduleTemplate(t)).ToList();
+            CancelSchedulesLocked(templateId);
+            var tasks = EffectiveTasksLocked()
+                .Where(t => (templateId == null || t.TemplateId == templateId)
+                    && Schedules(t) && t.TriggerConfigurationError == null
+                    && CanScheduleTemplate(t) && t.ValidateSchedules() == null)
+                .ToList();
+            // Reloading a script while one of its tasks is running is forbidden. Share the load per template
+            // and keep per-template CTS so one template reloading never cancels another due at the same instant.
+            foreach (var group in tasks.GroupBy(t => t.TemplateId))
+            {
+                var schedule = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                _templateSchedules[group.Key] = schedule;
+                groups.Add((group.ToArray(), schedule, schedule.Token));
+            }
             UpdateBackgroundExecutionLocked();
         }
-        // Reloading a script while one of its tasks is running is forbidden. Share the load for each due time.
-        foreach (var group in tasks.Where(t => t.ValidateSchedules() == null).GroupBy(t => t.TemplateId))
-            Track(RunScheduleAsync(group.ToArray(), schedule, scheduleToken));
+        foreach (var (groupTasks, schedule, scheduleToken) in groups)
+            Track(RunScheduleAsync(groupTasks, schedule, scheduleToken));
         Changed?.Invoke();
     }
 
     private async Task RunScheduleAsync(AutomationTask[] tasks, CancellationTokenSource schedule, CancellationToken token)
     {
         var templateId = tasks[0].TemplateId;
+        bool IsCurrentScheduleLocked() =>
+            _templateSchedules.TryGetValue(templateId, out var active) && ReferenceEquals(active, schedule);
         bool StillScheduled(AutomationTask task) => EffectiveTasksLocked().Any(current =>
             current.Id == task.Id && current.TemplateId == templateId && Schedules(current) && current.SameSchedules(task));
         try
@@ -726,7 +746,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 var occurrence = next.Min(item => item.At);
                 lock (_gate)
                 {
-                    if (_schedule != schedule || _stopped) return;
+                    if (!IsCurrentScheduleLocked() || _stopped) return;
                     foreach (var (task, at) in next)
                     {
                         if (at == DateTimeOffset.MaxValue) _scheduledTimes.Remove(task.Id);
@@ -742,7 +762,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 AutomationTask[] due;
                 lock (_gate)
                 {
-                    if (_schedule != schedule || token.IsCancellationRequested || _stopped) return;
+                    if (!IsCurrentScheduleLocked() || token.IsCancellationRequested || _stopped) return;
                     // A file edit can arrive between the last refresh and this timer waking up.
                     due = next.Where(item => item.At == occurrence).Select(item => item.Task)
                         .Where(task => StillScheduled(task) && !ClaimsSchedule(task.Id, occurrence)).ToArray();
@@ -793,17 +813,19 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 }
                 lock (_gate)
                 {
-                    if (_stopped || _lifetime.IsCancellationRequested) return;
+                    if (_stopped || _lifetime.IsCancellationRequested || !_schedulingEnabled || _suspendedSchedule != null) return;
                     foreach (var task in due)
                     {
-                        if (!StillScheduled(task)) continue;
-                        StartRunCore(task.Id, "schedule", null, null, null, scheduledFor: occurrence);
+                        if (!StillScheduled(task) || ClaimsSchedule(task.Id, occurrence)) continue;
+                        try { StartRunCore(task.Id, "schedule", null, null, null, scheduledFor: occurrence); }
+                        catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation:{Task}] scheduled start failed", task.DisplayName); }
                     }
                 }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || _lifetime.IsCancellationRequested) { }
         catch (Exception ex) { Serilog.Log.Error(ex, "[Automation] schedule failed: {Template}", templateId); }
+        finally { schedule.Dispose(); }
     }
 
     // The desktop supplies the OS lease; this runtime stays independent of Windows and Avalonia.
@@ -846,7 +868,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                     .Select(t => (t, due: NextRun(t))).Where(x => x.due.HasValue).Select(x => (x.t, x.due!.Value)).ToList();
                 // Stop the old relative delays before Windows suspends the process. A due
                 // continuation cannot launch a stale task when threads resume out of order.
-                _schedule?.Cancel();
+                CancelSchedulesLocked();
                 Serilog.Log.Information("[Automation] system suspending; daily triggers paused at {At}", _suspendedAt);
                 return;
             }
@@ -897,7 +919,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
             _suspendedSchedule = null;
         }
         // Leave the native notification callback before rescheduling can release its lease.
-        Track(Task.Run(Reschedule));
+        Track(Task.Run(() => Reschedule()));
     }
 
     private string SuggestNameLocked(string templateId)

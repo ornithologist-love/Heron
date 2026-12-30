@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
@@ -6,9 +5,6 @@ using System.Text.Json;
 using Heron.Pregel;
 using Heron.Pregel.Scripting;
 using Heron.Pregel.Tooling;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Scripting;
-using Microsoft.CodeAnalysis.Scripting;
 
 namespace Heron.Pregel.Automation;
 
@@ -36,7 +32,7 @@ internal static class AutomationScriptLoader
     }
 
     public static async Task<AutomationScriptInstance> LoadAsync(string path, string id, string stateRoot,
-        Assembly[] references, CancellationToken token)
+        Assembly[] references, AutomationScriptCache? restore, CancellationToken token)
     {
         path = PreferredPath(path);
         var logicalPath = path;
@@ -44,42 +40,20 @@ internal static class AutomationScriptLoader
         var frozen = AutomationRuntime.FreezeScript(logicalPath, stateRoot, token);
         path = frozen.Path;
         var directory = Path.GetDirectoryName(path)!;
-        var options = ScriptOptions.Default.WithFilePath(path)
-            .AddReferences(typeof(IAutomationTemplate).Assembly,
-                typeof(System.ComponentModel.DisplayNameAttribute).Assembly, typeof(Pregel).Assembly,
-                typeof(ProcessStartInfo).Assembly, typeof(JsonElement).Assembly)
-            .AddReferences(AutomationRuntime.ScriptReferences)
-            .AddReferences(references)
-            .AddImports("System", "System.IO", "System.Linq", "System.Collections.Generic", "System.Threading",
-                "System.Threading.Tasks", "System.Diagnostics", "Heron.Pregel", "Heron.Pregel.Tooling",
-                "Heron.Pregel.Automation", "System.ComponentModel")
-            .AddImports(AutomationRuntime.ScriptImports)
-            .WithMetadataResolver(ScriptMetadataResolver.Default.WithBaseDirectory(directory))
-            .WithSourceResolver(PregelScript.SourceResolver(directory));
         var bytes = await File.ReadAllBytesAsync(path, token);
         using var reader = new StreamReader(new MemoryStream(bytes));
         var source = PregelScript.TransformSource(await reader.ReadToEndAsync(token));
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
-        var loader = new ScriptLoadContext(references);
+        var image = (restore ?? new AutomationScriptCache()).GetImage(stateRoot, id, path, source, references, restore != null, token);
+        var loader = new ScriptLoadContext(references, image.Libraries);
         IAutomationTemplate? template = null;
         try
         {
-            // Roslyn's interactive loader is non-collectible and cannot reference private plugin assemblies.
-            // Compile the same submission, then load it in a collectible context using the provider instances.
-            var compilation = CSharpScript.Create<object>(source, options, typeof(PregelScriptGlobals)).GetCompilation();
-            using var image = new MemoryStream();
-            var emitted = compilation.Emit(image, cancellationToken: token);
-            if (!emitted.Success)
-                throw new CompilationErrorException(string.Join(Environment.NewLine,
-                    emitted.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)), emitted.Diagnostics);
-            loader.RegisterPaths(compilation.References);
-            image.Position = 0;
-            var assembly = loader.LoadFromStream(image);
-            var entry = compilation.GetEntryPoint(token) ?? throw new InvalidOperationException("脚本缺少入口。");
-            var typeName = entry.ContainingNamespace.IsGlobalNamespace ? entry.ContainingType.MetadataName
-                : entry.ContainingNamespace.ToDisplayString() + "." + entry.ContainingType.MetadataName;
-            var factory = assembly.GetType(typeName, throwOnError: true)!
-                .GetMethod(entry.MetadataName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
+            // A restored script still needs a new collectible context and the live host's providers.
+            using var stream = new MemoryStream(image.Code, writable: false);
+            var assembly = loader.LoadFromStream(stream);
+            var factory = assembly.GetType(image.TypeName, throwOnError: true)!
+                .GetMethod(image.Factory, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
                 .CreateDelegate<Func<object[], Task<object>>>();
             token.ThrowIfCancellationRequested();
             var returned = await factory([new PregelScriptGlobals(directory), null!]).ConfigureAwait(false);
@@ -106,19 +80,13 @@ internal static class AutomationScriptLoader
         }
     }
 
-    private sealed class ScriptLoadContext(IEnumerable<Assembly> providers)
+    private sealed class ScriptLoadContext(IEnumerable<Assembly> providers, AutomationScriptCache.Library[] libraries)
         : AssemblyLoadContext("automation-script:" + Guid.NewGuid().ToString("N"), isCollectible: true), IDisposable
     {
         private readonly Dictionary<string, Assembly> _providers = providers.Distinct()
             .ToDictionary(assembly => assembly.GetName().Name!, StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, string> _paths = new(StringComparer.OrdinalIgnoreCase);
-
-        public void RegisterPaths(IEnumerable<MetadataReference> references)
-        {
-            foreach (var reference in references.OfType<PortableExecutableReference>())
-                if (reference.FilePath is { } path)
-                    _paths.TryAdd(AssemblyName.GetAssemblyName(path).Name!, path);
-        }
+        private readonly Dictionary<string, string> _paths = libraries.DistinctBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(item => item.Name, item => item.Path, StringComparer.OrdinalIgnoreCase);
 
         protected override Assembly? Load(AssemblyName name)
         {

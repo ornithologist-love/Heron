@@ -373,7 +373,7 @@ public sealed partial class AutomationStore(string root)
             writer.Write(content);
         });
 
-    private static void WriteAtomic(string path, Action<FileStream> write)
+    internal static void WriteAtomic(string path, Action<FileStream> write)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

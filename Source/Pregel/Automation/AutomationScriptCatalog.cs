@@ -44,6 +44,7 @@ public sealed partial class AutomationScriptCatalog : IAsyncDisposable
         _settingsFile = System.IO.Path.Combine(stateRoot, "script-sources.json");
         try
         {
+            _observedSettingsTime = File.GetLastWriteTimeUtc(_settingsFile);
             _settings = File.Exists(_settingsFile)
                 ? JsonSerializer.Deserialize<Settings>(AutomationStore.ReadShared(_settingsFile)) ?? new([], []) : new([], []);
         }
@@ -67,10 +68,11 @@ public sealed partial class AutomationScriptCatalog : IAsyncDisposable
         {
             var next = JsonSerializer.Deserialize<Settings>(AutomationStore.ReadShared(_settingsFile))!;
             lock (_gate) _settings = next;
+            var restore = new AutomationScriptCache();
             foreach (var path in next.Scripts)
             {
                 lock (_gate) { if (FindLoaded(path).Value != null) continue; }
-                try { await ChangeScriptAsync(path, true, token).ConfigureAwait(false); }
+                try { await ChangeScriptAsync(path, true, token, restore).ConfigureAwait(false); }
                 catch (Exception error) when (error is not OperationCanceledException)
                 { lock (_gate) _errors[AutomationScriptLoader.EntryKey(path)] = error.Message; }
             }
@@ -184,11 +186,12 @@ public sealed partial class AutomationScriptCatalog : IAsyncDisposable
                     Save(next); _settings = next;
                 }
             }
+            var restore = new AutomationScriptCache();
             foreach (var path in retained)
             {
                 try
                 {
-                    await ChangeScriptAsync(path, load: true, linked.Token);
+                    await ChangeScriptAsync(path, load: true, linked.Token, restore);
                 }
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { throw; }
                 catch (AutomationScriptInUseException ex)
@@ -306,7 +309,7 @@ public sealed partial class AutomationScriptCatalog : IAsyncDisposable
         finally { _operations.Release(); NotifyChanged(); }
     }
 
-    private async Task<string> ChangeScriptAsync(string path, bool load, CancellationToken token)
+    private async Task<string> ChangeScriptAsync(string path, bool load, CancellationToken token, AutomationScriptCache? restore = null)
     {
         if (load && !path.EndsWith(".csx", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("请选择 CSX 文件");
         if (load && IsSourcePath(path)) await _source!.PrepareForLoadAsync(path, (_, change) =>
@@ -326,7 +329,7 @@ public sealed partial class AutomationScriptCatalog : IAsyncDisposable
             throw new InvalidOperationException("辅助脚本不能作为任务入口，请选择对应模板。");
         var id = previous.Value?.Id ?? "script." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identityPath.ToUpperInvariant())))[..24].ToLowerInvariant();
         var slot = previous.Value ?? new AutomationScriptSlot(_host, id);
-        await slot.ChangeAsync(entryPath, _stateRoot, publish =>
+        await slot.ChangeAsync(entryPath, _stateRoot, restore, publish =>
         {
             lock (_gate)
             {

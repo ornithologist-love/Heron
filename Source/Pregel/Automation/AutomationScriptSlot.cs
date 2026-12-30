@@ -11,7 +11,7 @@ internal sealed class AutomationScriptSlot(AutomationHost host, string id) : IAs
     public string Hash => _current?.Hash ?? "";
 
     // The catalog supplies persistence and its projection; it never owns old/new instances.
-    public async Task ChangeAsync(string? path, string stateRoot, Action<Action> commit, CancellationToken token)
+    public async Task ChangeAsync(string? path, string stateRoot, AutomationScriptCache? restore, Action<Action> commit, CancellationToken token)
     {
         host.EnsureScriptCanChange(id);
         AutomationScriptInstance? prepared = null;
@@ -20,7 +20,7 @@ internal sealed class AutomationScriptSlot(AutomationHost host, string id) : IAs
         try
         {
             if (path != null)
-                prepared = await Task.Run(() => AutomationScriptLoader.LoadAsync(path, id, stateRoot, host.ScriptReferences, token), token);
+                prepared = await Task.Run(() => AutomationScriptLoader.LoadAsync(path, id, stateRoot, host.ScriptReferences, restore, token), token);
             token.ThrowIfCancellationRequested();
             host.CommitScriptChange(this, prepared, publish => commit(() =>
             {
