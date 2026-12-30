@@ -93,9 +93,11 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 ## Heron.App（Client.Host）
 
-同一 `ShellWindow` 承载 Pregel 自动化工作台和 AI 原生停靠面板。默认打开自动化，`--ai` 直接打开 AI。首次进入后保留 AI 页面，切换页面时会话和调度继续运行。
+通用启动器加载 Pregel 自动化工作台与显式装配的插件，无需 AI 运行时。
 
-Debug 默认读取 `Source/AI/dist/app`，运行包缺失时启动失败。发布包内置 `AIHost`。`--ai-root` 指定包含 `AIHost` 的目录，`--ai-config` 指定配置。AI 默认使用 `~/.heron-ai`。指定 `--data` 后，AI 与自动化分别使用其下的 `ai` 和 `automation`。
+### 可选的 Desktop.AI 集成
+
+消费方通过 [Heron.AI](../Source/AI/README.md) 提供运行时，按需注册侧栏、停靠面板、设置与会话模板。
 
 [AI 会话模板](../Source/ClientFramework/Desktop.AI/AIChatTemplate.cs) 可新建或续接会话，默认只读。任务携带工作区、模型、提示词、权限与编排选项。每次运行限 30 分钟，取消时请求停止对应回合。目标会话已归档或删除时暂停仍指向该会话的计划。
 

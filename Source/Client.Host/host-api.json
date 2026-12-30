@@ -3,8 +3,6 @@
   "shared_assemblies": [
     "Heron.ClientFramework.Abstractions",
     "Heron.ClientFramework.Infrastructure",
-    "Heron.ClientFramework.Desktop.AI",
-    "HeronAI.Facade",
     "Heron.ClientFramework.Plugins",
     "Heron.ClientControls",
     "CommunityToolkit.Mvvm",

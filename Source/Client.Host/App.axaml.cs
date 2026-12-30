@@ -31,7 +31,7 @@ public sealed partial class App : Application
                 await model.InitializeAsync();
                 if (Program.Options.Smoke)
                 {
-                    var result = await model.ReportSmokeAsync();
+                    var result = model.ReportSmoke();
                     await window.CloseDiagnosticsAsync();
                     await model.DisposeAsync();
                     desktop.Shutdown(result);

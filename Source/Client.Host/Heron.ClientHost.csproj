@@ -11,13 +11,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ClientFramework/Desktop/Heron.ClientFramework.Desktop.csproj" />
-    <ProjectReference Include="../ClientFramework/Desktop.AI/Heron.ClientFramework.Desktop.AI.csproj" />
     <ProjectReference Include="../ClientFramework/Packaging/Heron.ClientFramework.Packaging.csproj" />
     <ProjectReference Include="../Pregel/Avalonia/Heron.Pregel.Avalonia.csproj" />
-    <ProjectReference Include="../AI/Facade/HeronAI.Facade/HeronAI.Facade.csproj" />
-    <PackageReference Include="Avalonia.Controls.WebView" />
-    <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" ExcludeAssets="all" PrivateAssets="all" />
-    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="true" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.Headless" />
@@ -27,11 +22,4 @@
     <AvaloniaResource Include="Assets/heron-avatar.png" />
     <None Update="host-api.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup>
-    <AssemblyMetadata Condition="'$(Configuration)' == 'Debug'" Include="AIProductRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../AI/dist/app'))" />
-    <Content Include="../AI/dist/app/AIHost/**/*" Link="AIHost/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
-  </ItemGroup>
-  <Target Name="CheckAIPublish" BeforeTargets="PrepareForPublish" Condition="!Exists('../AI/dist/app/AIHost/Heron.AI.MAF.dll')">
-    <Error Text="Build Source/AI with npm run build before publishing Heron.App." />
-  </Target>
 </Project>

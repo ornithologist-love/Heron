@@ -47,7 +47,7 @@ covers: [Source/ClientFramework/PluginSupport/**, Source/ClientFramework/Packagi
 
 ## 装配与独立运行
 
-从 Heron 仓根执行。先按 [AI 本地开发](../Source/AI/DEVELOPMENT.md)构建 `Source/AI/dist/app`。以下命令会替换独立宿主输出目录里的插件组合。`--data` 将验证状态单独保存。
+从 Heron 仓根执行。以下命令会替换独立宿主输出目录里的插件组合。`--data` 将验证状态单独保存。
 
 ```powershell
 $project = "Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj"
@@ -64,5 +64,5 @@ dotnet run --project Source/Client.Host -- --plugins "$package" --data "$state" 
 
 ## 验证清单
 
-- `--smoke` 检查默认 AI 工作区、AI 页面就绪和自动化调度状态，随后报告插件状态与已注册页面。除退出码外，核对目标插件 ID、版本和页面。
+- `--smoke` 检查插件宿主和自动化调度状态，随后报告插件状态与已注册页面。除退出码外，核对目标插件 ID、版本和页面。
 - `--capture <目录>` 在无头窗口输出 `host-light.png` 和 `host-dark.png`，用于核对宿主当前页面的双主题布局。原生窗口、WebView 和应用启动仍在实际宿主验证。

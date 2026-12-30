@@ -1,10 +1,8 @@
 using System.Text.Json;
 using Heron.ClientControls.Buttons;
-using Heron.ClientFramework.AI;
+using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Plugins;
 using Heron.ClientFramework.Runtime;
-using HeronAI.Facade;
-using HeronAI.Sidebar;
 using Xunit;
 
 namespace Heron.ClientFramework.Tests;
@@ -74,8 +72,8 @@ public sealed class PluginHostApiTests
     {
         var policy = PluginHostPolicy.Read(Path.Combine(AppContext.BaseDirectory, "host-api.json"));
         var shared = policy.LoadSharedAssemblies(AppContext.BaseDirectory);
-        Type[] contracts = [typeof(AIChatTemplate), typeof(AIChatWorkspace), typeof(AISettingsGroup),
-            typeof(AISidebar), typeof(SidebarCommands), typeof(AIDiagnosticsPanelHost), typeof(WorkspaceSidebarView)];
+        Type[] contracts = [typeof(IClientPluginModule), typeof(ClientPluginHostCore),
+            typeof(PluginHostPolicy), typeof(IconButton)];
         foreach (var contract in contracts)
         {
             var assembly = Assert.Single(shared, assembly => assembly.GetName().Name == contract.Assembly.GetName().Name);
