@@ -23,6 +23,7 @@ internal sealed class AIDockPaneView : Grid
     private readonly WorkspaceHeaderTabStrip _strip;
     private readonly Button _add;
     private bool _closeKeyDown;
+    private bool _syncingTabs;
     private readonly DockDropOverlay _drop = new();
     private readonly Border _headerBar;
     private readonly Grid _bar;
@@ -113,7 +114,7 @@ internal sealed class AIDockPaneView : Grid
 
         _strip.SelectionChanged += tab =>
         {
-            if (tab?.Tag is string id) TabActivated?.Invoke(id);
+            if (!_syncingTabs && tab?.Tag is string id) TabActivated?.Invoke(id);
         };
         _strip.TabDragMoved += (tab, point) =>
         {
@@ -165,55 +166,60 @@ internal sealed class AIDockPaneView : Grid
 
     public void SyncTabs(IReadOnlyList<AIDockPaneTab> tabs, string? activeId, Control? retained = null)
     {
-        foreach (var header in _headers.Values.ToArray())
+        _syncingTabs = true;
+        try
         {
-            if (tabs.Any(tab => tab.Id == header.Tag as string)) continue;
-            if (header.CloseButton is { } close) close.Click -= OnCloseClicked;
-            _strip.Remove(header);
-            _headers.Remove(header.Tag as string ?? "");
-        }
-
-        foreach (var tab in tabs)
-        {
-            if (!_headers.TryGetValue(tab.Id, out var header))
+            foreach (var header in _headers.Values.ToArray())
             {
-                header = new WorkspaceHeaderTab(tab.Title, tab.Icon, tab.FilePath ?? tab.Title,
-                    OperatingSystem.IsMacOS() ? "关闭标签 (⌘W)" : "关闭标签 (Ctrl+W)",
-                    identity: DockChrome.ProviderIcon(tab.Provider), adaptive: true) { Tag = tab.Id };
-                if (header.CloseButton is { } close) close.Click += OnCloseClicked;
-                _headers[tab.Id] = header;
-                _strip.Add(header);
+                if (tabs.Any(tab => tab.Id == header.Tag as string)) continue;
+                if (header.CloseButton is { } close) close.Click -= OnCloseClicked;
+                _strip.Remove(header);
+                _headers.Remove(header.Tag as string ?? "");
             }
-            else header.Title = tab.Title;
-        }
 
-        _strip.SyncOrder(tabs.Select(tab => _headers[tab.Id]).ToArray());
-
-        // Ordering headers does not move any WebView in or out of the visual tree.
-        RemoveObsoleteViews(tabs, retained);
-        if (retained != null && !ReferenceEquals(retained.Parent, _body))
-        {
-            retained.Detach();
-            _body.Children.Add(retained);
-        }
-
-        foreach (var tab in tabs)
-        {
-            if (!_body.Children.Contains(tab.View))
+            foreach (var tab in tabs)
             {
-                tab.View.Detach();
-                _body.Children.Add(tab.View);
+                if (!_headers.TryGetValue(tab.Id, out var header))
+                {
+                    header = new WorkspaceHeaderTab(tab.Title, tab.Icon, tab.FilePath ?? tab.Title,
+                        OperatingSystem.IsMacOS() ? "关闭标签 (⌘W)" : "关闭标签 (Ctrl+W)",
+                        identity: DockChrome.ProviderIcon(tab.Provider), adaptive: true) { Tag = tab.Id };
+                    if (header.CloseButton is { } close) close.Click += OnCloseClicked;
+                    _headers[tab.Id] = header;
+                    _strip.Add(header);
+                }
+                else header.Title = tab.Title;
             }
-            tab.View.HorizontalAlignment = HorizontalAlignment.Stretch;
-            tab.View.VerticalAlignment = VerticalAlignment.Stretch;
-            tab.View.IsVisible = tab.Id == activeId;
-            tab.SetSurfaceVisible(tab.Id == activeId);
-        }
 
-        if (activeId != null && _headers.TryGetValue(activeId, out var selected))
-            _strip.SelectedTab = selected;
-        else if (tabs.Count == 0)
-            _strip.SelectedTab = null;
+            _strip.SyncOrder(tabs.Select(tab => _headers[tab.Id]).ToArray());
+
+            // Ordering headers does not move any WebView in or out of the visual tree.
+            RemoveObsoleteViews(tabs, retained);
+            if (retained != null && !ReferenceEquals(retained.Parent, _body))
+            {
+                retained.Detach();
+                _body.Children.Add(retained);
+            }
+
+            foreach (var tab in tabs)
+            {
+                if (!_body.Children.Contains(tab.View))
+                {
+                    tab.View.Detach();
+                    _body.Children.Add(tab.View);
+                }
+                tab.View.HorizontalAlignment = HorizontalAlignment.Stretch;
+                tab.View.VerticalAlignment = VerticalAlignment.Stretch;
+                tab.View.IsVisible = tab.Id == activeId;
+                tab.SetSurfaceVisible(tab.Id == activeId);
+            }
+
+            if (activeId != null && _headers.TryGetValue(activeId, out var selected))
+                _strip.SelectedTab = selected;
+            else if (tabs.Count == 0)
+                _strip.SelectedTab = null;
+        }
+        finally { _syncingTabs = false; }
     }
 
     public void UpdateTabHeader(AIDockPaneTab tab)

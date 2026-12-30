@@ -18,7 +18,7 @@ internal sealed class PluginDockTab(string owner, Action close) : Decorator, IDi
 
     public static Icon ParseIcon(string? name) => Enum.TryParse<Icon>(name, out var icon) ? icon : Icon.Apps;
 
-    public void Refresh(ClientPluginTab? factory)
+    public void Refresh(ClientPluginTab? factory, bool throwOnError = false)
     {
         if (ReferenceEquals(_factory, factory) && Child != null) return;
         Dispose();
@@ -32,7 +32,9 @@ internal sealed class PluginDockTab(string owner, Action close) : Decorator, IDi
             }
             catch (Exception error)
             {
+                _factory = null;
                 Child = new TextBlock { Text = $"无法打开{factory.Title}。{error.Message}", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+                if (throwOnError) throw;
             }
         }
         else

@@ -455,8 +455,8 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         if (_run != run) return;
         _run = null;
         run.Input.Writer.TryComplete();
+        // Do not synchronously Dispose run.Lifetime while background pump/write tasks may still observe its token.
         run.Lifetime.Cancel();
-        run.Lifetime.Dispose();
         if (run.Pty is { } pty) Release(pty);
     }
 
@@ -490,8 +490,12 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
 
     public void Dispose() { _disposed = true; if (_run is { } run) StopRun(run); }
 
+    private static (string Path, Shell[] Shells)? _discoveredShells;
+
     internal static Shell[] Discover()
     {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (_discoveredShells is { } cached && cached.Path == pathEnv) return cached.Shells;
         var result = new List<Shell>();
         void Add(string id, string name, IEnumerable<string> candidates, params string[] args)
         {
@@ -500,7 +504,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         }
         var folders = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs") }.Where(Path.IsPathFullyQualified).ToArray();
-        var pathDirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        var pathDirs = pathEnv.Split(Path.PathSeparator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Trim('"')).Where(Path.IsPathFullyQualified).ToArray();
         if (OperatingSystem.IsWindows())
         {
@@ -517,7 +521,9 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             Add("bash", "Bash", ["/bin/bash", "/usr/bin/bash"], "-i");
             Add("zsh", "Zsh", ["/bin/zsh", "/usr/bin/zsh"], "-i");
         }
-        return result.ToArray();
+        var shells = result.ToArray();
+        _discoveredShells = (pathEnv, shells);
+        return shells;
     }
 
     internal static Dictionary<string, string> ShellEnvironment(string profileID, IDictionary? inherited = null)

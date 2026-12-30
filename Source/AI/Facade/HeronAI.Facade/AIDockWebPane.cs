@@ -22,6 +22,7 @@ public sealed class AIDockWebPane : UserControl
     private long? _shortcutToken;
     private int _navigateGeneration;
     private bool _surfaceVisible = true;
+    private bool _navigating;
     private bool _navigated;
     private bool _disposed;
 
@@ -39,16 +40,8 @@ public sealed class AIDockWebPane : UserControl
         _browser.EnvironmentRequested += OnEnvironmentRequested;
         _browser.AdapterCreated += OnAdapterCreated;
         _browser.AdapterDestroyed += OnAdapterDestroyed;
-        AttachedToVisualTree += (_, _) =>
-        {
-            if (_disposed) return;
-            _ = NavigateWhenReadyAsync();
-        };
-        SizeChanged += (_, _) =>
-        {
-            if (_disposed || _navigated || Bounds.Width <= 1 || Bounds.Height <= 1) return;
-            _ = NavigateWhenReadyAsync();
-        };
+        AttachedToVisualTree += (_, _) => EnsureReadyAndVisible();
+        SizeChanged += (_, _) => EnsureReadyAndVisible();
     }
 
     public NativeWebView Browser => _browser;
@@ -56,8 +49,18 @@ public sealed class AIDockWebPane : UserControl
     public void SetSurfaceVisible(bool visible)
     {
         _surfaceVisible = visible;
+        EnsureReadyAndVisible();
+    }
+
+    private bool IsSurfaceReady => IsAttachedToVisualTree() && _surfaceVisible && Bounds.Width > 1 && Bounds.Height > 1;
+
+    private void EnsureReadyAndVisible()
+    {
         if (_disposed) return;
-        _browser.IsVisible = visible && Bounds.Width > 1 && Bounds.Height > 1;
+        var ready = IsSurfaceReady;
+        _browser.IsVisible = ready && _navigated;
+        if (ready && !_navigated && !_navigating)
+            _ = NavigateWhenReadyAsync();
     }
 
     public Task ReloadAsync(CancellationToken token = default) => RecreateAsync(token);
@@ -66,6 +69,7 @@ public sealed class AIDockWebPane : UserControl
     {
         if (_disposed) return;
         _navigateGeneration++;
+        _navigating = false;
         _navigated = false;
         var detached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnDetached(object? sender, EventArgs args) => detached.TrySetResult();
@@ -82,7 +86,8 @@ public sealed class AIDockWebPane : UserControl
         if (_disposed) return;
         _browser.ClearValue(NativeWebView.SourceProperty);
         Content = _surface;
-        await NavigateWhenReadyAsync(token);
+        if (IsSurfaceReady) await NavigateWhenReadyAsync(token);
+        else EnsureReadyAndVisible();
     }
 
     private void OnEnvironmentRequested(object? sender, WebViewEnvironmentRequestedEventArgs args)
@@ -151,32 +156,25 @@ public sealed class AIDockWebPane : UserControl
 
     private async Task NavigateWhenReadyAsync(CancellationToken token = default)
     {
+        if (_disposed || !IsSurfaceReady) return;
         var generation = ++_navigateGeneration;
+        _navigating = true;
         try
         {
-            await WaitForLayoutAsync(token);
-            if (_disposed || generation != _navigateGeneration) return;
             await NavigateAsync(token);
             if (_disposed || generation != _navigateGeneration) return;
             _navigated = true;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_disposed || generation != _navigateGeneration) return;
-                _browser.IsVisible = _surfaceVisible && Bounds.Width > 1 && Bounds.Height > 1;
+                _browser.IsVisible = IsSurfaceReady;
             });
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { _runtime.Logger.LogWarning(error, "Dock tab navigation failed"); }
-    }
-
-    private async Task WaitForLayoutAsync(CancellationToken token)
-    {
-        for (var i = 0; i < 50; i++)
+        finally
         {
-            if (_disposed) return;
-            if (IsAttachedToVisualTree() && Bounds.Width > 1 && Bounds.Height > 1) return;
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-            await Task.Delay(20, token);
+            if (generation == _navigateGeneration) _navigating = false;
         }
     }
 

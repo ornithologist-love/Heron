@@ -187,10 +187,18 @@ public partial class WorkspaceIconDialog : UserControl
         foreach (var button in Colors.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, _color));
     }
 
+    // Rows and previews often carry the same data URI. Only displayed images should keep pixels alive.
+    private static readonly Dictionary<string, WeakReference<Bitmap>> Icons = new(StringComparer.Ordinal);
+
     public static IImage Decode(string src)
     {
+        if (Icons.TryGetValue(src, out var cached) && cached.TryGetTarget(out var existing))
+            return new TrackedBitmap(existing);
         using var stream = new MemoryStream(Convert.FromBase64String(src["data:image/png;base64,".Length..]));
-        return new TrackedBitmap(new Bitmap(stream));
+        var bitmap = new Bitmap(stream);
+        if (Icons.Count >= 64) Icons.Remove(Icons.Keys.First());
+        Icons[src] = new(bitmap);
+        return new TrackedBitmap(bitmap);
     }
 
     private void Apply(object edit) => _pending = SaveAsync(_pending, edit);

@@ -48,8 +48,6 @@ internal sealed class AIFileActivityView : DockPanel, IDisposable
         _sessionID = sessionID;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _preview.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
-        var style = new Uri("avares://Heron.ClientControls/Themes/WorkspaceFileTree.axaml");
-        Styles.Add(new StyleInclude(style) { Source = style });
 
         foreach (var kind in new[] { "all", "write", "edit", "read" })
         {

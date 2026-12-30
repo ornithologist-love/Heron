@@ -5,6 +5,7 @@ using Avalonia.VisualTree;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Interactivity;
 using FluentIcons.Avalonia;
 using FluentIcons.Common;
@@ -21,10 +22,22 @@ public partial class SidebarTree : UserControl
     public SidebarTree()
     {
         InitializeComponent();
+        // Match the row before building it. Hidden toolbar buttons still subscribe to styles.
+        AddTemplate("Heading", row => row.IsHeading);
+        AddTemplate("Empty", row => row.IsEmpty);
+        AddTemplate("LeaveArchive", row => row.LeaveArchived);
+        AddTemplate("Overflow", row => row.IsOverflow);
         AddHandler(PointerPressedEvent, StartDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, EndDrag, RoutingStrategies.Tunnel);
         PointerCaptureLost += (_, _) => ClearDrag();
+    }
+
+    private void AddTemplate(string key, Func<ISidebarItem, bool> matches)
+    {
+        var template = (IDataTemplate)Resources[key]!;
+        RowList.DataTemplates.Insert(0, new FuncDataTemplate<ISidebarItem>(
+            row => row is not null && matches(row), row => template.Build(row)!, supportsRecycling: true));
     }
 
     private void StartDrag(object? sender, PointerPressedEventArgs e)

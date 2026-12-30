@@ -6,7 +6,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 
@@ -21,7 +20,6 @@ public sealed class WorkspaceFileTree : UserControl
     private readonly ListBox _list;
     private readonly TextBlock _status = new() { Margin = new Thickness(8, 6), TextWrapping = TextWrapping.Wrap };
     private readonly HashSet<string> _expanded = new(PathComparer);
-    private readonly Uri _style = new("avares://Heron.ClientControls/Themes/WorkspaceFileTree.axaml");
     private ContextMenu? _menu;
     private WorkspaceFileRow? _pressed;
     private Point _pressPoint;
@@ -31,7 +29,6 @@ public sealed class WorkspaceFileTree : UserControl
 
     public WorkspaceFileTree()
     {
-        Styles.Add(new StyleInclude(_style) { Source = _style });
         _list = new ListBox
         {
             Classes = { "workspaceFileTree" },
@@ -215,7 +212,6 @@ public sealed class WorkspaceFileTree : UserControl
         if (MenuItems?.Invoke(row).ToArray() is not { Length: > 0 } items) return;
         _menu?.Close();
         var menu = new ContextMenu { Classes = { "workspaceFileMenu" }, ItemsSource = items, Placement = placement };
-        menu.Styles.Add(new StyleInclude(_style) { Source = _style });
         _menu = menu;
         menu.Closed += (_, _) => { if (ReferenceEquals(_menu, menu)) _menu = null; };
         menu.Open(_list.ContainerFromIndex(_list.SelectedIndex) as Control ?? _list);

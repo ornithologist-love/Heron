@@ -51,6 +51,7 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
             && range.Contains(Heron.ClientFramework.Plugins.PluginVersion.Parse(export.Version)) ? (T)export.Service : null;
     }
     private readonly Dictionary<string, (string Owner, ClientPluginPage Page, string? Directory)> _pages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Bitmap Atlas, ImageBrush Regular, ImageBrush Filled)> _navigationIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Owner, ClientPluginCommand Command)> _commands = new(StringComparer.OrdinalIgnoreCase);
     public event Action? Changed;
     public ClientPluginPage? FirstVisiblePage(string owner) => !IsOwnerVisible(owner) ? null : _pages.Values
@@ -64,6 +65,7 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
     /// <summary>Optional package-owned sidebar masks. The upper square is regular, the lower one selected.</summary>
     public (ImageBrush Regular, ImageBrush Filled)? GetNavigationIcons(string pageId)
     {
+        if (_navigationIcons.TryGetValue(pageId, out var cached)) return (cached.Regular, cached.Filled);
         if (!_pages.TryGetValue(pageId, out var entry) || entry.Directory == null) return null;
         var path = Path.Combine(entry.Directory, "navigation.png");
         if (!File.Exists(path)) return null;
@@ -86,7 +88,9 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
                 SourceRect = new RelativeRect(0, top, 1, 0.5, RelativeUnit.Relative),
                 Stretch = Stretch.Uniform
             };
-            return (Mask(0), Mask(0.5));
+            var pair = (atlas, Mask(0), Mask(0.5));
+            _navigationIcons[pageId] = pair;
+            return (pair.Item2, pair.Item3);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -96,6 +100,11 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
         }
     }
 
+    private void ReleaseNavigationIcons(string pageId)
+    {
+        if (_navigationIcons.Remove(pageId, out var cached)) cached.Atlas.Dispose();
+    }
+
     public IDisposable RegisterPage(string owner, ClientPluginPage page) => RegisterPage(owner, page, null);
 
     internal IDisposable RegisterPage(string owner, ClientPluginPage page, string? packageDirectory)
@@ -103,8 +112,8 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
         ArgumentException.ThrowIfNullOrWhiteSpace(page.Id);
         if (!_pages.TryAdd(page.Id, (owner, page, packageDirectory))) throw new InvalidOperationException($"Duplicate page '{page.Id}'.");
         try { Changed?.Invoke(); }
-        catch { _pages.Remove(page.Id); throw; }
-        return new Registration(() => { _pages.Remove(page.Id); Changed?.Invoke(); });
+        catch { _pages.Remove(page.Id); ReleaseNavigationIcons(page.Id); throw; }
+        return new Registration(() => { _pages.Remove(page.Id); ReleaseNavigationIcons(page.Id); Changed?.Invoke(); });
     }
 
     public IDisposable RegisterCommand(string owner, ClientPluginCommand command)

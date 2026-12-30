@@ -53,7 +53,8 @@ public sealed class DefaultProcessRunner : IProcessRunner
             RedirectStandardInput = standardInput != null,
             CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
+            StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = standardInput != null ? new UTF8Encoding(false) : null
         };
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);

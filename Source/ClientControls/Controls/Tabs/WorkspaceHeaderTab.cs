@@ -3,7 +3,6 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using FluentIcons.Avalonia;
 using FluentIcons.Common;
@@ -14,7 +13,6 @@ namespace Heron.ClientControls.Tabs;
 public sealed class WorkspaceHeaderTab : Border
 {
     protected override Type StyleKeyOverride => typeof(Border);
-    private static readonly Uri StylesUri = new("avares://Heron.ClientControls/Themes/WorkspaceHeaderTab.axaml");
     private readonly TextBlock _name = Caption("workspaceHeaderName");
     private readonly TextBlock _suffix = Caption("workspaceHeaderSuffix");
     private readonly ContentControl? _identity;
@@ -24,7 +22,6 @@ public sealed class WorkspaceHeaderTab : Border
         TextTrimming? trimming = null, string? fontResource = null, Control? identity = null, double? maxTitleWidth = null,
         bool adaptive = false)
     {
-        Styles.Add(new StyleInclude(StylesUri) { Source = StylesUri });
         Classes.Add("workspaceHeaderTab");
         if (fontResource != null)
         {
@@ -136,8 +133,6 @@ public sealed class WorkspaceHeaderTab : Border
             Classes = { "workspaceHeaderTool" }, Content = glyph,
             Width = size + 11, Height = size + 11, Padding = new Thickness(0),
         };
-        // The add button can also live outside a header, on the same row as the strip.
-        button.Styles.Add(new StyleInclude(StylesUri) { Source = StylesUri });
         AutomationProperties.SetName(button, hint);
         ToolTip.SetTip(button, hint);
         return button;

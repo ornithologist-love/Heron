@@ -168,8 +168,8 @@ public sealed class HostMemoryBudget : IDisposable
             _disposed = true;
             _timer.Dispose();
         }
+        // Leave _lifetime undisposed (timerless CTS) so an in-flight RunAsync cannot hit ObjectDisposedException.
         _lifetime.Cancel();
-        _lifetime.Dispose();
     }
 
     private static ulong? ReadPrivateCommit() => OperatingSystem.IsWindows() &&

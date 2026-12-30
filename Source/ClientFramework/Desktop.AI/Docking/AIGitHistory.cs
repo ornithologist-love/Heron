@@ -52,8 +52,6 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         _more.IsVisible = false;
         _more.HorizontalAlignment = HorizontalAlignment.Center;
         _more.Margin = new Thickness(0, 6);
-        var style = new Uri("avares://Heron.ClientControls/Themes/WorkspaceFileTree.axaml");
-        Styles.Add(new StyleInclude(style) { Source = style });
         _strip.Add(_git);
         _strip.Add(_round);
         _strip.SelectedTab = _git;
@@ -340,12 +338,17 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
                 foreach (var group in paths.GroupBy(item => item.Path[prefix.Length..].Split('/')[0], StringComparer.Ordinal))
                 {
                     var full = prefix + group.Key;
-                    var child = group.First();
-                    if (child.Path.Length == full.Length) nodes.Add(new(full, group.Key, false, child.Status));
-                    else
+                    var nestedPrefix = full + "/";
+                    var nested = new List<(string Path, string Status)>();
+                    foreach (var item in group)
+                    {
+                        if (item.Path.Length == full.Length) nodes.Add(new(full, group.Key, false, item.Status));
+                        else if (item.Path.StartsWith(nestedPrefix, StringComparison.Ordinal)) nested.Add(item);
+                    }
+                    if (nested.Count > 0)
                     {
                         nodes.Add(new(full, group.Key, true));
-                        descendants[full] = Build(full + "/", group);
+                        descendants[full] = Build(nestedPrefix, nested);
                     }
                 }
                 return nodes.OrderByDescending(node => node.IsDirectory).ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase).ToArray();

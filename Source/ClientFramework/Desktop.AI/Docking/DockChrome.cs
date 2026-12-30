@@ -69,7 +69,7 @@ internal static class DockChrome
     {
         if (provider == null || HeronAI.Facade.AIQuotaFooter.SessionProviderIcon(provider) is not { } icon)
             return null;
-        icon.Width = icon.Height = 16;
+        icon.Width = icon.Height = Heron.ClientControls.Icons.IconMetrics.Inline;
         icon.VerticalAlignment = VerticalAlignment.Center;
         icon.IsHitTestVisible = false;
         return icon;

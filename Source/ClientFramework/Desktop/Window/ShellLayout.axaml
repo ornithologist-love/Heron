@@ -36,7 +36,7 @@
                         <!-- Same 16px panel-left-outline as the Web sidebar. -->
                         <Border Classes="panel-left" Width="16" Height="16" Background="{Binding $parent[Button].Foreground}">
                             <Border.OpacityMask>
-                                <ImageBrush Source="avares://Heron.ClientFramework.Infrastructure/Assets/PanelLeft.png" />
+                                <x:Static Member="shell:ShellLayout.PanelLeftMask" />
                             </Border.OpacityMask>
                         </Border>
                     </Panel>

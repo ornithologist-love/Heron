@@ -12,6 +12,14 @@ namespace Heron.ClientFramework.Shell;
 /// <summary>Visual tree of <see cref="ShellWindow"/>; the window owns the slots and the state.</summary>
 public sealed partial class ShellLayout : UserControl
 {
+    public static Avalonia.Media.ImageBrush PanelLeftMask { get; } = LoadPanelLeft();
+
+    private static Avalonia.Media.ImageBrush LoadPanelLeft()
+    {
+        using var stream = Avalonia.Platform.AssetLoader.Open(new Uri("avares://Heron.ClientFramework.Infrastructure/Assets/PanelLeft.png"));
+        return new Avalonia.Media.ImageBrush(new Avalonia.Media.Imaging.Bitmap(stream));
+    }
+
     private readonly ShellWindow _window;
     private readonly ThemeModeFlyout _themeMenu = new();
 

@@ -7,6 +7,7 @@ using Avalonia.Input.Platform;
 using FluentIcons.Avalonia;
 using FluentIcons.Common;
 using Heron.ClientControls.Dialogs;
+using Heron.ClientControls.Icons;
 using Heron.ClientFramework.Shell;
 using Heron.ClientFramework.Infrastructure;
 
@@ -34,14 +35,16 @@ public sealed class WorkspaceSidebarView : SidebarTree
         const string png = "data:image/png;base64,";
         if (row.IsWorkspace && row.Icon?.StartsWith(png, StringComparison.Ordinal) == true)
         {
-            try { return new Image { Source = WorkspaceIconDialog.Decode(row.Icon), Width = 16, Height = 16 }; }
-            catch (Exception) { return new FluentIcon { Icon = Icon.Folder, FontSize = 16 }; }
+            try { return new Image { Source = WorkspaceIconDialog.Decode(row.Icon), Width = IconMetrics.Inline, Height = IconMetrics.Inline }; }
+            catch (Exception) { return new FluentIcon { Icon = Icon.Folder, FontSize = IconMetrics.Inline }; }
         }
-        return sidebar.CreateIcon(row) ?? new FluentIcon
+        var icon = sidebar.CreateIcon(row) ?? new FluentIcon
         {
             Icon = row.Kind == "workspace" ? row.Expanded ? Icon.FolderOpen : Icon.Folder : Icon.Chat,
-            FontSize = 16
+            FontSize = IconMetrics.Inline
         };
+        icon.Width = icon.Height = IconMetrics.Inline;
+        return icon;
     }
 
     protected override async Task ExecuteAsync(SidebarActionKind action, ISidebarItem? item, string? value, ISidebarItem? target)

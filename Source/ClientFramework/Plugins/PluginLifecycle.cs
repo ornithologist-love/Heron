@@ -18,6 +18,13 @@ public sealed record PluginStatus(string Id, PluginState State, string? Error, s
     public bool CanRestart { get; init; }
 }
 
+/// <summary>Raised when the running plugin failed to stop before the staged candidate was tried.</summary>
+public sealed class PluginStopFailedException(string pluginId, Exception inner)
+    : InvalidOperationException($"无法停止正在运行的插件 '{pluginId}'，待更新版本已保留并将于下次启动时生效：{inner.Message}", inner)
+{
+    public string PluginId { get; } = pluginId;
+}
+
 /// <summary>Serializes transitions; never releases a provider while an active consumer still owns it.</summary>
 public sealed class PluginLifecycle : IAsyncDisposable
 {
@@ -65,7 +72,7 @@ public sealed class PluginLifecycle : IAsyncDisposable
             {
                 var entry = _entries[key];
                 if (entry.State == PluginState.Running) return;
-                if (_failedReplacement?.Manifest.Id == entry.Manifest.Id ||
+                if (string.Equals(_failedReplacement?.Manifest.Id, entry.Manifest.Id, StringComparison.OrdinalIgnoreCase) ||
                     entry.State == PluginState.RestartRequired || entry.Instance != null)
                     throw new InvalidOperationException($"Plugin '{key}' requires restart or completion of its previous stop.");
                 foreach (var dependency in _resolution.Dependencies[key])
@@ -181,7 +188,11 @@ public sealed class PluginLifecycle : IAsyncDisposable
             (!_entries.TryGetValue(d.Id, out var provider) || provider.State != PluginState.Running))) return false;
 
         var next = new Entry(manifest) { State = enabled ? PluginState.Discovered : PluginState.Disabled };
-        if (wasRunning) await Stop(old!, CancellationToken.None);
+        if (wasRunning)
+        {
+            try { await Stop(old!, CancellationToken.None); }
+            catch (Exception error) { throw new PluginStopFailedException(id, error); }
+        }
         try
         {
             if (start)

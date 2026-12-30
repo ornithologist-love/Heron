@@ -18,6 +18,8 @@ using Heron.ClientControls.Notifications;
 using Heron.ClientControls.Tabs;
 using Heron.ClientFramework.Infrastructure;
 using Heron.ClientFramework.Shell;
+using HeronAI.Sidebar;
+using NativeSurface = Heron.ClientControls.Chrome.NativeSurface;
 using Xunit;
 
 namespace Heron.ClientFramework.Tests;
@@ -25,6 +27,38 @@ namespace Heron.ClientFramework.Tests;
 [Collection(nameof(ShellWindowTests))]
 public sealed class FrameworkUiPitfallContractTests
 {
+    [Fact]
+    [Anchor("Docs/client-framework.md#shellwindow-主窗口外壳")]
+    public void SidebarRealizesActionsOnlyForTheirOwnerAndReleasesThemOnExit()
+    {
+        var source = new AISidebar(_ => Task.CompletedTask, _ => null, (_, _) => throw new InvalidOperationException());
+        var row = new AISidebarRow("session", "Sample", "sample", MoreTitle: "Actions") { AgentCount = 1 };
+        source.Rows.Add(new("heading", "Group", Searchable: true));
+        source.Rows.Add(row);
+        source.Rows.Add(new("session", "Other"));
+        WithThemedWindow(() => new Window { Width = 280, Height = 400, Content = new WorkspaceSidebarView { DataContext = source } }, window =>
+        {
+            IEnumerable<Button> Buttons() => window.GetVisualDescendants().OfType<Button>();
+            var target = Assert.Single(Buttons(), b => b.Classes.Contains("row") && ReferenceEquals(b.DataContext, row));
+            Assert.Same(row, Assert.Single(Buttons(), b => b.Classes.Contains("listAction")).DataContext);
+            bool HasActions() => Buttons().Any(b => b.Classes.Contains("tool") && ReferenceEquals(b.DataContext, row));
+            Assert.False(HasActions());
+            window.MouseMove(target.TranslatePoint(new Point(10, 10), window)!.Value);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var panel = target.GetVisualAncestors().OfType<Panel>().First(p => p.Classes.Contains("entry"));
+            Assert.Contains(Buttons(), b => b.Classes.Contains("tool") && ReferenceEquals(b.DataContext, row) && b.IsEffectivelyVisible);
+            panel.Classes.Add("menuOpen");
+            window.MouseMove(new Point(2, 380));
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Assert.True(HasActions());
+            panel.Classes.Remove("menuOpen");
+            window.UpdateLayout();
+            Assert.False(HasActions());
+        });
+    }
+
     [Fact]
     [Anchor("Docs/client-framework.md#shell-window")]
     public void ReplacingObservedContentReleasesTheOldAutomationSubtree()
@@ -76,6 +110,27 @@ public sealed class FrameworkUiPitfallContractTests
             Assert.False(overlay.WindowManagerAddShadowHint);
             Assert.False(native.ShouldUseOverlayLayer);
         });
+    }
+
+    [Fact]
+    [Anchor("Docs/client-controls.md#native-popup-region")]
+    public void OnlyTheBorderlessMenuHostOptsIntoTrayClipping()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        WithThemedWindow(() =>
+        {
+            var host = new Window
+            {
+                WindowDecorations = WindowDecorations.None, ShowInTaskbar = false,
+                Content = new MenuFlyoutPresenter()
+            };
+            Assert.False(NativeSurface.GetClipToCard(host));
+            return host;
+        }, host => Assert.True(NativeSurface.GetClipToCard(host)));
+        WithThemedWindow(() => new Window
+        {
+            WindowDecorations = WindowDecorations.None, ShowInTaskbar = false, Content = new Border()
+        }, host => Assert.False(NativeSurface.GetClipToCard(host)));
     }
 
     [Fact]

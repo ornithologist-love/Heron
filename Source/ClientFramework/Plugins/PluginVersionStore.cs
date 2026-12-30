@@ -220,6 +220,12 @@ public sealed class PluginVersionStore
             if (!applied) WriteState(state);
             return applied;
         }
+        catch (PluginStopFailedException)
+        {
+            // The staged candidate was never started; keep Pending so the next startup applies it.
+            if (!committed) WriteState(state);
+            throw;
+        }
         catch
         {
             if (!committed) WriteState(state with { Pending = null });

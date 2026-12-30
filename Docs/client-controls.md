@@ -94,7 +94,9 @@ C# 持有文档和撤销历史，AvaloniaEdit 负责布局、输入与绘制。�
 
 ### Windows 弹出卡片与窗口区域
 
-`PopupRoot` 通过 `NativeSurface.ClipToCard` 启用裁剪。在窗口不透明或宿主设置 `NativeSurface.UseOpaqueSwapChain` 时，[NativeSurface](../Source/ClientControls/Controls/Chrome/NativeSurface.cs) 按卡片的实际边界和窗口缩放率设置 HWND 区域。阴影留白不参与绘制和命中测试。其余透明窗口保留合成效果。
+主题为 `PopupRoot` 启用 `NativeSurface.ClipToCard`。Win32 托盘菜单由独立的无边框 `Window` 承载。窗口不显示在任务栏且直接以 `MenuFlyoutPresenter` 为内容时，框架在打开时启用同一裁剪规则。普通窗口不受影响。
+
+在窗口不透明或宿主设置 `NativeSurface.UseOpaqueSwapChain` 时，[NativeSurface](../Source/ClientControls/Controls/Chrome/NativeSurface.cs) 按卡片的实际边界和窗口缩放率设置 HWND 区域。阴影留白不参与绘制和命中测试。其余透明窗口保留合成效果。
 
 弹窗从内容根节点沿唯一子项查找首个有可见背景的 `Border`、`ContentPresenter` 或 `Panel`。遇到多个子项时停止查找，因此多个控件应共用一张有背景的外层卡片。四角半径一致才做圆角裁剪，非统一圆角按矩形保留内容。独立[桌面通知](client-framework.md#desktop-notifications)按窗口本身裁剪。
 

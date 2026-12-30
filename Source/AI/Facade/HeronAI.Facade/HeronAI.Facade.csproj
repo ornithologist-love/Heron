@@ -3,8 +3,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Assets/*.png" LogicalName="Quota.%(Filename).png" />
-    <EmbeddedResource Include="../../packages/dsh-web/assets/model-logos/codebuddy.ico" LogicalName="Quota.codebuddy.ico" />
+    <ProjectReference Include="../../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <EmbeddedResource Include="AIWebViewInputDiagnostics.js" LogicalName="HeronAI.WebViewInputDiagnostics.js" />
     <EmbeddedResource Include="AINativeBrowserBridge.js" LogicalName="HeronAI.NativeBrowserBridge.js" />
     <PackageReference Include="Avalonia" />

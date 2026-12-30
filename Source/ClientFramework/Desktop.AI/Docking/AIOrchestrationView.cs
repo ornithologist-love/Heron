@@ -74,8 +74,6 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         _detail.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _text.Bind(TextBox.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _text.Bind(TextBox.ForegroundProperty, new DynamicResourceExtension("FgDefaultBrush"));
-        var treeStyle = new Uri("avares://Heron.ClientControls/Themes/WorkspaceFileTree.axaml");
-        Styles.Add(new StyleInclude(treeStyle) { Source = treeStyle });
         AddNodeCardStyles();
 
         var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新子任务");

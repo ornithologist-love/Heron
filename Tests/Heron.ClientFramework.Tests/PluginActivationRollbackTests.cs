@@ -89,6 +89,67 @@ public sealed class PluginActivationRollbackTests
         Assert.Equal(1, instance.Starts);
     }
 
+    [Fact]
+    public async Task HotReloadFailureInTabFactoryRollsBackToPreviousPluginAndStopFailureThrowsPluginStopFailed()
+    {
+        var v1 = new PluginManifest { Id = "fixture.hot", Version = "1.0.0", HostApi = "1", UpdateMode = "hot_reload", Modules = [new("main", "a.dll", "A")] };
+        var v2 = new PluginManifest { Id = "fixture.hot", Version = "2.0.0", HostApi = "1", UpdateMode = "hot_reload", Modules = [new("main", "b.dll", "B")] };
+        var registry = new ClientPluginRegistry();
+        var activeTabTitle = "";
+        registry.Changed += () =>
+        {
+            var tab = ((IClientTabCatalog)registry).Tabs.FirstOrDefault(item => item.Owner == "fixture.hot").Tab;
+            if (tab == null) { activeTabTitle = ""; return; }
+            _ = tab.Create(() => { });
+            activeTabTitle = tab.Title;
+        };
+
+        var v1Instance = new TabReloadInstance(registry, "fixture.hot", "1.0.0", "V1", throwOnCreate: false);
+        var v2Instance = new TabReloadInstance(registry, "fixture.hot", "2.0.0", "V2", throwOnCreate: true);
+        var res1 = PluginDependencyGraph.Resolve([v1], [v1.Id], "1");
+        var res2 = PluginDependencyGraph.Resolve([v2], [v2.Id], "1");
+        await using var lifecycle = new PluginLifecycle(res1, _ => v1Instance);
+        await lifecycle.EnableAsync(v1.Id);
+        Assert.Equal("V1", activeTabTitle);
+
+        var committed = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            lifecycle.TryApplyAsync(res2, _ => v2Instance, new HashSet<string>(), () => committed = true));
+        Assert.False(committed);
+        Assert.Equal("V1", activeTabTitle);
+        Assert.Equal(PluginState.Running, Assert.Single(lifecycle.GetStatus()).State);
+
+        v1Instance.FailOnStop = true;
+        await Assert.ThrowsAsync<PluginStopFailedException>(() =>
+            lifecycle.TryApplyAsync(res2, _ => v2Instance, new HashSet<string>(), () => committed = true));
+        Assert.False(committed);
+        v1Instance.FailOnStop = false;
+    }
+
+    private sealed class TabReloadInstance(ClientPluginRegistry registry, string owner, string version, string title, bool throwOnCreate) : IPluginInstance
+    {
+        private IDisposable? _registration;
+        public bool CanReload => true;
+        public bool FailOnStop { get; set; }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            _registration = registry.Export(owner, version, new ClientPluginTab(title, "Apps", _ =>
+                throwOnCreate ? throw new InvalidOperationException("tab create failed") : new ClientPluginTabView(null!)));
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            if (FailOnStop) throw new IOException("stop failed");
+            _registration?.Dispose();
+            _registration = null;
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private static PluginResolution Resolve(PluginPackage package) =>
         PluginDependencyGraph.Resolve([package.Manifest], [package.Manifest.Id], package.Manifest.HostApi);
 

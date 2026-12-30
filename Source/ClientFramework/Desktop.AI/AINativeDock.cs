@@ -71,6 +71,10 @@ public sealed class AINativeDock : UserControl, IDisposable
         Content = _root;
         RestoreLayout();
         Render();
+        AttachedToVisualTree += (_, _) =>
+        {
+            if (!_disposed && _tree.Floats.Count > 0) Render();
+        };
         DetachedFromVisualTree += (_, _) => SaveLayout();
         _ = SyncTerminalsToWorkspaceAsync();
     }
@@ -89,8 +93,14 @@ public sealed class AINativeDock : UserControl, IDisposable
         foreach (var tab in _tabs.Values) await tab.ReloadAsync(token);
     }
 
-    private async void OnDockOpen(AIDockOpenRequest request) => await OpenAsync(request);
+    private void OnDockOpen(AIDockOpenRequest request) => _ = SafeOpenAsync(request);
     private void OnConversationClose() => CloseTab(ConversationTabId);
+
+    private async Task SafeOpenAsync(AIDockOpenRequest request)
+    {
+        try { await OpenAsync(request); }
+        catch (Exception error) { _logger.LogWarning(error, "Dock tab open failed for {Type}", request.Type); }
+    }
 
     private void OnConversationRequested()
     {
@@ -408,19 +418,22 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     public void ConnectPluginTabs(IClientTabCatalog catalog)
     {
-        if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
+        if (_pluginTabs != null) _pluginTabs.Changed -= OnPluginTabsChanged;
         _pluginTabs = catalog;
-        catalog.Changed += RefreshPluginTabs;
-        RefreshPluginTabs();
+        catalog.Changed += OnPluginTabsChanged;
+        RefreshPluginTabs(throwOnError: false);
     }
 
-    private void RefreshPluginTabs()
+    private void OnPluginTabsChanged() => RefreshPluginTabs(throwOnError: true);
+
+    private void RefreshPluginTabs(bool throwOnError)
     {
         var entries = _pluginTabs!.Tabs;
         foreach (var tab in _tabs.Values)
         {
             if (tab.View is not PluginDockTab plugin) continue;
-            plugin.Refresh(entries.FirstOrDefault(item => item.Owner == plugin.Owner).Tab);
+            var entry = entries.FirstOrDefault(item => string.Equals(item.Owner, plugin.Owner, StringComparison.OrdinalIgnoreCase)).Tab;
+            plugin.Refresh(entry, throwOnError);
             if (_tree.FindLeafWithTab(tab.Id) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) &&
                 TabFor(tab.Id) is { } header) pane.UpdateTabHeader(header);
         }
@@ -439,7 +452,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         var id = "plugin:" + owner;
         if (!_tabs.ContainsKey(id))
         {
-            var view = new PluginDockTab(owner, () => CloseTab(id));
+            var view = new PluginDockTab(owner, () => ForceCloseTab(id));
             view.Refresh(entry);
             _tabs[id] = AIDockTab.Native(id, entry.Title, "plugin", view);
             _saved[id] = new SavedTab(id, entry.Title, "plugin", null, null, null, null);
@@ -580,7 +593,6 @@ public sealed class AINativeDock : UserControl, IDisposable
         }
         var card = new PopupCard
         {
-            ClipNativePopup = true,
             Margin = new Thickness(0),
             BoxShadow = default,
             Child = new ScrollViewer { Content = list, MaxHeight = 360 },
@@ -681,21 +693,30 @@ public sealed class AINativeDock : UserControl, IDisposable
         SaveLayout();
     }
 
-    private async void CloseTab(string tabId)
+    private void CloseTab(string tabId) => _ = CloseTabAsync(tabId, confirm: true);
+    private void ForceCloseTab(string tabId) => _ = CloseTabAsync(tabId, confirm: false);
+
+    private async Task CloseTabAsync(string tabId, bool confirm)
     {
-        if (_tree.FindLeafWithTab(tabId) is not { } leaf) return;
-        var wasActive = leaf.Active == tabId;
-        if (_tabs.TryGetValue(tabId, out var existing) && existing.View is AIWorkspaceDocument document &&
-            !await document.ConfirmCloseAsync()) return;
-        if (existing?.View is PluginDockTab plugin && !await plugin.ConfirmCloseAsync()) return;
-        if (_disposed) return;
-        _tree.CloseTab(tabId);
-        if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
-        _saved.Remove(tabId);
-        Render();
-        SaveLayout();
-        if (wasActive && _panes.TryGetValue(leaf.Id, out var pane))
-            Dispatcher.UIThread.Post(pane.FocusSelectedHeader, DispatcherPriority.Loaded);
+        try
+        {
+            if (_tree.FindLeafWithTab(tabId) is not { } leaf) return;
+            var wasActive = leaf.Active == tabId;
+            if (confirm && _tabs.TryGetValue(tabId, out var existing))
+            {
+                if (existing.View is AIWorkspaceDocument document && !await document.ConfirmCloseAsync()) return;
+                if (existing.View is PluginDockTab plugin && !await plugin.ConfirmCloseAsync()) return;
+            }
+            if (_disposed) return;
+            _tree.CloseTab(tabId);
+            if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
+            _saved.Remove(tabId);
+            Render();
+            SaveLayout();
+            if (wasActive && _panes.TryGetValue(leaf.Id, out var pane))
+                Dispatcher.UIThread.Post(pane.FocusSelectedHeader, DispatcherPriority.Loaded);
+        }
+        catch (Exception error) { _logger.LogWarning(error, "Dock tab close failed for {TabId}", tabId); }
     }
 
     private void SyncFloats(IReadOnlyList<DockFloat> layouts)
@@ -707,6 +728,10 @@ public sealed class AINativeDock : UserControl, IDisposable
             _floatLayouts.Remove(id);
             closed.Close();
         }
+
+        // Wait until this dock is attached to a host window so floating windows always have an owner
+        // and never pop up before the main window is shown or linger when minimized to tray.
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
 
         foreach (var state in layouts)
         {
@@ -721,14 +746,14 @@ public sealed class AINativeDock : UserControl, IDisposable
             panel.SetLayout(state.Tree, RenderLeaf);
             var window = new Window
             {
-                Title = TopLevel.GetTopLevel(this) is Window { Title: { Length: > 0 } title } ? title : "AI",
+                Title = owner.Title is { Length: > 0 } title ? title : "AI",
                 Icon = Heron.ClientFramework.Shell.ShellBranding.WindowIcon,
                 Width = state.Width,
                 Height = state.Height,
                 MinWidth = 360,
                 MinHeight = 240,
                 WindowStartupLocation = WindowStartupLocation.Manual,
-                Position = new PixelPoint((int)state.X, (int)state.Y),
+                Position = ClampFloatPosition(owner, state),
                 Content = panel,
             };
             window.Bind(Window.BackgroundProperty, new DynamicResourceExtension("BgAppBrush"));
@@ -740,9 +765,23 @@ public sealed class AINativeDock : UserControl, IDisposable
             window.Closed += (_, _) => DockFloatBack(floatId);
             _floats[state.Id] = window;
             _floatLayouts[state.Id] = panel;
-            if (TopLevel.GetTopLevel(this) is Window owner) window.Show(owner);
-            else window.Show();
+            window.Show(owner);
         }
+    }
+
+    private static PixelPoint ClampFloatPosition(Window owner, DockFloat state)
+    {
+        var rect = new PixelRect((int)state.X, (int)state.Y, Math.Max(360, (int)state.Width), Math.Max(240, (int)state.Height));
+        foreach (var screen in owner.Screens.All)
+        {
+            var visible = rect.Intersect(screen.WorkingArea);
+            if (visible.Width >= 48 && visible.Height >= 48) return rect.Position;
+        }
+        var area = (owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary)?.WorkingArea;
+        if (area is not { Width: > 0, Height: > 0 } work) return rect.Position;
+        var x = Math.Clamp(rect.X, work.X, Math.Max(work.X, work.Right - Math.Min(rect.Width, work.Width)));
+        var y = Math.Clamp(rect.Y, work.Y, Math.Max(work.Y, work.Bottom - Math.Min(rect.Height, work.Height)));
+        return new PixelPoint(x, y);
     }
 
     private void DockFloatBack(string floatId)
@@ -783,17 +822,23 @@ public sealed class AINativeDock : UserControl, IDisposable
         try
         {
             var snapshot = JsonSerializer.Deserialize<LayoutSnapshot>(raw, Json);
-            if (snapshot?.Tree == null) return;
+            if (snapshot?.Tree == null || !Leaves(snapshot.Tree).Any()) return;
             _tree.Root = snapshot.Tree;
             _tree.Floats.Clear();
-            if (snapshot.Floats != null) _tree.Floats.AddRange(snapshot.Floats);
+            if (snapshot.Floats != null)
+            {
+                foreach (var item in snapshot.Floats)
+                    if (item?.Tree != null && Leaves(item.Tree).Any()) _tree.Floats.Add(item);
+            }
             _tree.Seed(snapshot.Seq);
             RestoreLegacyConversation(raw);
+            var referenced = _tree.AllLeaves().SelectMany(leaf => leaf.Tabs).ToHashSet(StringComparer.Ordinal);
             foreach (var tab in snapshot.Tabs ?? [])
             {
+                if (string.IsNullOrWhiteSpace(tab?.Id) || !referenced.Contains(tab.Id) || _tabs.ContainsKey(tab.Id)) continue;
                 if (tab.Type == "plugin" && tab.Id.StartsWith("plugin:", StringComparison.Ordinal))
                 {
-                    var view = new PluginDockTab(tab.Id["plugin:".Length..], () => CloseTab(tab.Id));
+                    var view = new PluginDockTab(tab.Id["plugin:".Length..], () => ForceCloseTab(tab.Id));
                     view.Refresh(null); // The plugin catalog can connect after layout restoration.
                     _tabs[tab.Id] = AIDockTab.Native(tab.Id, tab.Title, tab.Type, view);
                     _saved[tab.Id] = tab;
@@ -813,6 +858,10 @@ public sealed class AINativeDock : UserControl, IDisposable
                     _saved[tab.Id] = tab.Type == "subagent" ? tab with { SessionId = null } : tab;
                 }
             }
+            foreach (var missing in referenced.Where(id => id != ConversationTabId && !_tabs.ContainsKey(id)).ToArray())
+                _tree.CloseTab(missing);
+            if (!Leaves(_tree.Root).Any())
+                _tree.Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId);
         }
         catch (JsonException) { }
     }
@@ -855,7 +904,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
         SaveLayout();
-        if (_pluginTabs != null) _pluginTabs.Changed -= RefreshPluginTabs;
+        if (_pluginTabs != null) _pluginTabs.Changed -= OnPluginTabsChanged;
         _conversation.DockOpenRequested -= OnDockOpen;
         _conversation.DockCloseRequested -= OnConversationClose;
         _conversation.DockConversationRequested -= OnConversationRequested;

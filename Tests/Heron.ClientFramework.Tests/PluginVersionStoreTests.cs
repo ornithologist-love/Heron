@@ -67,5 +67,31 @@ public sealed class PluginVersionStoreTests : IDisposable
         Assert.Equal(hasHealthyVersion ? 2 : 1, restarted.InstalledPackages().Count());
     }
 
+    [Fact]
+    public async Task StopFailurePreservesPendingWhileStartFailureRejectsIt()
+    {
+        var first = Archive("1.0.0");
+        var second = Archive("2.0.0");
+        var v1 = await _store.InstallArchiveAsync(first.Path, first.Hash);
+        var v2 = await _store.InstallArchiveAsync(second.Path, second.Hash);
+        _store.Stage(new("full", "1", [new("sample", "1.0.0")]), [v1]);
+        _store.BeginStartup();
+        _store.MarkHealthy();
+
+        _store.Stage(new("full", "1", [new("sample", "2.0.0")]), [v1, v2]);
+        await Assert.ThrowsAsync<PluginStopFailedException>(() => _store.TryActivatePendingAsync((_, _) =>
+            Task.FromException<bool>(new PluginStopFailedException("sample", new IOException("stop blocked")))));
+        var afterStopFailure = _store.ReadState();
+        Assert.False(afterStopFailure.Booting);
+        Assert.Equal("2.0.0", Assert.Single(afterStopFailure.Pending!).Version);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _store.TryActivatePendingAsync((_, _) =>
+            Task.FromException<bool>(new InvalidOperationException("candidate start failed"))));
+        var afterStartFailure = _store.ReadState();
+        Assert.False(afterStartFailure.Booting);
+        Assert.Null(afterStartFailure.Pending);
+        Assert.Equal("1.0.0", Assert.Single(afterStartFailure.Active).Version);
+    }
+
     public void Dispose() => Directory.Delete(_root, true);
 }

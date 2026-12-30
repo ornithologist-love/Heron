@@ -7,7 +7,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
+using Heron.ClientControls.Icons;
 using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +16,7 @@ namespace HeronAI.Facade;
 public sealed partial class AIQuotaFooter : StackPanel
 {
     private readonly AIProductRuntime _runtime;
-    private readonly Bitmap? _billingIcon, _brand;
+    private readonly IImage? _brand;
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
     private readonly Border _frame = new() { Width = 392, BorderBrush = Divider,
         BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14) };
@@ -42,12 +42,12 @@ public sealed partial class AIQuotaFooter : StackPanel
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _message = "无法保存显示偏好"; }
     }
 
-    private static readonly Dictionary<string, Bitmap> Logos = new()
+    private static readonly Dictionary<string, AIToolGlyph> Logos = new()
     {
-        ["codex"] = Logo("codex"), ["cursor"] = Logo("cursor"), ["agy"] = Logo("antigravity")
+        ["codex"] = AIToolIcons.Codex, ["cursor"] = AIToolIcons.Cursor, ["agy"] = AIToolIcons.AGY
     };
 
-    public AIQuotaFooter(AIProductRuntime runtime, Func<Stream>? openBillingIcon = null, Func<Stream>? openBrand = null)
+    public AIQuotaFooter(AIProductRuntime runtime, IImage? brand = null)
     {
         _runtime = runtime;
         try
@@ -56,8 +56,7 @@ public sealed partial class AIQuotaFooter : StackPanel
                 (_remaining, _compact) = (prefs.Remaining, prefs.Compact);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        _billingIcon = Load(openBillingIcon);
-        _brand = Load(openBrand);
+        _brand = brand;
         ActualThemeVariantChanged += (_, _) =>
         {
             RenderStrip();
@@ -142,28 +141,13 @@ public sealed partial class AIQuotaFooter : StackPanel
         }
     }
 
-    private static Bitmap? Load(Func<Stream>? open)
-    {
-        if (open == null) return null;
-        using var stream = open();
-        return new Bitmap(stream);
-    }
+    private static readonly IBrush CodeBuddyInk = new SolidColorBrush(AIToolIcons.CodeBuddy.BrandColor!.Value);
+    internal static Control DeepSeekMark() => Mark(AIToolIcons.DeepSeek);
 
-    private static Bitmap Logo(string name)
-    {
-        using var stream = typeof(AIQuotaFooter).Assembly.GetManifestResourceStream($"Quota.{name}.png")!;
-        return new Bitmap(stream);
-    }
-
-    private static readonly Bitmap DeepSeek = Logo("deepseek");
-    public static Stream OpenCodeBuddyIcon() => typeof(AIQuotaFooter).Assembly.GetManifestResourceStream("Quota.codebuddy.ico")!;
-    private static readonly Lazy<Bitmap?> CodeBuddy = new(() => Load(OpenCodeBuddyIcon));
-    internal static Control DeepSeekMark() => Mark(DeepSeek);
-
-    private static Control Mark(Bitmap bitmap, IBrush? ink = null, double size = double.NaN)
+    private static Control Mark(AIToolGlyph glyph, IBrush? ink = null, double size = double.NaN)
     {
         var mask = new Border { Width = size, Height = size,
-            OpacityMask = new ImageBrush(bitmap) { Stretch = Stretch.Uniform } };
+            OpacityMask = glyph.Mask };
         if (ink != null) mask.Background = ink;
         else mask.Bind(Border.BackgroundProperty, new DynamicResourceExtension("TextSecondaryBrush"));
         return mask;
@@ -173,11 +157,11 @@ public sealed partial class AIQuotaFooter : StackPanel
 
     public static Control? KnownProviderIcon(string? id) => id switch
     {
-        "codebuddy" => new Image { Source = CodeBuddy.Value },
+        "codebuddy" => Mark(AIToolIcons.CodeBuddy, CodeBuddyInk, IconMetrics.Inline),
         // The sidebar's centered content slot does not stretch a childless mask.
-        "codex" or "codex-native" => Mark(Logos["codex"], size: 16),
-        "cursor" or "acp-cursor" => Mark(Logos["cursor"], size: 16),
-        "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue, size: 16),
+        "codex" or "codex-native" => Mark(Logos["codex"], size: IconMetrics.Inline),
+        "cursor" or "acp-cursor" => Mark(Logos["cursor"], size: IconMetrics.Inline),
+        "agy" or "acp-agy" or "antigravity" => Mark(Logos["agy"], Brushes.DodgerBlue, size: IconMetrics.Inline),
         _ => null
     };
 
@@ -185,8 +169,8 @@ public sealed partial class AIQuotaFooter : StackPanel
     {
         "deepseek" or "deepseek-account" or "account" => new Border
         {
-            Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.Parse("#4D6BFE")),
-            Child = Mark(DeepSeek, Brushes.White, size: 16),
+            Width = IconMetrics.Inline, Height = IconMetrics.Inline, CornerRadius = new CornerRadius(IconMetrics.Inline / 2), Background = new SolidColorBrush(Color.Parse("#4D6BFE")),
+            Child = Mark(AIToolIcons.DeepSeek, Brushes.White, size: IconMetrics.Inline),
         },
         _ => KnownProviderIcon(id),
     };
@@ -194,11 +178,11 @@ public sealed partial class AIQuotaFooter : StackPanel
     private Control Icon(QuotaProvider item, int size)
     {
         Control icon;
-        if (Logos.TryGetValue(item.Id, out var bitmap))
+        if (Logos.TryGetValue(item.Id, out var glyph))
         {
-            icon = Mark(bitmap, item.Id == "agy" ? Brushes.DodgerBlue : Ink);
+            icon = Mark(glyph, item.Id == "agy" ? Brushes.DodgerBlue : Ink);
         }
-        else icon = new Image { Source = item.Billing ? _billingIcon : _brand };
+        else icon = item.Billing ? Mark(AIToolIcons.CodeBuddy, CodeBuddyInk) : new Image { Source = _brand };
         icon.Width = icon.Height = size;
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         icon.VerticalAlignment = VerticalAlignment.Center;
