@@ -30,7 +30,7 @@ type: lesson
 
 **K-023 收到 ready 后页面报 `ERR_UNSAFE_PORT`**　HTTP 可达时也要检查浏览器禁用端口。动态监听会避开受限端口，显式 `--port` 由调用方指定。
 
-**K-031 重启后页面返回 HTTP 431**　Cookie 按主机发送，旧 `dsh-auth-*` 可能使请求头过大。[Windows Facade](../../Facade/HeronAI.Facade/AIWebViewAuthentication.cs) 在导航前只清理已关闭端口的旧认证 Cookie。核对清理数量、请求头字节数和 HTTP 状态，保留在用端口与其他站点的数据。
+**K-031 重启后页面返回 HTTP 431**　Cookie 按主机发送，旧 `dsh-auth-*` 可能使请求头过大。[Windows Facade](../../Facade/AIWebViewAuthentication.cs) 在导航前只清理已关闭端口的旧认证 Cookie。核对清理数量、请求头字节数和 HTTP 状态，保留在用端口与其他站点的数据。
 
 **K-021 宿主项目没有出现**　核对宿主与运行包是否匹配，再按[工作区控制接口](HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)检查请求状态、`source`、候选的 `ready` 和响应 `errors`。
 

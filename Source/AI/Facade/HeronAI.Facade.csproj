@@ -1,9 +1,11 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Ignore nested build outputs left behind when upgrading an existing checkout. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/bin/**;**/obj/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../ClientControls/Controls/Heron.ClientControls.csproj" />
+    <ProjectReference Include="../../ClientControls/Controls/Heron.ClientControls.csproj" />
     <EmbeddedResource Include="AIWebViewInputDiagnostics.js" LogicalName="HeronAI.WebViewInputDiagnostics.js" />
     <EmbeddedResource Include="AINativeBrowserBridge.js" LogicalName="HeronAI.NativeBrowserBridge.js" />
     <PackageReference Include="Avalonia" />

@@ -71,7 +71,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AI", "AI", "{BA58FF10-E1F2-
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.AI", "Source\AI\Runtime\Heron.AI.csproj", "{7D3E07BF-02F0-443A-ABC7-2923306E3B5F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeronAI.Facade", "Source\AI\Facade\HeronAI.Facade\HeronAI.Facade.csproj", "{856B785A-0324-4B39-9D87-A1B38B65E325}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeronAI.Facade", "Source\AI\Facade\HeronAI.Facade.csproj", "{856B785A-0324-4B39-9D87-A1B38B65E325}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Heron.AI.Tests", "Tests\Heron.AI.Tests\Heron.AI.Tests.csproj", "{78C53D50-3727-47FB-9EB0-CE63F43D8F6A}"
 EndProject

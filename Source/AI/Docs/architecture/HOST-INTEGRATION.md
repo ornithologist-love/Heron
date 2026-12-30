@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Facade/HeronAI.Facade/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, packages/dsh-web/bridge/**]
+covers: [Facade/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, packages/dsh-web/bridge/**]
 external: [Runtime/, Resources/, Web/]
 ---
 
@@ -67,7 +67,7 @@ Windows x64 包默认由 Facade 直接启动 `Runtime/Heron.AI.MAF.exe`，附带
 
 ### H3.2 宿主的校验义务
 
-[AIRuntime](../../Facade/HeronAI.Facade/AIRuntime.cs) 要求 `port` 在 1–65535 内，`url` 为绝对 HTTP 地址、端口相同、无用户信息，主机为 `127.0.0.1`、`localhost` 或 IPv6 回环地址。任一校验失败即终止启动。Facade 等待进程就绪最多 30 秒，视图等待呈现就绪最多 45 秒。
+[AIRuntime](../../Facade/AIRuntime.cs) 要求 `port` 在 1–65535 内，`url` 为绝对 HTTP 地址、端口相同、无用户信息，主机为 `127.0.0.1`、`localhost` 或 IPv6 回环地址。任一校验失败即终止启动。Facade 等待进程就绪最多 30 秒，视图等待呈现就绪最多 45 秒。
 
 ### 桌面插件工具
 
@@ -188,7 +188,7 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ## H6.1 开发入口
 
-[本地预览](../../DEVELOPMENT.md)默认使用已构建的静态页面。桌面 [Facade](../../Facade/HeronAI.Facade/AIRuntime.Development.cs) 在 Debug 宿主中自动请求 HMR，其他构建读取 `<stateDir>/development.json` 的 `pluginHmr`，修改后重启 AI 生效。
+[本地预览](../../DEVELOPMENT.md)默认使用已构建的静态页面。桌面 [Facade](../../Facade/AIRuntime.Development.cs) 在 Debug 宿主中自动请求 HMR，其他构建读取 `<stateDir>/development.json` 的 `pluginHmr`，修改后重启 AI 生效。
 
 `--development-hmr true` 只请求启动监听。[DevelopmentHmr](../../Runtime/Web/DevelopmentHmr.cs) 还要求 `HERON_AI_HMR_ROOT` 为包含 `scripts/watch-web.mjs` 的绝对源码目录，并能启动 Node。`ready.hmr` 表示就绪时监听器是否运行。它只更新 Web 模块，修改 .NET 服务后仍须构建并重启。
 
