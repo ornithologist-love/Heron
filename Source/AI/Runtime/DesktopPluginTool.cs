@@ -49,9 +49,9 @@ internal sealed class DesktopPluginTool(Bridge bridge, string workspace, JsonEle
                 shot.ValueKind != JsonValueKind.Object || !shot.TryGetProperty("imageBase64", out var png))
                 return result;
 
-            // Keep bytes out of tool transcripts. Never open a plugin-supplied path.
+            // Keep bytes and host temp file paths out of tool transcripts. Never open a plugin-supplied path.
             var output = result.EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
-            var metadata = shot.EnumerateObject().Where(p => p.Name != "imageBase64")
+            var metadata = shot.EnumerateObject().Where(p => p.Name is not ("imageBase64" or "path"))
                 .ToDictionary(p => p.Name, p => (object)p.Value);
             var attached = false;
             var status = "Screenshot unavailable. Retry with a smaller max_edge.";

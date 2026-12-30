@@ -73,7 +73,7 @@ internal static class Docking
                 doc = chat.Document;
                 if (doc.Deleted) throw new KeyNotFoundException();
                 if (method == "session.phase")
-                    return (object)new { blank = doc.Seed.Count == 0 && doc.Rounds.Count == 0 };
+                    return (object)new { blank = !doc.Transcript.HasSeed && doc.Transcript.RoundCount == 0 };
             }
             var root = doc.Workspace;
             if (!workspaces.List().Any(workspace => workspace.Path == root)) throw new UnauthorizedAccessException();
@@ -91,7 +91,7 @@ internal static class Docking
                 if (method == "git.models")
                 {
                     bool used;
-                    lock (chat.Sync) used = doc.Rounds.Count > 0;
+                    lock (chat.Sync) used = doc.Transcript.RoundCount > 0;
                     return DockingGit.CommitModels(models(), doc.Model, used);
                 }
                 if (method == "git.commit-model") return CommitRoute(doc.Model).Describe();

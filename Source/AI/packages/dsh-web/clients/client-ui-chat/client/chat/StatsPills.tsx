@@ -106,6 +106,7 @@ export function formatDuration(ms: number, t: ChatViewSlotProps['t']): string {
  * 100, and no billed input returns null.
  */
 export function cacheHitPercent(usage: TokenUsageProjection): string | null {
+  if (usage.cacheReadReported === false) return null
   const denominator = billedInputTokens(usage)
   return formatCacheHitPercent(usage.cacheReadTokens, denominator)
 }
@@ -293,22 +294,24 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
   )
 })
 
-/** Whole-log token total and cache hit; Compact keeps only the cache hit. */
+/** Whole-log usage. Show the total alone when a provider has no breakdown. */
 export const UsagePill = memo(function UsagePill({ useProjection, usePerformanceUsage, t }: StatPillProps) {
   const mode = usePerformanceUsage(value => value)
   const usage = useProjection('tokenUsage')
-  // Gated on actual token activity: a session whose steps all settled without
-  // billing (e.g. every request failed) shows no usage pill.
-  if (usage === undefined || (billedInputTokens(usage) === 0 && usage.outputTokens === 0)) return null
+  if (usage === undefined) return null
+  const counted = billedInputTokens(usage) + usage.outputTokens
+  const total = usage.totalTokens ?? counted
+  if (total === 0) return null
+  const totalText = t('message.turnUsage.count', { count: formatTokens(total, t) })
+  const icon = <IconDatabaseOutlineRegular />
+  if (total !== counted) {
+    return <PlainPill stat="usage" icon={icon} label={totalText} text={exactCount(total, t)} />
+  }
   const cacheHit = cacheHitPercent(usage)
   const cacheHitText = cacheHit !== null ? t('stats.cacheHit', { percent: cacheHit }) : null
-  const icon = <IconDatabaseOutlineRegular />
   if (mode === 'compact') {
-    return cacheHitText === null ? null : <PlainPill stat="usage" icon={icon} {...reading(cacheHitText, null)} />
+    return <PlainPill stat="usage" icon={icon} {...reading(cacheHitText ?? totalText, null)} />
   }
-  // Same aggregate as the Turn pill's totalTokens: every prompt-side billing bucket plus output.
-  const total = billedInputTokens(usage) + usage.outputTokens
-  const totalText = t('message.turnUsage.count', { count: formatTokens(total, t) })
   return (
     <DialogPill
       stat="usage"
@@ -317,11 +320,7 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
       title={t('stats.dialog.usageTitle')}
       titleValue={exactCount(total, t)}
     >
-      {/* jscpd:ignore-start -- the session-total bucket rows deliberately mirror
-          TurnUsagePanel's per-turn dl: same skin, different data contract (the
-          buckets are always present here; per-turn fields are optional). A
-          session that never wrote cache drops the row, as the per-turn panel
-          drops its absent fields. */}
+      {/* jscpd:ignore-start -- keep the session rows consistent with TurnUsagePanel. */}
       <dl className={dialogCss.details} data-session-stats-usage>
         {cacheHit !== null && (
           <>
@@ -329,10 +328,14 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
             <dd>{`${cacheHit}%`}</dd>
           </>
         )}
-        <dt>{t('message.turnUsage.input')}</dt>
+        <dt>{t(usage.cacheReadReported === false ? 'stats.dialog.input' : 'message.turnUsage.input')}</dt>
         <dd>{exactCount(usage.uncachedInputTokens, t)}</dd>
-        <dt>{t('message.turnUsage.cacheRead')}</dt>
-        <dd>{exactCount(usage.cacheReadTokens, t)}</dd>
+        {usage.cacheReadReported !== false && (
+          <>
+            <dt>{t('message.turnUsage.cacheRead')}</dt>
+            <dd>{exactCount(usage.cacheReadTokens, t)}</dd>
+          </>
+        )}
         {usage.cacheWriteTokens !== 0 && (
           <>
             <dt>{t('message.turnUsage.cacheWrite')}</dt>

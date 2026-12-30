@@ -74,11 +74,11 @@ internal static class AGUIAgent
             if (protocol != null) frame = protocol.Parse(frame, eventType);
             if (frame.ValueKind == JsonValueKind.Undefined) return false;
             if (frame.ValueKind != JsonValueKind.Object) throw new ExternalAgentException("AG-UI 事件格式无效。");
-            var type = Field(frame, "type") ?? eventType;
+            var type = NonEmptyField(frame, "type") ?? eventType;
             if (type is "CUSTOM" or "HEARTBEAT") return false;
-            if (Field(frame, "runId") is { } run && run != runId)
+            if (NonEmptyField(frame, "runId") is { } run && run != runId)
                 throw new ExternalAgentException("AG-UI 返回的回合不匹配。");
-            if (Field(frame, "threadId") is { } thread)
+            if (Field(frame, "threadId") is { Length: > 0 } thread)
             {
                 if (string.IsNullOrWhiteSpace(thread) || thread.Length > 512 || thread.Any(char.IsControl) || bound && thread != threadId)
                     throw new ExternalAgentException("AG-UI 返回的会话不匹配。");
@@ -90,10 +90,10 @@ internal static class AGUIAgent
             {
                 if (type == "RUN_FINISHED") Merge(ref total, usage);
                 else if (type is "STEP_STARTED" or "STEP_FINISHED")
-                    Track(steps, Field(frame, "stepId") ?? Field(frame, "stepName") ?? "", usage);
-                else if ((Field(frame, "toolCallId") ?? (type?.StartsWith("TOOL_CALL_", StringComparison.Ordinal) == true ? Field(frame, "id") : null)) is { } call)
+                    Track(steps, NonEmptyField(frame, "stepId") ?? NonEmptyField(frame, "stepName") ?? "", usage);
+                else if ((NonEmptyField(frame, "toolCallId") ?? (type?.StartsWith("TOOL_CALL_", StringComparison.Ordinal) == true ? NonEmptyField(frame, "id") : null)) is { } call)
                     Track(details, ("tool", call), usage);
-                else if (Field(frame, "messageId") is { } message)
+                else if (NonEmptyField(frame, "messageId") is { } message)
                     Track(details, ("message", message), usage);
             }
 
@@ -115,11 +115,11 @@ internal static class AGUIAgent
                         channel.Reasoning(thought);
                     break;
                 case "TOOL_CALL_START" or "TOOL_CALL_ARGS" or "TOOL_CALL_END" or "TOOL_CALL_RESULT":
-                    var key = Field(frame, "toolCallId") ?? Field(frame, "id");
+                    var key = NonEmptyField(frame, "toolCallId") ?? NonEmptyField(frame, "id");
                     if (string.IsNullOrWhiteSpace(key)) throw new ExternalAgentException("AG-UI 工具缺少调用标识。");
                     var id = "ag-ui-" + TurnStore.Hash(new { runId, key });
                     var previous = tools.GetValueOrDefault(id);
-                    var label = Field(frame, "toolCallName") ?? Field(frame, "name");
+                    var label = NonEmptyField(frame, "toolCallName") ?? NonEmptyField(frame, "name");
                     var title = label != null && Regex.IsMatch(label, @"\A[\w.:-]{1,100}\z")
                         ? "AG-UI · " + label : previous.Title ?? "AG-UI";
                     if (type == "TOOL_CALL_RESULT")
@@ -187,6 +187,9 @@ internal static class AGUIAgent
 
     private static string? Field(JsonElement value, string key) =>
         value.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+
+    private static string? NonEmptyField(JsonElement value, string key) =>
+        Field(value, key) is { Length: > 0 } text ? text : null;
 
     private static void Track<TKey>(Dictionary<TKey, UsageDetails> rows, TKey key, UsageDetails next) where TKey : notnull
     {

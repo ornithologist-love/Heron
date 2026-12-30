@@ -6,6 +6,20 @@ using Microsoft.Extensions.Caching.Memory;
 
 internal sealed record Upload(string Name, string MediaType, string Base64, int? Width = null, int? Height = null)
 {
+    internal static void CheckLimits(int count, long characters)
+    {
+        if (count > 8 || characters > 12 * 1024 * 1024) throw new ArgumentException("附件超过限制。");
+    }
+
+    internal static bool ValidateType(string name, string mediaType, int bytes)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Any(char.IsControl))
+            throw new ArgumentException("附件名称无效。");
+        if (mediaType is "image/jpeg" or "image/png" or "image/webp" or "image/gif") return true;
+        if (mediaType == "text/plain" && bytes <= 512 * 1024) return false;
+        throw new ArgumentException("仅支持图片和 UTF-8 文本。");
+    }
+
     private object? _reference;
     // Match the browser's receipt identity. Never project the bytes into the sidebar.
     public object Reference()
@@ -183,19 +197,15 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public static AIContent[] Files(Upload[]? files)
     {
         if (files == null) return [];
-        if (files.Length > 8 || files.Sum(f => (long)f.Base64.Length) > 12 * 1024 * 1024)
-            throw new ArgumentException("附件超过限制。");
+        Upload.CheckLimits(files.Length, files.Sum(f => (long)f.Base64.Length));
         var contents = new List<AIContent>();
         foreach (var file in files)
         {
-            if (string.IsNullOrWhiteSpace(file.Name) || file.Name.Length > 255 || file.Name.Any(char.IsControl))
-                throw new ArgumentException("附件名称无效。");
             var bytes = Convert.FromBase64String(file.Base64);
-            if (file.MediaType is "image/jpeg" or "image/png" or "image/webp" or "image/gif")
+            if (Upload.ValidateType(file.Name, file.MediaType, bytes.Length))
                 contents.Add(new DataContent(bytes, file.MediaType));
-            else if (file.MediaType == "text/plain" && bytes.Length <= 512 * 1024)
+            else
                 contents.Add(new TextContent($"Attached document {file.Name}:\n{new UTF8Encoding(false, true).GetString(bytes)}"));
-            else throw new ArgumentException("仅支持图片和 UTF-8 文本。");
         }
         return contents.ToArray();
     }
@@ -275,10 +285,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         lock (chat.Sync) chat.Document.ContextTokens = tokens;
     }
 
-    public void Account(UsageDetails usage)
-    {
-        lock (chat.Sync) round.Tokens += usage.TotalTokenCount ?? (usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0);
-    }
+    public void Account(UsageDetails usage) => chat.Account(round, usage);
 
     public void Activity(string id, string title, string status, string? parent = null, string? detail = null, AppliedPatch? patch = null)
         => ToolRow(id, title, status, parent, detail, null, null, patch: patch);

@@ -1,18 +1,16 @@
-// ReadOnly is the persisted fallback. A shared browser tab's confirmation
-// never enters the chat document, a fork, or an unattended turn.
-internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = false, Guid? Tab = null)
+// Per-session workspace permission. Scheduled turns never elevate to full access.
+internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = false)
 {
     public const string FullAccess = "danger-full-access";
     internal bool Allows(WebAccess access) => !Confirmed || access.CanUseConfirmed;
     public string Name => Confirmed ? FullAccess : ReadOnly ? "read-only" : "workspace-write";
-    public string Effective(WebAccess access) => Tab is { } tab && access.Tab == tab ? FullAccess : Name;
+    public string Effective(WebAccess access) => Name;
 
     internal static ChatPermission Restore(ChatDocument doc, WebSettings settings) =>
         new(doc.ReadOnly, doc.ConfirmedFullAccess && !doc.Archived && !doc.Deleted && !settings.GatewayOnly);
 
-    private static bool SupportsFullAccess(ChannelModel model, WebAccess access) => model.Gateway
-        ? model.Agent == null && access.Remote && access.CanUseConfirmed
-        : model.Agent is null or { Protocol: "codex" or "acp" };
+    private static bool SupportsFullAccess(ChannelModel model, WebAccess access) =>
+        access.CanUseConfirmed && model.Agent is null or { Protocol: "codex" or "acp" };
 
     internal static ChatPermission Create(CreateChat input, ChannelModel model, WebAccess access, Func<string?> preset)
     {
@@ -22,20 +20,14 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         {
             null or "workspace-write" => new(false),
             "read-only" => new(true),
-            FullAccess when SupportsFullAccess(model, access) => Confirm(access),
+            FullAccess when SupportsFullAccess(model, access) => new(true, true),
             FullAccess => new(true),
             _ => new(input.ReadOnly)
         };
     }
 
-    private static ChatPermission Confirm(WebAccess access)
-    {
-        access.RequireWorkspace();
-        return new(true, true);
-    }
-
     internal ChatPermission Fork(ChannelModel model, WebAccess access) =>
-        new(ReadOnly || Confirmed, Confirmed && access.Local && SupportsFullAccess(model, access));
+        new(ReadOnly || Confirmed, Confirmed && SupportsFullAccess(model, access));
 
     internal ChatPermission Change(ChatConfiguration input, ChannelModel model, WebAccess access, bool active)
     {
@@ -53,9 +45,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
             "read-only" => new(true),
             "workspace-write" => new(false),
             FullAccess when !input.ConfirmFullAccess || !SupportsFullAccess(model, access) => throw new UnauthorizedAccessException(),
-            FullAccess when access.TabOnly => new(ReadOnly, Tab: access.Tab ?? throw new UnauthorizedAccessException()),
-            FullAccess when access.CanUseConfirmed => new(true, true),
-            FullAccess => throw new UnauthorizedAccessException(),
+            FullAccess => new(true, true),
             _ => throw new ArgumentException("无效的工作区权限。")
         };
     }
@@ -72,8 +62,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
     }
 }
 
-// The intersection belongs to the whole batch, including automatic queue
-// drains. Neither the last sender nor the model's transport represents it.
+// Effective turn capabilities for a batch, including automatic queue drains.
 internal readonly struct TurnAccess
 {
     internal bool Scheduled { get; }
@@ -92,11 +81,11 @@ internal readonly struct TurnAccess
         Scheduled = prompt.Schedule != null;
         FullAccess = !Scheduled && session.Effective(access) == ChatPermission.FullAccess;
         ReadOnly = Scheduled ? session.ReadOnly || prompt.Permission != "workspace-write" : session.ReadOnly && !FullAccess;
-        Jobs = FullAccess && session.Confirmed && !queued && !access.Shared;
-        LocalModel = !queued && !model.Gateway && access.LocalModel && !access.WorkspaceRelay;
+        Jobs = FullAccess && session.Confirmed && !queued;
+        LocalModel = !queued && !model.Gateway && access.LocalModel;
         var interactive = !Scheduled && access.Host;
-        PersonalSkills = interactive && batch.All(p => p.LocalSkills && (!model.Gateway || p.RemoteDesktopAccess));
+        PersonalSkills = interactive && batch.All(p => p.LocalSkills);
         RemoteDesktop = interactive && !ReadOnly && batch.All(p => p.RemoteDesktopAccess);
-        Desktop = RemoteDesktop || LocalModel && batch.All(p => p.LocalOrigin);
+        Desktop = RemoteDesktop || (interactive && batch.All(p => p.LocalOrigin));
     }
 }

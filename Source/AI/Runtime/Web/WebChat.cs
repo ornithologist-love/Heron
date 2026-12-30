@@ -8,12 +8,18 @@ using Microsoft.AspNetCore.Http;
 internal sealed record ChatDocument(string ID, string Model, string Workspace, bool ReadOnly, string Scope,
     List<WebItem> Seed, List<WebRound> Rounds)
 {
+    internal ChatTranscript Transcript { get; init; } = new(ID, Seed, Rounds);
+    public List<WebItem> Seed => Transcript.Seed;
+    public List<WebRound> Rounds => Transcript.Rounds;
     public string? MigratedScope { get; set; }
     // Only uncontinued DSH imports are historical documents. Automation previews,
     // forks and native conversations can also have seed messages.
     public string? DSHSource { get; set; }
     public string? ContinuedFrom { get; init; }
     public long? ContextTokens { get; set; }
+    public long? InputTokens { get; set; }
+    public long? OutputTokens { get; set; }
+    public long? CachedInputTokens { get; set; }
     public WebPrompt[] Queue { get; set; } = [];
     public WebPrompt[] NextStep { get; set; } = [];
     public string[] Withdrawn { get; set; } = [];
@@ -29,7 +35,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         .SelectMany(r => r.Items).Where(i => i.Role == "tool" ||
             i.Role is "user" or "assistant" && i.Parent is null or "main" && i.Phase != "commentary"));
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool Blank => DSHSource == null && Seed.Count == 0 && Rounds.Count == 0;
+    public bool Blank => DSHSource == null && !Transcript.HasSeed && Transcript.RoundCount == 0;
     public WebPrompt Replay(WebItem item, string state)
     {
         if (item.Role == "compaction") return new("", ContextCompactor.FormatSummary(item.Text));
@@ -47,11 +53,16 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         return new(item.ID, text, files);
     }
 
-    public Upload[] ReadAttachments(string state, string id)
+    internal string AttachmentPath(string state, string id)
     {
-        if (!Attachments.TryGetValue(id, out var key)) return [];
+        var key = Attachments[id];
         if (key.Length != 32 || !key.All(char.IsAsciiHexDigit)) throw new InvalidDataException();
-        var files = TurnStore.Read<Upload[]>(Path.Combine(state, "attachments", key))
+        return Path.Combine(state, "attachments", key);
+    }
+
+    private Upload[] ReadAttachments(string state, string id)
+    {
+        var files = TurnStore.Read<Upload[]>(AttachmentPath(state, id))
             ?? throw new InvalidDataException("Missing fork attachment.");
         BrowserRun.Files(files);
         return files;
@@ -107,12 +118,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private BrowserRun? _active;
     private TaskCompletionSource? _change;
     private string FileName => Path.Combine(settings.WebState, "chats", document.ID + ".json");
-    internal bool CanRecordFeedback => !Deleted && document.ParentSessionId == null && (!preview || document.Rounds.Count > 0);
+    internal bool CanRecordFeedback => !Deleted && document.ParentSessionId == null && (!preview || document.Transcript.RoundCount > 0);
 
     internal void SaveFeedback(ChatFeedback feedback)
     {
         // Caller holds Sync. Publish only after the durable replacement succeeds.
-        TurnStore.Write(FileName, document with { Feedback = feedback });
+        document.Transcript.Save(FileName, document with { Feedback = feedback });
         document.Feedback = feedback;
     }
 
@@ -153,7 +164,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (prompt.Mode == "open-history") throw new InvalidOperationException("续聊会话已删除，请刷新后再试。");
             if (_compacting) throw new InvalidOperationException("正在压缩历史会话。");
             if (original.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
-            if (original.Seed.Count == 0) throw new InvalidOperationException("当前没有可压缩的历史。");
+            if (!original.Transcript.HasSeed) throw new InvalidOperationException("当前没有可压缩的历史。");
             var access = settings.Access(request.HttpContext);
             var selected = SelectedModel(access.Remote);
             if (prompt.HistoryModel != null && prompt.HistoryModel != selected)
@@ -169,6 +180,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         WebHost.Activity(true);
         try
         {
+            using var transcript = original.Transcript.Open();
             var rows = history.ForContinuation(original, token);
             var (window, output) = model.Provider.Limits();
             // Only the selected model produces the new checkpoint. A DSH checkpoint
@@ -243,6 +255,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
         try
         {
+            using var transcript = original.Transcript.Open();
             using var store = new TurnStore(settings.State, original.Scope, original.InitialModel ?? model.Provider.Model,
                 original.RuntimeID ?? original.ID, id, new { compact = true });
             if (store.Previous.Session is not { } saved) throw new InvalidOperationException("当前没有可压缩的历史。");
@@ -284,6 +297,27 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     }
 #pragma warning restore MAAI001
 
+    // Older logs contain only per-round totals. A fork inherits text, not its parent's usage.
+    private long _totalTokens = document.Transcript.Tokens(document.ForkRounds);
+
+    public void Account(WebRound round, UsageDetails usage)
+    {
+        lock (Sync)
+        {
+            var total = usage.TotalTokenCount ?? (usage.InputTokenCount ?? 0) + (usage.OutputTokenCount ?? 0);
+            round.Tokens += total;
+            _totalTokens += total;
+            if (usage.InputTokenCount is long input)
+            {
+                document.InputTokens = (document.InputTokens ?? 0) + input;
+                if (usage.CachedInputTokenCount is long cached)
+                    document.CachedInputTokens = (document.CachedInputTokens ?? 0) + Math.Clamp(cached, 0, input);
+            }
+            if (usage.OutputTokenCount is long output) document.OutputTokens = (document.OutputTokens ?? 0) + output;
+            Changed();
+        }
+    }
+
     public object Summary(bool remote = false)
     {
         lock (Sync) return new { document.ID, Title = SingleLine(document.Title), Model = SelectedModel(remote), document.Workspace,
@@ -291,7 +325,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             hasContinuation = Continuation is { Deleted: false },
             queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
             steering = _active?.Steering, document.ContextTokens,
-            document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = DockingSessions.Catalog(document),
+            totalTokens = _totalTokens, document.InputTokens, document.OutputTokens, document.CachedInputTokens,
+            document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = document.Transcript.Children,
             Permission, readOnly = Permissions.ReadOnly && !Permissions.Confirmed,
             effort = document.Effort, fast = document.Fast,
             runningSelection = _active == null ? null : document.Rounds[^1].Selection,
@@ -329,8 +364,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (Deleted) return;
             if (!document.Archived || _active != null) throw new InvalidOperationException("请先归档会话。");
             // Retain the ID so an original DSH transcript stays hidden after restart.
-            var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Seed = [], Rounds = [], ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [], Feedback = null };
-            if (!preview || document.Rounds.Count > 0) TurnStore.Write(FileName, removed);
+            var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Transcript = new(document.ID, [], []), ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [], Feedback = null };
+            if (!preview || document.Transcript.RoundCount > 0) removed.Transcript.Save(FileName, removed);
             document = removed;
             Changed();
         }
@@ -340,7 +375,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         if (Deleted) throw new KeyNotFoundException();
         var previous = document;
-        var reset = previous.Rounds.Count == 0;
+        var reset = previous.Transcript.RoundCount == 0;
         // Scope keys the original turn store. A route change only moves the validated binding.
         document = previous with { Model = model, ReadOnly = permission.ReadOnly, Scope = reset ? scope : previous.Scope,
             MigratedScope = reset || scope == previous.Scope ? null : scope,
@@ -418,7 +453,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public void Save()
     {
         document.Updated = Math.Max(document.Updated + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        if (!preview || document.Rounds.Count > 0) TurnStore.Write(FileName, document);
+        if (!preview || document.Transcript.RoundCount > 0) document.Transcript.Save(FileName, document);
     }
 
     // Read only the selected immutable MAF transcript. Never copy live grants, child handles or the parent's head.
@@ -438,6 +473,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     // Never redispatch an interrupted tool or restore a pending approval on startup.
     public void Recover(string? model)
     {
+        using var transcript = document.Transcript.Open();
         if (document.Rounds.LastOrDefault() is not { Status: "running" } round) return;
         RetainUnclaimed();
         var session = document.SessionHash(model);
@@ -671,6 +707,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (_compacting) throw new InvalidOperationException("正在压缩上下文。");
             if (!ReferenceEquals(original, document)) throw new InvalidOperationException("会话设置已更新，请重新发送。");
             settings.ValidateChatScope(original, item, servers);
+            using var transcript = document.Transcript.Open();
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException("当前会话已归档。");
@@ -777,7 +814,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
             WebHost.Activity(true);
-            run.Completion = Task.Run(() => run.ExecuteAsync(setup, orchestrate));
+            // Acquire before scheduling. The last view can close before the worker starts.
+            var running = document.Transcript.Open();
+            run.Completion = Task.Run(async () =>
+            {
+                using (running) await run.ExecuteAsync(setup, orchestrate);
+            });
             if (needsTitle && turn.LocalModel && !preview && !turn.Scheduled && document.CreatedByTaskID == null)
             {
                 var initial = document.Title;
@@ -861,15 +903,15 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, aborted);
     }
 
-    public Upload Image(string message, int index)
+    public IResult Image(string message, int index)
     {
         lock (Sync)
         {
             if (Deleted || !document.Attachments.ContainsKey(message)) throw new KeyNotFoundException();
-            var files = document.ReadAttachments(settings.State, message);
+            var files = StoredAttachment.Read(document.AttachmentPath(settings.State, message));
             if ((uint)index >= files.Length || !files[index].MediaType.StartsWith("image/", StringComparison.Ordinal))
                 throw new KeyNotFoundException();
-            return files[index];
+            return files[index].ImageResult();
         }
     }
 
@@ -878,7 +920,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         try
         {
-            var files = document.ReadAttachments(settings.State, message);
+            var files = StoredAttachment.Read(document.AttachmentPath(settings.State, message));
             return files.Select((file, index) => (file, index))
                 .Where(x => x.file.MediaType.StartsWith("image/", StringComparison.Ordinal))
                 .Select(x => new
@@ -887,7 +929,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     message, x.index, x.file.Name, x.file.MediaType,
                     width = x.file.Width is > 0 and <= 16384 ? x.file.Width : 240,
                     height = x.file.Height is > 0 and <= 16384 ? x.file.Height : 240,
-                    bytes = x.file.Base64.Length / 4 * 3 - (x.file.Base64.EndsWith("==") ? 2 : x.file.Base64.EndsWith('=') ? 1 : 0)
+                    bytes = x.file.Bytes
                 }).ToArray();
         }
         catch (Exception e) when (e is IOException or ArgumentException or FormatException or JsonException or InvalidDataException)
@@ -912,6 +954,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 
     private async Task PublishAsync(Func<string, Task> send, CancellationToken token, Func<bool>? canView = null)
     {
+        using var transcript = document.Transcript.Open();
         var first = true;
         var count = 0;
         var projected = new HashSet<string>();

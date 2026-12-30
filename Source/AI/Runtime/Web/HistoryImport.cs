@@ -166,7 +166,7 @@ internal sealed class HistoryImport(WebSettings settings)
     // manual archive, rename or other edit advances Updated even within one ms.
     internal static bool IsAutomaticArchive(ChatDocument doc, Entry entry, Assignment assignment) =>
         !assignment.Unbound && !assignment.Archived && !doc.Deleted && doc.Archived &&
-        doc.ID == ChatID(entry) && doc.Updated == entry.Updated && doc.Rounds.Count == 0 &&
+        doc.ID == ChatID(entry) && doc.Updated == entry.Updated && doc.Transcript.RoundCount == 0 &&
         doc.ReadOnly && !doc.ConfirmedFullAccess && doc.Workspace == assignment.Path;
 
     public Entry[] Inventory()
@@ -352,7 +352,7 @@ internal sealed class HistoryImport(WebSettings settings)
             doc.Attachments[message] = key;
         }
         // Preserve the DSH timestamp. This atomic file is also the migration checkpoint.
-        TurnStore.Write(target, doc);
+        doc.Transcript.Save(target, doc);
     }
 
     internal int DryRun()

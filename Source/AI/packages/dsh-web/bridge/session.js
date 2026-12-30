@@ -457,6 +457,13 @@ export function installSessions(ctx, host) {
         modelReady: model?.executor === 'api',
       } : null,
       contextPressure: { pressureTokens: chat.contextTokens ?? undefined, contextWindow: model?.window ?? undefined },
+      // Extensions.AI includes cache reads in input. DSH sums disjoint buckets.
+      tokenUsage: !chat.totalTokens ? undefined : {
+        totalTokens: chat.totalTokens, cacheReadReported: chat.cachedInputTokens != null,
+        uncachedInputTokens: (chat.inputTokens ?? 0) - (chat.cachedInputTokens ?? 0),
+        cacheReadTokens: chat.cachedInputTokens ?? 0, cacheWriteTokens: 0,
+        outputTokens: chat.outputTokens ?? 0,
+      },
       subagentCatalog: chat.subagentCatalog ?? [],
       workingDirectory: chat.workspace,
       title: chat.title, modelSelection: host.modelSelection(chat), permissions: host.permissionSelection(chat),
@@ -478,6 +485,8 @@ export function installSessions(ctx, host) {
     const old = chats.get(chat.id)
     if (old && (old.updated > chat.updated || (old.updated === chat.updated && !modelChanged &&
       old.contextTokens === chat.contextTokens && old.active === chat.active && old.canSteer === chat.canSteer &&
+      old.totalTokens === chat.totalTokens && old.inputTokens === chat.inputTokens &&
+      old.outputTokens === chat.outputTokens && old.cachedInputTokens === chat.cachedInputTokens &&
       old.title === chat.title && old.model === chat.model &&
       old.dshHistory === chat.dshHistory && old.compactingHistory === chat.compactingHistory &&
       old.hasContinuation === chat.hasContinuation && old.feedbackSupported === chat.feedbackSupported &&

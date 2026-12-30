@@ -112,7 +112,7 @@ internal static class ModelSettings
                 var directory = models();
                 var model = directory.Get(input.Model ?? doc.Model);
                 var previousModel = model;
-                if (modelChanged && !doc.Blank && doc.DSHSource == null && !(doc.Rounds.Count == 0 && doc.Model.Length == 0))
+                if (modelChanged && !doc.Blank && doc.DSHSource == null && !(doc.Transcript.RoundCount == 0 && doc.Model.Length == 0))
                 {
                     previousModel = directory.Get(doc.Model);
                     if (previousModel.Executor != model.Executor)
@@ -125,11 +125,11 @@ internal static class ModelSettings
                     if (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration)
                         throw new InvalidOperationException("当前会话不支持切换编排模式。");
                 }
-                if (model.Agent != null && (doc.DSHSource != null || doc.Seed.Count != 0 && doc.Rounds.Count == 0))
+                if (model.Agent != null && (doc.DSHSource != null || doc.Transcript.HasSeed && doc.Transcript.RoundCount == 0))
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
                 var permission = chat.Permissions.Change(input, model, access, chat.Active);
                 var scope = doc.MigratedScope ?? doc.Scope;
-                if (doc.Rounds.Count == 0 && (modelChanged || input.Permission != null))
+                if (doc.Transcript.RoundCount == 0 && (modelChanged || input.Permission != null))
                     scope = settings.ChatScope(model, doc.Workspace);
                 else if (modelChanged && previousModel.Gateway != model.Gateway)
                 {
@@ -146,14 +146,6 @@ internal static class ModelSettings
                 return chat.Summary();
             }
         });
-
-        WebChat OptionChat(HttpContext context, string session)
-        {
-            var chat = openChat(session);
-            var access = settings.Access(context);
-            if (access.Remote && !models().CanViewRemote(chat, access)) throw new UnauthorizedAccessException();
-            return chat;
-        }
 
         object SessionOptionsReply(WebChat chat, string provider, string modelId)
         {
@@ -179,19 +171,19 @@ internal static class ModelSettings
             return new { session, provider, model = modelId, options = Array.Empty<object>(), values = new Dictionary<string, object>() };
         }
 
-        routes.Workspace.MapGet("/api/session-options", (HttpContext context, string? session, string? provider, string? model) =>
+        routes.Workspace.MapGet("/api/session-options", (string? session, string? provider, string? model) =>
         {
             if (string.IsNullOrWhiteSpace(session) || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
                 return Results.BadRequest(new { error = "缺少会话或模型参数。" });
-            try { return Results.Ok(SessionOptionsReply(OptionChat(context, session), provider, model)); }
+            try { return Results.Ok(SessionOptionsReply(openChat(session), provider, model)); }
             catch (KeyNotFoundException) { return Results.Ok(new { session, provider, model, options = Array.Empty<object>(), values = new Dictionary<string, object>() }); }
         });
 
-        routes.Workspace.MapPost("/api/session-options", (HttpContext context, SessionOptionUpdate input) =>
+        routes.Workspace.MapPost("/api/session-options", (SessionOptionUpdate input) =>
         {
             if (string.IsNullOrWhiteSpace(input.Session) || string.IsNullOrWhiteSpace(input.Provider) || string.IsNullOrWhiteSpace(input.Model))
                 return Results.BadRequest(new { error = "缺少会话或模型参数。" });
-            var chat = OptionChat(context, input.Session);
+            var chat = openChat(input.Session);
             lock (chat.Sync)
             {
                 var doc = chat.Document;

@@ -141,15 +141,6 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
     public ChannelModel Get(string id) => Find(id) ??
         throw new InvalidOperationException("请先选择可用模型。");
 
-    public bool CanViewRemote(WebChat chat, WebAccess access)
-    {
-        var doc = chat.Document;
-        if (doc.LocalExternal || !chat.Permissions.Allows(access)) return false;
-        return Find(doc.Model) is { } model
-            ? model.Agent == null || model.RemoteAvailable(access)
-            : doc.ExternalSession == null || access.RemoteAgents;
-    }
-
     private sealed record Product(string ServerUrl, Dictionary<string, ModelBinding> ProviderBindings,
         Dictionary<string,string>? ModelFieldAliases, string? ProviderCatalogUrl, string[]? TitleModels,
         string[]? HistoryCompactionModels, bool UseServerHost = false);

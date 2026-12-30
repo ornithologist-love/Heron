@@ -10,6 +10,10 @@
  * included in `outputTokens` and are not accumulated again.
  */
 export interface TokenUsageProjection {
+    /** Includes older rounds for which the provider reported only an aggregate. */
+    totalTokens?: number;
+    /** False if the provider did not break down prompt cache reads. */
+    cacheReadReported?: boolean;
     uncachedInputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;

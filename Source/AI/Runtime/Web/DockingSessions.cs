@@ -32,6 +32,7 @@ internal static class DockingSessions
             {
                 var doc = chat.Document;
                 if (doc.Deleted) throw new KeyNotFoundException();
+                using var transcript = doc.Transcript.Open();
                 var rows = DockingFileActivity.Project(doc, chat.Active);
                 if (operation == null)
                     return Results.Ok(new { entries = rows.Select(row => new { id = row.ID, row.Kind, row.Path, row.Time, row.Status }) });
@@ -61,6 +62,7 @@ internal static class DockingSessions
                     throw new InvalidOperationException("此渠道不支持派生对话。");
                 // Snapshot only visible conversation text. Never inherit approval handles,
                 // a running tool invocation, or the parent's full-access grant.
+                using var transcript = doc.Transcript.Open();
                 var seed = doc.Seed.Concat(doc.Rounds.SelectMany(r => r.Items))
                     .Where(i => i.Role is "user" or "assistant" && i.Parent == null)
                     .Select(i => new WebItem(i.Role, i.Text)).ToList();
@@ -89,7 +91,7 @@ internal static class DockingSessions
             lock (root.Sync)
             {
                 var live = new Dictionary<string, object>();
-                foreach (var child in Threads(root.Document))
+                foreach (var child in Threads(root.Document.Rounds))
                     live[child.ID] = new { running = child.Running, text = child.Item.Detail ?? "" };
                 return new { live };
             }
@@ -101,6 +103,7 @@ internal static class DockingSessions
             lock (chat.Sync)
             {
                 if (chat.Document.Deleted) return Results.NotFound();
+                using var transcript = chat.Document.Transcript.Open();
                 var rows = DockingOrchestration.Project(chat.Document, chat.Active);
                 if (node == null) return Results.Ok(new { nodes = rows.Select(row => row.Summary) });
                 var match = rows.FirstOrDefault(row => row.Summary.ID == node);
@@ -153,10 +156,10 @@ internal static class DockingSessions
         public bool Running => Status is "running" or "waiting";
     }
 
-    private static IEnumerable<ChildThread> Threads(ChatDocument document)
+    private static IEnumerable<ChildThread> Threads(IEnumerable<WebRound> rounds)
     {
         var threads = new Dictionary<string, ChildThread>();
-        foreach (var round in document.Rounds)
+        foreach (var round in rounds)
         {
             foreach (var batch in round.Items.Where(IsChild).GroupBy(i => i.Parent))
             {
@@ -183,7 +186,7 @@ internal static class DockingSessions
         return text.ReplaceLineEndings(" ").Trim();
     }
 
-    public static object[] Catalog(ChatDocument document) => Threads(document).Select(child => (object)new
+    public static object[] Catalog(IEnumerable<WebRound> rounds) => Threads(rounds).Select(child => (object)new
     {
         child.ID, label = Label(child.Item), child.CreatedAt, mode = "one-shot", child.Running, child.Status,
         operation = child.Item.Agent?.Operation, task = Preview(child.Item.Agent?.Assignment),

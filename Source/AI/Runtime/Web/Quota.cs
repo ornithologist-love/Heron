@@ -74,7 +74,7 @@ internal static class Quota
 
         async Task<IResult> Usage(HttpContext context, string? provider, string? fast, string? refresh, CancellationToken token)
         {
-            if (!settings.Access(context).LoopbackHost) return Results.StatusCode(403);
+            if (!settings.Access(context).Host) return Results.StatusCode(403);
             var forceRefresh = refresh is "1" or "true";
             var fastMode = !forceRefresh && fast is "1" or "true";
             var now = DateTimeOffset.UtcNow;
@@ -132,7 +132,7 @@ internal static class Quota
 
         async Task<IResult> Configure(HttpContext context, Edit edit, CancellationToken token)
         {
-            if (!settings.Access(context).LoopbackHost || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
+            if (!settings.Access(context).Local || context.Request.Headers.Origin.ToString() != $"http://{context.Request.Host}")
                 return Results.StatusCode(403);
             if (Billing(settings) is not { } board || board.Id != edit.Provider) return Results.NotFound();
             var store = Credentials(settings, board);

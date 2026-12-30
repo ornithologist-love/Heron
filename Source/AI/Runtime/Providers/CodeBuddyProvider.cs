@@ -82,9 +82,15 @@ internal static class CodeBuddyProvider
             }
             var response = await base.SendAsync(request, token);
             if (response.IsSuccessStatusCode) return response;
-            var status = response.StatusCode;
+            var sanitized = new HttpResponseMessage(response.StatusCode)
+            {
+                RequestMessage = request,
+                ReasonPhrase = response.ReasonPhrase
+            };
+            if (response.Headers.RetryAfter is { } retryAfter)
+                sanitized.Headers.RetryAfter = retryAfter;
             response.Dispose();
-            return new HttpResponseMessage(status) { RequestMessage = request };
+            return sanitized;
         }
     }
 }

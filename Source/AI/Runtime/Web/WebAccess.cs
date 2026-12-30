@@ -1,11 +1,10 @@
-using System.Net;
 using Heron.AI.MAF;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
-// The product is attached only after AcceptRemote succeeds. Relay headers can
-// exclude a request from local access, but can never grant remote execution.
+// Host authentication (local bearer or TOF/carrier relay) is the access boundary.
+// WebAccess only distinguishes GatewayOnly from normal host operation and routes model credentials.
 internal readonly struct WebAccess
 {
     private readonly IWebProduct? _product;
@@ -13,19 +12,18 @@ internal readonly struct WebAccess
     internal bool Remote => _product != null;
     internal bool Personal => _product?.PersonalRemote == true;
     internal bool Shared => _product?.SharedRemote == true;
-    internal bool RemoteAgents { get; }
-    internal bool InteractiveRemote => (Personal || Shared) && RemoteAgents;
-    internal bool CanUseConfirmed => Host || Personal;
-    internal bool CanDiscover => !Remote || RemoteAgents;
-    internal bool TabOnly => Shared && !InteractiveRemote;
+    internal bool RemoteAgents => Remote && Host;
+    internal bool InteractiveRemote => Remote && Host;
+    internal bool CanUseConfirmed => Host;
+    internal bool CanDiscover => Host;
+    internal bool TabOnly => false;
     internal bool SharedMachine { get; }
     internal bool WorkspaceRelay { get; }
     internal bool ModelGrant { get; }
     internal bool LocalModel { get; }
     internal bool Host { get; }
-    internal bool LoopbackHost { get; }
-    internal bool Local => !Remote && LoopbackHost;
-    internal bool Workspace => Local || InteractiveRemote;
+    internal bool Local => !Remote && Host;
+    internal bool Workspace => Host;
 
     internal WebAccess(WebSettings settings, HttpContext? context)
     {
@@ -35,18 +33,15 @@ internal readonly struct WebAccess
         if (settings.GatewayOnly) return;
         _context = context;
         _product = context?.Items[typeof(WebProductContext)] as IWebProduct;
-        RemoteAgents = _product?.CanUseRemoteAgents(context!) == true;
+        Host = true;
         SharedMachine = Shared && settings.ModelGatewayUrl == null;
         LocalModel = !Remote && !Header("x-dsh-model-remote") && !ModelGrant;
-        Host = InteractiveRemote || LocalModel && !WorkspaceRelay;
-        LoopbackHost = Host && context?.Connection.RemoteIpAddress is { } peer && IPAddress.IsLoopback(peer) &&
-            !Header("Forwarded") && !Header("X-Forwarded-For");
     }
 
     internal object ChatCapabilities() => new
     {
-        interactive = Host, workspace = Workspace, remote = Remote, tabOnly = TabOnly,
-        canConfirm = CanUseConfirmed || TabOnly
+        interactive = Host, workspace = Workspace, remote = Remote, tabOnly = false,
+        canConfirm = CanUseConfirmed
     };
 
     internal void RequireHost()
@@ -59,16 +54,13 @@ internal readonly struct WebAccess
         if (!Workspace) throw new UnauthorizedAccessException();
     }
 
-    internal Guid? Tab => Shared && Guid.TryParseExact(_context!.Request.Headers["X-Heron-Tab"].ToString(), "D", out var id)
-        && id != Guid.Empty ? id : null;
-
     internal WebPrompt Admit(WebPrompt prompt) => prompt with
     {
-        LocalOrigin = Local, LocalSkills = Workspace, RemoteDesktopAccess = RemoteAgents
+        LocalOrigin = Local, LocalSkills = Host, RemoteDesktopAccess = RemoteAgents
     };
 
     internal Uri? RemoteModelGateway => _product?.RemoteModelGateway;
-    internal bool RemoteLocalModels => Personal && _product!.CanUseRemoteLocalModels(_context!);
+    internal bool RemoteLocalModels => Personal && Host;
     internal string? LoginOwner(string provider) => _product?.RemoteLoginOwner(_context!, provider);
 
     // All models of a provider share the same login for this request.
@@ -80,15 +72,12 @@ internal readonly struct WebAccess
     }
 }
 
-// Group endpoints by the resource they use. Chat routes that also serve
-// model-only callers decide their per-session permissions separately.
+// Non-gateway endpoints share one host gate; authentication happens at the transport/relay boundary.
 internal sealed class WebRoutes(WebApplication app, WebSettings settings)
 {
-    public RouteGroupBuilder Host { get; } = Group(app, settings, a => a.Host);
-    public RouteGroupBuilder Workspace { get; } = Group(app, settings, a => a.Workspace);
-    public RouteGroupBuilder Local { get; } = Group(app, settings, a => a.Local);
-
-    private static RouteGroupBuilder Group(WebApplication app, WebSettings settings, Func<WebAccess, bool> allowed) =>
-        app.MapGroup("").AddEndpointFilter((context, next) => allowed(settings.Access(context.HttpContext))
-            ? next(context) : throw new UnauthorizedAccessException());
+    private readonly RouteGroupBuilder _enabled = app.MapGroup("").AddEndpointFilter((context, next) =>
+        settings.Access(context.HttpContext).Host ? next(context) : throw new UnauthorizedAccessException());
+    public RouteGroupBuilder Host => _enabled;
+    public RouteGroupBuilder Workspace => _enabled;
+    public RouteGroupBuilder Local => _enabled;
 }

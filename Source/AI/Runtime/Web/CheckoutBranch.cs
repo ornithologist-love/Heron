@@ -1,32 +1,42 @@
-using System.Diagnostics;
 using System.Text;
 
 // Optional checkout evidence; never infer a historical branch from chat text.
 internal static class CheckoutBranch
 {
+    private const string RefPrefix = "ref: refs/heads/";
+
     public static string? Read(string workspace)
     {
         try
         {
-            var marker = Path.Combine(workspace, ".git");
-            if (!File.Exists(marker) && !Directory.Exists(marker)) return null;
-            var start = new ProcessStartInfo("git") { UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8 };
-            foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
-                start.Environment.Remove(key);
-            foreach (var argument in new[] { "-C", workspace, "symbolic-ref", "--quiet", "--short", "HEAD" })
-                start.ArgumentList.Add(argument);
-            using var process = Process.Start(start);
-            if (process == null) return null;
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(700)) { process.Kill(entireProcessTree: true); return null; }
-            var branch = output.GetAwaiter().GetResult().Trim();
-            return process.ExitCode == 0 && branch.Length is > 0 and <= 200 && !branch.Any(char.IsWhiteSpace) ? branch : null;
+            var headPath = ResolveHeadPath(workspace);
+            if (headPath == null || !File.Exists(headPath)) return null;
+            using var stream = new FileStream(headPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length > 4096) return null;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var line = reader.ReadLine()?.Trim();
+            if (line == null || !line.StartsWith(RefPrefix, StringComparison.Ordinal)) return null;
+            var branch = line[RefPrefix.Length..].Trim();
+            return branch.Length is > 0 and <= 200 && !branch.Any(char.IsWhiteSpace) ? branch : null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         { return null; }
+    }
+
+    private static string? ResolveHeadPath(string workspace)
+    {
+        var dotGit = Path.Combine(workspace, ".git");
+        if (Directory.Exists(dotGit)) return Path.Combine(dotGit, "HEAD");
+        if (!File.Exists(dotGit)) return null;
+        using var stream = new FileStream(dotGit, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (stream.Length > 4096) return null;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var line = reader.ReadLine()?.Trim();
+        const string gitDirPrefix = "gitdir:";
+        if (line == null || !line.StartsWith(gitDirPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var target = line[gitDirPrefix.Length..].Trim();
+        if (target.Length == 0) return null;
+        var gitDir = Path.IsPathRooted(target) ? target : Path.GetFullPath(Path.Combine(workspace, target));
+        return Path.Combine(gitDir, "HEAD");
     }
 }
