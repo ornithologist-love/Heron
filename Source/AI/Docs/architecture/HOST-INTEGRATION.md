@@ -227,7 +227,7 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ## H9 原生自动化进程接口
 
-[AutomationHost](../../Runtime/Automation/AutomationHost.cs) 通过 `--automation <绝对请求目录>` 读取 `request.json`。追加 `--capabilities` 查询模型、技能和 MCP，追加 `--check-mcp` 预检所需服务。正式回合写入 `prompt.txt`、`generation.json` 和指定输出文件。失败写 `error.json`。`access=ask` 时宿主按 `permission.json` 的请求写入 `permission-reply.json`。冻结证据归纳只接受 `access=none`，禁用工具。
+[AutomationHost](../../Runtime/Automation/AutomationHost.cs) 通过 `--automation <绝对请求目录>` 读取 `request.json`。追加 `--capabilities` 查询模型、技能和 MCP，追加 `--check-mcp` 预检所需服务。正式回合写入 `prompt.txt`、`generation.json` 和指定输出文件。失败写 `error.json`。`access=ask` 时宿主按 `permission.json` 的请求写入 `permission-reply.json`。冻结证据归纳只接受 `access=none`，禁用工具。未指定模型时只从 API 渠道选择。显式指定已发现的本机 Cursor、Codex 或 ACP 路由时，由该外部 Agent 执行；`access=none` 映射为只读，`access=full` 映射为完全访问。
 
 自动化以会话 ID、原工作区、模型和权限范围续接。桌面宿主通过 `heronAIOpenAutomationSession` 将已提交的用户和助手文本预览到 Web，`heronAICancelAutomationSession` 可取消。导入时复核版本。用户手动发送后才创建 Web 会话，原工具授权不会随历史传递。
 

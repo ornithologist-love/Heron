@@ -39,6 +39,7 @@ public sealed class AIChatWorkspace : UserControl
 
     public AIProductView Page { get; }
     public void ConnectPluginTabs(IClientTabCatalog catalog) => _dock.ConnectPluginTabs(catalog);
+    public void ConnectCommitDiff(Func<AICommitDiffInput, Control> factory) => _dock.ConnectCommitDiff(factory);
     public event Action? WindowStateChanged;
     public bool IsSideWindowOpen => _presence.IsAIChatOpen;
     public string WindowStatus => string.Join("\n", new[] { _status, _preferenceError }.Where(s => !string.IsNullOrEmpty(s)));

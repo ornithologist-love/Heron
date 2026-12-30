@@ -15,7 +15,8 @@ internal sealed class AINativeBrowserTab(
     Func<Task<CoreWebView2Environment>> getEnvironment,
     AINativeBrowserTab.UriPolicy allowedUri,
     Action<string, string, bool, bool, bool, AINativeBrowserTab.LoadError?> publish,
-    Action closeShortcut) : NativeControlHost, IDisposable
+    Action closeShortcut,
+    bool dockHosted = false) : NativeControlHost, IDisposable
 {
     private IPlatformHandle? _child;
     private IntPtr _holder;
@@ -114,6 +115,13 @@ internal sealed class AINativeBrowserTab(
     {
         Dispatcher.UIThread.Post(UpdateVisibility, DispatcherPriority.Loaded);
         return base.ArrangeOverride(finalSize);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (dockHosted && change.Property == IsVisibleProperty)
+            UpdateVisibility();
     }
 
     private void EnsureController()
@@ -265,8 +273,10 @@ internal sealed class AINativeBrowserTab(
 
     private void UpdateVisibility()
     {
-        var visible = !_disposed && _placement != null && _controller != null && _url.Length > 0 && _error == null;
-        if (IsVisible != visible) IsVisible = visible;
+        // The dock owns layout and tab visibility. Only the web overlay supplies a placement.
+        var shown = dockHosted ? IsVisible : _placement != null;
+        var visible = !_disposed && shown && _controller != null && _url.Length > 0 && _error == null;
+        if (!dockHosted && IsVisible != visible) IsVisible = visible;
         if (_controller == null) return;
         try
         {

@@ -20,6 +20,9 @@ using Avalonia.Threading;
 
 namespace Heron.ClientFramework.AI;
 
+/// <summary>Snapshot of a single file change in a commit for host-provided diff viewers.</summary>
+public sealed record AICommitDiffInput(string Path, string OldTitle, string NewTitle, string Before, string After);
+
 /// <summary>Desktop dock shell: conversation and tool tabs share Heron workspace tabs.</summary>
 public sealed class AINativeDock : UserControl, IDisposable
 {
@@ -41,7 +44,9 @@ public sealed class AINativeDock : UserControl, IDisposable
     private readonly DockTree _tree = new() { Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId) };
     private readonly Dictionary<string, AIDockTab> _tabs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedTab> _saved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _ephemeralPaths = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AIDockPaneView> _panes = new(StringComparer.Ordinal);
+    private Func<AICommitDiffInput, Control>? _createCommitDiff;
     private readonly Dictionary<string, Window> _floats = new(StringComparer.Ordinal);
     private readonly DockLayoutPanel _root = new();
     private readonly Dictionary<string, DockLayoutPanel> _floatLayouts = new(StringComparer.Ordinal);
@@ -304,7 +309,10 @@ public sealed class AINativeDock : UserControl, IDisposable
             return AIDockTab.Native(id, title, request.Type, terminal);
         }
         if (request.Type == "git") return AIDockTab.Native(id, title, request.Type,
-            new AIGitHistory(_runtime, _conversation, sessionID));
+            new AIGitHistory(_runtime, _conversation, sessionID,
+                () => _createCommitDiff,
+                TryActivateExistingTab,
+                (diffId, diffTitle, filePath, view) => OpenCommitDiffTab(id, diffId, diffTitle, filePath, view)));
         if (request.Type == "subagent") return AIDockTab.Native(id, title, request.Type,
             new AIOrchestrationView(_runtime, _conversation, _conversation.DockSessionID ?? sessionID));
         if (request.Type == "editor" && request.Path is { Length: > 0 } path)
@@ -422,6 +430,38 @@ public sealed class AINativeDock : UserControl, IDisposable
         _pluginTabs = catalog;
         catalog.Changed += OnPluginTabsChanged;
         RefreshPluginTabs(throwOnError: false);
+    }
+
+    public void ConnectCommitDiff(Func<AICommitDiffInput, Control> factory) => _createCommitDiff = factory;
+
+    private bool TryActivateExistingTab(string tabId)
+    {
+        if (_disposed || !_tabs.ContainsKey(tabId)) return false;
+        if (_tree.FindLeafWithTab(tabId) is { } leaf)
+        {
+            _tree.Activate(leaf.Id, tabId);
+            _activePaneId = leaf.Id;
+            Render();
+            SaveLayout();
+            if (_tree.FindFloatWithTab(tabId) is { } window && _floats.TryGetValue(window.Id, out var floating))
+                floating.Activate();
+            return true;
+        }
+        return false;
+    }
+
+    private void OpenCommitDiffTab(string sourceTabId, string tabId, string title, string filePath, Control view)
+    {
+        if (_disposed) { (view as IDisposable)?.Dispose(); return; }
+        if (TryActivateExistingTab(tabId)) { (view as IDisposable)?.Dispose(); return; }
+        _tabs[tabId] = AIDockTab.Native(tabId, title, "git-diff", view);
+        _ephemeralPaths[tabId] = filePath;
+        var source = _tree.FindLeafWithTab(sourceTabId);
+        var target = _tree.FindLeafWithTab(ConversationTabId);
+        _tree.OpenTab(tabId, target?.Id ?? source?.Id ?? _activePaneId);
+        _activePaneId = _tree.FindLeafWithTab(tabId)?.Id;
+        Render();
+        SaveLayout();
     }
 
     private void OnPluginTabsChanged() => RefreshPluginTabs(throwOnError: true);
@@ -711,6 +751,7 @@ public sealed class AINativeDock : UserControl, IDisposable
             _tree.CloseTab(tabId);
             if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
             _saved.Remove(tabId);
+            _ephemeralPaths.Remove(tabId);
             Render();
             SaveLayout();
             if (wasActive && _panes.TryGetValue(leaf.Id, out var pane))
@@ -936,7 +977,8 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (!_tabs.TryGetValue(tabId, out var tab)) return null;
         if (tab.View is PluginDockTab plugin)
             return new AIDockPaneTab(tab.Id, plugin.Title ?? tab.Title, plugin, tab.SetSurfaceVisible, plugin.Symbol);
-        var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path : null;
+        var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path
+            : _ephemeralPaths.GetValueOrDefault(tabId);
         if (tab.View is AILocalTerminal terminal)
         {
             return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, DockChrome.ShellIcon(terminal.ProfileID));

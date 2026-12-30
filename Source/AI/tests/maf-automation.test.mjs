@@ -85,6 +85,13 @@ async function fixture(t, reply, usage) {
 }
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
+test('an unavailable local ACP route is not replaced by the default API model', options, async t => {
+  const { run, seen } = await fixture(t, () => ({ content: 'pear' }))
+  await assert.rejects(run({ prompt: 'pick fruit', model: 'cursor/grok-4.7' }))
+  assert.equal(seen.length, 0)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md
 test('a process override selects the model and wire effort only for the requested task', options, async t => {
   const { run, seen } = await fixture(t, () => ({ content: 'pear' }))
   const env = { HERON_AI_AUTOMATION_TASK_ID: 'fruit', HERON_AI_AUTOMATION_MODEL: 'fixture/sample',

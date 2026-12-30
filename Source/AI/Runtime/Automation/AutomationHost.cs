@@ -41,6 +41,8 @@ internal static class AutomationHost
             var message = error switch
             {
                 RequestError => error.Message,
+                ExternalAgentException => error.Message,
+                InvalidOperationException { Message: "No configured model." } => "指定模型不可用，请检查模型、渠道及本机 Agent 登录状态。",
                 OperationCanceledException => "自动化已取消或超时。",
                 JsonException => "自动化 JSON 数据格式无效。",
                 UnauthorizedAccessException => "没有访问自动化工作目录或配置的权限。",

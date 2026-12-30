@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 
@@ -5,6 +6,7 @@ internal sealed record ManagedModel(string Value, string Label);
 internal sealed record ManagedSession(string ID, string Workspace, string Scope, string Model, List<WebItem> Messages, string Kind)
 {
     public long Updated { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public string? ExternalSession { get; init; }
 }
 
 // Both ACP and request.json own their transport. The model loop, approval gate, journal,
@@ -14,7 +16,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
     ModelConnection? connection = null, string kind = "automation")
 {
     public string Provider => selected.Provider.ID;
-    public string Model => Provider + "/" + selected.Provider.Model;
+    public string Model => Provider + "/" + RouteName(selected);
     public ManagedModel[] Models => models;
     public string Workspace => settings.Workspace;
     public string Scope => TurnStore.Hash(new { kind, profile = settings.Scope(selected, Workspace, access == "none", servers, includeLogins: true),
@@ -32,13 +34,59 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
             if (!string.IsNullOrEmpty(provider) && provider != route[0]) throw new ArgumentException("Model channel mismatch.");
             (provider, model) = (route[0], route[1]);
         }
-        var candidates = catalog.Options.Where(c => c.Agent == null && !c.Gateway &&
-            (string.IsNullOrEmpty(provider) || c.Provider.ID == provider)).ToArray();
-        var selected = candidates.FirstOrDefault(c => string.IsNullOrEmpty(model) || c.Provider.Model == model)
-            ?? throw new InvalidOperationException("No configured model.");
-        var models = candidates.Select(c => new ManagedModel(c.Provider.ID + "/" + c.Provider.Model, c.Provider.Model)).ToArray();
+        var selected = Select(catalog, provider, model, agents: false);
+        if (selected == null && !string.IsNullOrEmpty(model))
+        {
+            catalog.Discover();
+            selected = Select(catalog, provider, model, agents: true);
+            if (selected == null)
+            {
+                await catalog.WaitForDiscoveryAsync(token);
+                selected = Select(catalog, provider, model, agents: true);
+            }
+        }
+        if (selected == null) throw new InvalidOperationException("No configured model.");
+        var listed = Listed(catalog, selected);
+        var models = listed.Select(c => new ManagedModel(c.Provider.ID + "/" + RouteName(c), RouteName(c))).ToArray();
         var servers = config.Servers(config.Workspace).Where(s => mcp == null || mcp.Contains(s.ServerName)).ToArray();
         return new(config, selected, models, access, skills, servers, restricted, synthesisOnly, systemPrompt, kind: kind);
+    }
+
+    private static ChannelModel? Select(WebModels catalog, string? provider, string? model, bool agents)
+    {
+        var options = catalog.Options.Where(c => !c.Gateway &&
+            (string.IsNullOrEmpty(provider) || c.Provider.ID == provider)).ToArray();
+        var llm = options.Where(c => c.Agent == null).ToArray();
+        if (string.IsNullOrEmpty(model)) return llm.FirstOrDefault();
+        return Match(llm, model) ?? (agents ? Match(options.Where(IsLocalAgent).ToArray(), model) : null);
+    }
+
+    private static ChannelModel[] Listed(WebModels catalog, ChannelModel selected) =>
+        catalog.Options.Where(c => !c.Gateway && c.Provider.ID == selected.Provider.ID &&
+            (selected.Agent == null ? c.Agent == null : IsLocalAgent(c))).ToArray();
+
+    private static bool IsLocalAgent(ChannelModel candidate) =>
+        candidate.Agent is { Protocol: "acp" or "codex" };
+
+    private static ChannelModel? Match(ChannelModel[] candidates, string model)
+    {
+        var exact = candidates.Where(c => Names(c).Contains(model, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (exact.Length > 1) throw new InvalidOperationException("No configured model.");
+        return exact.Length == 1 ? exact[0] : null;
+    }
+
+    private static string RouteName(ChannelModel candidate) =>
+        candidate.Agent == null ? candidate.Provider.Model
+        : candidate.ModelName ?? candidate.Agent.DisplayLabel ?? candidate.Agent.Model ?? candidate.Provider.Model;
+
+    private static IEnumerable<string> Names(ChannelModel candidate)
+    {
+        yield return candidate.Provider.Model;
+        yield return RouteName(candidate);
+        if (candidate.Agent?.Model is { Length: > 0 } native) yield return native;
+        if (candidate.Agent?.DisplayLabel is { Length: > 0 } label) yield return label;
+        if (candidate.ModelName is { Length: > 0 } name) yield return name;
+        if (candidate.Agent?.DisplayName is { Length: > 0 } display) yield return display;
     }
 
     public async Task<string[]> CheckAsync(string[] names, CancellationToken token)
@@ -53,7 +101,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
 #pragma warning disable MAAI001
     private async Task<AgentSkillFrontmatter[]> ReadSkillsAsync(CancellationToken token)
     {
-        if (settings.SkillRoots.Length == 0 || skills is { Length: 0 }) return [];
+        if (selected.Agent != null || settings.SkillRoots.Length == 0 || skills is { Length: 0 }) return [];
         using var source = RuntimeTools.Skills(settings.SkillRoots, skills);
         // Source discovery needs an agent context, never a model request or a provider credential.
         using var local = new ModelClient(new Bridge(), selected.Provider.Model, true);
@@ -70,7 +118,7 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         return new
         {
             protocol = 1, provider = Provider, models = Models.Where(m => m.Value.StartsWith(Provider + "/", StringComparison.Ordinal)),
-            defaultModel = Model, credentialConfigured = connection != null || selected.Login?.SignedIn == true || selected.Provider.Endpoint.IsLoopback || !string.IsNullOrEmpty(selected.Provider.Key()),
+            defaultModel = Model, credentialConfigured = connection != null || selected.Login?.SignedIn == true || selected.Agent != null || selected.Provider.Endpoint.IsLoopback || !string.IsNullOrEmpty(selected.Provider.Key()),
             skills = available.Select(s => new { s.Name, s.Description }),
             mcp = servers.Select(s => new { name = s.ServerName, status = probe.Available.Contains(s.ServerName) ? "connected" : "unavailable" }),
             tools = (synthesisOnly ? Enumerable.Empty<AITool>() : probe.Catalog).OfType<AIFunction>()
@@ -106,6 +154,10 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         if (!synthesisOnly && skills is { Length: > 0 } &&
             skills.Except((await ReadSkillsAsync(token)).Select(s => s.Name)).Any())
             throw new InvalidOperationException("Requested skill unavailable.");
+        var session = Open(sessionID, resume);
+        if (selected.Agent is { } peer)
+            return await RunExternalAsync(session, resume, prompt, approve, token, delta, progress, files, events, thoughtLevel, peer);
+
         var provider = selected.Provider;
         var (window, output) = provider.Limits();
         var orchestrate = !synthesisOnly && !restricted && settings.AllowAgentOrchestration;
@@ -119,7 +171,6 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var store = new TurnStore(settings.State, Scope, provider.Model, sessionID, turnID,
             new { prompt, files, orchestrate, window, output });
-        var session = Open(sessionID, resume);
         if (session.Messages.Count != 0 && store.Previous.Session == null)
             throw new InvalidOperationException("Missing previous MAF session.");
         using var budget = RunBudget.FromEnvironment(lifetime, store);
@@ -134,6 +185,36 @@ internal sealed class ManagedAgent(WebSettings settings, ChannelModel selected, 
         session.Messages.Add(new("assistant", answer.Answer));
         TurnStore.Write(SessionFile(settings.State, sessionID), session with { Updated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
         return answer.Answer;
+    }
+
+    private async Task<string> RunExternalAsync(ManagedSession session, bool resume, string prompt,
+        Func<FunctionCallContent, CancellationToken, Task<bool>> approve, CancellationToken token,
+        Action<string>? delta, Action<string,string,string,string?,string?>? progress, Upload[]? files,
+        Action<object>? events, string? thoughtLevel, ExternalAgent peer)
+    {
+        if (resume && string.IsNullOrWhiteSpace(session.ExternalSession))
+            throw new InvalidOperationException("Session or granted tool scope is unavailable.");
+        var permission = access == "none" || restricted || synthesisOnly ? "read-only"
+            : access == "full" ? ChatPermission.FullAccess : "workspace-write";
+        var answer = new StringBuilder();
+        var channel = new Channel(selected.Provider, null, approve, text =>
+        {
+            answer.Append(text);
+            delta?.Invoke(text);
+        }, progress, instructions, files, events);
+        var resumeID = resume ? session.ExternalSession : null;
+        await peer.RunAsync(Workspace, resumeID, prompt, channel, token, permission, _ => { },
+            id =>
+            {
+                session = session with { ExternalSession = id, Updated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+                TurnStore.Write(SessionFile(settings.State, session.ID), session);
+            }, thoughtLevel, files: files, context: instructions);
+        var text = answer.ToString();
+        if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException(TurnStore.EmptyReply);
+        session.Messages.Add(new("user", prompt));
+        session.Messages.Add(new("assistant", text));
+        TurnStore.Write(SessionFile(settings.State, session.ID), session with { Updated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+        return text;
     }
 
     private sealed class Channel(ModelProvider provider, ModelConnection? connection, Func<FunctionCallContent,CancellationToken,Task<bool>> approve,

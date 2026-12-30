@@ -1,4 +1,3 @@
-using Avalonia.Controls;
 using Microsoft.Web.WebView2.Core;
 
 namespace HeronAI.Facade;
@@ -22,8 +21,9 @@ public sealed class AIDockTabFactory : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (request.Type == "browser" && OperatingSystem.IsWindows() && TryGuestUri(request.Url, out var guest) && guest != null)
         {
-            var browser = CreateBrowserPane(guest, close);
-            return new AIDockTab(id, title, request.Type, browser, null, browser);
+            EnsureBrowserEnvironment();
+            var pane = new AIDockBrowserPane(guest, () => _browserEnvironment!.Task, close ?? (() => { }));
+            return new AIDockTab(id, title, request.Type, pane, null, pane.Browser);
         }
 
         var web = new AIDockWebPane(_runtime, BuildTabQuery(request, sessionId, id, title), close);
@@ -64,19 +64,6 @@ public sealed class AIDockTabFactory : IDisposable
         if (!string.IsNullOrEmpty(request.Url)) parts.Add("url=" + Uri.EscapeDataString(request.Url));
         if (request.Line is > 0) parts.Add("line=" + request.Line.Value);
         return string.Join("&", parts);
-    }
-
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private Control CreateBrowserPane(Uri uri, Action? close)
-    {
-        EnsureBrowserEnvironment();
-        var tab = new AINativeBrowserTab(
-            () => _browserEnvironment!.Task,
-            TryGuestUri,
-            (_, _, _, _, _, _) => { },
-            close ?? (() => { }));
-        tab.Navigate(uri);
-        return tab;
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

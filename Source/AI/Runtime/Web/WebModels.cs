@@ -426,6 +426,9 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
 
     private readonly TaskCompletionSource _discovered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    public Task WaitForDiscoveryAsync(CancellationToken token) =>
+        Pending > 0 ? _discovered.Task.WaitAsync(token) : Task.CompletedTask;
+
     // A schedule may run before the WebView's first bootstrap. Only wait for a missing route.
     public async Task DiscoverScheduledAsync(string? model, CancellationToken token)
     {

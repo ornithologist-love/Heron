@@ -22,6 +22,9 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private sealed record Row(Commit Value, GitGraphRow Graph) { public override string ToString() => Value.Subject; }
     private readonly AIProductRuntime _runtime;
     private readonly AIProductView _conversation;
+    private readonly Func<Func<AICommitDiffInput, Control>?>? _diffFactory;
+    private readonly Func<string, bool>? _activateTab;
+    private readonly Action<string, string, string, Control>? _openDiffTab;
     private readonly AIFileActivityView _activity;
     private readonly WorkspaceHeaderTabStrip _strip = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" }, ClipToBounds = true };
@@ -41,10 +44,16 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private bool _updatingBranches, _loaded, _disposed;
     private bool _isRepo;
 
-    public AIGitHistory(AIProductRuntime runtime, AIProductView conversation, string? sessionID)
+    public AIGitHistory(AIProductRuntime runtime, AIProductView conversation, string? sessionID,
+        Func<Func<AICommitDiffInput, Control>?>? diffFactory = null,
+        Func<string, bool>? activateTab = null,
+        Action<string, string, string, Control>? openDiffTab = null)
     {
         _runtime = runtime;
         _conversation = conversation;
+        _diffFactory = diffFactory;
+        _activateTab = activateTab;
+        _openDiffTab = openDiffTab;
         _sessionID = conversation.DockSessionID ?? sessionID;
         _activity = new AIFileActivityView(runtime, _sessionID);
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
@@ -265,7 +274,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         }
         var descendants = new Dictionary<string, IReadOnlyList<WorkspaceFileEntry>>(StringComparer.Ordinal);
         var files = new WorkspaceFileTree { ListChildren = (entry, _) => Task.FromResult(descendants.GetValueOrDefault(entry.FullPath, [])),
-            OpenFile = file => ShowPatchAsync(id, commit, file.FullPath) };
+            OpenFile = file => OpenFileDiffAsync(id, commit, file) };
         var copy = WorkspaceHeaderTab.Tool(Icon.Copy, "复制完整提交哈希");
         copy.Click += async (_, _) => { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(commit.Hash); };
         var patch = WorkspaceHeaderTab.Tool(Icon.Document, "查看补丁");
@@ -318,6 +327,61 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
         { if (!read.IsCancellationRequested) count.Text = error.Message; }
         finally { if (ReferenceEquals(_selection, read)) _selection = null; }
+    }
+
+    private async Task OpenFileDiffAsync(string id, Commit commit, WorkspaceFileEntry file)
+    {
+        if (_sessionID != id) return;
+        var factory = _diffFactory?.Invoke();
+        if (factory == null || _openDiffTab == null)
+        {
+            await ShowPatchAsync(id, commit, file.FullPath);
+            return;
+        }
+        var tabId = $"git-diff:{id}:{commit.Hash}:{file.FullPath}";
+        if (_activateTab?.Invoke(tabId) == true) return;
+
+        var parent = commit.Parents.FirstOrDefault();
+        var shortHash = commit.Hash[..Math.Min(8, commit.Hash.Length)];
+        var oldTitle = parent == null ? "空" : parent[..Math.Min(8, parent.Length)];
+        var title = $"{Path.GetFileName(file.FullPath)} · {shortHash}";
+        try
+        {
+            var beforeTask = parent == null || string.Equals(file.Status, "A", StringComparison.OrdinalIgnoreCase)
+                ? Task.FromResult("")
+                : ReadRevisionTextAsync(id, parent, file.FullPath);
+            var afterTask = string.Equals(file.Status, "D", StringComparison.OrdinalIgnoreCase)
+                ? Task.FromResult("")
+                : ReadRevisionTextAsync(id, commit.Hash, file.FullPath);
+            await Task.WhenAll(beforeTask, afterTask);
+            if (_disposed || _sessionID != id) return;
+            var before = beforeTask.Result;
+            var after = afterTask.Result;
+            if (before.Contains('\0') || after.Contains('\0'))
+            {
+                var binary = new TextBlock
+                {
+                    Text = "二进制文件，无法显示文本差异。",
+                    Margin = new Thickness(16, 14),
+                    TextWrapping = TextWrapping.Wrap,
+                };
+                binary.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("FgSecondaryBrush"));
+                _openDiffTab(tabId, title, file.FullPath, binary);
+                return;
+            }
+            var view = factory(new AICommitDiffInput(file.FullPath, oldTitle, shortHash, before, after));
+            _openDiffTab(tabId, title, file.FullPath, view);
+        }
+        catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
+        {
+            _state.Text = error.Message;
+        }
+    }
+
+    private async Task<string> ReadRevisionTextAsync(string sessionId, string rev, string path)
+    {
+        var result = await _runtime.DockGitAsync("git.show", new { sessionId, rev, path });
+        return result["content"]?.GetValue<string>() ?? "";
     }
 
     private async Task ShowPatchAsync(string id, Commit commit, string? path)

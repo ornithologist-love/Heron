@@ -554,19 +554,24 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
 
     private sealed class Surface : Control
     {
-        private const double FontSize = 13, CellWidth = 7.85, CellHeight = 18, Padding = 8;
+        private const double FontSize = 13, CellHeight = 18, Padding = 8;
         private static readonly IBrush DarkPaper = new SolidColorBrush(Color.Parse("#1C1C1B"));
         private static readonly IBrush DarkInk = new SolidColorBrush(Color.Parse("#E6E6E4"));
         private static readonly IBrush LightPaper = new SolidColorBrush(Color.Parse("#F8F9F6"));
         private static readonly IBrush LightInk = new SolidColorBrush(Color.Parse("#181B19"));
         private static readonly string[] DarkPalette = ["#202124", "#E26B71", "#91CA87", "#E1C47B", "#7AA7EE", "#D2A1E7", "#7FCAD4", "#CBD1D8",
-            "#656B73", "#FF959A", "#AFE3A5", "#FFE599", "#A3C7FC", "#E7BDF4", "#A6E4EC", "#FFFFFF"];
+            "#9EA6B0", "#FF959A", "#AFE3A5", "#FFE599", "#A3C7FC", "#E7BDF4", "#A6E4EC", "#FFFFFF"];
         private static readonly string[] LightPalette = ["#181B19", "#C4343A", "#2F7D32", "#8A6A12", "#2B5FBF", "#8A3FA8", "#1F7A84", "#5C635C",
             "#6B726A", "#D64545", "#3D9A40", "#B08920", "#3B73D6", "#A44FBF", "#2A8F99", "#FFFFFF"];
         private static readonly IBrush[] DarkColors = DarkPalette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
         private static readonly IBrush[] LightColors = LightPalette.Select(hex => new SolidColorBrush(Color.Parse(hex))).ToArray();
         private static readonly Typeface Mono = new(CodeFonts.Mono);
         private static readonly Typeface Bold = new(CodeFonts.Mono, weight: FontWeight.Bold);
+        // A style change starts a new text run. Its origin must match the preceding run's advance.
+        private static readonly FormattedText Metrics = new("0", CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight, Mono, FontSize, Brushes.White);
+        private static readonly double CellWidth = Metrics.Width;
+        private static readonly double Baseline = (CellHeight - Metrics.Height) / 2 + Metrics.Baseline;
         internal TerminalScreen Screen = new(80, 24);
         internal int Offset;
         internal (int Columns, int Rows) Dimensions => (Math.Clamp((int)((Bounds.Width - 2 * Padding) / CellWidth), 10, 300),
@@ -624,8 +629,9 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                     void Draw(string value, int atColumn)
                     {
                         if (string.IsNullOrWhiteSpace(value)) return;
-                        context.DrawText(new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, c.Bold ? Bold : Mono, FontSize, fg),
-                            new Point(Padding + atColumn * CellWidth, at.Y));
+                        var run = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                            c.Bold ? Bold : Mono, FontSize, fg);
+                        context.DrawText(run, new Point(Padding + atColumn * CellWidth, at.Y + Baseline - run.Baseline));
                     }
                 }
             }

@@ -21,7 +21,8 @@ internal static class AGUIAgent
 
     public static async Task<string?> RunAsync(ExternalAgent agent, string workspace, string? resumeID, string text,
         string? context, string? effort, IReadOnlyDictionary<string, JsonElement>? options,
-        ITurnChannel channel, Action<string> checkpoint, CancellationToken token, Action<string>? assistant = null)
+        ITurnChannel channel, Action<string> checkpoint, CancellationToken token, Action<string>? assistant = null,
+        Action? endMessage = null)
     {
         var protocol = agent.Adapter?.Protocol;
         var threadId = resumeID ?? (protocol == null ? Guid.NewGuid().ToString("D") : null);
@@ -69,6 +70,7 @@ internal static class AGUIAgent
         var bound = resumeID != null;
         var complete = false;
         var succeeded = false;
+        string? textId = null;
         bool Receive(JsonElement frame, string? eventType)
         {
             if (protocol != null) frame = protocol.Parse(frame, eventType);
@@ -99,12 +101,21 @@ internal static class AGUIAgent
 
             switch (type)
             {
+                case "TEXT_MESSAGE_START" or "TEXT_MESSAGE_END":
+                    endMessage?.Invoke();
+                    textId = null;
+                    break;
                 case "RUN_ERROR":
                     // The remote message and details can contain credentials or tool inputs.
                     throw new ExternalAgentException("AG-UI 返回运行错误。");
                 case "RUN_FINISHED":
                     return true;
                 case "TEXT_MESSAGE_CONTENT" or "TEXT_MESSAGE_CHUNK":
+                    if (NonEmptyField(frame, "messageId") is { } idText)
+                    {
+                        if (textId != null && textId != idText) endMessage?.Invoke();
+                        textId = idText;
+                    }
                     if ((Field(frame, "delta") ?? Field(frame, "content")) is { Length: > 0 } chunk)
                         (assistant ?? channel.Text)(chunk);
                     break;
@@ -115,6 +126,9 @@ internal static class AGUIAgent
                         channel.Reasoning(thought);
                     break;
                 case "TOOL_CALL_START" or "TOOL_CALL_ARGS" or "TOOL_CALL_END" or "TOOL_CALL_RESULT":
+                    // Some adapters omit text start/end events around remote activity.
+                    endMessage?.Invoke();
+                    textId = null;
                     var key = NonEmptyField(frame, "toolCallId") ?? NonEmptyField(frame, "id");
                     if (string.IsNullOrWhiteSpace(key)) throw new ExternalAgentException("AG-UI 工具缺少调用标识。");
                     var id = "ag-ui-" + TurnStore.Hash(new { runId, key });

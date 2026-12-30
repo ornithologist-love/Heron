@@ -186,7 +186,7 @@ Web 中 `/compact` 和上下文用量面板发起的是同一个手动压缩命�
 
 直接模式共用 MAF Harness 和 Pregel 编排工具。前台使用 Todo 和 Plan / Execute，关闭内置文件记忆。`HERON_MAF_SKILLS` 指向技能目录，允许读取技能和资源，不提供脚本执行器。非交互无头与自动化的子 Agent 仅可读取获准的工作区与技能，不提供写入、Shell 和 MCP。`access=none` 关闭文件工具，冻结归纳模式禁用工具。
 
-无头自动化将请求的 `thoughtLevel` 传给模型。进程指定 `HERON_AI_AUTOMATION_TASK_ID` 时，只有 ID 匹配的新任务回合可用 `HERON_AI_AUTOMATION_MODEL`、`HERON_AI_AUTOMATION_EFFORT` 临时覆盖模型与思考级别。续聊、目录查询、预检和其他任务沿用原配置。
+无头自动化将请求的 `thoughtLevel` 传给模型。进程指定 `HERON_AI_AUTOMATION_TASK_ID` 时，只有 ID 匹配的新任务回合可用 `HERON_AI_AUTOMATION_MODEL`、`HERON_AI_AUTOMATION_EFFORT` 临时覆盖模型与思考级别。续聊、目录查询、预检和其他任务沿用原配置。未指定模型时自动化只走 API 渠道；显式指定已发现的本机 Cursor、Codex 或 ACP 路由时由该外部 Agent 执行，并把 `access=none` 映射为只读。
 
 ### 交互式无头回合
 
