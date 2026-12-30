@@ -289,8 +289,16 @@ class Journal {
         this.event('step/end', this.position)
         this.position = null
       } else if (item.role === 'assistant') {
+        // Commentary is prose: remove only an initial Markdown code indent.
+        // Keep the provider transcript, inline spaces and subsequent lines unchanged.
+        const commentary = item.phase === 'commentary'
+        const text = commentary
+          ? item.text.replace(/^((?:[ \t]*(?:\r\n|\r(?!\n)|\n))*)(?: {4}| {0,3}\t)[ \t]*(?=[^ \t\r\n])/u, '$1')
+          : item.text
+        content[0].text = text
         if (running && (item.status === 'streaming' || (!item.status && this.index === round.items.length - 1))) {
-          this.preview(id, item.text)
+          // Wait for the first non-blank character before committing its prefix to an append-only stream.
+          if (!commentary || /[^ \t\r\n]/u.test(text)) this.preview(id, text)
           break
         }
         this.event('assistant/message', { ...this.position, stream: [],

@@ -95,6 +95,18 @@ internal sealed class Workspaces(WebSettings settings)
         }
     }
 
+    // The first message identifies the batch. A repeated click cannot drain a newer queue.
+    internal string? SendQueue(WebChat chat, string first, WebModels models, HttpRequest request)
+    {
+        lock (Sync)
+        lock (chat.Sync)
+        {
+            if (chat.Document.Queue.FirstOrDefault()?.ID != first) return "session/queue-item-not-found";
+            Start(chat, null, models, request);
+            return null;
+        }
+    }
+
     // Keep the same lock order for HTTP admission, removal and automatic queue drains.
     public void Finish(WebChat chat, WebModels models, WebRound round, string status)
     {

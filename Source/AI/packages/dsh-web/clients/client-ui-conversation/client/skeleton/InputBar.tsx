@@ -247,6 +247,8 @@ const MessageBar = memo(function MessageBar({
   const steeringAvailable = canInject !== false && (subagent === null || subagent.address.mode === 'continuable')
   const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.length > 0
+  const canSendQueue = !running && subagent === null && empty && !locked && !machineBusy && !commandMenuOpen
+    && !uploadsPending && !promptDenied && !pendingHumanInput && !submissionPending && input.queue.length > 0
 
   useEffect(() => {
     if (input === undefined || inputActions === undefined) return
@@ -362,11 +364,11 @@ const MessageBar = memo(function MessageBar({
   // The keymap handlers read live bar state through this ref so the editor
   // registration survives re-renders without re-arming per keystroke.
   const gate = useRef({
-    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
+    locked, machineBusy, canSteerQueue, canSendQueue, running, steeringAvailable, busyEnter,
     intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop,
   })
   gate.current = {
-    locked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
+    locked, machineBusy, canSteerQueue, canSendQueue, running, steeringAvailable, busyEnter,
     intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop,
   }
 
@@ -454,7 +456,7 @@ const MessageBar = memo(function MessageBar({
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
   const primaryDisabled = primaryStops ? stopAction === undefined
-    : (!primaryRetries && empty) || disabled || machineBusy || uploadsPending
+    : (!primaryRetries && !canSendQueue && empty) || disabled || machineBusy || uploadsPending
   const interruptible = running && (continuable || (sending && subagent === null))
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
@@ -466,7 +468,7 @@ const MessageBar = memo(function MessageBar({
         ? t('input.continue')
         : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
           ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
-          : t('input.send')
+          : canSendQueue ? t('queue.send') : t('input.send')
   const onPrimary = (): void => {
     if (primaryStops) {
       stopAction?.()
@@ -477,6 +479,10 @@ const MessageBar = memo(function MessageBar({
       return
     }
     if (keyboard === undefined) return // absent machine: the button is disabled
+    if (canSendQueue) {
+      keyboard.sendQueue()
+      return
+    }
     /* v8 ignore next -- defensive: the primary button is disabled for empty, disabled, and pending-upload states. */
     if (!empty && !disabled && !machineBusy && !uploadsPending) keyboard.submit(primarySubmitMode, 'click')
   }

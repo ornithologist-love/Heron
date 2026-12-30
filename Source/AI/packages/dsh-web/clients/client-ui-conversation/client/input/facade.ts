@@ -58,6 +58,7 @@ export interface SessionInputDeps {
    * order (the empty-draft accelerated-Enter gesture); absent = unsupported.
    */
   steerQueue?: (() => void) | undefined
+  sendQueue?: (() => void) | undefined
   /**
    * The plain-message sink (send choreography / materialize fork — the hub owns it).
    * `accept` settles the message as accepted at once; the sink calls it when
@@ -452,6 +453,10 @@ export class SessionInputShell implements SessionInput {
    */
   steerQueue(): void {
     this.deps.steerQueue?.()
+  }
+
+  sendQueue(): void {
+    this.deps.sendQueue?.()
   }
 
   /**

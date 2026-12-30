@@ -141,6 +141,7 @@ export class InputHub implements SessionInputResolver {
           && this.conversation().blocks.storeFor(session.sessionId).getSnapshot() === undefined
       },
       steerQueue: () => { void this.steerQueue(session, shell) },
+      sendQueue: () => { void this.sendQueue(session, shell) },
       commandAttachments: {
         serialize: async (ids) => {
           const result = await this.conversation().serializeDraftAttachments(ids)
@@ -316,6 +317,19 @@ export class InputHub implements SessionInputResolver {
       }
       shell.notify('error', this.t('queue.steerFailed'))
       return
+    }
+  }
+
+  private async sendQueue(session: SessionFace, shell: SessionInputShell): Promise<void> {
+    const inbox = session.projections.faceOf('inbox').getSnapshot() as InboxState | undefined
+    const first = inbox?.['next-turn'][0]
+    if (!first) return
+    try {
+      const result = await session.updateQueue(first.id, { kind: 'send' })
+      if (!result.ok && result.error.code !== 'session/queue-item-not-found')
+        shell.notify('error', this.t('queue.sendFailed'))
+    } catch {
+      shell.notify('error', this.t('queue.sendFailed'))
     }
   }
 

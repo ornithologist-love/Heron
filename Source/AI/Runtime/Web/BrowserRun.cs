@@ -810,6 +810,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     InvalidOperationException { Message: "Duplicate host tool call ID." } => Failure("宿主工具调用 ID 重复。", "DUPLICATE_TOOL_CALL"),
                     InvalidOperationException { Message: "Host tool outcome is uncertain or mismatched. Check the effect before retrying in a new turn." }
                         => Failure("工具执行结果无法确认，请核实执行效果后再重试。", "TOOL_OUTCOME_UNKNOWN"),
+                    _ when cause is ChatStreamPolicy.IdleTimeoutException => Failure("模型连续 2 分钟没有返回数据，本轮已停止。排队消息已保留。", "MODEL_STREAM_IDLE"),
                     TimeoutException or OperationCanceledException => Failure("回合等待超时或请求中断。", "REQUEST_INTERRUPTED"),
                     _ when cause is System.ClientModel.ClientResultException { Status: > 0 } nested
                         => Failure($"模型服务返回错误（HTTP {nested.Status}）。", $"HTTP_{nested.Status}"),

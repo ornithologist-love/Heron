@@ -167,6 +167,7 @@ export type QueueAction =
     readonly content: readonly TextBlock[]
   }
   | { readonly kind: 'remove' }
+  | { readonly kind: 'send' }
   | { readonly kind: 'steer' }
 
 /** One Session list entry. */

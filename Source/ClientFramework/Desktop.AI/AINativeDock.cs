@@ -845,7 +845,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         foreach (var leaf in _tree.AllLeaves())
         {
             if (!_panes.TryGetValue(leaf.Id, out var pane)) continue;
-            pane.SetSurfacesVisible(true, TabsFor(leaf), leaf.Active);
+            pane.SetSurfacesVisible(TabsFor(leaf), leaf.Active);
         }
         var active = _tree.FindLeafWithTab(ConversationTabId)?.Active == ConversationTabId;
         // A collapsed parent skips layout, so WebView2 never creates its adapter on an empty startup.

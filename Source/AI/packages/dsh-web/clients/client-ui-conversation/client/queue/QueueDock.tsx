@@ -105,7 +105,7 @@ export type QueueDockProps = PropsRuntime<'conversation.input.dock'> & QueueDock
  * show sending status and disabled actions until their Host queue rows arrive.
  */
 export function QueueDock({
-  useSession, useProjection, updateQueue, notify, loadImage, prepareEdit, renderFactorySlot, t,
+  useSession, useProjection, updateQueue, notify, loadImage, prepareEdit, renderFactorySlot, t, useAccess,
 }: QueueDockProps) {
   const inbox = useProjection('inbox') as unknown as InboxState | undefined
   const pendingSubmissions = useSession(s => s.pendingSubmissions)
@@ -126,6 +126,9 @@ export function QueueDock({
   }, [pendingSubmissions, queue])
   const rowCount = queue.length + pendingQueue.length
   const running = useSession(s => s.running)
+  const allowed = useAccess('session/prompt')
+  const canSend = useSession(s => s.subagent === null && !s.removed) && allowed &&
+    !running && pendingSubmissions.length === 0 && queue.length > 0
   const canSteer = running && inbox?.canSteer !== false
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
   const [editing, setEditing] = useState<{ id: MessageId; text: string; restore?: UserTextEdit['restore'] } | null>(null)
@@ -173,6 +176,7 @@ export function QueueDock({
   return (
     <div className={css.dock} data-queue-dock="">
       <div className={css.panel}>
+        {(rowCount > 1 || canSend) && <div className={css.toolbar}>
         {rowCount > 1 && (
           <button
             type="button"
@@ -192,6 +196,11 @@ export function QueueDock({
             </span>
           </button>
         )}
+        {canSend && <button type="button" className={css.sendQueue} disabled={interactionActive}
+          onClick={() => { void applyAction(queue[0]!.id, { kind: 'send' }, t('queue.sendFailed')) }}>
+          <IconSendOutlineRegular size={14} />{t('queue.send')}
+        </button>}
+        </div>}
         <ul id={listId} className={css.list} hidden={!listVisible}>
           {listVisible && queue.map((row) => {
             const attachments = queueAttachments(row.content)
@@ -304,7 +313,7 @@ export function QueueDock({
                             <IconTrashOutlineRegular size={14} />
                           </button>
                         </Tooltip>
-                        <Tooltip portal label={t('queue.steer')} side="bottom" delayMs={500} disabled={!canSteer}>
+                        {running && <Tooltip portal label={t('queue.steer')} side="bottom" delayMs={500} disabled={!canSteer}>
                           <button
                             type="button"
                             className={css.action}
@@ -321,7 +330,7 @@ export function QueueDock({
                           >
                             <IconSendOutlineRegular />
                           </button>
-                        </Tooltip>
+                        </Tooltip>}
                       </>
                     )}
                 </div>}

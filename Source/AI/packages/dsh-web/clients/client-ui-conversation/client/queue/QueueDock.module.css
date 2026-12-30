@@ -58,7 +58,33 @@
   pointer-events: none;
 }
 
+.toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.sendQueue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 12px 0 auto;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-state-business-primary);
+  background: transparent;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sendQueue:hover:not(:disabled) {
+  background: var(--dsw-alias-border-l1);
+}
+
 .header {
+  min-width: 0;
   box-sizing: border-box;
   display: flex;
   align-items: center;

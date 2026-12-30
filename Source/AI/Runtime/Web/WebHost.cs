@@ -606,7 +606,13 @@ internal static class WebHost
         app.MapPost("/api/chats/{id}/turns/{turn}/approve", (string id, string turn, WebDecision decision, HttpRequest request) =>
             chats[id].Current(turn, request).Decide(decision.Challenge, decision.Allow) ? Results.NoContent() : Results.Conflict());
         app.MapPost("/api/chats/{id}/queue/{item}", async (string id, string item, QueueEdit edit, HttpRequest request) =>
-            new { errorCode = await OpenChat(id).UpdateQueueAsync(item, edit, request) });
+        {
+            var chat = OpenChat(id);
+            var errorCode = edit.Kind == "send"
+                ? workspaces.SendQueue(chat, item, models, request)
+                : await chat.UpdateQueueAsync(item, edit, request);
+            return new { errorCode };
+        });
         app.MapPost("/api/chats/{id}/turns/{turn}/steer", async (string id, string turn, Steer input, HttpRequest request) =>
         {
             if (string.IsNullOrWhiteSpace(input.Target) || input.Text == null || input.Text.Length > 100_000 ||

@@ -76,6 +76,7 @@ export interface ComposerKeyboard {
      * button is the same operation applied to the whole queue).
      */
     steerQueue(): void;
+    sendQueue(): void;
     /** Insert pasted plain text over the current editor selection (reference-placeholder-sanitized). */
     paste(text: string): void;
     /**

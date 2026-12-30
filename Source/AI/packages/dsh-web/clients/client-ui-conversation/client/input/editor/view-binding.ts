@@ -31,6 +31,7 @@ interface DraftViewGate {
   locked: boolean
   machineBusy: boolean
   canSteerQueue: boolean
+  canSendQueue: boolean
   running: boolean
   steeringAvailable: boolean
   busyEnter: BusyEnterBehavior
@@ -139,6 +140,10 @@ export function installDraftKeymap(
     canSubmit: () => !gate.current.locked && !gate.current.machineBusy,
     submit: (accelerated) => {
       const g = gate.current
+      if (g.canSendQueue) {
+        keyboard.sendQueue()
+        return
+      }
       // Empty-draft accelerated Enter acts on the queue instead of the
       // (empty) draft: the machine rejects empty drafts, so the gesture
       // steers every still-pending queued message into the running turn.

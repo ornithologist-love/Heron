@@ -1,4 +1,5 @@
 using Heron.ClientControls.Tabs;
+using Heron.ClientFramework.Infrastructure;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -24,6 +25,7 @@ internal sealed class AIDockPaneView : Grid
     private readonly Button _add;
     private bool _closeKeyDown;
     private bool _syncingTabs;
+    private AIDockPaneTab? _activeTab;
     private readonly DockDropOverlay _drop = new();
     private readonly Border _headerBar;
     private readonly Grid _bar;
@@ -104,7 +106,13 @@ internal sealed class AIDockPaneView : Grid
         Children.Add(_dropPopup);
         Children.Add(_chooser);
         _chooser.Closed += (_, _) => _chooser.Child = null;
-        DetachedFromVisualTree += (_, _) => { CloseChooser(); HideDrop(); };
+        AttachedToVisualTree += (_, _) => UpdateActiveSurface();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _activeTab?.SetSurfaceVisible(false);
+            CloseChooser();
+            HideDrop();
+        };
         SizeChanged += (_, _) =>
         {
             if (!_dropPopup.IsOpen) return;
@@ -210,8 +218,6 @@ internal sealed class AIDockPaneView : Grid
                 }
                 tab.View.HorizontalAlignment = HorizontalAlignment.Stretch;
                 tab.View.VerticalAlignment = VerticalAlignment.Stretch;
-                tab.View.IsVisible = tab.Id == activeId;
-                tab.SetSurfaceVisible(tab.Id == activeId);
             }
 
             if (activeId != null && _headers.TryGetValue(activeId, out var selected))
@@ -238,14 +244,29 @@ internal sealed class AIDockPaneView : Grid
             _body.Children.Remove(view);
     }
 
-    public void SetSurfacesVisible(bool visible, IReadOnlyList<AIDockPaneTab> tabs, string? activeId)
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == NativeWebViewPageVisibility.IsActiveProperty) UpdateActiveSurface();
+    }
+
+    private void UpdateActiveSurface()
+    {
+        // A kept-alive plugin can be transparent while its native child HWND is still visible.
+        if (_activeTab is { } tab && ReferenceEquals(tab.View.Parent, _body))
+            tab.SetSurfaceVisible(VisualRoot != null && NativeWebViewPageVisibility.GetIsActive(this));
+    }
+
+    public void SetSurfacesVisible(IReadOnlyList<AIDockPaneTab> tabs, string? activeId)
     {
         foreach (var tab in tabs)
         {
             var active = tab.Id == activeId;
             tab.View.IsVisible = active;
-            tab.SetSurfaceVisible(visible && active);
+            if (!active) tab.SetSurfaceVisible(false);
         }
+        _activeTab = tabs.FirstOrDefault(tab => tab.Id == activeId);
+        UpdateActiveSurface();
     }
 
     private void OnCloseClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

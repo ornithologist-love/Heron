@@ -154,8 +154,11 @@ public sealed partial class AIRuntime : IAsyncDisposable
             });
             _ready = NewReady();
             var process = new Process { StartInfo = start, EnableRaisingEvents = true };
+            var processStartTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!process.Start()) throw new InvalidOperationException("HeronAI runtime failed to start.");
             _process = process;
+            Logger.LogInformation("AI startup RuntimeId={RuntimeId} Stage=process-start-call DurationMs={DurationMs:F1}",
+                _startupId, System.Diagnostics.Stopwatch.GetElapsedTime(processStartTimestamp).TotalMilliseconds);
             LogStartupStage("process-started");
             ProcessStarted?.Invoke(process);
             _stdoutTask = ReadStdoutAsync(process, _lifetime.Token);

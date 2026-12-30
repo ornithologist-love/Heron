@@ -1,4 +1,5 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { isNativeDock } from './view-mode.js'
 
 // DSH WorkspaceController consumes complete ordered snapshots. Only the host grants access to roots.
 export async function installWorkspaces(ctx, host) {
@@ -7,6 +8,12 @@ export async function installWorkspaces(ctx, host) {
   const fail = (message, code = 'gateway/internal', details = {}) => ({ ok: false, error: new RemoteError(code, message, details) })
   // The loopback port changes on each launch. Keep the layout with its host profile.
   let layout = info.chatAccess.interactive ? await api('workspace-layout') : { pins: info.pinnedSessionIds }
+  // The native sidebar already persists selection across changes of loopback origin.
+  if (isNativeDock() && globalThis.__DSH_SESSION_NAVIGATION__ === undefined) {
+    const selected = layout.nativeView?.selected
+    if (selected && info.chats.some(chat => chat.id === selected && !chat.archived && !chat.parentSessionId))
+      globalThis.__DSH_SESSION_NAVIGATION__ = { sessionId: selected }
+  }
   if (!info.chatAccess.interactive && info.personalRemote) host.subscribe(() => { layout.pins = info.pinnedSessionIds })
   host.reloadLayout = () => update(async () => {
     if (info.chatAccess.interactive) layout = await api('workspace-layout')

@@ -35,6 +35,7 @@ Windows x64 包自带 .NET 和 ASP.NET Core 11。Facade 默认启动 `Runtime/He
 Web 和无头入口共用 `TurnEngine`、`TurnRuntime` 与 `TurnStore`。模型来源、凭据隔离和远程授权见[模型目录与网关](../guides/provider-catalog.md)。
 
 - **显示**。Codex 和 Responses 按消息 ID 更新流式预览，用完整消息替换预览。首段、阶段变化和最终答复立即显示，连续分片按刷新节奏合并。GPT Chat Completions 缺少阶段时按该步有无工具调用区分进度和答复。中断或输出截断时保留预览，该步未完成。
+  Web 桥接对已标记为 `commentary` 的进度说明去掉首个非空行的 Markdown 代码缩进，流式预览和历史回放使用相同规则。不改写保存的会话、句中空格或正式答复。
 - **续聊**。Responses 只保存一次服务确认的正文。渠道、端点、协议和模型一致时可用 `previous_response_id` 增量请求。切换模型或渠道、生成摘要、使用压缩后的上下文时改用本地历史。
 - **恢复**。只有首帧前收到 HTTP 400 或 404、错误码为 `previous_response_not_found` 且本地有历史时，才移除旧 ID 在原渠道补发一次。断线和其他错误不触发补发。
 

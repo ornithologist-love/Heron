@@ -723,7 +723,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var queued = request == null && document.Queue.Length > 0 &&
                 _queuedConnections.ContainsKey(document.Queue[0].ID);
             if (_active != null && request != null) ValidateControl(access);
-            Permissions.ValidateTurn(access, item, incoming, document.Queue.Length != 0 || _active != null, queued);
+            var sendingQueue = incoming == null && request != null;
+            Permissions.ValidateTurn(access, item, sendingQueue ? document.Queue[0] : incoming, document.Queue.Length != 0 || _active != null, queued);
             if (incoming != null) incoming = access.Admit(incoming);
             if (_active != null)
             {
@@ -740,6 +741,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (previous.Any(p => p.Permission != Permission && Permission != "read-only"))
                 throw new InvalidOperationException("队列中的消息使用不同权限，请恢复原权限或移除后再发送。");
             WebPrompt[] batch = incoming == null ? previous : [..previous, incoming];
+            if (sendingQueue)
+                batch = previous.Select(p => p with
+                {
+                    LocalOrigin = p.LocalOrigin && access.Local,
+                    RemoteDesktopAccess = p.RemoteDesktopAccess && access.RemoteAgents
+                }).ToArray();
             var prompt = batch.Length == 1 ? batch[0] : batch[0] with
             {
                 Text = string.Join("\n", batch.Select(p => p.Text)),
@@ -769,7 +776,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 _queuedConnections.Remove(prompt.ID);
                 connection = pending.Connection;
             }
-            else connection = request == null ? item.Local() : models.Connect(item, request, document.ID, incoming!.ID);
+            else connection = request == null ? item.Local() : models.Connect(item, request, document.ID, incoming?.ID ?? prompt.ID);
             var rows = batch.Select(p => p.Item()).ToList();
             var needsTitle = document.Rounds.Count == 0 && document.Title == "新会话" && !string.IsNullOrWhiteSpace(rows[0].Text);
             if (needsTitle)

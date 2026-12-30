@@ -116,13 +116,13 @@ test('hosted frame keeps workspace bindings without a Web rail or drawer', async
   assert.doesNotMatch(render(1300, true), />sidebar<\/div>/)
 })
 
-async function sidebarModule(entry = "export * from './rows/desktop-sidebar.ts'; export * from './tree.ts'; export * from './session-actions/desktop-confirmations.ts'") {
+async function sidebarModule(entry = "export * from './rows/desktop-sidebar.ts'; export * from './tree.ts'; export * from './session-actions/desktop-confirmations.ts'", platform = 'browser') {
   const root = path.join(import.meta.dirname, '../packages/dsh-web')
   const result = await build({
     stdin: { contents: entry,
       resolveDir: path.join(root, 'clients/client-ui-workspace/client') },
     alias: Object.fromEntries(Object.entries(paths).map(([name, file]) => [name, path.join(root, file)])),
-    bundle: true, format: 'esm', write: false, jsx: 'automatic', loader: { '.module.css': 'text' },
+    bundle: true, platform, format: 'esm', write: false, jsx: 'automatic', loader: { '.module.css': 'text' },
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'no-browser-uploads', setup(builder) {
       // Load the actual dropdown without pulling in the unrelated Markdown browser runtime.
@@ -214,6 +214,53 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.equal(nested.parents.leaf, 'root')
   assert.equal(nested.folders.find(g => g.row.id === 'leaf').row.createTitle, 'actions.newSession')
   assert.equal(desktopCatalog({ ...input, presentation: { external: { hideLocalWorkspaces: true }, items: [] } }).catalog.hidden, true)
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md#原生模型回合
+test('commentary does not render initial indentation as code in previews or history', async () => {
+  const { installSessions, parseGfm, parseGfmWithMath } = await sidebarModule(`
+    export { installSessions } from '../../../bridge/session.js'
+    export { parseGfm, parseGfmWithMath } from '../../../shell-src/ui-primitives/markdown/parse.ts'
+  `, 'node')
+  const chat = { id: 'example', model: 'sample' }
+  const item = { role: 'assistant', phase: 'commentary', status: 'streaming', text: '\r\n    ' }
+  const round = { id: 'one', status: 'running', items: [{ role: 'user', text: 'example' }, item] }
+  let send
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, accept) { send = () => accept({ chat, from: 0, rounds: [round] }); send(); return () => {} },
+  }
+  installSessions({ provide() {} }, host)
+  const follow = () => host.remote.session.follow({ address: { sessionId: chat.id } }, AbortSignal.timeout(3000)).getReader()
+  const reader = follow()
+  await reader.read()
+  item.text += '正 在 检查'
+  send()
+  assert.equal((await reader.read()).value.frame.type, 'start')
+  const { frame } = (await reader.read()).value
+  assert.equal(frame.chunk.text, '\r\n正 在 检查')
+  assert.equal(parseGfm(frame.chunk.text).children[0].type, 'paragraph')
+  await reader.cancel()
+
+  item.status = 'completed'
+  item.text += '\n\n```text\n    keep indentation\n```'
+  const indented = '    preserve answer indentation'
+  round.status = 'completed'
+  round.items.push({ role: 'reasoning', text: indented }, { role: 'assistant', phase: 'final_answer', text: indented })
+  const replay = follow()
+  const { records } = (await replay.read()).value
+  await replay.cancel()
+  const [progress, reasoning, answer] = records.filter(r => r.event.type === 'assistant/message')
+    .map(r => r.event.data.message.content[0].text)
+  const [paragraph, fence] = parseGfmWithMath(progress).children
+  assert.equal(paragraph.type, 'paragraph')
+  assert.equal(paragraph.children[0].value, '正 在 检查')
+  assert.equal(fence.type, 'code')
+  assert.equal(fence.value, '    keep indentation')
+  assert.equal(item.text.startsWith('\r\n    '), true)
+  assert.equal(reasoning, indented)
+  assert.equal(answer, indented)
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md

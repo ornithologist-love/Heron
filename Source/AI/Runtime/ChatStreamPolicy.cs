@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 // Normalize only the empty field, never the generated text or a terminal reason.
 internal sealed class ChatStreamPolicy : PipelinePolicy
 {
+    internal sealed class IdleTimeoutException : TimeoutException { }
+    private static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(2);
     // The Chat Completions adapter drops extension fields. Forward only public summary
     // deltas, without adding them to assistant text or subsequent model requests.
     public static readonly AsyncLocal<Action<string>?> Summary = new();
@@ -34,6 +36,7 @@ internal sealed class ChatStreamPolicy : PipelinePolicy
     {
         private readonly StreamReader _reader = new(source);
         private ReadOnlyMemory<byte> _pending;
+        private TimeSpan _remaining = IdleLimit;
 
         private static void ReadSummary(string line, Action<string> emit)
         {
@@ -56,8 +59,21 @@ internal sealed class ChatStreamPolicy : PipelinePolicy
             if (buffer.IsEmpty) return 0;
             if (_pending.IsEmpty)
             {
-                var line = await _reader.ReadLineAsync(token);
+                // Count only time waiting for the provider. SSE heartbeats do not advance the turn.
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+                idle.CancelAfter(_remaining);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                string? line;
+                try { line = await _reader.ReadLineAsync(idle.Token); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && idle.IsCancellationRequested)
+                {
+                    throw new IdleTimeoutException();
+                }
                 if (line == null) return 0;
+                if (line.StartsWith("data:", StringComparison.Ordinal) && !line.AsSpan(5).Trim().IsEmpty)
+                    _remaining = IdleLimit;
+                else if ((_remaining -= System.Diagnostics.Stopwatch.GetElapsedTime(started)) <= TimeSpan.Zero)
+                    throw new IdleTimeoutException();
                 if (summary != null && line.StartsWith("data:", StringComparison.Ordinal) &&
                     (line.Contains("\"reasoning_summary\"") || line.Contains("\"reasoning_details\"")))
                     ReadSummary(line, summary);
