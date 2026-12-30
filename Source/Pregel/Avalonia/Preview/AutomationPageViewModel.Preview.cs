@@ -36,7 +36,6 @@ public sealed partial class AutomationPageViewModel
         Runs.Clear();
         Runs.Add(new AutomationRunItemViewModel(record));
         SelectedRun = Runs[0];
-        IsSettingsExpanded = showError;
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(HasRuns));
         NotifySettingsLayout();

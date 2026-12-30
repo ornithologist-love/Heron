@@ -446,7 +446,6 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
     {
         if (Editor == null) return;
         var warnings = Editor?.Violations.Select(v => v.Violation).ToArray() ?? [];
-        var wasNew = Editor is { IsNew: true };
         _host.Save(task);
         // Saving the draft turns its row into the real one: drop the placeholder, then select the saved task.
         if (_draftEditor != null && ReferenceEquals(Editor, _draftEditor)) RemoveDraft();
@@ -454,16 +453,15 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
         SelectedTask = Tasks.FirstOrDefault(t => t.Id == task.Id);
         // Warnings were accepted by saving; keep them visible on the saved task's form.
         if (warnings.Length > 0) Editor?.ShowViolations(warnings);
-        ApplySettingsRuleAfterSave(wasNew, saved: true);
     }
 
-    /// <summary>编辑器“保存”按钮：保存失败时按规则展开并定位到出错的分组。</summary>
+    /// <summary>编辑器“保存”按钮：保存失败时打开参数页并定位到出错的分组。</summary>
     [RelayCommand]
     private void SaveSettings()
     {
         if (Editor is not { } editor) return;
-        if (!editor.TrySave()) ApplySettingsRuleAfterSave(editor.IsNew, saved: false);
-        NotifySettingsSummary();
+        if (!editor.TrySave()) FocusSettingsAfterFailedSave();
+        RefreshParameterSections();
     }
 
     private void OnEditorChanged()
@@ -477,7 +475,7 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ShowManualRun));
         OnPropertyChanged(nameof(RunButtonTip));
         NotifyTaskScriptReload();
-        NotifySettingsSummary();
+        RefreshParameterSections();
     }
 
     private void OnHostChanged()
@@ -516,7 +514,6 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
                     Editor = null;
                     ShowPlan = false;
                     ShowReviewSettings = false;
-                    ShowSettingsHint = false;
                 }
                 else if (Editor == null || (Editor is { IsNew: false, IsDirty: false }
                     && (!Editor.UsesTemplate(view.Template) || Editor.ManualEnabled != view.Task.ManualEnabled

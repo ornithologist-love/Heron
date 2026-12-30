@@ -50,7 +50,7 @@
       <Setter Property="Fill" Value="{DynamicResource DividerBrush}" />
     </Style>
 
-    <!-- 设置分组标题：图标与左侧图标栏一一对应（任务 / 触发器 / 参数），收起和展开的语义对得上 -->
+    <!-- 参数设置页的分组标题（任务 / 触发器 / 参数） -->
     <Style Selector="StackPanel.groupHeader">
       <Setter Property="Orientation" Value="Horizontal" />
       <Setter Property="Spacing" Value="6" />

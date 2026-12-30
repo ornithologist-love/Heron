@@ -37,7 +37,6 @@ public sealed partial class AutomationPageViewModel
     public string ReviewSettingsButtonText => "查看参数设置";
     partial void OnShowReviewSettingsChanged(bool value)
     {
-        if (value) IsSettingsExpanded = true;
         NotifyReviewLayout();
     }
     [RelayCommand]
@@ -71,8 +70,6 @@ public sealed partial class AutomationPageViewModel
         OnPropertyChanged(nameof(SettingsSpacingWidth));
         OnPropertyChanged(nameof(ReviewSettingsButtonText));
         OnPropertyChanged(nameof(ShowSettingsDocked));
-        OnPropertyChanged(nameof(ShowSettingsOverlay));
-        OnPropertyChanged(nameof(ShowSettingsRail));
         OnPropertyChanged(nameof(ShowSettingsCard));
     }
     public bool HasReviewError => !string.IsNullOrEmpty(ReviewError);

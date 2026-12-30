@@ -70,7 +70,6 @@ public partial class AutomationPageView : UserControl
         var mode = PageRoot.SizeMode;
         var compact = mode == LayoutSizeMode.Compact;
         var wide = mode == LayoutSizeMode.Wide;
-        if (_viewModel != null) _viewModel.IsNarrowLayout = Bounds.Width < AutomationPageViewModel.NarrowWidth;
         var historyWidth = wide ? 210 : 188;
         RunGrid.ColumnDefinitions[0].Width = new GridLength(!compact && _viewModel?.IsRunsTab == true ? historyWidth : 0);
         RunHistoryPanel.IsVisible = _viewModel?.IsRunsTab == true;
@@ -233,14 +232,6 @@ public partial class AutomationPageView : UserControl
             e.Handled = true;
             return;
         }
-        if (_viewModel is not { ShowSettingsOverlay: true }) return;
-        _viewModel.CloseSettingsOverlayCommand.Execute(null);
-        e.Handled = true;
-    }
-
-    private void SettingsOverlayDismiss_PointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        _viewModel?.CloseSettingsOverlayCommand.Execute(null);
     }
 
     private void NewTaskButton_Click(object? sender, RoutedEventArgs e)

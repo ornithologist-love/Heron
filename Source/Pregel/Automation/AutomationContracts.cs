@@ -1,4 +1,4 @@
-using Heron.Pregel;
+﻿using Heron.Pregel;
 
 namespace Heron.Pregel.Automation;
 
@@ -198,7 +198,7 @@ public sealed record AutomationTask
 
     /// <summary>
     /// Task name, unique per template within the official or local scope. Defaults to the template title with a counter
-    /// (「每日构建检查」「每日构建检查-2」…); users may rename. Unnamed legacy tasks are named when their template registers.
+    /// (「示例任务」「示例任务-2」…); users may rename. Unnamed legacy tasks are named when their template registers.
     /// </summary>
     public string Name { get; init; } = "";
 

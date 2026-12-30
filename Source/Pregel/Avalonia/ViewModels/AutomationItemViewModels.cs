@@ -1,4 +1,4 @@
-using Heron.Pregel.Automation;
+﻿using Heron.Pregel.Automation;
 using Heron.AutomationTenants;
 using System;
 using System.Collections.Generic;
@@ -742,7 +742,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
 
     /// <param name="task">Saved task being edited; null for a new draft.</param>
     /// <param name="check">Host rule check (name, time, parameters, business rules) for the task as it would be saved.</param>
-    /// <param name="suggestedName">New drafts only: default name (「每日自动拉新」「每日自动拉新-2」…).</param>
+    /// <param name="suggestedName">New drafts only: default name (「示例任务」「示例任务-2」…).</param>
     /// <param name="seed">New drafts only: settings to start from (「复制为新任务」).</param>
     public AutomationEditorViewModel(IAutomationTemplate template, AutomationTask? task, Action<AutomationTask> save, Action changed,
         Func<AutomationTask, IReadOnlyList<AutomationRuleViolation>>? check = null, string? suggestedName = null,
