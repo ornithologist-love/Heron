@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     public Task<JsonNode> DockFileActivityAsync(string sessionID, string? operation, CancellationToken token) =>
         SettingsAsync("sidebar/file-activity/" + Uri.EscapeDataString(sessionID) +

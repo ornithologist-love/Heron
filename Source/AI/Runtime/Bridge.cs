@@ -1,3 +1,4 @@
+using Heron.AI.MAF;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -11,13 +12,24 @@ internal sealed class Bridge
     private readonly ConcurrentDictionary<int, Channel<JsonElement>> _requests = new();
     private int _next;
 
-    internal static void Send(object message) => Console.WriteLine(JsonSerializer.Serialize(message, Json));
+    internal static void Send(object message)
+    {
+        var line = JsonSerializer.Serialize(message, Json);
+        if (Hosting.Output is { } output) output.TryWrite(line);
+        else Console.WriteLine(line);
+    }
+
+    internal static async ValueTask<string?> ReadAsync()
+    {
+        if (Hosting.Input is not { } input) return await Console.In.ReadLineAsync();
+        return await input.WaitToReadAsync() && input.TryRead(out var line) ? line : null;
+    }
 
     internal async Task PumpAsync(CancellationTokenSource lifetime)
     {
         try
         {
-            while (await Console.In.ReadLineAsync() is { } line)
+            while (await ReadAsync() is { } line)
             {
                 var frame = JsonSerializer.Deserialize<JsonElement>(line);
                 if (_requests.TryGetValue(frame.GetProperty("id").GetInt32(), out var channel))

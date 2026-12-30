@@ -28,8 +28,8 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     private sealed record Detail(string? Assignment, string? Output, string? Provider, string? Model);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private readonly AIProductRuntime _runtime;
-    private readonly AIProductView _conversation;
+    private readonly AIRuntime _runtime;
+    private readonly AIView _conversation;
     private readonly NodeGraphCanvas _graph = new() { InitialMinimumZoom = .56, PreserveViewportOnUpdate = true };
     private readonly Border _graphHost = new();
     private readonly AIOrchestrationStages _stages = new();
@@ -63,7 +63,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     private ViewMode _mode;
     private bool _disposed, _syncing, _hasSnapshot, _refreshFailed, _stagesDirty = true, _resetStageScroll;
 
-    public AIOrchestrationView(AIProductRuntime runtime, AIProductView conversation, string? initialSession)
+    public AIOrchestrationView(AIRuntime runtime, AIView conversation, string? initialSession)
     {
         _runtime = runtime;
         _conversation = conversation;

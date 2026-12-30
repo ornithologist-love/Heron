@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     private bool _developmentHmr;
     private string DevelopmentSettingsPath => Path.Combine(StateDirectory, "development.json");

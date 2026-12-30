@@ -19,7 +19,7 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 ### 发行方内容
 
-[组合清单](../guides/release.md#选择随包插件)的条目可以是包路径或 `{ path, skills?, mcpServers?, excludeFiles?, excludePlatforms? }`。构建器校验所选技能、服务和文件，再生成运行包。排除文件时，随包 Markdown 中链接到该文件的整行也会删除。
+[组合清单](../guides/build.md#选择随包插件)的条目可以是包路径或 `{ path, skills?, mcpServers?, excludeFiles?, excludePlatforms? }`。构建器校验所选技能、服务和文件，再生成运行包。排除文件时，随包 Markdown 中链接到该文件的整行也会删除。
 
 内容包通过 `package.json` 中的 `heronAI` 声明交付内容。
 
@@ -28,13 +28,13 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 - `managed.brand` 提供 `label` 和包内 PNG 路径 `logo`。未提供时使用 Heron。模型图标用 `managed.providerIcons` 按渠道标识映射到 PNG、ICO 或 SVG。
 - `managed.entrypoints` 仅支持唯一的 `automation` 入口，由 [C# 自动化进程](HOST-INTEGRATION.md#h9-原生自动化进程接口)执行。提供入口的包不可停用。
 
-构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/AIHost/plugins.json`，包文件位于 `<安装目录>/AIHost/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
+构建器拒绝重复包名、品牌、外部图标标识或入口。清单位于 `<安装目录>/Runtime/plugins.json`，包文件位于 `<安装目录>/Runtime/plugins/<name>/`。Web 设置可切换已接纳包的启用状态，随后重新加载模型目录。交互会话按工作区和模型网关校验续聊与手动压缩，每轮按当前启用集合加载工具。增删插件或连接器不改变历史存储键。旧会话首次通过原指纹校验后，在下次保存时记录新校验值。无人值守 ManagedAgent 仍校验完整工具配置。页面代码、品牌及宿主适配器在构建时确定，更新后需重启。
 
 ### 随包页面和宿主服务
 
 受信内容包可用 `heronAI.managed.web` 声明浏览器子包。每个子包的 `dsh.client.platform` 为 `web`，`exports["./client"]` 指向 `./client.js`，工厂 ID 与包名一致。构建器把工厂及其 `inject` 依赖加入同一张 Web 模块图。可选的 `head` 仅接受 `./head.js`。同名客户端不能覆盖内置模块。
 
-产品宿主可提供 `AIHost/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
+产品宿主可提供 `Runtime/product/Heron.AI.Product.Web.dll`。C# 从该固定位置加载唯一的公开 `IWebProduct` 实现，通过 `WebProductContext` 传入宿主配置和退出信号。产品路由限定于本机 `/api/team`，`Features` 随页面初始化数据返回。独占网关模式不加载此适配器。用户安装目录和浏览器请求都不能指定程序集。
 
 已启用的随包内容可通过 `/api/plugins/{name}/data/{key}` 保存界面状态。[HostFeatures](../../Runtime/Web/HostFeatures.cs) 校验访问来源、包和键，每项限 2 MiB 的 JSON 对象，按包名和键隔离。凭据由宿主保护存储。
 
@@ -85,7 +85,7 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 - 目录返回显示信息和状态。自定义服务最多展示协议、主机和端口。完整地址、命令、参数、环境变量、凭据和回调参数不进入目录响应。
 - 自定义服务初始停用，支持 `streamable-http` 和 `sse`。地址限 HTTPS 或回环 HTTP，禁止内嵌账号、查询和片段。新增和启用时检查重名及保留地址。可信本机命令通过宿主 MCP 配置提供。
 - 可信宿主或随包 MCP 配置可给无需鉴权的可选回环 `streamable-http` 服务设置 `keepAlive: true`。非独占网关的 Web 宿主在后台连接和探活，失败后退避重试；回合与连接器共用已建立的连接，离线不阻塞回合，也不重放已发出的工具调用。停用包、配置变更或宿主退出会释放离开的连接。个人插件和自定义服务不能启用后台连接。
-- Linear 和 Notion 随公共产品交付。需要 OAuth 的包服务可由本机用户发起登录，宿主完成授权后复查所属包并记录连接。令牌由本机凭据存储管理。授权路径见[外部浏览器与授权窗口](HOST-INTEGRATION.md#h33-外部浏览器与授权窗口)。
+- Linear 和 Notion 随公共模块交付。需要 OAuth 的包服务可由本机用户发起登录，宿主完成授权后复查所属包并记录连接。令牌由本机凭据存储管理。授权路径见[外部浏览器与授权窗口](HOST-INTEGRATION.md#h33-外部浏览器与授权窗口)。
 
 ### 标准 Agent Plugin
 

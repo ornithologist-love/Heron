@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using HeronAI.Facade;
 using Heron.ClientFramework.Abstractions;
 using Heron.ClientControls.Buttons;
@@ -10,12 +10,12 @@ namespace Heron.ClientFramework.AI;
 
 public static class AISettingsGroup
 {
-    public static ClientSettingsGroup Create(AIProductRuntime runtime, AIProductView page, Func<string, Task> open,
+    public static ClientSettingsGroup Create(AIRuntime runtime, AIView page, Func<string, Task> open,
         Func<string, Control?>? providerIcon = null,
         Func<Func<Task>, Func<Button>, AISettingsView>? remote = null) =>
         Create(runtime, page, open, providerIcon, remote, null);
 
-    public static ClientSettingsGroup Create(AIProductRuntime runtime, AIProductView page, Func<string, Task> open,
+    public static ClientSettingsGroup Create(AIRuntime runtime, AIView page, Func<string, Task> open,
         Func<string, Control?>? providerIcon, Func<Func<Task>, Func<Button>, AISettingsView>? remote,
         Func<Func<string, Task>, Func<Task>, Func<Button>, AISettingsView>? agentTools)
     {

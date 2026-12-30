@@ -15,8 +15,8 @@ namespace Heron.ClientFramework.AI;
 internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
 {
     private sealed record Scope(string SessionID, string Root, bool CanWrite);
-    private readonly AIProductRuntime _runtime;
-    private readonly AIProductView _conversation;
+    private readonly AIRuntime _runtime;
+    private readonly AIView _conversation;
     private readonly WorkspaceFileTree _tree;
     private readonly Func<AIDockOpenRequest, Task> _open;
     private readonly Func<Task> _showConversation;
@@ -25,7 +25,7 @@ internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
     private CancellationTokenSource? _loading;
     private bool _disposed;
 
-    public AIWorkspaceFiles(AIProductRuntime runtime, AIProductView conversation, string? sessionID,
+    public AIWorkspaceFiles(AIRuntime runtime, AIView conversation, string? sessionID,
         Func<AIDockOpenRequest, Task> open, Func<Task> showConversation)
     {
         _runtime = runtime;

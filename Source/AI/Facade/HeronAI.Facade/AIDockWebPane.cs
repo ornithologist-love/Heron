@@ -13,7 +13,7 @@ namespace HeronAI.Facade;
 /// <summary>Hosts one DSH tab-only page inside the native desktop dock.</summary>
 public sealed class AIDockWebPane : UserControl
 {
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly NativeWebView _browser = new() { IsVisible = false };
     private readonly Grid _surface = new();
     private readonly string _query;
@@ -26,7 +26,7 @@ public sealed class AIDockWebPane : UserControl
     private bool _navigated;
     private bool _disposed;
 
-    public AIDockWebPane(AIProductRuntime runtime, string query, Action? close = null)
+    public AIDockWebPane(AIRuntime runtime, string query, Action? close = null)
     {
         _runtime = runtime;
         _query = query;

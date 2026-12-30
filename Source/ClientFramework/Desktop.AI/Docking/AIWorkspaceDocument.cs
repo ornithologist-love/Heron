@@ -19,7 +19,7 @@ namespace Heron.ClientFramework.AI;
 
 internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
 {
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly string? _session;
     private readonly string _path;
     private readonly string _extension;
@@ -42,7 +42,7 @@ internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
     private bool _confirming;
     private readonly Stack<long> _pageHistory = new();
 
-    public AIWorkspaceDocument(AIProductRuntime runtime, string? session, string path, int? line)
+    public AIWorkspaceDocument(AIRuntime runtime, string? session, string path, int? line)
     {
         _runtime = runtime;
         _session = session;

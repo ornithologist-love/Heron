@@ -1,4 +1,4 @@
-﻿using System.Runtime.Loader;
+using System.Runtime.Loader;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -11,6 +11,7 @@ namespace Heron.AI.MAF;
 public sealed record WebProductContext(string StateDir, string? Integration, string? IdentityFile,
     string? ConfigurationFile, string? LocalRoot, string? Edition, CancellationToken Stopping)
 {
+    public string? HostMetadata { get; internal init; }
     public Action<string, string, IReadOnlyList<AGUIModel>> PublishAGUIModels { get; internal init; } = (_, _, _) => { };
     public Func<string, bool> IsEnabledContent { get; internal init; } = _ => false;
     public ProductCredential Credential(string name) => new(StateDir, name);
@@ -75,9 +76,9 @@ internal static class WebProduct
 
     private static IWebProduct? Load(WebSettings settings)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "product", "Heron.AI.Product.Web.dll");
+        var path = Path.Combine(Heron.AI.MAF.Hosting.Root, "product", "Heron.AI.Product.Web.dll");
         if (settings.GatewayOnly || !File.Exists(path)) return null;
-        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+        var assembly = AssemblyLoadContext.GetLoadContext(typeof(WebProduct).Assembly)!.LoadFromAssemblyPath(path);
         var type = assembly.ExportedTypes.Single(t => !t.IsAbstract && typeof(IWebProduct).IsAssignableFrom(t));
         return (IWebProduct)Activator.CreateInstance(type)!;
     }
@@ -88,7 +89,7 @@ internal static class WebProduct
         if (product == null) return null;
         product.Register(routes.Workspace.MapGroup("/api/team"), new(settings.StateDir, settings.HostIntegration, settings.IdentityFile,
             settings.ConfigurationFile, settings.LocalRoot, settings.HostEdition, stopping)
-            { PublishAGUIModels = catalog.Publish, IsEnabledContent = settings.Plugins.IsActiveContent });
+            { HostMetadata = Hosting.Setting("HERON_AI_HOST_METADATA"), PublishAGUIModels = catalog.Publish, IsEnabledContent = settings.Plugins.IsActiveContent });
         return product;
     }
 }

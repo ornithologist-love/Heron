@@ -50,9 +50,9 @@ if (args is ["--read-transcript", var transcript])
     catch (Exception e) { Console.Error.WriteLine(e.GetType().Name); Environment.ExitCode = 1; }
     return;
 }
-if (args.FirstOrDefault() == "--web")
+if (args.FirstOrDefault() == "--web" || args is ["--headless", "serve", ..])
 {
-    try { await WebHost.RunAsync(args[1..]); }
+    try { await WebHost.RunAsync(args[0] == "--web" ? args[1..] : args[2..], headless: args[0] == "--headless"); }
     catch (Exception error)
     {
         Console.Error.WriteLine($"[Heron Web] {error.GetType().Name}: {error.Message}");

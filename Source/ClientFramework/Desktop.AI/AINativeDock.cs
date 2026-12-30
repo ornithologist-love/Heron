@@ -36,9 +36,9 @@ public sealed class AINativeDock : UserControl, IDisposable
         ("subagent", "子任务"),
     ];
 
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly ILogger _logger;
-    private readonly AIProductView _conversation;
+    private readonly AIView _conversation;
     private readonly Control _conversationContent;
     private readonly AIDockTabFactory _factory;
     private readonly DockTree _tree = new() { Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId) };
@@ -57,7 +57,7 @@ public sealed class AINativeDock : UserControl, IDisposable
     private bool _disposed;
     private int _terminalSync;
 
-    public AINativeDock(AIProductRuntime runtime, AIProductView conversation, Control? conversationLoading = null, ILogger? logger = null)
+    public AINativeDock(AIRuntime runtime, AIView conversation, Control? conversationLoading = null, ILogger? logger = null)
     {
         _runtime = runtime;
         _logger = logger ?? NullLogger.Instance;
@@ -84,7 +84,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         _ = SyncTerminalsToWorkspaceAsync();
     }
 
-    public AIProductView Conversation => _conversation;
+    public AIView Conversation => _conversation;
 
     public async Task ReloadAsync(CancellationToken token = default)
     {

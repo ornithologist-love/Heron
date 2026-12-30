@@ -10,13 +10,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HeronAI.Facade;
 
-public sealed record AIProductOptions(string ProductRoot, string StateDirectory, string? ServerUrl = null,
+public sealed record AIRuntimeOptions(string RuntimeRoot, string StateDirectory, string? ServerUrl = null,
     string? LocalRoot = null, string Theme = "light", string? DotnetExecutable = null,
     string? WebViewProfileDirectory = null, string? HostIntegration = null,
     Func<CancellationToken, Task<string>>? PrepareRuntime = null, string? HostEdition = null)
 {
     public string? HostSource { get; init; }
-    public string WindowsRuntimeExecutable { get; init; } = "HeronAI.exe";
+    public string WindowsRuntimeExecutable { get; init; } = "Heron.AI.MAF.exe";
     public string? HostVersion { get; init; }
     public string? ConfigurationFile { get; init; }
     public Func<JsonElement, CancellationToken, Task<JsonElement>>? DesktopTools { get; init; }
@@ -26,11 +26,11 @@ public sealed record AIProductOptions(string ProductRoot, string StateDirectory,
     public Func<bool>? CanPickArchivedSession { get; init; }
 }
 
-/// <summary>Owns the independent HeronAI Web runtime and its ready/stdin/stdout protocol.</summary>
-public sealed partial class AIProductRuntime : IAsyncDisposable
+/// <summary>Owns the independent HeronAI Web runtime process and its ready/stdin/stdout protocol.</summary>
+public sealed partial class AIRuntime : IAsyncDisposable
 {
-    private readonly AIProductOptions _options;
-    private string _productRoot;
+    private readonly AIRuntimeOptions _options;
+    private string _runtimeRoot;
     private readonly object _stdinLock = new();
     private readonly AIExternalBrowser _externalBrowser;
     private readonly AIWorkbenchLayoutStore _workbenchLayoutStore;
@@ -48,10 +48,10 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
     private string _hostToken = "";
     private static readonly HttpClient HostClient = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    public AIProductRuntime(AIProductOptions options, ILogger? logger = null)
+    public AIRuntime(AIRuntimeOptions options, ILogger? logger = null)
     {
         _options = options;
-        _productRoot = options.ProductRoot;
+        _runtimeRoot = options.RuntimeRoot;
         Logger = logger ?? NullLogger.Instance;
         _developmentHmr = ReadDevelopmentHmr();
         _externalBrowser = new AIExternalBrowser(StateDirectory, WebViewProfileDirectory, ReportBrowserDiagnostic);
@@ -114,7 +114,7 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
         {
             if (prepareRuntime && _options.PrepareRuntime != null)
             {
-                _productRoot = await _options.PrepareRuntime(startup.Token);
+                _runtimeRoot = await _options.PrepareRuntime(startup.Token);
                 LogStartupStage("runtime-prepared");
             }
             startup.Token.ThrowIfCancellationRequested();
@@ -179,13 +179,13 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
 
     private ProcessStartInfo RuntimeCommand()
     {
-        var productRoot = Path.GetFullPath(_productRoot);
-        var host = Path.Combine(productRoot, "AIHost", "Heron.AI.MAF.dll");
-        if (!File.Exists(host)) throw new FileNotFoundException("HeronAI runtime is missing; build the product first.", host);
+        var runtimeRoot = Path.GetFullPath(_runtimeRoot);
+        var host = Path.Combine(runtimeRoot, "Runtime", "Heron.AI.MAF.dll");
+        if (!File.Exists(host)) throw new FileNotFoundException("HeronAI runtime is missing; build the runtime first.", host);
         Directory.CreateDirectory(StateDirectory);
         var app = OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(_options.DotnetExecutable)
             ? Path.Combine(Path.GetDirectoryName(host)!, _options.WindowsRuntimeExecutable) : null;
-        var start = new ProcessStartInfo { FileName = app ?? ResolveDotnet(), WorkingDirectory = productRoot,
+        var start = new ProcessStartInfo { FileName = app ?? ResolveDotnet(), WorkingDirectory = runtimeRoot,
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false) };
@@ -213,11 +213,30 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
     private string ResolveDotnet()
     {
         if (!string.IsNullOrWhiteSpace(_options.DotnetExecutable)) return Path.GetFullPath(_options.DotnetExecutable);
-        var root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-        if (string.IsNullOrWhiteSpace(root) && OperatingSystem.IsWindows())
-            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet");
-        if (string.IsNullOrWhiteSpace(root)) return "dotnet";
-        return Path.Combine(Path.GetFullPath(root), OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        var exe = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var candidates = new[]
+        {
+            Environment.GetEnvironmentVariable("DOTNET_ROOT_X64"),
+            Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+            OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet") : null,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet")
+        }.Where(root => !string.IsNullOrWhiteSpace(root)).Select(Path.GetFullPath!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        static bool HasNet11(string root)
+        {
+            var aspnet = Path.Combine(root, "shared", "Microsoft.AspNetCore.App");
+            return Directory.Exists(aspnet) && Directory.EnumerateDirectories(aspnet, "11.*").Any();
+        }
+        foreach (var root in candidates)
+        {
+            var path = Path.Combine(root, exe);
+            if (File.Exists(path) && HasNet11(root)) return path;
+        }
+        foreach (var root in candidates)
+        {
+            var path = Path.Combine(root, exe);
+            if (File.Exists(path)) return path;
+        }
+        return exe;
     }
 
     private async Task ReadStdoutAsync(Process process, CancellationToken token)
@@ -433,19 +452,20 @@ public sealed partial class AIProductRuntime : IAsyncDisposable
             _lifetime?.Cancel();
             try { if (_stdoutTask != null) await _stdoutTask; } catch { }
             try { if (_stderrTask != null) await _stderrTask; } catch { }
+            _stdoutTask = _stderrTask = null;
             _lifetime?.Dispose(); _lifetime = null;
             process.Dispose();
         }
     }
 
-    public async Task RestartAtAsync(string productRoot, CancellationToken cancellationToken = default)
+    public async Task RestartAtAsync(string runtimeRoot, CancellationToken cancellationToken = default)
     {
         await _startGate.WaitAsync(cancellationToken);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             await StopCoreAsync();
-            _productRoot = Path.GetFullPath(productRoot);
+            _runtimeRoot = Path.GetFullPath(runtimeRoot);
             _ready = NewReady();
             // The caller has already prepared/activated this target; preparation here can select another runtime.
             await StartCoreAsync(cancellationToken, prepareRuntime: false);

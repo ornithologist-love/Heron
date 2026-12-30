@@ -2,7 +2,7 @@
 
 ## 框架边界
 
-- Heron 独立维护可复用框架与公共 AI。Nest 各产品拥有应用、页面内容、插件入口和独立打包。Ksf 拥有产品宿主、业务模块、版型、私有适配与交付。禁止框架反向引用消费方源码、业务插件或私有服务。Perforce 传输、会话池、工作区查询和 SDK 依赖归 Nest 的 HeronSourceControl，框架只保留通用进程、日志和桌面机制。
+- Heron 维护可复用框架，Heron.AI 与 ClientFramework、Pregel、AutomationTenants 同属核心模块。Nest 各产品拥有应用、页面内容、插件入口和独立打包。Ksf 拥有产品宿主、业务模块、版型、私有适配与交付。禁止框架反向引用消费方源码、业务插件或私有服务。Perforce 传输、会话池、工作区查询和 SDK 依赖归 Nest 的 HeronSourceControl，框架只保留通用进程、日志和桌面机制。
 - 先查现有契约和控件。只有去掉产品名称、业务策略和私有依赖仍有明确复用场景的机制才进框架。进程分类、事件含义、业务配色、版型名单、命令、文案、品牌、平台限制和包内必需文件由产品决定。示例和测试只用中性数据。
 - 默认在主干工作，先检查当前仓和实际引用路径。改公共契约时核对宿主 API、共享程序集与消费方兼容性。迁移后清理旧引用，分别验证框架和受影响的消费方。保留无关改动。
 
@@ -13,7 +13,7 @@
 - 控件、主题与 Gallery 先读 [ClientControls](Docs/client-controls.md)；Gallery 使用 `dotnet run --project Examples/ClientControls/Gallery --configuration Debug`，输出到工作区 `Binaries`；消费方的标准开发入口继续有效。
 - Pregel 内核、脚本层、独立自动化和 CLI 先读 [Pregel](Docs/pregel.md)、[图编写](Docs/pregel-authoring.md) 与 [引擎设计](Docs/pregel-engine.md)。
 - 自动化原生页面、宿主贡献面板与独立启动先读 [Pregel Avalonia](Docs/pregel-avalonia.md)；页面生命周期不拥有后台执行。
-- 公共 AI 先读 [Source/AI/AGENTS.md](Source/AI/AGENTS.md)。AI 运行包与框架 NuGet 包分别交付。
+- Heron.AI 先读 [Source/AI/AGENTS.md](Source/AI/AGENTS.md)。宿主按需组合 Runtime 和桌面适配层。模块不定义独立应用、安装包、签名或更新渠道。
 - 写或装配客户端插件先读[客户端插件](Docs/client-plugins.md)；应用插件复用 [PluginSupport 与打包脚本](Docs/client-plugins.md#application-plugin)，用独立宿主验证解包目录。
 - ClientFramework 的插件模型、桌面契约与运行时先读 [ClientFramework](Docs/client-framework.md)；宿主接口版本、业务文案、窗口策略及原生文件过滤规则由消费方维护。
 - 远程 Worker、派发协议、子图传输与资源服务先读 [AutomationTenants](Docs/automation-tenants.md)；身份验证和产品接线由消费方提供。

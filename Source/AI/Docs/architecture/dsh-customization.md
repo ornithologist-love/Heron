@@ -13,7 +13,7 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 `clients.json` 静态声明客户端模块的 `id`、`entry`、服务依赖 `inject`、外部模块 `external` 与启动标记 `immediately`。已自行调用模块加载器的入口声明 `format: "factory"`，构建时只注册一次。`aliases.json` 将导入名映射到仓内源码。`graph.mjs` 按外部模块依赖排定加载顺序。
 
-标准构建通过 `scripts/build-web-shell.mjs` 和 `scripts/build-web-clients.mjs` 调用 esbuild，由 `scripts/pack-dsh-web.mjs` 组装到 `dist/app/AIHost/wwwroot`。浏览器模块共用 Web 壳提供的 React 和 Cordis。.NET 宿主直接提供这些静态资源和 MAF 接口，运行期无需 DSH 的 Node 后端。
+标准构建通过 `scripts/build-web-shell.mjs` 和 `scripts/build-web-clients.mjs` 调用 esbuild，由 `scripts/pack-dsh-web.mjs` 组装到 `dist/Runtime/wwwroot`。浏览器模块共用 Web 壳提供的 React 和 Cordis。.NET 宿主直接提供这些静态资源和 MAF 接口，运行期无需 DSH 的 Node 后端。
 
 自行提供 WebView 的宿主可用 `node scripts/build.mjs --web-output <目录>` 单独生成 `<目录>/wwwroot`。它与标准构建共用 DSH 装配流程，按 `--bundle-plugin` 或 `--bundle-manifest` 选取浏览器模块、图标和品牌。输出只含浏览器资源，无需 MCP 构建凭据，也不交付托管宿主、Agent 插件或服务端配置。
 

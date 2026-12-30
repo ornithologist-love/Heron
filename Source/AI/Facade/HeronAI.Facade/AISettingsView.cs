@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Avalonia;
@@ -9,7 +9,7 @@ using Avalonia.Media;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     private static readonly HttpClient SettingsClient = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromMinutes(4) };
@@ -43,7 +43,7 @@ public partial class AISettingsView : Grid
     public bool UseHostTextFonts { get; init; }
     /// <summary>Host product name used in appearance copy. Empty falls back to a generic host label.</summary>
     public string HostDisplayName { get; init; } = "";
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly string _id;
     private readonly Func<string, Task> _openSession;
     protected readonly Func<Task> _notify;
@@ -57,10 +57,10 @@ public partial class AISettingsView : Grid
 
     private readonly Func<Button>? _createRefreshButton;
 
-    public AISettingsView(AIProductRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify)
+    public AISettingsView(AIRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify)
         : this(runtime, id, openSession, notify, null) { }
 
-    public AISettingsView(AIProductRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify,
+    public AISettingsView(AIRuntime runtime, string id, Func<string, Task> openSession, Func<Task> notify,
         Func<Button>? createRefreshButton)
     {
         _runtime = runtime;

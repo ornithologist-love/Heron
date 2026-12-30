@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductView
+public sealed partial class AIView
 {
     private readonly CancellationTokenSource _browserLifetime = new();
     private bool _recreatingBrowser;

@@ -15,7 +15,7 @@ const web = path.join(root, 'packages/dsh-web')
 const args = process.argv.slice(2)
 const options = new Map(), pluginDirectories = []
 for (let i = 0; i < args.length; i += 2) {
-  if (!['--output', '--web-output', '--bundle-plugin', '--bundle-manifest', '--target-platform'].includes(args[i]) || !args[i + 1]) throw Error('Usage: build.mjs [--output <app> | --web-output <directory>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directory>...] [--target-platform win32|darwin|linux]')
+  if (!['--output', '--web-output', '--bundle-plugin', '--bundle-manifest', '--target-platform'].includes(args[i]) || !args[i + 1]) throw Error('Usage: build.mjs [--output <directory> | --web-output <directory>] [--bundle-manifest <composition.json> | --bundle-plugin <plugin directory>...] [--target-platform win32|darwin|linux]')
   if (args[i] === '--bundle-plugin') pluginDirectories.push(args[i + 1])
   else {
     if (options.has(args[i])) throw Error('Duplicate build option: ' + args[i])
@@ -29,8 +29,8 @@ const bundle = pluginBundleInputs(options.get('--bundle-manifest'), pluginDirect
 const bundledPlugins = bundle.directories
 const builtInAgentPlugins = ['linear-connector', 'notion-connector'].map(name => path.join(root, 'packages/agent-plugins', name))
 const mcpBuildInputs = webOnly ? null : readMcpBuildInputs(bundledPlugins, bundle.mcpSecretsFile, bundle.selections)
-const output = path.resolve(options.get('--web-output') ?? options.get('--output') ?? path.join(root, 'dist/app'))
-const host = path.join(output, 'AIHost')
+const output = path.resolve(options.get('--web-output') ?? options.get('--output') ?? path.join(root, 'dist'))
+const host = path.join(output, 'Runtime')
 const cache = path.join(root, '.cache')
 if (process.platform === 'win32') {
   // esbuild transfers large transforms through temporary files. Use the build's
@@ -42,7 +42,7 @@ if (process.platform === 'win32') {
   process.env.TMP = temporary
 }
 const within = (parent, child) => { const relative = path.relative(parent, child); return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)) }
-if ([path.join(root, 'packages'), path.join(root, 'scripts'), path.join(root, 'node_modules'), path.join(cache, 'ui')].some(directory => within(output, directory) || within(directory, output))) throw Error('Build output overlaps product sources or dependencies')
+if ([path.join(root, 'packages'), path.join(root, 'scripts'), path.join(root, 'node_modules'), path.join(cache, 'ui')].some(directory => within(output, directory) || within(directory, output))) throw Error('Build output overlaps module sources or dependencies')
 
 function run(file, argv, cwd = root, allowed = [0], env = process.env) {
   const result = spawnSync(file, argv, { cwd, env, stdio: 'inherit', windowsHide: true })
@@ -66,7 +66,7 @@ async function fingerprint(files) {
 // Their release pipeline verifies the versioned package before reusing it.
 const runtimeInputs = () => payloadInputs(root)
 const component = webOnly || bundledPlugins.length || bundle.agentDirectories.length
-  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [output], 'managed-v2:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
+  ? null : buildReceipt(root, 'AI payload:' + output, runtimeInputs, [host], 'managed-v3:' + (targetPlatform ?? process.platform) + ':' + (process.env.HERON_AI_RUNTIME_VERSION ?? ''))
 if (component?.reusable) process.exit(0)
 await fs.mkdir(cache, { recursive: true })
 const workspace = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
@@ -80,7 +80,7 @@ if (!(await exists(path.join(root, 'node_modules/.modules.yaml'))) || !(await ex
 
 const { packDshWeb } = await import('./pack-dsh-web.mjs')
 
-// Assemble in a fresh directory. Replace only product-owned files after validating the new graph.
+// Assemble in a fresh directory. Replace only module-owned files after validating the new graph.
 const stage = await fs.mkdtemp(path.join(cache, 'managed-'))
 const runtime = stage
 const plugins = []
@@ -221,7 +221,7 @@ async function mirror(source, destination) {
   }
 }
 async function packHost() {
-  const runtimeTitle = brand?.label ?? 'HeronAI'
+  const runtimeTitle = brand?.label ?? 'Heron.AI.MAF'
   if (!/^[\p{L}\p{N} ._-]+$/u.test(runtimeTitle)) throw Error('Invalid runtime product name')
   const hostArgs = (targetPlatform ?? process.platform) === 'win32'
     ? ['--runtime', 'win-x64', '--self-contained', 'true', '-p:UseAppHost=true', '-p:RuntimeProductName=' + runtimeTitle] : []
@@ -229,12 +229,13 @@ async function packHost() {
     hostArgs.push('-p:RuntimeFrameworkVersion=' + process.env.HERON_AI_RUNTIME_VERSION)
   run('dotnet', ['publish', 'Runtime/Heron.AI.csproj', '-c', 'Release', ...hostArgs,
     '--nologo', '-o', runtime])
-  if ((targetPlatform ?? process.platform) === 'win32')
-    await fs.rename(path.join(runtime, 'Heron.AI.MAF.exe'), path.join(runtime, 'HeronAI.exe'))
   await packWeb()
   for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md'])
     await fs.copyFile(path.join(root, file), path.join(stage, file))
-  await json(path.join(stage, 'package.json'), { name: workspace.name, version: workspace.version })
+  const deps = JSON.parse(await fs.readFile(path.join(runtime, 'Heron.AI.MAF.deps.json'), 'utf8'))
+  const version = Object.keys(deps.libraries).find(id => id.startsWith('Heron.AI.MAF/'))?.split('/')[1]
+  if (!version) throw Error('Missing Heron.AI.MAF version in runtime dependency manifest')
+  await json(path.join(stage, 'package.json'), { name: workspace.name, version })
   await fs.copyFile(path.join(root, 'Runtime/Providers/provider-catalog.json'), path.join(runtime, 'provider-catalog.json'))
   for (const directory of new Set([...builtInAgentPlugins, ...bundle.agentDirectories])) await packAgent(directory)
   await json(path.join(runtime, 'plugins.json'), { version: 1, plugins })
@@ -243,15 +244,9 @@ async function packHost() {
   verify(stage)
   await fs.mkdir(output, { recursive: true })
   if (await exists(host)) {
-    if ((await fs.lstat(host)).isSymbolicLink() || !(await exists(path.join(host, 'main.mjs')) ||
-        await exists(path.join(host, 'Heron.AI.MAF.dll')) || await exists(path.join(host, 'maf/Heron.AI.MAF.dll')) || !(await fs.readdir(host)).length))
-      throw Error('Not a product-owned AIHost directory')
-  }
-  const oldNode = path.join(output, 'node')
-  if (await exists(oldNode)) {
-    if ((await fs.lstat(oldNode)).isSymbolicLink() || (await fs.readdir(oldNode)).some(f => !['node.exe', 'node', 'LICENSE'].includes(f)) ||
-        !(await exists(path.join(host, 'main.mjs')))) throw Error('Unexpected Node directory in build output')
-    await fs.rm(oldNode, { recursive: true })
+    if ((await fs.lstat(host)).isSymbolicLink() ||
+        ((await fs.readdir(host)).length && !(await exists(path.join(host, 'Heron.AI.MAF.dll')))))
+      throw Error('Not a module-owned Runtime directory')
   }
   await mirror(stage, host)
   verify(output)
@@ -270,4 +265,4 @@ try {
   await fs.rm(stage, { recursive: true, force: true })
 }
 component?.commit()
-console.log((webOnly ? 'DSH Web ready: ' : 'Heron.AI product ready: ') + output)
+console.log((webOnly ? 'DSH Web ready: ' : 'Heron.AI runtime ready: ') + output)

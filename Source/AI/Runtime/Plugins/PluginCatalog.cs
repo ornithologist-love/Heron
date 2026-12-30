@@ -30,7 +30,7 @@ internal sealed class PluginCatalog
         _enabled = TurnStore.Read<Dictionary<string, bool>>(_file) ?? [];
         _connected = TurnStore.Read<HashSet<string>>(_connectedFile) ?? [];
         var old = TurnStore.Read<JsonElementBox>(Path.Combine(state, "dsh", "profiles", "web", "agent-plugins.json"));
-        var root = AppContext.BaseDirectory;
+        var root = Heron.AI.MAF.Hosting.Root;
         var packages = TurnStore.Read<Manifest>(Path.Combine(root, "plugins.json"));
         if (packages?.Version != 1) throw new InvalidDataException("Missing plugin inventory.");
         var presentations = new List<(Entry Plugin, JsonElement Extension)>();

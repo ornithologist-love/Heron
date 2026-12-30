@@ -5,11 +5,11 @@ namespace HeronAI.Facade;
 /// <summary>Creates native-dock tab bodies without owning the desktop chrome.</summary>
 public sealed class AIDockTabFactory : IDisposable
 {
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly TaskCompletionSource<CoreWebView2Environment>? _browserEnvironment;
     private bool _disposed;
 
-    public AIDockTabFactory(AIProductRuntime runtime)
+    public AIDockTabFactory(AIRuntime runtime)
     {
         _runtime = runtime;
         if (OperatingSystem.IsWindows())

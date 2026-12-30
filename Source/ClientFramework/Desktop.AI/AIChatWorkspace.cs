@@ -12,11 +12,11 @@ namespace Heron.ClientFramework.AI;
 public sealed class AIChatWorkspace : UserControl
 {
     private sealed record WindowPreferences(bool? AIWorkspace = null, bool? OtherFeatures = null);
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly IClientAppPresence _presence;
     private readonly ILogger _logger;
     private readonly IDisposable _faceRegistration;
-    private AIProductView? _sessionPage;
+    private AIView? _sessionPage;
     private readonly AIStartupSplash _loadingPanel;
     private readonly AINativeDock _dock;
     private WebViewLoadingPanel? _sessionLoadingPanel;
@@ -37,14 +37,14 @@ public sealed class AIChatWorkspace : UserControl
     private readonly Func<string> _webStyle;
     private static readonly JsonSerializerOptions PreferenceJson = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true };
 
-    public AIProductView Page { get; }
+    public AIView Page { get; }
     public void ConnectPluginTabs(IClientTabCatalog catalog) => _dock.ConnectPluginTabs(catalog);
     public void ConnectCommitDiff(Func<AICommitDiffInput, Control> factory) => _dock.ConnectCommitDiff(factory);
     public event Action? WindowStateChanged;
     public bool IsSideWindowOpen => _presence.IsAIChatOpen;
     public string WindowStatus => string.Join("\n", new[] { _status, _preferenceError }.Where(s => !string.IsNullOrEmpty(s)));
 
-    public AIChatWorkspace(AIProductRuntime runtime, IClientAppPresence presence, ILogger logger,
+    public AIChatWorkspace(AIRuntime runtime, IClientAppPresence presence, ILogger logger,
         string stateRoot, Func<string> webStyle, string title = "AI", Avalonia.Media.IImage? logo = null)
     {
         PreferenceFile = Path.Combine(stateRoot, "AIChat", "window-mode.json");
@@ -53,7 +53,7 @@ public sealed class AIChatWorkspace : UserControl
         _runtime = runtime;
         _presence = presence;
         _logger = logger;
-        Page = new AIProductView(runtime, "dock", manageBrowserVisibility: false);
+        Page = new AIView(runtime, "dock", manageBrowserVisibility: false);
         _dock = new AINativeDock(runtime, Page, _loadingPanel, logger);
         _ = Page.ApplyDesktopFontStyleAsync(_webStyle());
         Page.PresentationReady += OnPageReady;
@@ -71,7 +71,7 @@ public sealed class AIChatWorkspace : UserControl
         Content = _dock;
     }
 
-    private Control WrapLoading(AIProductView page, WebViewLoadingPanel panel, bool session)
+    private Control WrapLoading(AIView page, WebViewLoadingPanel panel, bool session)
     {
         panel.RevealRequested += () =>
         {
@@ -104,7 +104,7 @@ public sealed class AIChatWorkspace : UserControl
     private Control CreateChatPanel()
     {
         if (_panel != null) return _panel;
-        _sessionPage = new AIProductView(_runtime, "session", manageBrowserVisibility: false);
+        _sessionPage = new AIView(_runtime, "session", manageBrowserVisibility: false);
         _ = _sessionPage.ApplyDesktopFontStyleAsync(_webStyle());
         _sessionLoadingPanel = new WebViewLoadingPanel();
         _panel = WrapLoading(_sessionPage, _sessionLoadingPanel, session: true);
@@ -283,9 +283,9 @@ public sealed class AIChatWorkspace : UserControl
         return await (first == main ? side : main) || _stopping;
     }
 
-    private static async Task<bool> IsShowingAsync(AIProductView page, string sessionId, CancellationToken token)
+    private static async Task<bool> IsShowingAsync(AIView page, string sessionId, CancellationToken token)
     {
-        static bool ViewIsActive(AIProductView view) => view.IsReady && view.Browser.IsEffectivelyVisible &&
+        static bool ViewIsActive(AIView view) => view.IsReady && view.Browser.IsEffectivelyVisible &&
             TopLevel.GetTopLevel(view) is Window { IsActive: true, IsVisible: true, WindowState: not WindowState.Minimized };
 
         if (!ViewIsActive(page)) return false;

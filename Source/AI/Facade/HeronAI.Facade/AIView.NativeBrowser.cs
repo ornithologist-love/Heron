@@ -9,7 +9,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductView
+public sealed partial class AIView
 {
     private readonly Grid _browserSurface = new();
     private readonly Canvas _nativeBrowserLayer = new() { IsHitTestVisible = false };
@@ -24,7 +24,7 @@ public sealed partial class AIProductView
         var origin = uri.GetLeftPart(UriPartial.Authority);
         if (_nativeBrowserOrigin?.AbsoluteUri == origin + "/" && _nativeBrowserScriptId != null) return;
         if (_nativeBrowserScriptId != null) browser.RemoveScriptToExecuteOnDocumentCreated(_nativeBrowserScriptId);
-        using var stream = typeof(AIProductView).Assembly.GetManifestResourceStream("HeronAI.NativeBrowserBridge.js")!;
+        using var stream = typeof(AIView).Assembly.GetManifestResourceStream("HeronAI.NativeBrowserBridge.js")!;
         using var reader = new StreamReader(stream);
         var script = reader.ReadToEnd();
         _nativeBrowserScriptId = await browser.AddScriptToExecuteOnDocumentCreatedAsync(script.TrimEnd() +

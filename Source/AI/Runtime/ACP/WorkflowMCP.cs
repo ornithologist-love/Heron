@@ -8,7 +8,8 @@ internal sealed class WorkflowMCP : IAsyncDisposable
     private readonly CancellationTokenSource _stop;
     private readonly Task _server;
     private readonly string _name = "heron-" + Guid.NewGuid().ToString("N");
-    private static string Command => Environment.ProcessPath!;
+    private static string Command => Heron.AI.MAF.Hosting.Options is null ? Environment.ProcessPath! :
+        Heron.AI.MAF.Hosting.Setting("relay") ?? "dotnet";
     private string[] Args => Path.GetFileNameWithoutExtension(Command).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
         ? [typeof(WorkflowMCP).Assembly.Location, "--workflow-mcp", _name] : ["--workflow-mcp", _name];
     private readonly string _serverName;

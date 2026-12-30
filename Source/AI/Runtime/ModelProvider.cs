@@ -42,7 +42,7 @@ internal sealed record ModelProvider(string ID, Uri Endpoint, string API, string
     public static async Task<JsonDocument> DirectoryAsync(string? source, CancellationToken token)
     {
         source ??= Environment.GetEnvironmentVariable("HERON_MAF_PROVIDER_CATALOG");
-        var bundled = Path.Combine(AppContext.BaseDirectory, "provider-catalog.json");
+        var bundled = Path.Combine(Heron.AI.MAF.Hosting.Root, "provider-catalog.json");
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1024 * 1024

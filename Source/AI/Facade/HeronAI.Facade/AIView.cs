@@ -13,10 +13,10 @@ using Microsoft.Web.WebView2.Core;
 namespace HeronAI.Facade;
 
 /// <summary>A host-neutral WebView over HeronAI. Multiple views share one runtime and session state.</summary>
-public sealed partial class AIProductView : UserControl
+public sealed partial class AIView : UserControl
 {
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly NativeWebView _browser = new() { IsVisible = false };
     private readonly bool _manageBrowserVisibility;
     private readonly Stopwatch _startupClock = new();
@@ -50,7 +50,7 @@ public sealed partial class AIProductView : UserControl
     private bool _initialZoomApplied;
     private TaskCompletionSource<CoreWebView2?> _windowsBrowserReady = NewWindowsBrowserReady();
 
-    public AIProductView(AIProductRuntime runtime, string? view = null, bool manageBrowserVisibility = true)
+    public AIView(AIRuntime runtime, string? view = null, bool manageBrowserVisibility = true)
     {
         _runtime = runtime;
         _runtime.WorkspacesChanged += OnWorkspacesChanged;

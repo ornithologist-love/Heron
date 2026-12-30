@@ -45,7 +45,7 @@ test('a plain entry keeps the whole package', () => {
   finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 
-// Anchor: Docs/guides/release.md
+// Anchor: Docs/guides/build.md
 test('the target platform filters entries before reading plugin inputs', () => {
   const { root, plugin, write } = fixture()
   try {

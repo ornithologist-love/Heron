@@ -15,7 +15,7 @@ internal static class PluginCommand
         --agent-plugin enable|disable|remove <id> [--state-dir <path>]
         --agent-plugin export <id>|--directory <folder> --output <file.zip> [--state-dir <path>] [--format standard]
         """;
-    private static readonly string BuiltIns = Path.Combine(AppContext.BaseDirectory, "plugins");
+    private static readonly string BuiltIns = Path.Combine(Heron.AI.MAF.Hosting.Root, "plugins");
     private static readonly Regex InvalidPart = new(
         @"[<>:""\\|?*\x00-\x1f\x7f\ufffd]|[. ]\z|\A(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|\z)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -61,7 +61,7 @@ internal static class PluginCommand
         var state = Path.Combine(stateDir, "maf");
         var users = Path.Combine(state, "agent-plugins");
         var settings = Path.Combine(state, "plugins.json");
-        var catalog = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "plugins.json")));
+        var catalog = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(Heron.AI.MAF.Hosting.Root, "plugins.json")));
         var names = catalog.GetProperty("plugins").EnumerateArray().ToDictionary(
             entry => entry.GetProperty("name").GetString()!, entry => entry.GetProperty("kind").GetString() == "agent",
             StringComparer.OrdinalIgnoreCase);

@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-// AIHost retains provider credentials, attachment handles and adapter-specific replay state.
+// Runtime retains provider credentials, attachment handles and adapter-specific replay state.
 internal sealed class ModelClient(Bridge bridge, string model, bool manager) : IChatClient
 {
     private readonly string _scope = Guid.NewGuid().ToString("N");

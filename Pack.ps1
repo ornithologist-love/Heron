@@ -47,7 +47,7 @@ $hostApi = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Source/Client.Hos
 if ($hostApi -notmatch '\A(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?\z') { throw "Invalid publishing host_api: $hostApi" }
 $hostMajor = [int]$Matches[1]
 if ($hostMajor -lt $baselineMajor) { throw "host_api $hostApi predates the contract baseline major $baselineMajor." }
-# AI ships through its own build. Prune it before recursion to avoid scanning its pnpm workspace.
+# Desktop.AI includes the Facade. The runtime assets are built by the consuming host, not NuGet.
 $sourceRoot = Join-Path $PSScriptRoot 'Source'
 $projects = @(
     Get-ChildItem -LiteralPath $sourceRoot -Filter '*.csproj' -File
@@ -95,8 +95,7 @@ if ($List) {
     [pscustomobject]$plan | ConvertTo-Json -Depth 4
     return
 }
-# The product and the separately built AI workspace share this repository.
-$dirty = & git -C $PSScriptRoot status --porcelain -- . ':(exclude)Source/AI'
+$dirty = & git -C $PSScriptRoot status --porcelain -- .
 if ($LASTEXITCODE -ne 0) {
     throw 'Failed to inspect Heron git working tree.'
 }

@@ -15,7 +15,7 @@ namespace HeronAI.Facade;
 
 public sealed partial class AIQuotaFooter : StackPanel
 {
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly IImage? _brand;
     private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
     private readonly Border _frame = new() { Width = 392, BorderBrush = Divider,
@@ -47,7 +47,7 @@ public sealed partial class AIQuotaFooter : StackPanel
         ["codex"] = AIToolIcons.Codex, ["cursor"] = AIToolIcons.Cursor, ["agy"] = AIToolIcons.AGY
     };
 
-    public AIQuotaFooter(AIProductRuntime runtime, IImage? brand = null)
+    public AIQuotaFooter(AIRuntime runtime, IImage? brand = null)
     {
         _runtime = runtime;
         try

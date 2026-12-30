@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [Runtime, Runtime/Web/HistoryImport.cs, packages/dsh-web, packages/agent-plugins, scripts/build.mjs, scripts/build-receipt.mjs, scripts/payload-inputs.mjs, node-runtime.json]
+covers: [Runtime, Runtime/Web/HistoryImport.cs, packages/dsh-web, packages/agent-plugins, scripts/build.mjs, scripts/build-receipt.mjs, scripts/payload-inputs.mjs]
 ---
 
 # Heron.AI 架构
@@ -18,15 +18,15 @@ Heron.AI.MAF --web（ASP.NET Core 11）
    └─ MAF 工具和审批、MCP .NET SDK、Microsoft.Mxc.Sdk
 ```
 
-[DSH Web](dsh-customization.md) 从 `AIHost/wwwroot` 加载，页面桥接将会话、工作区、设置和审批接入 .NET 服务。刷新页面只重新订阅事件，模型、会话、凭据和工具仍由同一进程持有。
+[DSH Web](dsh-customization.md) 从 `Runtime/wwwroot` 加载，页面桥接将会话、工作区、设置和审批接入 .NET 服务。刷新页面只重新订阅事件，模型、会话、凭据和工具仍由同一进程持有。
 
 ## 2. 启动与插件组合
 
 Web 服务使用动态端口时，直接保留 Kestrel 已绑定且可供浏览器访问的回环套接字，避开特权端口与 [Fetch 禁用端口](https://fetch.spec.whatwg.org/#port-blocking)。显式指定的监听端口保持不变。
 
-Windows x64 包自带 .NET 和 ASP.NET Core 11。Facade 和自动化宿主运行 `AIHost/HeronAI.exe`，也可用 `dotnet AIHost/Heron.AI.MAF.dll`。Web 服务独占状态目录写锁，使用独立的浏览器令牌和宿主传入的工作区控制令牌，按[就绪协议](HOST-INTEGRATION.md#h3-就绪协议)报告地址与能力。
+Windows x64 包自带 .NET 和 ASP.NET Core 11。Facade 默认启动 `Runtime/Heron.AI.MAF.exe`（消费方可覆盖可执行文件名），也可用 `dotnet Runtime/Heron.AI.MAF.dll`。Web 服务独占状态目录写锁，使用独立的浏览器令牌和宿主传入的工作区控制令牌，按[就绪协议](HOST-INTEGRATION.md#h3-就绪协议)报告地址与能力。
 
-同一程序按参数提供 Web、无头推理、ACP、自动化和插件管理。[运行时项目](../../Runtime/Heron.AI.csproj)直接引用同仓的 Heron.Pregel。[构建脚本](../../scripts/build.mjs) 将[随包清单与组件](extensions.md#发行方内容)写入 `<输出目录>/AIHost/`。启动时按清单、个人安装目录和启停选择生成工具与技能目录。
+同一程序按参数提供 Web、无头推理、ACP、自动化和插件管理。[运行时项目](../../Runtime/Heron.AI.csproj)直接引用同仓的 Heron.Pregel。[构建脚本](../../scripts/build.mjs) 将[随包清单与组件](extensions.md#发行方内容)写入 `<输出目录>/Runtime/`。启动时按清单、个人安装目录和启停选择生成工具与技能目录。
 
 ## 3. 回合执行与恢复
 
@@ -176,7 +176,7 @@ Web 中 `/compact` 和上下文用量面板发起的是同一个手动压缩命�
 
 ### 独立无头回合
 
-`npm run --silent maf -- <OpenAI 兼容服务根地址> <模型名> [状态目录 [会话 ID [回合 ID]]]` 启动同一个 .NET 程序的 `--headless` 入口。提示文本从标准输入读取至 EOF，回复流写标准输出，调度事件及运行 ID 写标准错误。可直接用 `dotnet dist/app/AIHost/Heron.AI.MAF.dll --headless` 加相同参数，不需要 Node、DSH 或浏览器进程。
+`npm run --silent maf -- <OpenAI 兼容服务根地址> <模型名> [状态目录 [会话 ID [回合 ID]]]` 启动同一个 .NET 程序的 `--headless` 入口。提示文本从标准输入读取至 EOF，回复流写标准输出，调度事件及运行 ID 写标准错误。可直接用 `dotnet dist/Runtime/Heron.AI.MAF.dll --headless` 加相同参数，不需要 Node、DSH 或浏览器进程。
 
 一次调用处理一个回合。省略的 ID 随机生成，固定会话 ID 可续聊。[Headless.ParseAsync](../../Runtime/Headless.cs) 支持以下选择。
 
@@ -202,7 +202,7 @@ Web 中 `/compact` 和上下文用量面板发起的是同一个手动压缩命�
 
 多服务工具名为 `mcp__服务名__工具名`。收到 `notifications/tools/list_changed` 时标记目录失效，在下次推理前刷新模型可见工具和 MAF 调用表。失效版本不能继续执行，新工具仍需逐次审批。Web、ACP 服务端和自动化共用 .NET MCP Host。
 
-OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置路径后执行 `dotnet dist/app/AIHost/Heron.AI.MAF.dll --mcp-login <服务名>`，按 MCP SDK 提示完成回调。独立令牌用 Data Protection 保护，由 SDK 处理刷新。运行时不改写宿主配置，也不使用宿主管理的刷新令牌。
+OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置路径后执行 `dotnet dist/Runtime/Heron.AI.MAF.dll --mcp-login <服务名>`，按 MCP SDK 提示完成回调。独立令牌用 Data Protection 保护，由 SDK 处理刷新。运行时不改写宿主配置，也不使用宿主管理的刷新令牌。
 
 ### MXC 进程隔离
 
@@ -227,7 +227,7 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 
 ### 历史导入
 
-[HistoryImport](../../Runtime/Web/HistoryImport.cs) 从旧记录读取用户和助手消息、可校验的附件及工作区归属，忽略旧工具、系统指令和审批。可用 `dotnet dist/app/AIHost/Heron.AI.MAF.dll --migrate-history --dry-run --state-dir <目录>` 预览匹配、缺失附件和导入失败统计，不写入会话。
+[HistoryImport](../../Runtime/Web/HistoryImport.cs) 从旧记录读取用户和助手消息、可校验的附件及工作区归属，忽略旧工具、系统指令和审批。可用 `dotnet dist/Runtime/Heron.AI.MAF.dll --migrate-history --dry-run --state-dir <目录>` 预览匹配、缺失附件和导入失败统计，不写入会话。
 
 桌面按 DSH 工作区索引和全局置顶恢复历史。索引未收录的记录仅在有用户交互标记且属于主会话时进入临时会话，自动化和子会话不随之导入。临时会话使用默认工作区，不按旧记录里的工作目录授予文件访问权。查看历史不依赖模型或宿主项目就绪，续聊时再校验所选模型。
 
@@ -245,7 +245,7 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 
 ## 5. 工作台与宿主
 
-内置页面、服务和协议实现见[模块地图](module-map.md)。宿主通过 [Facade](HOST-INTEGRATION.md) 管理进程、WebView 和[工作区候选](HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)。[可选扩展](extensions.md)提供业务能力和[远程接入](../guides/phone-remote-access.md)，移除宿主适配器和业务包后公共应用仍可独立运行。
+内置页面、服务和协议实现见[模块地图](module-map.md)。宿主通过 [Facade](HOST-INTEGRATION.md) 管理独立运行时进程、WebView 和[工作区候选](HOST-INTEGRATION.md#h51-宿主控制接口预设工作区)。[可选扩展](extensions.md)提供业务能力和[远程接入](../guides/phone-remote-access.md)。具体宿主管理运行时生命周期和产品交付。
 
 本机文件树通过已认证的 WebSocket 订阅当前工作区可见目录。C# 合并变更通知，客户端重读受影响的目录。Docking 隐藏时取消订阅，监听不可用时沿用批量轮询。
 
@@ -259,6 +259,6 @@ OAuth 可复用 MCP Manager 的有效访问令牌。独立登录在设置配置�
 
 HTML 默认使用禁用脚本的静态预览。用户可对当前页签里已读到的文件内容显式开启交互；切换文件、重新读取内容或返回静态模式会撤销本次授权。授权不写入全局设置。交互预览通过独立的沙箱响应运行脚本，保持不透明来源，不提供宿主 API；该响应允许在同站工作台中嵌入，但不会放宽工作台本身的脚本策略。
 
-## 6. 构建与发行
+## 6. 构建与组装
 
-构建先组装 .NET 发布目录、Web 静态资源和插件清单，校验后再同步到目标目录。构建回执记录输入和产物的内容摘要，只有两者匹配才能复用。外部插件须显式选择，缺少声明的内容时构建失败。见[本地开发](../../DEVELOPMENT.md)和[发布流程](../guides/release.md)。
+构建先组装 .NET 发布目录、Web 静态资源和插件清单，校验后再同步到目标目录。构建回执记录输入和产物的内容摘要，只有两者匹配才能复用。外部插件须显式选择，缺少声明的内容时构建失败。见[本地开发](../../DEVELOPMENT.md)和[构建流程](../guides/build.md)。

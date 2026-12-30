@@ -3,7 +3,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>Heron.AI.MAF</AssemblyName>
     <UseAppHost>false</UseAppHost>
-    <RuntimeProductName Condition="'$(RuntimeProductName)' == ''">HeronAI</RuntimeProductName>
+    <RuntimeProductName Condition="'$(RuntimeProductName)' == ''">Heron.AI.MAF</RuntimeProductName>
     <AssemblyTitle>$(RuntimeProductName)</AssemblyTitle>
     <Product>$(RuntimeProductName)</Product>
   </PropertyGroup>

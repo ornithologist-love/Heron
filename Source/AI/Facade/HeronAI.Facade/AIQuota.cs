@@ -36,7 +36,7 @@ internal sealed record QuotaMetric(string Label, double? UsedPercent, double Use
     }
 }
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     private static readonly HttpClient QuotaClient = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(45) };

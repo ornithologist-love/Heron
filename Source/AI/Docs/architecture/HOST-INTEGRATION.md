@@ -1,22 +1,22 @@
 ---
 type: architecture
 covers: [Facade/HeronAI.Facade/**, Runtime/Web/**, Runtime/ACP/**, Runtime/AGUI/**, packages/dsh-web/bridge/**]
-external: [AIHost/, Resources/, Web/]
+external: [Runtime/, Resources/, Web/]
 ---
 
 # Heron.AI 宿主接入契约
 
 ## H1 基本模型
 
-宿主启动 AIHost、校验就绪回执、加载页面并管理进程。Web 会话、模型、授权和工具由 .NET 服务持有。浏览器通过[页面桥接](extensions.md#随包页面和宿主服务)访问服务。原生自动化走[独立进程接口](#h9-原生自动化进程接口)。
+桌面宿主通过 `AIRuntime` 启动独立运行时进程、校验就绪回执并加载页面。消息通过 stdout/stdin 协议传递，进程停止和重启由宿主负责。Web 会话、模型、授权和工具由 .NET 服务持有。浏览器通过[页面桥接](extensions.md#随包页面和宿主服务)访问服务。原生自动化走[独立进程接口](#h9-原生自动化进程接口)。
 
 ## H2 启动参数
 
 ```text
-dotnet <app>/AIHost/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
+dotnet <output>/Runtime/Heron.AI.MAF.dll --web --state-dir <data> --ready-file <ready.json>
 ```
 
-Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 和 ASP.NET Core 11。产品组装时可通过 `AIProductOptions.WindowsRuntimeExecutable` 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIProductOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 11 与 ASP.NET Core 11。工作目录是产品根目录，用户数据放在运行包之外。
+Windows x64 包默认由 Facade 直接启动 `Runtime/Heron.AI.MAF.exe`，附带 .NET 和 ASP.NET Core 11。产品组装时可通过 `AIRuntimeOptions.WindowsRuntimeExecutable` 覆盖启动文件名，托管程序集名称保持不变。其他平台或显式配置 `AIRuntimeOptions.DotnetExecutable` 时，按上面的命令使用系统 .NET 11 与 ASP.NET Core 11。无头常驻服务可通过 `RuntimeHost` 或 `dotnet <app>/Runtime/Heron.AI.MAF.dll --headless serve` 运行，关闭标准输入不影响服务；上面的 `--web` 入口仍随标准输入关闭而停止。
 
 ### H2.1 参数白名单（严格）
 
@@ -67,14 +67,14 @@ Windows x64 包默认由 Facade 直接启动 `AIHost/HeronAI.exe`，附带 .NET 
 
 ### H3.2 宿主的校验义务
 
-[AIProductRuntime](../../Facade/HeronAI.Facade/AIProductRuntime.cs) 要求 `port` 在 1–65535 内，`url` 为绝对 HTTP 地址、端口相同、无用户信息，主机为 `127.0.0.1`、`localhost` 或 IPv6 回环地址。任一校验失败即终止启动。Facade 等待进程就绪最多 30 秒，视图等待呈现就绪最多 45 秒。
+[AIRuntime](../../Facade/HeronAI.Facade/AIRuntime.cs) 要求 `port` 在 1–65535 内，`url` 为绝对 HTTP 地址、端口相同、无用户信息，主机为 `127.0.0.1`、`localhost` 或 IPv6 回环地址。任一校验失败即终止启动。Facade 等待进程就绪最多 30 秒，视图等待呈现就绪最多 45 秒。
 
 ### 桌面插件工具
 
 Web 服务开启桌面桥接需要宿主控制令牌，并关闭独占网关模式。[Bridge](../../Runtime/Bridge.cs) 在 stdout 发送 `{ kind, id, data }` 请求，宿主通过 stdin 按整数 `id` 返回结果。`done` 表示结束，`error` 表示失败。
 
-- `desktopTools` 通过 `AIProductOptions.DesktopTools` 获取工具和调用回调。交互主 Agent 每轮按角色过滤，默认通过 `tool_search` 发现，`AlwaysVisible` 工具直接可见。[获准的远程回合](#远程交互权限)还需插件声明 `AllowRemote`。工具在目标桌面执行，沿用工作区、实例和写入审批。定时任务与子 Agent 无权调用远程桌面工具。
-- `desktopAutomation` 通过 `AIProductOptions.DesktopAutomation` 显式启用。[AIChatTemplate](../../../ClientFramework/Desktop.AI/AIChatTemplate.cs) 将请求交给宿主的 Pregel 自动化实例，处理会话归档事件并暂停关联计划。
+- `desktopTools` 通过 `AIRuntimeOptions.DesktopTools` 获取工具和调用回调。交互主 Agent 每轮按角色过滤，默认通过 `tool_search` 发现，`AlwaysVisible` 工具直接可见。[获准的远程回合](#远程交互权限)还需插件声明 `AllowRemote`。工具在目标桌面执行，沿用工作区、实例和写入审批。定时任务与子 Agent 无权调用远程桌面工具。
+- `desktopAutomation` 通过 `AIRuntimeOptions.DesktopAutomation` 显式启用。[AIChatTemplate](../../../ClientFramework/Desktop.AI/AIChatTemplate.cs) 将请求交给宿主的 Pregel 自动化实例，处理会话归档事件并暂停关联计划。
 
 ### H3.3 外部浏览器与授权窗口
 
@@ -84,11 +84,11 @@ MCP OAuth 可由本机连接器页面发起，也可运行 `--mcp-login <服务�
 
 ### H3.4 后台 WebView 内存
 
-主视图与独立会话窗在窗口隐藏或最小化时将 WebView2 内存目标设为 `Low`，恢复可见时改回 `Normal`。页签切换只更新布局，后台页面保留导航、草稿与附件。诊断面板可手动重建 WebView，先捕获视图快照，再恢复并报告就绪，AI 进程保持运行。
+主视图与独立会话窗在窗口隐藏或最小化时将 WebView2 内存目标设为 `Low`，恢复可见时改回 `Normal`。页签切换只更新布局，后台页面保留导航、草稿与附件。诊断面板可手动重建 WebView，先捕获视图快照，再恢复并报告就绪，宿主内的 AI 运行时保持运行。
 
 ## H4 退出协议
 
-宿主保留 stdin，正常退出时关闭它。Web 服务收到 EOF 后等待历史导入、停止会话并保存状态。`AIProductRuntime.StopAsync` 等待 10 秒，超时才结束进程树。并行实例分别独占自己的 `stateDir`。
+宿主保留 stdin，正常退出时关闭它。Web 服务收到 EOF 后等待历史导入、停止会话并保存状态。`AIRuntime.StopAsync` 等待 10 秒，超时才结束进程树。并行实例分别独占自己的 `stateDir`。
 
 ## H5 页面桥接
 
@@ -134,7 +134,7 @@ type Candidate = {
 
 `--host-theme light|dark` 决定首屏主题。之后 Facade 发送 `heron-ai-theme:light|dark`，页面按宿主消息更新。用户手选主题在当前浏览器会话内优先。
 
-嵌入式宿主可用 `SharedDesktopFontDirectory` 提供随应用发布的桌面字体，并用 `ApplyDesktopFontStyleAsync` 同步本地视图的正文设置。MAF 仅对直连回环的桌面会话提供固定字体文件；不会为独立运行时启用，也不会读取请求指定的任意文件。
+嵌入式宿主可用 `SharedDesktopFontDirectory` 提供随应用发布的桌面字体，并用 `ApplyDesktopFontStyleAsync` 同步本地视图的正文设置。MAF 仅对直连回环的桌面会话提供固定字体文件；无头模式不启用，也不会读取请求指定的任意文件。
 
 ### 原生会话归档选择器
 
@@ -156,7 +156,7 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
-桌面 `AIChatWorkspace` 与 `Heron.App` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
+桌面 `AIChatWorkspace` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
 
 关闭「对话」标签后，原生 Dock 保留隐藏的会话页面供工作区侧栏使用。新建、打开会话或查看子任务对话时，Dock 会重新显示并选中「对话」。宿主在当前 WebView 导航完成且页面报告就绪后才发送会话命令。
 
@@ -188,7 +188,7 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ## H6.1 开发入口
 
-[本地预览](../../DEVELOPMENT.md)默认使用已构建的静态页面。桌面 [Facade](../../Facade/HeronAI.Facade/AIProductRuntime.Development.cs) 在 Debug 宿主中自动请求 HMR，其他构建读取 `<stateDir>/development.json` 的 `pluginHmr`，修改后重启 AI 生效。
+[本地预览](../../DEVELOPMENT.md)默认使用已构建的静态页面。桌面 [Facade](../../Facade/HeronAI.Facade/AIRuntime.Development.cs) 在 Debug 宿主中自动请求 HMR，其他构建读取 `<stateDir>/development.json` 的 `pluginHmr`，修改后重启 AI 生效。
 
 `--development-hmr true` 只请求启动监听。[DevelopmentHmr](../../Runtime/Web/DevelopmentHmr.cs) 还要求 `HERON_AI_HMR_ROOT` 为包含 `scripts/watch-web.mjs` 的绝对源码目录，并能启动 Node。`ready.hmr` 表示就绪时监听器是否运行。它只更新 Web 模块，修改 .NET 服务后仍须构建并重启。
 
@@ -216,11 +216,11 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ## H7.1 原生宿主
 
-原生编辑器使用[标准 AI 运行包](../guides/release.md)。接入方用匹配版本的 SDK 和编辑器工具链编译适配器，明确提供宿主身份、工作区和主题。在编辑器中核对实际加载的目录与版本，再验证工作区、主题、会话打开和正常退出。
+原生编辑器使用[标准 AI 运行包](../guides/build.md)。接入方用匹配版本的 SDK 和编辑器工具链编译适配器，明确提供宿主身份、工作区和主题。在编辑器中核对实际加载的目录与版本，再验证工作区、主题、会话打开和正常退出。
 
 ## H8 宿主实现检查清单
 
-- [ ] 在目标宿主确认实际加载的 `AIHost`、产品根目录、宿主身份与版型。依赖系统运行时的构建需确认 .NET 和 ASP.NET Core 11。
+- [ ] 在目标宿主确认实际加载的 `Runtime`、产品根目录、宿主身份与版型。依赖系统运行时的构建需确认 .NET 和 ASP.NET Core 11。
 - [ ] 按 H3 校验 `ready` 后直接加载 `url`。每次启动需要工作区控制的实例时生成新 `--token`，按 H5.1 更新工作区。
 - [ ] 多窗口共用进程，各自保留草稿，手选主题优先。关闭 stdin 后进程正常退出。
 - [ ] 状态数据独立于发布包，日志排除认证地址、令牌、凭据和对话内容。

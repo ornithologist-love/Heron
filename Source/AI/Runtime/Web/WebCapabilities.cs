@@ -254,7 +254,7 @@ internal static class WebCapabilities
             expected.Count != 1 || string.IsNullOrEmpty(expected[0])) throw new InvalidOperationException();
 
         var completion = new TaskCompletionSource<AuthorizationResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { ContentRootPath = Heron.AI.MAF.Hosting.Root });
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(server =>
         {

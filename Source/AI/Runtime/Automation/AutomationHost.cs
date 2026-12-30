@@ -191,7 +191,7 @@ internal static class AutomationHost
             agent = new(settings, channel.Channel, channel.Models, access, skills, servers, tools != null, synthesis, instructions, gatewayConnection);
         }
         using var connection = gatewayConnection;
-        request["hostRoot"] = Path.GetFullPath("..", AppContext.BaseDirectory);
+        request["hostRoot"] = Path.GetFullPath("..", Heron.AI.MAF.Hosting.Root);
         request["hostEdition"] = edition;
         request["workspace"] = workspace;
         request["runDirectory"] = run;

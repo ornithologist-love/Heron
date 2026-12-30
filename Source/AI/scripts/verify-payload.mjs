@@ -1,8 +1,8 @@
-// The desktop and CLI both launch the same .NET application.
+// Validate the runtime before the consuming host assembles its package.
 import fs from 'node:fs'
 import path from 'node:path'
 const root = path.resolve(process.argv[2])
-const host = fs.existsSync(path.join(root, 'AIHost')) ? path.join(root, 'AIHost') : root
+const host = fs.existsSync(path.join(root, 'Runtime')) ? path.join(root, 'Runtime') : root
 if (host !== root && fs.existsSync(path.join(root, 'node'))) throw Error('Unexpected Node runtime')
 for (const name of ['main.mjs', 'dsh', 'heron-ai', 'node_modules', 'maf'])
   if (fs.existsSync(path.join(host, name))) throw Error('Legacy runtime in payload: ' + name)
@@ -16,7 +16,7 @@ for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'package.json', 'wwwroo
   'Heron.Pregel.dll', 'Microsoft.Agents.AI.Harness.dll', 'provider-catalog.json'])
   requireFile(file)
 if ((process.argv[3] ?? process.platform) === 'win32')
-  for (const asset of ['HeronAI.exe', 'hostfxr.dll', 'coreclr.dll', 'hostpolicy.dll', 'Microsoft.AspNetCore.dll'])
+  for (const asset of ['Heron.AI.MAF.exe', 'hostfxr.dll', 'coreclr.dll', 'hostpolicy.dll', 'Microsoft.AspNetCore.dll'])
     requireFile(asset)
 const html = fs.readFileSync(path.join(host, 'wwwroot/index.html'), 'utf8')
 const webFile = name => requireFile('wwwroot/' + name)

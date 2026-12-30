@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     public Task<JsonNode> DockGitAsync(string method, object args, CancellationToken token = default)
     {

@@ -1,9 +1,10 @@
 # Heron
 
-Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 11 可复用基础框架，并配套独立的 Go 多租户自动化控制服务。同仓的 [Heron.AI](Source/AI/README.md) 提供本地 AI 运行时、Web 工作台和独立桌面应用，按[开发指南](Source/AI/DEVELOPMENT.md)单独构建。
+Heron 是面向 Avalonia 桌面应用与持久化工程自动化的 .NET 11 可复用基础框架，并配套独立的 Go 多租户自动化控制服务。
 
 ## 模块与架构文档导航
 
+- **[Heron.AI](Source/AI/README.md)** 提供模型接入、会话、工具调用、Web 工作台与无头运行能力，由消费方宿主按需组合。
 - **[Heron.Core](Docs/core.md)**：零外部依赖的纯 BCL 基础库（有界双流子进程执行、受控进程登记、模块化 JSON 配置、安全路径与通配匹配）。
 - **[ClientControls 与控件 Gallery](Docs/client-controls.md)**：通用 Avalonia 控件库、明暗双主题语义 Token、窗口外壳组件，以及支持独立运行或作为插件挂载的控件工作台（含纯内存自动化 Mock）。
 - **[ClientFramework 插件模型与桌面宿主](Docs/client-framework.md)**：版型（Edition）原子装配、ALC 隔离加载、`host_api` 主次版本兼容、激活失败回滚、`ShellWindow` 主窗口外壳、原生 WebView 可见性门控与桌面基础设施。

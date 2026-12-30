@@ -7,7 +7,7 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 
 # 框架打包与交付流程
 
-从 Heron 仓根运行 [Pack.ps1](../Pack.ps1)。默认将 NuGet 包和 Go 服务端归档交付到工作区 `Publish/Heron`。脚本不修改消费方引用。公共 AI 运行包和独立桌面应用走[单独构建流程](../Source/AI/DEVELOPMENT.md)。
+从 Heron 仓根运行 [Pack.ps1](../Pack.ps1)。默认将 NuGet 包和 Go 服务端归档交付到工作区 `Publish/Heron`。脚本不修改消费方引用。Desktop.AI 包携带 Facade。宿主按[模块构建指南](../Source/AI/DEVELOPMENT.md)组装 Runtime 与 Web 资源，随自身版本交付。
 
 <a id="build-and-deliver"></a>
 
@@ -21,7 +21,7 @@ covers: [Version.props, Directory.Build.props, Directory.Build.targets, Director
 | 单独交付 | `-NuGetOnly` 只处理 .NET，`-ServerOnly` 只处理 Go。两者互斥，后者也不能与 `-ValidateOnly` 同用 |
 | 同步包源 | `-Feed <目录>` 额外复制 `FeedPackageIds` 中的消费库。独立工具包 `Heron.Pregel.Cli` 只进完整输出。相对目录按 Heron 仓根解析 |
 
-正式 .NET 打包检查除 `Source/AI` 外的 Heron 工作树。Go 打包只检查服务源码、打包脚本、版本、许可证与 Go 工作区文件。相应输入有未提交变更时，正式打包会停止。
+正式 .NET 打包检查整个 Heron 工作树，包括 AI 模块。Go 打包只检查服务源码、打包脚本、版本、许可证与 Go 工作区文件。相应输入有未提交变更时，正式打包会停止。
 
 项目在正常的 `bin` / `obj` 下编译，归档先暂存。每个目标目录分别用 `.heron-pack.lock` 互斥。NuGet 先检查整批同名包，再逐个复制并复核 SHA-256。同版本只允许复用相同字节。输出目录、附加包源和 Go 归档各自完成交付，后一步失败时前面已写入的文件保留。
 

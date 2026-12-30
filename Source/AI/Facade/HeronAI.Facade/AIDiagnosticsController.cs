@@ -5,10 +5,10 @@ using Avalonia.Threading;
 
 namespace HeronAI.Facade;
 
-/// <summary>Owns diagnostics log capture, HMR toggling, and restart/hot-reload operations for an <see cref="AIProductRuntime" />.</summary>
+/// <summary>Owns diagnostics log capture, HMR toggling, and restart/hot-reload operations for an <see cref="AIRuntime" />.</summary>
 public sealed class AIDiagnosticsController : IAsyncDisposable
 {
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly Func<CancellationToken, Task> _reloadViews;
     private readonly Func<CancellationToken, Task>? _recreateViews;
     private readonly Func<CancellationToken, Task<string>>? _captureInputDiagnostics;
@@ -24,7 +24,7 @@ public sealed class AIDiagnosticsController : IAsyncDisposable
     private string _message = "重启或热更新会中断受影响的 AI 任务，聊天记录保留。";
 
     public AIDiagnosticsController(
-        AIProductRuntime runtime,
+        AIRuntime runtime,
         Func<CancellationToken, Task>? reloadViews = null,
         Func<CancellationToken, Task>? recreateViews = null,
         Func<CancellationToken, Task<string>>? captureInputDiagnostics = null)

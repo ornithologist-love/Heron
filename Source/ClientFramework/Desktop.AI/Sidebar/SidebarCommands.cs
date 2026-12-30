@@ -12,7 +12,7 @@ using HeronAI.Facade;
 
 namespace HeronAI.Sidebar;
 
-public sealed partial class SidebarCommands(AIProductRuntime runtime, AIProductView page, Action navigate,
+public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Action navigate,
     Func<string, string?>? sourceIcon = null)
 {
     private readonly Dictionary<string, (string Kind, string Id)> _menus = [];

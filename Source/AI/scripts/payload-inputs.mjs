@@ -7,7 +7,7 @@ import { pluginBundleInputs, bundleFileIncluded } from './plugin-bundles.mjs'
 import { readMcpBuildInputs } from './mcp-build-inputs.mjs'
 
 export function payloadInputs(root) {
-  const files = sourceInputs(root, ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'node-runtime.json',
+  const files = sourceInputs(root, ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc',
     'config', 'scripts', 'packages', 'Runtime'])
   const heron = path.resolve(root, '../..')
   files.push(...sourceInputs(heron, ['Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'Version.props', 'nuget.config',
@@ -37,7 +37,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const bundle = pluginBundleInputs(manifest, manifest ? [] : args)
   const plugins = bundle.directories
   const mcp = readMcpBuildInputs(plugins, bundle.mcpSecretsFile, bundle.selections)
-  const files = [...payloadInputs(root), ...sourceInputs(root, ['tools/release'])]
+  const files = payloadInputs(root)
   files.push(...bundle.manifestFiles, ...mcp.files)
   for (const plugin of plugins) {
     files.push(...bundledInputs(plugin))

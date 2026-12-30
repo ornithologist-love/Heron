@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace HeronAI.Facade;
 
-public sealed partial class AIProductRuntime
+public sealed partial class AIRuntime
 {
     private readonly SemaphoreSlim _sidebarWrite = new(1);
     public async Task<JsonNode> ReadWorkspaceAsync(CancellationToken token = default)

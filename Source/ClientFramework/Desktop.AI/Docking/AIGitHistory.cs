@@ -20,8 +20,8 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
 {
     private sealed record Commit(string Hash, string Subject, string Author, string Date, string Message, string[] Parents, string[] Refs);
     private sealed record Row(Commit Value, GitGraphRow Graph) { public override string ToString() => Value.Subject; }
-    private readonly AIProductRuntime _runtime;
-    private readonly AIProductView _conversation;
+    private readonly AIRuntime _runtime;
+    private readonly AIView _conversation;
     private readonly Func<Func<AICommitDiffInput, Control>?>? _diffFactory;
     private readonly Func<string, bool>? _activateTab;
     private readonly Action<string, string, string, Control>? _openDiffTab;
@@ -44,7 +44,7 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     private bool _updatingBranches, _loaded, _disposed;
     private bool _isRepo;
 
-    public AIGitHistory(AIProductRuntime runtime, AIProductView conversation, string? sessionID,
+    public AIGitHistory(AIRuntime runtime, AIView conversation, string? sessionID,
         Func<Func<AICommitDiffInput, Control>?>? diffFactory = null,
         Func<string, bool>? activateTab = null,
         Action<string, string, string, Control>? openDiffTab = null)

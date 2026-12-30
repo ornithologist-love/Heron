@@ -75,15 +75,15 @@ internal static class WebHost
         };
     }
 
-    public static async Task RunAsync(string[] args)
+    public static async Task RunAsync(string[] args, bool headless = false, CancellationToken stopToken = default)
     {
         var watch = Stopwatch.StartNew();
         var settings = WebSettings.Parse(args);
         if (settings.HasDesktop)
         {
-            if (Environment.GetEnvironmentVariable("HERON_DESKTOP_AUTOMATION") == "1")
+            if (Heron.AI.MAF.Hosting.Setting("HERON_DESKTOP_AUTOMATION") == "1")
                 settings.Desktop = new Bridge();
-            if (Environment.GetEnvironmentVariable("HERON_DESKTOP_TOOLS") == "1")
+            if (Heron.AI.MAF.Hosting.Setting("HERON_DESKTOP_TOOLS") == "1")
                 settings.DesktopTools = settings.Desktop ?? new Bridge();
         }
         if (!settings.IsWorkspace(settings.Workspace)) throw new ArgumentException("Keep the workspace separate from runtime state.");
@@ -190,11 +190,11 @@ internal static class WebHost
             }
             return result.Deleted ? throw new KeyNotFoundException() : result;
         }
-        var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var root = Path.Combine(Heron.AI.MAF.Hosting.Root, "wwwroot");
         if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException("Missing Heron Web assets.");
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
-            ContentRootPath = AppContext.BaseDirectory, WebRootPath = root
+            ContentRootPath = Heron.AI.MAF.Hosting.Root, WebRootPath = root
         });
         builder.Logging.ClearProviders();
         builder.Services.Configure<SocketTransportOptions>(UseBrowserPorts);
@@ -274,7 +274,7 @@ internal static class WebHost
         }
         // Desktop-only, same-origin access to the packaged faces owned by the host. Never serve arbitrary paths.
         if (settings.HasDesktop &&
-            Environment.GetEnvironmentVariable("HERON_DESKTOP_FONT_DIRECTORY") is { Length: > 0 } fontDirectory &&
+            Heron.AI.MAF.Hosting.Setting("HERON_DESKTOP_FONT_DIRECTORY") is { Length: > 0 } fontDirectory &&
             Path.IsPathFullyQualified(fontDirectory))
         {
             var faces = (from family in new[] { "GoogleSans", "NotoSansSC" }
@@ -643,7 +643,7 @@ internal static class WebHost
             lock (chat.Sync) chat.Current(turn, request).Lifetime.Cancel();
             return Results.NoContent();
         });
-        await app.StartAsync();
+        await app.StartAsync(stopToken);
         await using var persistentMcp = settings.GatewayOnly ? null : new MCPHost.Persistent(
             () => settings.Servers(settings.Workspace), app.Lifetime.ApplicationStopping);
         settings.PersistentMcp = persistentMcp;
@@ -653,8 +653,9 @@ internal static class WebHost
         var ready = new { @event = "ready", port = origin.Port, url, runtime = "maf", pid = Environment.ProcessId,
             startupMs = watch.ElapsedMilliseconds, hmr = hmr?.Active == true };
         if (settings.ReadyFile != null) TurnStore.Write(settings.ReadyFile, ready);
+        using var shutdown = stopToken.Register(app.Lifetime.StopApplication);
         Bridge.Send(ready);
-        _ = Task.Run(async () =>
+        if (!headless) _ = Task.Run(async () =>
         {
             try
             {
@@ -663,7 +664,7 @@ internal static class WebHost
                     using var lifetime = new CancellationTokenSource();
                     await desktop.PumpAsync(lifetime);
                 }
-                else while (await Console.In.ReadLineAsync() != null) { }
+                else while (await Bridge.ReadAsync() != null) { }
             }
             finally { app.Lifetime.StopApplication(); }
         });

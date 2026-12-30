@@ -25,7 +25,7 @@ internal sealed class AIFileActivityView : DockPanel, IDisposable
         public override string ToString() => $"{KindLabel(Kind)} {Path}";
     }
 
-    private readonly AIProductRuntime _runtime;
+    private readonly AIRuntime _runtime;
     private readonly WrapPanel _filters = new() { ItemSpacing = 4, LineSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
     private readonly Dictionary<string, Button> _filterButtons = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" }, ClipToBounds = true };
@@ -42,7 +42,7 @@ internal sealed class AIFileActivityView : DockPanel, IDisposable
     private CancellationTokenSource? _read, _details;
     private bool _updatingList, _disposed, _loaded;
 
-    public AIFileActivityView(AIProductRuntime runtime, string? sessionID)
+    public AIFileActivityView(AIRuntime runtime, string? sessionID)
     {
         _runtime = runtime;
         _sessionID = sessionID;

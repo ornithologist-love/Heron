@@ -10,7 +10,7 @@ type: lesson
 
 **K-003 构建复用了旧产物**　检查 `[reuse]` / `[build]` 日志和[构建回执](../../scripts/build-receipt.mjs)。只有输入与输出摘要都匹配才会复用。新增输入类型时核对 [payload-inputs.mjs](../../scripts/payload-inputs.mjs) 和调用方传入的文件集合，检查挂载的插件目录是否被选中。
 
-**K-004 源码有文件，包里没有**　先查[组合清单](../guides/release.md#选择随包插件)的平台和文件筛选，再查[内容声明](extensions.md#发行方内容)与资源目录。手工复制到 `dist` 的文件会在下次组装时丢失。
+**K-004 源码有文件，包里没有**　先查[组合清单](../guides/build.md#选择随包插件)的平台和文件筛选，再查[内容声明](extensions.md#发行方内容)与资源目录。手工复制到 `dist` 的文件会在下次组装时丢失。
 
 **K-005 运行包校验失败**　[verify-payload.mjs](../../scripts/verify-payload.mjs) 分别检查托管程序集、目标平台运行库、Web 引导与资源、插件清单和遗留运行时。按报错中的具体文件回查构建输入。仅编译成功无法验证成品完整性。
 
@@ -26,7 +26,7 @@ type: lesson
 
 ## 启动与界面
 
-**K-016 改完页面没有变化**　确认宿主实际加载的 `AIHost/wwwroot`。常规预览走[标准构建](../../DEVELOPMENT.md)，桌面热更新检查 [ready.hmr](HOST-INTEGRATION.md#h61-开发入口) 和监听的源码路径。修改 .NET 后端要重建并重启。
+**K-016 改完页面没有变化**　确认宿主实际加载的 `Runtime/wwwroot`。常规预览走[标准构建](../../DEVELOPMENT.md)，桌面热更新检查 [ready.hmr](HOST-INTEGRATION.md#h61-开发入口) 和监听的源码路径。修改 .NET 后端要重建并重启。
 
 **K-023 收到 ready 后页面报 `ERR_UNSAFE_PORT`**　HTTP 可达时也要检查浏览器禁用端口。动态监听会避开受限端口，显式 `--port` 由调用方指定。
 

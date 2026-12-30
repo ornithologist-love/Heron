@@ -9,7 +9,7 @@ public sealed class AIDiagnosticsPanelHost : IClientDiagnosticsWindow, IAsyncDis
     private readonly AIDiagnosticsController _controller;
 
     public AIDiagnosticsPanelHost(
-        AIProductRuntime runtime,
+        AIRuntime runtime,
         Func<CancellationToken, Task> reloadViews,
         Func<CancellationToken, Task>? recreateViews = null,
         Func<CancellationToken, Task<string>>? captureInputDiagnostics = null) =>
