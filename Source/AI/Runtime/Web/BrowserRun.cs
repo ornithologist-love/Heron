@@ -245,18 +245,24 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public IChatClient CreateClient(string? model)
     {
         if (connection.Agent is not { Adapter.Protocol.LocalHarness: true } agent) return connection.CreateClient(model);
-        return new AGUIChatClient(agent, chat.Document.Workspace, chat.Document.ExternalSession, round.Selection?.ReasoningEffort,
-            AgentOptions, this, SaveExternalSession);
+        // Older provider threads contain instructions to emit tool requests as chat text.
+        // Keep the local transcript, but bind a new server thread on the first native run.
+        const string context = "ag-ui/client-tools/v1";
+        var thread = chat.Document.ExternalContextKey == context ? chat.Document.ExternalSession : null;
+        return new AGUIChatClient(agent, chat.Document.Workspace, thread, round.Selection?.ReasoningEffort,
+            AgentOptions, this, id => SaveExternalSession(id, context));
     }
 
-    private void SaveExternalSession(string id)
+    private void SaveExternalSession(string id) => SaveExternalSession(id, null);
+
+    private void SaveExternalSession(string id, string? context)
     {
         lock (chat.Sync)
         {
-            if (chat.Document.ExternalSession != id)
+            if (chat.Document.ExternalSession != id || context != null)
             {
                 chat.Document.ExternalSession = id;
-                chat.Document.ExternalContextKey = null;
+                chat.Document.ExternalContextKey = context;
             }
             chat.Save();
         }

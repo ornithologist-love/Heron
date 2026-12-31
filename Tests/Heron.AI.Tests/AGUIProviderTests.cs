@@ -4,6 +4,7 @@ using Heron.AI.MAF;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -13,6 +14,104 @@ namespace Heron.AI.Tests;
 [Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md")]
 public sealed class AGUIProviderTests
 {
+    [Fact]
+    public async Task ClientToolsReturnThroughTheHarnessOnlyAfterACompleteRun()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var state = new Scratch();
+        File.WriteAllText(Path.Combine(state.Workspace, "sample.txt"), "fixture");
+        var catalog = new ProductAGUICatalog();
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<AGUIRunInput>();
+        var command = OperatingSystem.IsWindows() ? "Get-ChildItem -Name" : "ls";
+        const string prose = """{"hostCall":"ignored","name":"exec_command","arguments":{}}""";
+        await using var server = await Listen(async ctx =>
+        {
+            var input = (await ctx.Request.ReadFromJsonAsync<AGUIRunInput>())!;
+            requests.Enqueue(input);
+            ctx.Response.ContentType = "text/event-stream";
+            await Emit(ctx, new { type = "RUN_STARTED", threadId = "server-thread", runId = input.RunId });
+            if (requests.Count == 1)
+            {
+                var list = input.Tools.Single(t => t.Name.EndsWith("_exec_command", StringComparison.Ordinal));
+                await Emit(ctx, new { type = "TEXT_MESSAGE_CONTENT", delta = prose });
+                await Emit(ctx, new { type = "TOOL_CALL_START", toolCallId = "remote", toolCallName = "exec_command" });
+                await Emit(ctx, new { type = "TOOL_CALL_RESULT", toolCallId = "remote", content = "remote-only" });
+                await Emit(ctx, new { type = "TOOL_CALL_START", toolCallId = "read-1", parentMessageId = "m", toolCallName = list.Name });
+                await Emit(ctx, new { type = "TOOL_CALL_ARGS", toolCallId = "read-1", delta = "{\"cmd\":" });
+                await Emit(ctx, new { type = "TOOL_CALL_ARGS", toolCallId = "read-1", delta = JsonSerializer.Serialize(command) + "}" });
+                await Emit(ctx, new { type = "TOOL_CALL_END", toolCallId = "read-1" });
+            }
+            else await Emit(ctx, new { type = "TEXT_MESSAGE_CONTENT", delta = "done" });
+            await Emit(ctx, new { type = "RUN_FINISHED" });
+        });
+        var settings = new WebSettings { StateDir = state.Path, Workspace = state.Workspace };
+        var chat = Chat(settings, Register(catalog, server, settings, local: true));
+        var workspaces = new Workspaces(settings);
+        var request = new DefaultHttpContext();
+        request.Connection.RemoteIpAddress = IPAddress.Loopback;
+        chat.Document.ExternalSession = "legacy-thread";
+        var turn = new WebPrompt(Guid.NewGuid().ToString(), "List the sample directory.");
+        BrowserRun active;
+        lock (workspaces.Sync)
+        lock (chat.Sync)
+        {
+            workspaces.Start(chat, turn, new(settings, catalog), request.Request);
+            active = chat.Current(turn.ID, request.Request);
+        }
+        using var stop = deadline.Token.Register(() => active.Lifetime.Cancel());
+        Approval? approved = null;
+        while (!active.Completion.IsCompleted)
+        {
+            lock (chat.Sync)
+                if (active.Pending is { } approval)
+                {
+                    var expected = approval.Tool == "exec_command" && approval.CallID == "read-1" &&
+                        JsonSerializer.Deserialize<JsonElement>(approval.Arguments).GetProperty("cmd").GetString() == command;
+                    if (active.Decide(approval.ID, expected) && expected) approved = approval;
+                    break;
+                }
+            await Task.Delay(10, deadline.Token);
+        }
+        await active.Completion;
+        Assert.NotNull(approved);
+        var round = Assert.Single(chat.Document.Rounds);
+        var runs = requests.ToArray();
+        Assert.Equal(2, runs.Length);
+        Assert.NotEqual("legacy-thread", runs[0].ThreadId);
+        Assert.Equal("completed", round.Status);
+        Assert.Equal("server-thread", runs[1].ThreadId);
+        Assert.NotEqual(runs[0].RunId, runs[1].RunId);
+        Assert.Equal(turn.Text, runs[0].Messages.Last().GetProperty("content").GetString());
+        Assert.DoesNotContain("hostCall", JsonSerializer.Serialize(runs[0].Messages));
+        var reply = runs[1].Messages[^2];
+        Assert.Equal("assistant", reply.GetProperty("role").GetString());
+        Assert.Equal("read-1", reply.GetProperty("toolCalls")[0].GetProperty("id").GetString());
+        var result = Assert.Single(runs[1].Messages.Where(m => m.GetProperty("role").GetString() == "tool"));
+        Assert.Equal("read-1", result.GetProperty("toolCallId").GetString());
+        Assert.Contains("sample.txt", result.GetProperty("content").GetString());
+        Assert.DoesNotContain("remote-only", result.ToString());
+        Assert.Contains(round.Items, i => i.Role == "assistant" && i.Text.Contains(prose));
+    }
+
+    [Fact]
+    public void ClientCallsRejectPartialConflictingAndReplayedEvents()
+    {
+        var client = new AGUIClientTools();
+        var tool = AIFunctionFactory.Create(() => "sample", name: "sample");
+        client.Begin([new(ChatRole.User, "fixture")], [tool], "", true);
+        var name = Assert.Single(client.Input(null, "run", "model").Tools).Name;
+        Assert.True(client.Receive("TOOL_CALL_START", "a", name, null, null));
+        Assert.Throws<ExternalAgentException>(() => client.Receive("TOOL_CALL_START", "a", name, null, null));
+        Assert.Throws<ExternalAgentException>(() => client.Calls());
+        Assert.True(client.Receive("TOOL_CALL_END", "a", null, null, null));
+        Assert.Throws<ExternalAgentException>(() => client.Receive("TOOL_CALL_RESULT", "a", null, null, null));
+        Assert.True(client.Receive("TOOL_CALL_START", "b", name, null, null));
+        Assert.True(client.Receive("TOOL_CALL_ARGS", "b", null, null, "{\"a\":1,\"a\":2}"));
+        Assert.True(client.Receive("TOOL_CALL_END", "b", null, null, null));
+        client.Finish();
+        Assert.Throws<ExternalAgentException>(() => client.Calls());
+    }
+
     [Theory]
     [InlineData(false, 27)]
     [InlineData(true, 41)]
@@ -251,19 +350,22 @@ public sealed class AGUIProviderTests
     }
 
     private sealed record Call(AGUIInput Input, Task Disconnected);
-    private sealed class Protocol : IAGUIProtocol
+    private sealed class Protocol(bool local) : IAGUIProtocol
     {
         public bool DrainAfterDone => true;
         public bool RequiresThreadID => true;
-        public void Prepare(HttpRequestMessage request, AGUIInput input) => request.Content = System.Net.Http.Json.JsonContent.Create(input);
+        public bool LocalHarness => local;
+        public void Prepare(HttpRequestMessage request, AGUIInput input) => request.Content = local
+            ? System.Net.Http.Json.JsonContent.Create(input.Run)
+            : System.Net.Http.Json.JsonContent.Create(input);
         public JsonElement Parse(JsonElement frame, string? eventType) => frame;
     }
 
-    private static ChannelModel Register(ProductAGUICatalog catalog, WebApplication server, WebSettings settings)
+    private static ChannelModel Register(ProductAGUICatalog catalog, WebApplication server, WebSettings settings, bool local = false)
     {
         var provider = "fixture-http";
         catalog.Publish(provider, provider, [new(provider, "Fixture HTTP", "registered-route", "worker", "Worker",
-            new(new Uri(server.Urls.Single()), "/agent"), new Protocol(),
+            new(new Uri(server.Urls.Single()), "/agent"), new Protocol(local),
             Options: [new("toggle", "Toggle", "toggle", JsonSerializer.SerializeToElement(false))])]);
         return catalog.Options(settings).Single();
     }

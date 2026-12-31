@@ -6,8 +6,7 @@ using System.Text.RegularExpressions;
 using Heron.AI.MAF;
 using Microsoft.Extensions.AI;
 
-// Host-configured HTTP agent. Its tools run remotely: tool events are progress,
-// never requests to execute code or to reuse a local Web permission.
+// Generic HTTP agents report remote activity. Only a packaged MAF client can supply local tools.
 internal static class AGUIAgent
 {
     private static readonly TimeSpan TailTimeout = TimeSpan.FromSeconds(3);
@@ -22,9 +21,11 @@ internal static class AGUIAgent
     public static async Task<string?> RunAsync(ExternalAgent agent, string workspace, string? resumeID, string text,
         string? context, string? effort, IReadOnlyDictionary<string, JsonElement>? options,
         ITurnChannel channel, Action<string> checkpoint, CancellationToken token, Action<string>? assistant = null,
-        Action? endMessage = null)
+        AGUIClientTools? client = null)
     {
         var protocol = agent.Adapter?.Protocol;
+        if (client != null && protocol?.LocalHarness != true)
+            throw new InvalidOperationException("The AG-UI adapter did not enable client tools.");
         var threadId = resumeID ?? (protocol == null ? Guid.NewGuid().ToString("D") : null);
         var runId = Guid.NewGuid().ToString("D");
         var endpoint = Endpoint(agent);
@@ -35,18 +36,21 @@ internal static class AGUIAgent
             var values = schema.ToDictionary(o => o.ID, o => options?.TryGetValue(o.ID, out var value) == true &&
                 o.Accepts(value) ? value : o.Default);
             var supportedEffort = agent.Adapter.Efforts?.Any(e => e.ID == effort) == true ? effort : null;
-            protocol.Prepare(request, new(agent.Model!, runId, resumeID, text, context, workspace, supportedEffort, values));
+            protocol.Prepare(request, new(agent.Model!, runId, resumeID, text, context, workspace, supportedEffort, values)
+            {
+                Run = client?.Input(threadId, runId, agent.Model!)
+            });
             if (request.RequestUri != endpoint || request.Method != HttpMethod.Post)
                 throw new InvalidOperationException("The AG-UI adapter changed the registered route.");
         }
         else
         {
-            request.Content = JsonContent.Create(new
+            var message = JsonSerializer.SerializeToElement(new
             {
-                threadId, runId, state = new { }, tools = Array.Empty<object>(), context = Array.Empty<object>(),
-                forwardedProps = new { model = agent.Model },
-                messages = new[] { new { id = Guid.NewGuid().ToString("D"), role = "user", content = ExternalAgent.PromptWithContext(text, context) } }
+                id = Guid.NewGuid().ToString("D"), role = "user", content = ExternalAgent.PromptWithContext(text, context)
             });
+            request.Content = JsonContent.Create(new AGUIRunInput(threadId!, runId, [message], [])
+                { ForwardedProps = new { model = agent.Model } });
         }
         request.Headers.Accept.Add(new("text/event-stream"));
         if (agent.Credential is { } name)
@@ -70,7 +74,6 @@ internal static class AGUIAgent
         var bound = resumeID != null;
         var complete = false;
         var succeeded = false;
-        string? textId = null;
         bool Receive(JsonElement frame, string? eventType)
         {
             if (protocol != null) frame = protocol.Parse(frame, eventType);
@@ -101,21 +104,13 @@ internal static class AGUIAgent
 
             switch (type)
             {
-                case "TEXT_MESSAGE_START" or "TEXT_MESSAGE_END":
-                    endMessage?.Invoke();
-                    textId = null;
-                    break;
                 case "RUN_ERROR":
                     // The remote message and details can contain credentials or tool inputs.
                     throw new ExternalAgentException("AG-UI 返回运行错误。");
                 case "RUN_FINISHED":
+                    client?.Finish();
                     return true;
                 case "TEXT_MESSAGE_CONTENT" or "TEXT_MESSAGE_CHUNK":
-                    if (NonEmptyField(frame, "messageId") is { } idText)
-                    {
-                        if (textId != null && textId != idText) endMessage?.Invoke();
-                        textId = idText;
-                    }
                     if ((Field(frame, "delta") ?? Field(frame, "content")) is { Length: > 0 } chunk)
                         (assistant ?? channel.Text)(chunk);
                     break;
@@ -126,14 +121,15 @@ internal static class AGUIAgent
                         channel.Reasoning(thought);
                     break;
                 case "TOOL_CALL_START" or "TOOL_CALL_ARGS" or "TOOL_CALL_END" or "TOOL_CALL_RESULT":
-                    // Some adapters omit text start/end events around remote activity.
-                    endMessage?.Invoke();
-                    textId = null;
                     var key = NonEmptyField(frame, "toolCallId") ?? NonEmptyField(frame, "id");
                     if (string.IsNullOrWhiteSpace(key)) throw new ExternalAgentException("AG-UI 工具缺少调用标识。");
+                    var label = NonEmptyField(frame, "toolCallName") ?? NonEmptyField(frame, "name");
+                    if (client?.Receive(type, key, label, NonEmptyField(frame, "parentMessageId"), Field(frame, "delta")) == true)
+                        break;
                     var id = "ag-ui-" + TurnStore.Hash(new { runId, key });
                     var previous = tools.GetValueOrDefault(id);
-                    var label = NonEmptyField(frame, "toolCallName") ?? NonEmptyField(frame, "name");
+                    if (client != null && (type == "TOOL_CALL_START" || previous.Status == null || label != null))
+                        protocol!.CheckRemoteTool(label);
                     var title = label != null && Regex.IsMatch(label, @"\A[\w.:-]{1,100}\z")
                         ? "AG-UI · " + label : previous.Title ?? "AG-UI";
                     if (type == "TOOL_CALL_RESULT")

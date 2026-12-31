@@ -21,12 +21,27 @@ public sealed record AGUISessionOption(string ID, string Label, string Kind, Jso
 }
 
 public sealed record AGUIInput(string Model, string RunID, string? ThreadID, string Message, string? Background,
-    string Workspace, string? Effort, IReadOnlyDictionary<string, JsonElement> Options);
+    string Workspace, string? Effort, IReadOnlyDictionary<string, JsonElement> Options)
+{
+    public AGUIRunInput? Run { get; init; }
+}
+
+// Standard AG-UI RunAgentInput for a tool-enabled conversation.
+public sealed record AGUIRunInput(string ThreadId, string RunId, JsonElement[] Messages, AGUITool[] Tools)
+{
+    public object State { get; } = new { };
+    public object[] Context { get; } = [];
+    public object ForwardedProps { get; init; } = new { };
+}
+
+public sealed record AGUITool(string Name, string Description, JsonElement Parameters);
 
 public interface IAGUIProtocol
 {
-    // Only a packaged adapter can opt in. Remote activity frames never invoke host tools.
+    // Only packaged protocols that send RunAgentInput may opt in to host-managed tools.
     bool LocalHarness => false;
+    // An adapter may reject unexpected server execution on a client-managed turn.
+    void CheckRemoteTool(string? name) { }
     // Mutate the POST's content and authentication, never its destination.
     void Prepare(HttpRequestMessage request, AGUIInput input);
     // Normalize to canonical AG-UI fields. Return default for an event to ignore.
