@@ -15,6 +15,23 @@
     ...globalThis.dshDesktop,
     protocolVersion: 1,
     archivePicker,
+    pickSidebarIcon(options) {
+      const requestId = crypto.randomUUID();
+      return new Promise((resolve, reject) => {
+        const receive = ({ data }) => {
+          if (data?.event !== "heron-ai-icon-picked" || data.requestId !== requestId) return;
+          transport.removeEventListener("message", receive);
+          if (data.failed) reject(new Error());
+          else resolve(data.supported ? data.result ?? null : undefined);
+        };
+        transport.addEventListener("message", receive);
+        try { send({ ...options, event: "heron-ai-pick-icon", requestId }); }
+        catch (error) {
+          transport.removeEventListener("message", receive);
+          reject(error);
+        }
+      });
+    },
     nativeBrowser: Object.freeze({
       send(command) {
         send({ ...command, event: "dsh-native-browser-command", version: 1 });

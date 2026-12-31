@@ -96,8 +96,10 @@ export type CommandUiSpec = PopupSelectSpec | ActionSpec;
 export interface CommandContribution {
     /** Command name without the leading slash (unique across contributions). */
     readonly name: string;
-    /** Localized menu row title; the name itself when absent. */
-    label?(): string;
+    /** Optional localized section shown after the built-in rows. */
+    readonly section?: string;
+    /** Localized title for the current session; the name itself when absent. */
+    label?(session: ClientSessionContext): string;
     /** Localized menu row description; the row shows none when absent. */
     description?(): string;
     /** Menu row glyph from the shared icon set. */

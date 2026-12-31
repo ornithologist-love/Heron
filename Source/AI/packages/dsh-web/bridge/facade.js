@@ -171,6 +171,7 @@ export function installFacade(ctx, host) {
         const value = request.action === 'selection' ? await selection()
           : request.action === 'dock-file-reference' && isNativeDock() ? (await inputFor(request.value.sessionId),
               insertWorkspaceReference(ctx, request.value.sessionId, request.value.path, request.value.isDir === true))
+          : request.action === 'fleet-dialog' && host.fleet ? (await host.refresh(), host.fleet.show(request.value))
           : request.action === 'open' ? await open(request.value)
           : request.action === 'is-session-visible' ? isSessionVisible(request.value)
           : ['sidebar-rename', 'sidebar-icon', 'sidebar-confirm'].includes(request.action) ? await sidebarForm(request.action, request.value)

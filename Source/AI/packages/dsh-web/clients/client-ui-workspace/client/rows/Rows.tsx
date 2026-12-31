@@ -1,3 +1,5 @@
+import { fleetDrag } from '../fleet/FleetList.tsx'
+import { service } from '../fleet/store.ts'
 import { scheduleTitle, useSessionSchedules } from './sessionSchedules.ts'
 /**
  * Workspace browser tree row components (figma Cell set 14:3080): pure presentational —
@@ -746,6 +748,7 @@ export function SessionNodeItem({
   const renamable = useSessionAccess(node.id, 'session/rename')
   const reorderable = useSessionAccess(node.id, 'workspace/insertSessionBefore')
   const draggable = drag !== undefined && reorderable && !row.blank && !row.archived
+  const fleetDraggable = !remoteHost && !navigationOnly && !row.archived && service()?.chats.has(node.id)
   const menuOpen = useContextMenuTarget(target => !navigationOnly && target?.kind === 'session' && target.value.sessionId === node.id)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const rowRef = useRef<HTMLDivElement>(null)
@@ -790,13 +793,14 @@ export function SessionNodeItem({
       } })}
       onPointerEnter={marquee.enter}
       onPointerLeave={() => { if (!menuOpen) marquee.leave() }}
-      draggable={draggable}
-      onDragStart={!draggable
+      draggable={draggable || fleetDraggable}
+      onDragStart={!draggable && !fleetDraggable
         ? undefined
         : (e) => {
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', node.id)
-          drag.start()
+          if (fleetDraggable) e.dataTransfer.setData(fleetDrag, node.id)
+          if (draggable) drag?.start()
           dragPreview.start(e)
         }}
       onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}

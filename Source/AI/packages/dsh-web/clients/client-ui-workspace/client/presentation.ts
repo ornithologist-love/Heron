@@ -78,6 +78,21 @@ export interface WorkspacePresentationIcon {
   readonly ariaLabel?: string
 }
 
+/** A draft from the workspace icon editor. Closing the editor returns null, resetting returns { icon: null }. */
+export type IconChoice =
+  | { kind: 'preset'; key: string }
+  | { kind: 'image'; src: string }
+  | { kind: 'emoji'; emoji: string; src: string }
+  | { kind: 'text'; text: string; color: string; src: string }
+
+export type PickIcon = (options: {
+  title: string
+  heading: string
+  icon: IconChoice | null
+  presetTitle: string
+  presets: { key: string; label: string; render: (size: number) => import('react').ReactNode }[]
+}) => Promise<{ icon: IconChoice | null } | null>
+
 /** Presentation entry of one external Workspace row, addressed by its navigation key. */
 export interface ExternalWorkspaceDecoration {
   readonly key: ExternalWorkspaceKey
@@ -125,6 +140,8 @@ export interface WorkspacePresentationSnapshot {
   readonly setWorkspacePinned?: (target: WorkspaceDecorationTarget, pinned: boolean) => void
   /** When present, Workspace rows offer an icon action that calls this with the row's display title. */
   readonly editWorkspaceIcon?: (target: WorkspaceDecorationTarget, displayTitle: string) => void
+  /** Edit only the icon. The caller decides where and when the draft is saved. */
+  readonly pickIcon?: PickIcon
   /**
    * `recent` titles the ungrouped bucket "Recent", keeps it expanded with a
    * non-collapsible heading, and flattens idle Session rows.

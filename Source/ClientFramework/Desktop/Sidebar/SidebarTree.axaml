@@ -12,6 +12,13 @@
                 <Grid Height="36" ColumnDefinitions="*,Auto">
                     <TextBlock Text="{Binding Title}" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13"
                                Foreground="{DynamicResource FgSecondaryBrush}" />
+                    <Button Grid.Column="1" Classes="tool" Width="NaN" Padding="6,0" HorizontalAlignment="Right"
+                            AutomationProperties.Name="{Binding CreateTitle}" Click="CreateSession" IsVisible="{Binding CanCreate}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <fi:FluentIcon Icon="Add" FontSize="15" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CreateTitle}" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <StackPanel Classes="toolbar" Grid.Column="1" Spacing="4" VerticalAlignment="Center" Orientation="Horizontal" IsVisible="{Binding Searchable}">
                         <Button Classes="tool" Classes.active="{Binding ActionActive}" Width="NaN" MaxWidth="90" Padding="5,0"
                                 Click="OpenAction" IsVisible="{Binding HasAction}"
@@ -165,14 +172,61 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Background" Value="Transparent" />
         </Style>
-        <Style Selector="Panel.entry.before Border.dropTop, Panel.entry.after Border.dropBottom">
-            <Setter Property="IsVisible" Value="True" />
+        <Style Selector="Panel.entry">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Button.row">
+            <Setter Property="ToolTip.ServiceEnabled" Value="False" />
+        </Style>
+        <Style Selector="ItemsControl.dragging ContentPresenter.actions">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Panel.entry.dragSource">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+        <Style Selector="Rectangle.dropFrame">
+            <Setter Property="Stroke" Value="{DynamicResource TextSuccessBrush}" />
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Panel.entry.dropTarget Rectangle.dropFrame">
+            <Setter Property="StrokeDashArray" Value="3,2" />
+            <Setter Property="Opacity" Value="0.8" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Panel.entry.inside Rectangle.dropFrame, ItemsControl.dragging Panel.entry.activeGroup Rectangle.dropFrame">
+            <Setter Property="StrokeDashArray" Value="1,0" />
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Panel.entry.inside Border.surface, ItemsControl.dragging Panel.entry.activeGroup Border.surface">
+            <Setter Property="Background" Value="{DynamicResource NavSelectedBgBrush}" />
+        </Style>
+        <Style Selector="Border.dragPreview">
+            <Setter Property="Opacity" Value="0.78" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+        </Style>
+        <Style Selector="Border.dragPreview.allowed">
+            <Setter Property="BorderBrush" Value="{DynamicResource TextSuccessBrush}" />
+        </Style>
+        <Style Selector="Border.dragHint">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDefaultBrush}" />
+        </Style>
+        <Style Selector="Border.dragHint.allowed">
+            <Setter Property="BorderBrush" Value="{DynamicResource TextSuccessBrush}" />
+        </Style>
+        <Style Selector="Border.dragHint TextBlock.dragAction">
+            <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
+        </Style>
+        <Style Selector="Border.dragHint.allowed TextBlock.dragAction">
+            <Setter Property="Foreground" Value="{DynamicResource TextSuccessBrush}" />
         </Style>
         <Style Selector="Border.drop">
             <Setter Property="IsVisible" Value="False" />
             <Setter Property="Height" Value="2" />
             <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="ItemsControl.dragging Panel.entry.before Border.dropTop, ItemsControl.dragging Panel.entry.after Border.dropBottom">
+            <Setter Property="IsVisible" Value="True" />
         </Style>
         <Style Selector="Button.row.archived">
             <Setter Property="Opacity" Value="0.6" />
@@ -197,6 +251,13 @@
         <Style Selector="TextBlock.sessionTitle">
             <Setter Property="FontSize" Value="13" />
         </Style>
+        <Style Selector="Button.row.group TextBlock.sessionTitle">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.row.group">
+            <Setter Property="MinHeight" Value="36" />
+        </Style>
         <Style Selector="TextBlock.sessionDetail">
             <Setter Property="FontSize" Value="11" />
         </Style>
@@ -220,7 +281,7 @@
             <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
         </Style>
     </UserControl.Styles>
-    <Grid RowDefinitions="Auto,Auto,*" Margin="8,8,8,4">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8,8,8,4">
         <Border Height="1" Background="{DynamicResource BorderDefaultBrush}" Margin="6,0" />
         <Border Grid.Row="1" x:Name="SearchBar" IsVisible="False" Margin="0,2" Height="32"
                 Padding="0,0,4,0" CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BorderDefaultBrush}">
@@ -236,7 +297,7 @@
                 </Button>
             </Grid>
         </Border>
-        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+        <ScrollViewer x:Name="RowScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
             <ItemsControl x:Name="RowList" ItemsSource="{Binding Items}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
@@ -270,14 +331,17 @@
                     </DataTemplate>
                     <DataTemplate DataType="{x:Type services:ISidebarItem}">
                         <Panel Classes="entry" Classes.hasChildren="{Binding HasChildren}">
+                            <Panel.Transitions>
+                                <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.10" /></Transitions>
+                            </Panel.Transitions>
                             <Border Classes="surface" Classes.selected="{Binding Selected}" Classes.card="{Binding IsCard}"
                                     Margin="3,1" CornerRadius="9" Padding="0,0,8,0">
                                 <Grid ColumnDefinitions="*,Auto,Auto" Margin="{Binding Indent}">
-                                    <Button Classes="row" Classes.archived="{Binding Archived}" Classes.workspace="{Binding IsWorkspace}" DoubleTapped="RowDoubleTapped" Classes.selected="{Binding Selected}" Classes.withStatus="{Binding ReserveStatus}"
+                                    <Button Classes="row" Classes.archived="{Binding Archived}" Classes.workspace="{Binding IsWorkspace}" Classes.group="{Binding IsGroup}" DoubleTapped="RowDoubleTapped" Classes.selected="{Binding Selected}" Classes.withStatus="{Binding ReserveStatus}"
                                             AutomationProperties.Name="{Binding Title}" ToolTip.ShowDelay="800" ToolTip.Placement="Right" DataContextChanged="BindHover"
                                             ContextRequested="RowContextRequested" Click="RowClicked">
-                                        <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
-                                            <Panel Width="16" Height="16">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                            <Panel MinWidth="16" MinHeight="16" VerticalAlignment="Center">
                                                 <Panel Width="16" Height="16" Margin="-16,0,16,0" IsVisible="{Binding HasStatus}"
                                                        ToolTip.Tip="{Binding StatusTitle}" AutomationProperties.Name="{Binding StatusTitle}">
                                                     <fi:FluentIcon Icon="Clock" FontSize="14" Foreground="{DynamicResource FgMetaBrush}" IsVisible="{Binding Scheduled}" />
@@ -286,7 +350,7 @@
                                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningIconBrush}" IsVisible="{Binding Waiting}" />
                                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessIconBrush}" IsVisible="{Binding Done}" />
                                                 </Panel>
-                                                <ContentControl Classes="folder" Width="16" Height="16" DataContextChanged="IconChanged"
+                                                <ContentControl Classes="folder" MinWidth="16" MinHeight="16" DataContextChanged="IconChanged"
                                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
                                                 <Panel Classes="arrow">
                                                     <Panel IsVisible="{Binding IsWorkspace}">
@@ -320,6 +384,9 @@
                                     <ContentPresenter Grid.Column="2" Classes="actions" ContentTemplate="{StaticResource Shortcuts}" />
                                 </Grid>
                             </Border>
+                            <Border Width="2" HorizontalAlignment="Left" Margin="22,0,0,0" IsHitTestVisible="False"
+                                    Background="{Binding BranchBrush}" Opacity="0.55" />
+                            <Rectangle Classes="dropFrame" RadiusX="9" RadiusY="9" Margin="3,1" IsHitTestVisible="False" />
                             <Border Classes="drop dropTop" VerticalAlignment="Top" />
                             <Border Classes="drop dropBottom" VerticalAlignment="Bottom" />
                         </Panel>
@@ -327,5 +394,26 @@
                 </ItemsControl.DataTemplates>
             </ItemsControl>
         </ScrollViewer>
+        <Canvas Grid.Row="2" IsHitTestVisible="False" ClipToBounds="True">
+            <Border x:Name="DragPreview" Classes="dragPreview" IsVisible="False" CornerRadius="9" BorderThickness="1"
+                    Background="{DynamicResource BgSurfaceBrush}" Padding="9,0,8,0" BoxShadow="0 4 12 0 #38000000">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <ContentControl x:Name="DragIcon" MinWidth="16" MinHeight="16"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                    <TextBlock x:Name="DragTitle" Grid.Column="1" Classes="sessionTitle"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </Canvas>
+        <Border Grid.Row="3" x:Name="DragHintBar" Classes="dragHint" IsVisible="False" IsHitTestVisible="False"
+                Margin="3,4,3,0" Padding="8,4" CornerRadius="7" BorderThickness="1"
+                Background="{DynamicResource BgContentBrush}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock x:Name="DragAction" Classes="dragAction" TextTrimming="CharacterEllipsis"
+                           FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="Esc" FontSize="11" Foreground="{DynamicResource FgMetaBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
     </Grid>
 </UserControl>

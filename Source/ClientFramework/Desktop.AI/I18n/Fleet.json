@@ -1,0 +1,66 @@
+{
+  "fleet.create": {
+    "zh-Hans": "新建 Fleet",
+    "en": "New Fleet"
+  },
+  "fleet.manage": {
+    "zh-Hans": "管理 Fleet",
+    "en": "Manage Fleet"
+  },
+  "fleet.add": {
+    "zh-Hans": "添加成员",
+    "en": "Add member"
+  },
+  "fleet.lead": {
+    "zh-Hans": "设为主会话",
+    "en": "Make lead session"
+  },
+  "fleet.join": {
+    "zh-Hans": "加入 Fleet",
+    "en": "Join Fleet"
+  },
+  "fleet.remove": {
+    "zh-Hans": "移出 Fleet",
+    "en": "Remove from Fleet"
+  },
+  "fleet.make": {
+    "zh-Hans": "以此会话新建 Fleet",
+    "en": "Create Fleet from this session"
+  },
+  "fleet.rename": {
+    "zh-Hans": "重命名 Fleet",
+    "en": "Rename Fleet"
+  },
+  "fleet.dissolve": {
+    "zh-Hans": "解散 Fleet",
+    "en": "Dissolve Fleet"
+  },
+  "fleet.expand": {
+    "zh-Hans": "展开 {0} 个成员",
+    "en": "Expand {0} members"
+  },
+  "fleet.moveTo": {
+    "zh-Hans": "移入 {0}",
+    "en": "Move to {0}"
+  },
+  "fleet.placeBefore": {
+    "zh-Hans": "插到前面 · {0}",
+    "en": "Place before {0}"
+  },
+  "fleet.placeAfter": {
+    "zh-Hans": "插到后面 · {0}",
+    "en": "Place after {0}"
+  },
+  "fleet.dragSession": {
+    "zh-Hans": "拖到 Fleet 或会话之间",
+    "en": "Drop on a Fleet or between sessions"
+  },
+  "fleet.dragRow": {
+    "zh-Hans": "拖到目标位置",
+    "en": "Drag to a new position"
+  },
+  "fleet.collapse": {
+    "zh-Hans": "收起 {0} 个成员",
+    "en": "Collapse {0} members"
+  }
+}

@@ -60,15 +60,17 @@
     </UserControl.Styles>
     <ScrollViewer MaxHeight="530">
         <StackPanel Spacing="12">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox x:Name="WorkspaceName" MaxLength="160" AutomationProperties.Name="工作区名称" />
-                <Button Grid.Column="1" x:Name="RenameButton" Classes="contentButton buttonSecondary buttonSmall" Content="重命名" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="工作区目录" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <Button Grid.Column="1" x:Name="AddFolder" Classes="contentButton buttonSecondary buttonSmall" Content="添加目录" />
-            </Grid>
-            <StackPanel x:Name="Directories" Spacing="4" />
+            <StackPanel x:Name="WorkspaceSettings" IsVisible="False" Spacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="WorkspaceName" MaxLength="160" AutomationProperties.Name="工作区名称" />
+                    <Button Grid.Column="1" x:Name="RenameButton" Classes="contentButton buttonSecondary buttonSmall" Content="重命名" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="工作区目录" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" x:Name="AddFolder" Classes="contentButton buttonSecondary buttonSmall" Content="添加目录" />
+                </Grid>
+                <StackPanel x:Name="Directories" Spacing="4" />
+            </StackPanel>
             <Grid ColumnDefinitions="44,*" ColumnSpacing="12">
                 <Border CornerRadius="12" Height="44" Background="{DynamicResource BgPressedBrush}">
                     <Panel>
@@ -77,17 +79,17 @@
                     </Panel>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="工作区图标" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock x:Name="IconHeading" Text="工作区图标" FontWeight="SemiBold" FontSize="15" />
                     <TextBlock x:Name="Workspace" FontSize="12" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource FgSecondaryBrush}" />
                 </StackPanel>
             </Grid>
             <Border CornerRadius="10" Padding="3" Background="#18000000">
-                <Grid x:Name="Tabs" ColumnDefinitions="*,*,*" ColumnSpacing="4">
+                <UniformGrid x:Name="Tabs" Rows="1">
                     <Button Classes="tab" Tag="image" Content="图片" Click="ChangeTab" />
-                    <Button Grid.Column="1" Classes="tab" Tag="emoji" Content="Emoji" Click="ChangeTab" />
-                    <Button Grid.Column="2" Classes="tab" Tag="text" Content="文字" Click="ChangeTab" />
-                </Grid>
+                    <Button Classes="tab" Tag="emoji" Content="Emoji" Click="ChangeTab" />
+                    <Button Classes="tab" Tag="text" Content="文字" Click="ChangeTab" />
+                </UniformGrid>
             </Border>
             <Button x:Name="DropArea" Classes="drop" Height="96" CornerRadius="12" Click="PickImage" DragDrop.AllowDrop="True">
                 <StackPanel Spacing="4">
@@ -95,6 +97,7 @@
                     <TextBlock Text="PNG / SVG / ICO / JPG，自动缩放为 64×64" FontSize="11" />
                 </StackPanel>
             </Button>
+            <UniformGrid x:Name="Presets" Columns="8" IsVisible="False" />
             <UniformGrid x:Name="Emojis" Columns="8" />
             <StackPanel x:Name="Letters" Spacing="10">
                 <StackPanel Orientation="Horizontal" Spacing="10">

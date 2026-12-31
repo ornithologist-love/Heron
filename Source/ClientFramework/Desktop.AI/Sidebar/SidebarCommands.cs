@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text;
 using Avalonia;
@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Heron.ClientFramework.Infrastructure;
+using Heron.ClientFramework.Shell;
 using HeronAI.Facade;
 
 namespace HeronAI.Sidebar;
@@ -82,7 +83,31 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
         {
             bool pinned = snapshot["layout"]?["pins"]?.AsArray().Any(x => x?.ToString() == id) == true;
             bool archived = row["archived"]?.GetValue<bool>() == true;
-            if (!archived) Add("pin", pinned ? Tr("sidebar.unpinSession") : Tr("sidebar.pinSession"), pinned ? "unpin" : "pin");
+            var fleets = snapshot["fleets"]?.AsArray();
+            var group = fleets?.FirstOrDefault(g => g?["leader"]?.ToString() == id || g?["members"]?.AsArray().Any(m => m?.ToString() == id) == true);
+            if (group?["leader"]?.ToString() == id)
+            {
+                Add("fleet-add", Tr("fleet.add"), "folder");
+                Add("fleet-manage", Tr("fleet.manage"), "icon");
+                Add("fleet-rename", Tr("fleet.rename"), "rename");
+                Add("session.id/copy", Tr("sidebar.copySessionId"), "copy", true);
+                Add("fleet-dissolve", Tr("fleet.dissolve"), "delete", true, true);
+                return Result(items);
+            }
+            if (!archived && fleets != null && !Flag(row, "dshHistory"))
+            {
+                if (group != null)
+                {
+                    Add("fleet-lead", Tr("fleet.lead"), "pin");
+                    Add("fleet-remove", Tr("fleet.remove"), "folder");
+                }
+                else
+                {
+                    if (fleets.Count > 0) Add("fleet-join", Tr("fleet.join"), "folder");
+                    Add("fleet-create", Tr("fleet.make"), "fork");
+                }
+            }
+            if (!archived && group == null) Add("pin", pinned ? Tr("sidebar.unpinSession") : Tr("sidebar.pinSession"), pinned ? "unpin" : "pin");
             Add("session.rename/rename", Tr("sidebar.rename"), "rename");
             Add("fork", Tr("sidebar.forkSession"), "fork");
             Add("session.id/copy", Tr("sidebar.copySessionId"), "copy", true);
@@ -90,6 +115,22 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
             if (archived) Add("delete-archived", Tr("sidebar.deleteLocalSession"), "delete", false, true);
         }
         return Result(items);
+    }
+
+    private static readonly string[] IconColors = ["#2f9e64", "#2f6fde", "#8b44ac", "#d9822b", "#d64545", "#3a3a42"];
+    private static readonly string[] IconEmojis = ["🍜","🎮","🧪","🛠️","🚀","📦","🧩","🔥","🌲","🏠","🤖","📊","🎨","⚙️","🧠","📝"];
+
+    private Task<JsonElement?> PickIconAsync(Window owner, JsonElement request)
+    {
+        if (owner is not ShellWindow shell) throw new InvalidOperationException(Tr("sidebar.workspaceWindowUnavailable"));
+        var form = Result(new
+        {
+            colors = IconColors, emojis = IconEmojis,
+            icon = request.GetProperty("icon"), presets = request.GetProperty("presets"),
+            presetTitle = request.GetProperty("presetTitle")
+        });
+        return WorkspaceIconDialog.PickAsync(shell, request.GetProperty("title").GetString()!,
+            request.GetProperty("heading").GetString()!, form, value => RenderIconAsync(Result(value)), WorkspaceSidebarView.FleetGlyph);
     }
 
     private async Task<JsonElement> Icon(string id, JsonElement input)
@@ -126,15 +167,23 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
                     running = members.Count(c => c["active"] != null),
                     schedules = members.Count(c => schedules?[c["id"]?.ToString() ?? ""] is JsonArray { Count: > 0 })
                 },
-                colors = new[] { "#2f9e64", "#2f6fde", "#8b44ac", "#d9822b", "#d64545", "#3a3a42" },
-                emojis = new[] { "🍜","🎮","🧪","🛠️","🚀","📦","🧩","🔥","🌲","🏠","🤖","📊","🎨","⚙️","🧠","📝" },
+                colors = IconColors,
+                emojis = IconEmojis,
                 icon = settings?["decorations"]?["local:" + id]?["icon"]
             });
         }
+        if (edit.GetProperty("kind").GetString() == "reset") return await runtime.WorkspaceActionAsync("icon", new { id });
+        var rendered = await RenderIconAsync(edit);
+        return await runtime.WorkspaceActionAsync("icon", new { id, icon = rendered.GetProperty("icon") });
+    }
+
+    private async Task<JsonElement> RenderIconAsync(JsonElement edit)
+    {
         var kind = edit.GetProperty("kind").GetString();
-        if (kind == "reset") return await runtime.WorkspaceActionAsync("icon", new { id });
+        if (kind == "reset") return Result(new { icon = (object?)null });
+        if (kind == "preset") return Result(new { icon = edit });
         if (kind == "image" && edit.GetProperty("type").GetString() == "image/svg+xml")
-            return await page.RequestPresentationAsync("sidebar-icon", input);
+            return await page.RequestPresentationAsync("sidebar-icon", new { preview = true, edit });
         const int size = 64;
         using var inputImage = kind == "image" ? new MemoryStream(edit.GetProperty("data").GetBytesFromBase64()) : null;
         using var image = inputImage == null ? null : new TrackedBitmap(new Bitmap(inputImage));
@@ -154,7 +203,7 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
         using var png = new MemoryStream();
         bitmap.Save(png, PngBitmapEncoderOptions.Default);
         var src = "data:image/png;base64," + Convert.ToBase64String(png.ToArray());
-        return await runtime.WorkspaceActionAsync("icon", new { id, icon = new { kind, text, emoji, color, src } });
+        return Result(new { icon = new { kind, text, emoji, color, src } });
     }
 
     public async Task<JsonElement> Request(string action, object? input)
@@ -199,6 +248,10 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
             case "sidebar-limit": return await runtime.WorkspaceActionAsync("limit", input);
             case "sidebar-icon": return await Icon(id, args);
             case "sidebar-view": return await runtime.WorkspaceActionAsync("view", new { id = args.GetString() });
+            case "fleet-move": return await runtime.WorkspaceActionAsync("fleet", input);
+            case "fleet-dialog":
+                navigate();
+                return await page.RequestPresentationAsync(action, input);
             case "sidebar-drop": return await runtime.WorkspaceActionAsync("drop", input);
             case "sidebar-add": await PickFolders(null); break;
             case "sidebar-create":
@@ -208,6 +261,8 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
             case "sidebar-dismiss": _menus.Remove(key); break;
             case "sidebar-command":
                 if (!_menus.Remove(key, out var row)) break;
+                if (id.StartsWith("fleet-", StringComparison.Ordinal))
+                    return await Request("fleet-dialog", new { mode = id[6..], sessionId = row.Id });
                 if (id is "pin" or "fork")
                 {
                     var result = await runtime.WorkspaceActionAsync(id, new { kind = row.Kind, id = row.Id });

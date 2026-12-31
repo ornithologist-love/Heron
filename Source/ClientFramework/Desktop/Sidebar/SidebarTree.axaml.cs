@@ -14,11 +14,6 @@ namespace Heron.ClientFramework.Shell;
 
 public partial class SidebarTree : UserControl
 {
-    private ISidebarItem? _dragSource;
-    private Point _origin;
-    private Panel? _marker;
-    private string? _half;
-
     public SidebarTree()
     {
         InitializeComponent();
@@ -27,10 +22,7 @@ public partial class SidebarTree : UserControl
         AddTemplate("Empty", row => row.IsEmpty);
         AddTemplate("LeaveArchive", row => row.LeaveArchived);
         AddTemplate("Overflow", row => row.IsOverflow);
-        AddHandler(PointerPressedEvent, StartDrag, RoutingStrategies.Tunnel);
-        AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel);
-        AddHandler(PointerReleasedEvent, EndDrag, RoutingStrategies.Tunnel);
-        PointerCaptureLost += (_, _) => ClearDrag();
+        SetupDrag();
     }
 
     private void AddTemplate(string key, Func<ISidebarItem, bool> matches)
@@ -38,59 +30,6 @@ public partial class SidebarTree : UserControl
         var template = (IDataTemplate)Resources[key]!;
         RowList.DataTemplates.Insert(0, new FuncDataTemplate<ISidebarItem>(
             row => row is not null && matches(row), row => template.Build(row)!, supportsRecycling: true));
-    }
-
-    private void StartDrag(object? sender, PointerPressedEventArgs e)
-    {
-        if (e.Pointer.Type != PointerType.Mouse || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        var button = (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true);
-        if (button?.DataContext is not ISidebarItem { Draggable: true } row || !button.Classes.Contains("row")) return;
-        _dragSource = row;
-        _origin = e.GetPosition(this);
-    }
-
-    private void MoveDrag(object? sender, PointerEventArgs e)
-    {
-        if (_dragSource is not { } row) return;
-        var point = e.GetPosition(this);
-        if (e.Pointer.Captured != this)
-        {
-            if (Math.Abs(point.Y - _origin.Y) < 5) return;
-            e.Pointer.Capture(this);
-            _dragSource = row;
-        }
-        Mark(null, null);
-        var entry = (this.InputHitTest(point) as Visual)?.FindAncestorOfType<Panel>(includeSelf: true,
-            predicate: panel => panel.Classes.Contains("entry"));
-        if (entry?.DataContext is not ISidebarItem target || !CanMove(row, target)) return;
-        Mark(entry, e.GetPosition(entry).Y < entry.Bounds.Height / 2 ? "before" : "after");
-    }
-
-    private void Mark(Panel? entry, string? half)
-    {
-        if (_half != null) _marker?.Classes.Remove(_half);
-        _marker = entry;
-        _half = half;
-        if (half != null) entry?.Classes.Add(half);
-    }
-
-    private void ClearDrag()
-    {
-        Mark(null, null);
-        _dragSource = null;
-    }
-
-    private async void EndDrag(object? sender, PointerReleasedEventArgs e)
-    {
-        var source = _dragSource;
-        var target = _marker?.DataContext as ISidebarItem;
-        var half = _half;
-        ClearDrag();
-        if (e.Pointer.Captured != this) return;
-        e.Handled = true;
-        e.Pointer.Capture(null);
-        if (source != null && target != null)
-            await Dispatch(SidebarActionKind.Move, source, half, target);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -131,7 +70,10 @@ public partial class SidebarTree : UserControl
     }
 
     protected virtual Control? RowIcon(ISidebarItem item, bool detail) => null;
+    protected virtual bool DropInside(ISidebarItem source, ISidebarItem target) => false;
     protected virtual bool CanMove(ISidebarItem source, ISidebarItem target) => false;
+    protected virtual bool IsDropGroup(ISidebarItem group, ISidebarItem target) => false;
+    protected virtual string MoveHint(ISidebarItem source, ISidebarItem? destination, string? position) => destination?.Title ?? "";
     protected virtual Task ExecuteAsync(SidebarActionKind action, ISidebarItem? item, string? value, ISidebarItem? target) =>
         Task.CompletedTask;
     protected virtual Task<SidebarMenu?> GetMenuAsync(ISidebarItem item) => Task.FromResult<SidebarMenu?>(null);

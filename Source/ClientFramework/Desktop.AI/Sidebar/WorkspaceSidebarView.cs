@@ -1,8 +1,11 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
 using Avalonia.Input.Platform;
 using FluentIcons.Avalonia;
 using FluentIcons.Common;
@@ -24,13 +27,34 @@ public sealed class WorkspaceSidebarView : SidebarTree
     protected override void Report(Exception error) =>
         DesktopNotificationService.Instance.Show(Tr("sidebar.workspace"), error.Message, DesktopNotificationKind.Warning);
 
+    protected override bool DropInside(ISidebarItem source, ISidebarItem target) =>
+        source is AISidebarRow { Kind: "session" } row && target is AISidebarRow dest &&
+        row.FleetID != dest.FleetID && (dest.Kind == "fleet" || dest.Searchable || dest.IsWorkspace);
+
     protected override bool CanMove(ISidebarItem source, ISidebarItem destination) =>
-        source is AISidebarRow row && destination is AISidebarRow target && target.Kind == row.Kind &&
-        target.Id != row.Id && target.Account == row.Account && (row.IsWorkspace || target.Pinned == row.Pinned);
+        DropInside(source, destination) || (source is AISidebarRow row && destination is AISidebarRow target &&
+        target.Kind == row.Kind && target.Id != row.Id &&
+        (row.Kind == "session" && target.FleetID != null ||
+         row.FleetID == null && target.FleetID == null && target.Account == row.Account &&
+         (row.IsWorkspace || target.Pinned == row.Pinned)));
+
+    protected override bool IsDropGroup(ISidebarItem group, ISidebarItem target) =>
+        group is AISidebarRow { Kind: "fleet" } parent && target is AISidebarRow { FleetID: not null } child &&
+        parent.FleetID == child.FleetID;
+
+    protected override string MoveHint(ISidebarItem source, ISidebarItem? destination, string? position)
+    {
+        if (destination is not AISidebarRow target)
+            return Tr(source is AISidebarRow { Kind: "session" } ? "fleet.dragSession" : "fleet.dragRow");
+        if (position == "inside")
+            return target.FleetID == null ? Tr("fleet.remove") : Tr("fleet.moveTo", target.Title);
+        return Tr(position == "before" ? "fleet.placeBefore" : "fleet.placeAfter", target.Title);
+    }
 
     protected override Control? RowIcon(ISidebarItem item, bool detail)
     {
         if (DataContext is not AISidebar sidebar || item is not AISidebarRow row) return null;
+        if (row.Kind == "fleet") return FleetIcon(row);
         if (detail) row = new AISidebarRow("workspace", row.Detail!, Icon: row.WorkspaceIcon);
         const string png = "data:image/png;base64,";
         if (row.IsWorkspace && row.Icon?.StartsWith(png, StringComparison.Ordinal) == true)
@@ -45,6 +69,46 @@ public sealed class WorkspaceSidebarView : SidebarTree
         };
         icon.Width = icon.Height = IconMetrics.Inline;
         return icon;
+    }
+
+    internal static Icon FleetGlyph(string? key) => key switch
+    {
+        "users" => Icon.People,
+        "code" => Icon.Code,
+        "globe" => Icon.Globe,
+        "database" => Icon.Database,
+        "branch" => Icon.Branch,
+        "checklist" => Icon.TaskListSquare,
+        "shield" => Icon.Shield,
+        _ => Icon.Layer
+    };
+
+    private static Control FleetIcon(AISidebarRow row)
+    {
+        var color = row.FleetBrush;
+        var badge = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), ClipToBounds = true };
+        if (color != null) badge.Background = color;
+        else badge.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BorderDefaultBrush"));
+
+        if (row.Icon?.StartsWith("data:image/png;base64,", StringComparison.Ordinal) == true)
+        {
+            try
+            {
+                badge.Padding = new Thickness(color == null ? 0 : 2);
+                badge.Child = new Image { Source = WorkspaceIconDialog.Decode(row.Icon) };
+                return badge;
+            }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+        }
+
+        var glyph = new FluentIcon
+        {
+            Icon = FleetGlyph(row.Icon),
+            FontSize = IconMetrics.Inline, Width = IconMetrics.Inline, Height = IconMetrics.Inline
+        };
+        if (color != null) glyph.Foreground = Brushes.White;
+        badge.Child = glyph;
+        return badge;
     }
 
     protected override async Task ExecuteAsync(SidebarActionKind action, ISidebarItem? item, string? value, ISidebarItem? target)
@@ -63,8 +127,18 @@ public sealed class WorkspaceSidebarView : SidebarTree
             case SidebarActionKind.ToggleChildren:
                 sidebar.ToggleAgents(row);
                 break;
+            case SidebarActionKind.Move when target is AISidebarRow destination && (value == "inside" || destination.FleetID != null):
+                await sidebar.RequestAsync("fleet-move", new
+                {
+                    action = "move", id = destination.FleetID, sessionID = row.Id, from = row.FleetID,
+                    anchor = value == "inside" ? null : destination.Id, after = value == "after"
+                });
+                break;
             case SidebarActionKind.Move:
                 await sidebar.RequestAsync("sidebar-drop", new { kind = row.Kind, id = row.Id, target = target?.Id, half = value });
+                break;
+            case SidebarActionKind.Create when row.Kind is "heading" or "fleet":
+                await sidebar.RequestAsync("fleet-dialog", new { mode = row.IsHeading ? "create" : "add", id = row.FleetID });
                 break;
             case SidebarActionKind.Create:
                 await sidebar.RequestAsync("sidebar-create", row.Id);

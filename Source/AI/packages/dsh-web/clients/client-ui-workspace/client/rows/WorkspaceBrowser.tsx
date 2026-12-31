@@ -15,6 +15,8 @@ import { scheduleTitle, useSessionSchedules } from './sessionSchedules.ts'
  * are slot entries with their own behavior, so this component threads no
  * action callbacks and hosts no action surface.
  */
+import { FleetList } from '../fleet/FleetList.tsx'
+import { useFleet } from '../fleet/store.ts'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
@@ -1037,9 +1039,12 @@ export function WorkspaceBrowser({
     () => ({ ...orderState, archivedFilter }),
     [orderState, archivedFilter],
   )
+  const fleet = useFleet()
+  const fleets = wide && archivedFilter !== 'only' ? fleet?.groups : undefined
+  const grouped = useMemo(() => new Set(fleets?.flatMap(g => [g.leader, ...g.members])), [fleets])
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
-    const memberIds = workspace.sessionIds
+    const memberIds = workspace.sessionIds.filter(id => !grouped.has(id))
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(memberIds, list.byId)
       : reconcileManualOrder(memberIds, sessionOrderByAccount[workspace.workspaceId], list.byId, orderState)
@@ -1050,25 +1055,25 @@ export function WorkspaceBrowser({
         currentBlank !== undefined && memberIds.includes(currentBlank) ? currentBlank : undefined,
       ),
     }
-  }), [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces])
+  }), [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces, grouped])
   const orderedUngroupedSessionIds = useMemo(() => {
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(ungroupedMemberIds, list.byId)
       : reconcileManualOrder(ungroupedMemberIds, sessionOrderByAccount[UNGROUPED_KEY], list.byId, orderState)
     return pinCurrentBlank(
-      baseOrder,
-      currentBlank !== undefined && ungroupedMemberIds.includes(currentBlank) ? currentBlank : undefined,
+      baseOrder.filter(id => !grouped.has(id)),
+      currentBlank !== undefined && !grouped.has(currentBlank) && ungroupedMemberIds.includes(currentBlank) ? currentBlank : undefined,
     )
-  }, [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, ungroupedMemberIds])
+  }, [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, ungroupedMemberIds, grouped])
   const orderedFlatSessionIds = useMemo(() => {
     const baseOrder = orderBy === 'updated'
       ? orderByRecency(flatMemberIds, list.byId)
       : reconcileManualOrder(flatMemberIds, sessionOrderByAccount[FLAT_SESSION_ORDER_KEY], list.byId, orderState)
     return pinCurrentBlank(
-      baseOrder,
-      currentBlank !== undefined && flatMemberIds.includes(currentBlank) ? currentBlank : undefined,
+      baseOrder.filter(id => !grouped.has(id)),
+      currentBlank !== undefined && !grouped.has(currentBlank) && flatMemberIds.includes(currentBlank) ? currentBlank : undefined,
     )
-  }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount])
+  }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount, grouped])
   const activeSessionOrders = useMemo<Readonly<Record<string, readonly SessionId[]>>>(() => Object.fromEntries([
     ...orderedWorkspaces.map(workspace => [workspace.workspaceId, workspace.sessionIds] as const),
     [UNGROUPED_KEY, orderedUngroupedSessionIds] as const,
@@ -1126,9 +1131,9 @@ export function WorkspaceBrowser({
   const cards = useMemo(() => {
     if (presentation.layout !== 'cards') return []
     const icons = new Map(presentation.items.flatMap(item => item.icon === undefined ? [] : [[item.workspaceId, item.icon] as const]))
-    return pinnedCards(pinnedCardOrder(pinnedSessionIds, pinnedOrder), list, new Set(archivedSessionIds), workspaces, icons,
+    return pinnedCards(pinnedCardOrder(pinnedSessionIds, pinnedOrder).filter(id => !grouped.has(id)), list, new Set(archivedSessionIds), workspaces, icons,
       sessionStatuses)
-  }, [presentation.layout, presentation.items, pinnedSessionIds, pinnedOrder, list, archivedSessionIds, workspaces, sessionStatuses])
+  }, [presentation.layout, presentation.items, pinnedSessionIds, pinnedOrder, list, archivedSessionIds, workspaces, sessionStatuses, grouped])
   // The query outlives the tree and the input (both wide-only) so collapsing
   // does not silently drop an in-progress filter.
   const [query, setQuery] = useState('')
@@ -1414,6 +1419,7 @@ export function WorkspaceBrowser({
 
   return (
     <div className={clsx(css.root, !wide && css.rail)}>
+      {fleets && fleet && !normalizedQuery && <FleetList fleet={fleet} selected={mainSessionId} />}
       {machines && (
         <div className={css.sectionHeader}>
           <span className={clsx(css.sectionLabel, css.wide, css.globalLabel)}>

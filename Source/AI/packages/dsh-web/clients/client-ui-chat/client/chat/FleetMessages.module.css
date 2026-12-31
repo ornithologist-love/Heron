@@ -1,0 +1,32 @@
+.injection, .receipts {
+  --accent: var(--dsw-alias-state-business-primary);
+  --dim: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary);
+  text-align: left; overflow-wrap: anywhere;
+}
+.injection {
+  padding: 12px 15px; margin-block: 8px;
+  border-radius: 3px var(--dsw-radius-md) var(--dsw-radius-md) 3px;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.injection[data-manual='true'] { --accent: var(--dsw-alias-label-secondary); }
+.injection div, .receipt p { white-space: pre-wrap; line-height: 1.6; }
+.injection button, .receipt button {
+  display: flex; gap: 6px; align-items: center; width: fit-content; max-width: 100%;
+  color: var(--accent); background: transparent; cursor: pointer; font: inherit; font-size: 13px;
+  border-radius: var(--dsw-radius-sm); padding: 3px 6px; margin: 0 0 5px -6px; border: 0; text-align: left;
+}
+.injection button:hover:not(:disabled), .receipt button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.injection button:disabled, .receipt button:disabled { color: var(--dim); cursor: default; }
+.receipts { margin: 10px 0; border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); }
+.receipt { padding: 10px 14px; line-height: 1.6; font-size: 14px; }
+.receipt + .receipt { border-top: 1px solid var(--dsw-alias-border-l3); }
+.receipt button { margin-bottom: 2px; width: calc(100% + 12px); max-width: none; }
+.receipt b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }
+.receipt span { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--dim); font-size: 12px; }
+.receipt[data-status='completed'] span { color: var(--dsw-alias-state-success-primary); }
+.receipt[data-status='failed'] span { color: var(--dsw-alias-state-error-primary); }
+.receipt div, .receipt summary { color: var(--dim); font-size: 13px; }
+.receipt summary { cursor: pointer; margin-top: 4px; font-size: 12px; }
+.receipt p { margin: 6px 0 0; }

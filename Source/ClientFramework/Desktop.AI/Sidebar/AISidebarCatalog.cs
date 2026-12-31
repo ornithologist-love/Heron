@@ -9,9 +9,11 @@ internal sealed record SidebarSession(AISidebarRow Row, bool Blank, string Title
     bool Attention, SidebarAgent[]? Agents = null);
 internal sealed record SidebarFolder(AISidebarRow Row, bool Recent, bool? Expanded, string[] Members);
 internal sealed record SidebarCard(string Id, string Title, string Workspace);
+internal sealed record SidebarFleet(string Id, string Name, string Leader, string[] Members,
+    string? Color = null, string? Icon = null);
 internal sealed record SidebarCatalog(bool Hidden, bool Flat, bool Archived, int Limit, AISidebarRow Toolbar,
     SidebarSession[] Sessions, SidebarFolder[] Folders, SidebarCard[] Cards, Dictionary<string, string> Parents,
-    Dictionary<string, string> Labels, Dictionary<string, int>? Limits = null, string? SelectedAgent = null);
+    Dictionary<string, string> Labels, Dictionary<string, int>? Limits = null, string? SelectedAgent = null, SidebarFleet[]? Fleets = null);
 
 public sealed partial class AISidebar
 {
@@ -40,7 +42,7 @@ public sealed partial class AISidebar
     public void ToggleAgents(AISidebarRow row)
     {
         if (!row.HasAgents || row.Id == null) return;
-        _agentExpansion[row.Id] = !row.Expanded;
+        _agentExpansion[row.Kind == "fleet" ? row.FleetID! : row.Id] = !row.Expanded;
         RefreshRows();
     }
 
@@ -83,20 +85,48 @@ public sealed partial class AISidebar
         if (_query.Length != 0) { Update(SearchRows(c)); return; }
 
         _next.Clear();
-        var rows = new List<AISidebarRow> { c.Toolbar };
+        var rows = new List<AISidebarRow>();
         var labels = c.Labels;
         var sessions = c.Sessions.ToDictionary(s => s.Row.Id!);
         var pinned = new HashSet<string>();
         AISidebarRow Select(AISidebarRow row) => row with { Reveal = row.Id == _reveal };
+        if (!c.Archived && c.Fleets is { } fleets)
+        {
+            rows.Add(new("heading", fleets.Length == 0 ? "Fleet" : $"Fleet  {fleets.Length}", CreateTitle: Tr("fleet.create")));
+            foreach (var group in fleets)
+            {
+                if (!sessions.TryGetValue(group.Leader, out var lead)) continue;
+                pinned.Add(group.Leader);
+                pinned.UnionWith(group.Members);
+                var expanded = _agentExpansion.GetValueOrDefault(group.Id, true) || group.Members.Contains(_reveal);
+                rows.Add(Select(lead.Row) with
+                {
+                    Kind = "fleet", FleetID = group.Id, Title = group.Name, AgentCount = group.Members.Length,
+                    Icon = group.Icon, FleetColor = group.Color,
+                    Expanded = expanded, PinTitle = null, Pinned = false, ArchiveTitle = null, Draggable = false,
+                    Renamable = false, Time = null, CreateTitle = Tr("fleet.add"),
+                    MoreTitle = Tr("fleet.manage"), HoverPath = lead.Row.Title + " · " + lead.Row.HoverPath
+                });
+                if (!expanded) continue;
+                foreach (var member in group.Members)
+                    if (sessions.TryGetValue(member, out var child))
+                        rows.Add(Select(child.Row) with
+                        {
+                            FleetID = group.Id, FleetColor = group.Color, Depth = 1, Nested = true, PinTitle = null, Pinned = false,
+                            MoreTitle = child.Row.MoreTitle ?? Tr("fleet.manage"), ArchiveTitle = null
+                        });
+            }
+        }
+        rows.Add(c.Toolbar);
         if (c.Flat)
-            rows.AddRange(c.Sessions.Select(s => Select(s.Row)));
+            rows.AddRange(c.Sessions.Where(s => !pinned.Contains(s.Row.Id!)).Select(s => Select(s.Row)));
         else
         {
-            if (c.Cards.Length > 0)
+            if (c.Cards.Any(card => !pinned.Contains(card.Id)))
             {
                 rows.Add(new("heading", labels["pinned"]));
                 foreach (var card in c.Cards)
-                    if (sessions.TryGetValue(card.Id, out var item))
+                    if (!pinned.Contains(card.Id) && sessions.TryGetValue(card.Id, out var item))
                     {
                         pinned.Add(card.Id);
                         var owner = c.Folders.FirstOrDefault(g => !g.Recent && g.Members.Contains(card.Id));
@@ -211,6 +241,10 @@ public sealed partial class AISidebar
             foreach (var id in folder.Members) names.TryAdd(id, folder.Row.Title);
         bool Match(string value) => value.Contains(_query, StringComparison.OrdinalIgnoreCase);
         var snippets = 0;
+        foreach (var fleet in catalog.Fleets ?? [])
+            if (Match(fleet.Name) && catalog.Sessions.FirstOrDefault(s => s.Row.Id == fleet.Leader) is { } lead)
+                result.Add(new("fleet", fleet.Name, fleet.Leader, Icon: fleet.Icon, Detail: lead.Row.Title, SearchResult: true)
+                    { FleetID = fleet.Id, FleetColor = fleet.Color });
         foreach (var session in catalog.Sessions.Where(s => !s.Blank)
             .OrderByDescending(s => s.UpdatedAt).ThenBy(s => s.Row.Id, StringComparer.Ordinal))
         {

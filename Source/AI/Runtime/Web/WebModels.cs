@@ -628,9 +628,11 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
         finally { _edit.Release(); }
     }
 
-    public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn)
+    public ModelConnection Connect(ChannelModel model, HttpRequest request, string session, string turn) =>
+        Connect(model, settings.Access(request.HttpContext), session, turn, request.Headers["x-dsh-model-grant"].ToString());
+
+    internal ModelConnection Connect(ChannelModel model, WebAccess access, string session, string turn, string grant = "")
     {
-        var access = settings.Access(request.HttpContext);
         if (model.Agent?.Protocol == "ag-ui") access.RequireWorkspace();
         if (access.LocalModel) return model.Local();
         if (model.Agent != null)
@@ -656,7 +658,6 @@ internal sealed class WebModels(WebSettings settings, ProductAGUICatalog? produc
                 throw new InvalidOperationException("无法确认当前账号与宿主登录账号一致，请切换到宿主应用后重试。");
             return model.Login!.Connect(model.Provider, owner);
         }
-        var grant = request.Headers["x-dsh-model-grant"].ToString();
         if (access.Remote && model.SupportsRemoteGateway && grant.Length == 0)
             throw new InvalidOperationException("Remote 未签发个人模型授权，请检查服务器的模型网关配置。");
         var gateway = model.Gateway && settings.ModelGatewayUrl != null ? new Uri(settings.ModelGatewayUrl) :

@@ -269,6 +269,10 @@ class Journal {
         }
         const rpcId = this.index === 0 && !round.seed ? round.id : item.id
         const message = { role: 'user', id, content, source: rpcId ? { kind: 'user', rpcId } : { kind: 'user' } }
+        if (this.index === 0 && !round.seed) {
+          message.source.fleetKey = this.chatID + '/' + round.id
+          if (round.origin) message.source.fleetOrigin = round.origin
+        }
         if (item.parent) {
           // DSH identifies a steer by the next-step inbox claim preceding its message.
           this.event('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [message] })
@@ -368,6 +372,7 @@ class Journal {
 
   images = new Map()
   accept(data, projections, send) {
+    this.chatID = data.chat.id
     for (const [id, images] of Object.entries(data.images ?? {})) this.images.set(id, images)
     const first = !this.open
     const records = []
@@ -460,7 +465,7 @@ export function installSessions(ctx, host) {
     const todos = includeTodos && activity.get(chat.id)?.todos
     return { asOfSeq: revisions.get(chat.id) ?? chat.updated, values: {
       ...(todos ? { todos } : {}),
-      agentPreset: info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
+      agentPreset: host.fleet?.group(chat.id)?.leader === chat.id ? null : info.allowAgentOrchestration && model && model.externalProtocol !== 'ag-ui'
         ? (chat.orchestrate ? 'orchestrated' : 'solo') : null,
       runningAgentPreset: chat.runningSelection ? (chat.runningSelection.orchestrate ? 'orchestrated' : 'solo') : null,
       dshHistory: chat.dshHistory ? {
@@ -509,6 +514,7 @@ export function installSessions(ctx, host) {
     if (old && (old.model !== chat.model || modelChanged || old.feedbackSupported !== chat.feedbackSupported)) emit('commands/change', chat.id)
     const i = info.chats.findIndex(c => c.id === chat.id)
     if (i >= 0) info.chats[i] = chat
+    host.fleet?.publish(chat)
     const row = summary(chat)
     emit('api-session/added', row)
     if (old?.active !== chat.active) emit('api-session/status', chat.id, row.running)
@@ -557,7 +563,9 @@ export function installSessions(ctx, host) {
       for (const notify of log.listeners) notify()
     }
     return stream(signal, send => {
+      const receipts = !child && host.fleet ? host.fleet.follow(id) : null
       const stop = host.follow(id, data => {
+        receipts?.observe(data.rounds)
         publish(data.chat)
         for (const [message, list] of Object.entries(data.images ?? {}))
           for (const [index, ref] of (list ?? []).entries())
@@ -585,6 +593,7 @@ export function installSessions(ctx, host) {
       }, () => emit('api-session/error', id, '连接中断，正在重新连接…'))
       return () => {
         stop()
+        receipts?.release()
         if (activity.get(key) === log) activity.delete(key)
         for (const notify of log.listeners) notify()
         const chat = chats.get(id)
@@ -604,7 +613,7 @@ export function installSessions(ctx, host) {
     }
     const preset = host.defaultPermission()
     const existing = sessionId ? get(sessionId) : !fresh && info.chats.find(c =>
-      c.blank && !c.archived && !c.active && preset !== 'danger-full-access' && c.permission === preset &&
+      c.blank && !host.fleet?.group(c.id) && !c.archived && !c.active && preset !== 'danger-full-access' && c.permission === preset &&
       info.models.some(m => m.id === c.model) && host.workspaceId(c.workspace) === workspace)
     if (existing) {
       if (!existing.blank || existing.archived || existing.active || host.workspaceId(existing.workspace) !== workspace)
@@ -624,6 +633,9 @@ export function installSessions(ctx, host) {
   async function prompt({ requestId, sessionId, content, mode }, signal) {
     const chat = get(sessionId)
     const path = 'chats/' + chat.id + '/turns'
+    const choice = host.fleet?.choice(chat.id)
+    if (choice && chat.active) throw Error(host.fleet.t('busySender'))
+    if (choice?.targets.length && content.some(part => part.type !== 'text')) throw Error(host.fleet.t('onlyText'))
     const permission = host.permissionSelection(chat)?.currentValue ?? chat.permission
     const text = content.filter(part => part.type === 'text').map(part => part.text).join('')
     const parts = content.filter(part => part.type !== 'text')
@@ -640,7 +652,9 @@ export function installSessions(ctx, host) {
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
         permission, queueIfClosed: true }, 'POST', signal)
     else
-      await api(path, { id: requestId, text, files, mode: chat.active ? 'queue' : mode, permission }, 'POST', signal)
+      await api(path, { id: requestId, text, files, mode: choice ? undefined : chat.active ? 'queue' : mode, permission,
+        fleetTargets: choice?.targets }, 'POST', signal)
+    if (choice && host.fleet.choice(chat.id) === choice) host.fleet.choose(chat.id, null)
     for (const part of parts) receipts.delete(part.receiptId)
     return { accepted: true }
   }

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Media;
 using FluentIcons.Common;
 
 namespace Heron.ClientFramework.Shell;
@@ -46,6 +47,8 @@ public interface ISidebarItem
     bool ReserveStatus { get; }
     bool IsCard { get; }
     bool IsWorkspace { get; }
+    bool IsGroup => false;
+    IBrush? BranchBrush => null;
     bool IsHeading { get; }
     bool IsEntry { get; }
     bool IsEmpty { get; }

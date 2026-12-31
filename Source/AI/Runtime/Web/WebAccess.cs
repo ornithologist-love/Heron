@@ -38,6 +38,30 @@ internal readonly struct WebAccess
         LocalModel = !Remote && !Header("x-dsh-model-remote") && !ModelGrant;
     }
 
+    // The initiating HTTP request ends before the model chooses a member. Retain
+    // the authenticated identity, never a disposed request or a per-turn grant.
+    private readonly Dictionary<string, string>? _owners;
+
+    private WebAccess(WebAccess access, Dictionary<string, string> owners)
+    {
+        _product = access._product;
+        _owners = owners;
+        Host = access.Host;
+        SharedMachine = access.SharedMachine;
+        LocalModel = access.LocalModel;
+        WorkspaceRelay = access.WorkspaceRelay;
+        ModelGrant = access.ModelGrant;
+    }
+
+    internal WebAccess ForDelegation(ChannelModel[] routes)
+    {
+        var owners = new Dictionary<string, string>();
+        if (SharedMachine && !ModelGrant)
+            foreach (var route in routes)
+                if (route.RemoteOwner(this) is { } owner) owners[route.Provider.ID] = owner;
+        return new(this, owners);
+    }
+
     internal object ChatCapabilities() => new
     {
         interactive = Host, workspace = Workspace, remote = Remote, tabOnly = false,
@@ -61,13 +85,15 @@ internal readonly struct WebAccess
 
     internal Uri? RemoteModelGateway => _product?.RemoteModelGateway;
     internal bool RemoteLocalModels => Personal && Host;
-    internal string? LoginOwner(string provider) => _product?.RemoteLoginOwner(_context!, provider);
+    internal string? LoginOwner(string provider) => _context == null ? _owners?.GetValueOrDefault(provider) :
+        _product?.RemoteLoginOwner(_context, provider);
 
     // All models of a provider share the same login for this request.
     internal string? ReusableOwner(string provider, ProviderLogin login)
     {
         if (!Shared || LoginOwner(provider) is not { } owner) return null;
-        if (!_context!.Items.TryGetValue(login, out var match)) _context.Items[login] = match = login.CanReuse(owner);
+        if (_context == null) return login.CanReuse(owner) ? owner : null;
+        if (!_context.Items.TryGetValue(login, out var match)) _context.Items[login] = match = login.CanReuse(owner);
         return match is true ? owner : null;
     }
 }

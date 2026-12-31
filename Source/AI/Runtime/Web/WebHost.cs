@@ -21,7 +21,7 @@ internal sealed record ScheduledTurn(string TaskID, string RunID);
 internal sealed record ScheduledPrompt(string TaskID, string RunID, string? SessionID, string? Model, string? Workspace,
     string Text, string Permission, bool Orchestrate);
 internal sealed record ForkChat(int? Turns);
-internal sealed record EditChat(string? Title, bool? Archived);
+internal sealed record EditChat(string? Title, bool? Archived, bool TemporaryTitle = false);
 internal sealed record WebDecision(string Challenge, bool Allow);
 internal sealed record Steer(string Target, string Text, Guid? RequestId = null, Upload[]? Files = null,
     string? Permission = null, bool QueueIfClosed = false);
@@ -100,6 +100,8 @@ internal static class WebHost
         ChannelModel? HistoryModel() =>
             models.Options.FirstOrDefault(m => m.Agent == null && !m.Gateway);
         var chats = new ConcurrentDictionary<string, WebChat>();
+        if (!settings.GatewayOnly && settings.AllowAgentOrchestration)
+            workspaces.Fleets = new FleetDirectory(settings, workspaces, chats, () => models);
         foreach (var path in Directory.EnumerateFiles(chatsPath, "*.json"))
         {
             var doc = ChatTranscript.ReadSummary(path);
@@ -290,6 +292,8 @@ internal static class WebHost
             });
         }
         HostFeatures.Register(routes.Host, settings);
+        if (workspaces.Fleets is { } fleets)
+            routes.Host.MapPost("/api/fleets", (FleetEdit edit) => fleets.Edit(edit));
         Docking.Register(routes.Workspace, app.Lifetime.ApplicationStopping, settings, OpenChat, workspaces, () => models);
         WebTerminals.Register(routes.Workspace, settings, OpenChat, workspaces);
         DockingSessions.Register(routes.Workspace, settings, OpenChat, workspaces, chats, () => models);
@@ -350,7 +354,7 @@ internal static class WebHost
                 team = remote ? null : product?.Features, settings.AllowAgentOrchestration,
                 fileRevealSupported = access.Workspace && WorkspaceFiles.CanReveal(settings),
                 terminalSupported = access.Workspace && WebTerminals.Supported,
-                workspaces = workspaces.List(), chats = ListChats(access),
+                workspaces = workspaces.List(), chats = ListChats(access), fleets = workspaces.Fleets?.List(),
                 personalRemote = access.Personal, sharedRemote = access.Shared, pinnedSessionIds = access.Personal ? RemotePins() : null,
                 history = access.Host ? history : [], plugins = settings.Plugins.Describe(), skills = access.Workspace,
                 mcp = WebCapabilities.CustomServers(settings).Any() || settings.Plugins.Servers().Length > 0 || settings.MCPConfigFile != null ||
@@ -519,7 +523,8 @@ internal static class WebHost
             return Results.Ok(chat.Summary());
         });
         app.MapPatch("/api/chats/{id}", (string id, EditChat edit) =>
-            OpenChat(id).Edit(edit, remote: false));
+            edit.Archived == true && workspaces.Fleets is { } directory
+                ? directory.Archive(OpenChat(id), edit) : OpenChat(id).Edit(edit, remote: false));
         routes.Workspace.MapGet("/api/chats/{id}/commands", async (string id, bool? interactive, HttpContext ctx, CancellationToken token) =>
         {
             var doc = OpenChat(id).Document;

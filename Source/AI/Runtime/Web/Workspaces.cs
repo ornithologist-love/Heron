@@ -17,6 +17,7 @@ internal sealed class Workspaces(WebSettings settings)
     private const string Local = "$local";
     // Admission, removal and workbench operations all acquire this before WebChat.Sync.
     internal object Sync { get; } = new();
+    internal FleetDirectory? Fleets { get; set; }
     private readonly string _path = Path.Combine(settings.WebState, "workspaces.json");
     private readonly string _defaultName = Path.Combine(settings.WebState, "workspace-title.json");
     private Workspace[]? _items;
@@ -84,14 +85,15 @@ internal sealed class Workspaces(WebSettings settings)
     private static bool Contains(Workspace parent, Workspace child) =>
         child.Path.StartsWith(Path.TrimEndingDirectorySeparator(parent.Path) + Path.DirectorySeparatorChar, Comparison);
 
-    public void Start(WebChat chat, WebPrompt? prompt, WebModels models, HttpRequest? request, string? fallbackTurn = null)
+    public void Start(WebChat chat, WebPrompt? prompt, WebModels models, HttpRequest? request, string? fallbackTurn = null,
+        WebAccess? delegated = null)
     {
         lock (Sync)
         {
             var item = List().FirstOrDefault(w => w.Path == chat.Document.Workspace)
                 ?? throw new InvalidOperationException("工作区已移除，请重新选择该目录。");
             if (item.Source == Local) Resolve(item.Path);
-            chat.Start(prompt, models, request, this, fallbackTurn);
+            chat.Start(prompt, models, request, this, fallbackTurn, delegated);
         }
     }
 

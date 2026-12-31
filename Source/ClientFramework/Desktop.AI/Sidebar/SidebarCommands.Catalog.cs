@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using Microsoft.Extensions.Logging;
@@ -28,6 +28,7 @@ public sealed partial class SidebarCommands
         _logger = logger;
         runtime.WorkspacesChanged += Changed;
         page.SidebarChanged += Activity;
+        page.PickSidebarIcon = PickIconAsync;
         _clock.Tick += (_, _) => Render();
         _clock.Start();
         Changed();
@@ -37,6 +38,7 @@ public sealed partial class SidebarCommands
     {
         runtime.WorkspacesChanged -= Changed;
         page.SidebarChanged -= Activity;
+        page.PickSidebarIcon = null;
         _clock.Stop();
         _stop.Cancel();
     }
@@ -112,6 +114,8 @@ public sealed partial class SidebarCommands
             Option("show-archived", Tr("sidebar.showArchived")), Option("only-archived", Tr("sidebar.onlyArchived"))];
         var toolbar = new AISidebarRow("heading", flat ? Tr("sidebar.sessions") : Tr("sidebar.workspace"), Searchable: true, ViewTitle: Tr("sidebar.viewOptions"),
             AddTitle: Tr("sidebar.addWorkspace"), Options: options, ConnectorsTitle: Tr("sidebar.connectors"));
+        var fleets = data["fleets"]?.Deserialize<SidebarFleet[]>(Json);
+        var grouped = fleets?.SelectMany(g => g.Members.Append(g.Leader)).ToHashSet() ?? [];
         var pins = Order(layout, "pins");
         var spaces = data["workspaces"]!.AsArray().OfType<JsonNode>()
             .Where(w => Field(w, "id") != "default").ToArray();
@@ -129,15 +133,15 @@ public sealed partial class SidebarCommands
         {
             string id = Field(c,"id"), path = Field(c,"workspace"), title = Field(c,"title");
             bool blank = Flag(c,"blank"), hidden = Flag(c,"archived"), pinned = !hidden && pins.Contains(id);
-            if (c["parentSessionId"] != null || (blank && id != _selected) || (filter != "show-archived" && archived != hidden)) continue;
+            if (c["parentSessionId"] != null || (blank && id != _selected && !grouped.Contains(id)) || (filter != "show-archived" && archived != hidden)) continue;
             var at = c["updated"]!.GetValue<long>();
             var activity = _activity.GetValueOrDefault(id);
             var status = hidden ? null : c["active"] != null && activity?.Status != "warning" ? "ongoing" : activity?.Status;
-            var row = new AISidebarRow("session", blank || title.Length == 0 ? Tr("sidebar.newSession") : title, id,
+            var row = new AISidebarRow("session", (blank && !grouped.Contains(id)) || title.Length == 0 ? Tr("sidebar.newSession") : title, id,
                 providers.GetValueOrDefault(Field(c, "model")) ?? activity?.Icon, blank ? "" : Age(at), id == _selected, hidden,
                 Pinned: pinned, PinTitle: hidden || blank ? null : pinned ? Tr("sidebar.unpin") : Tr("sidebar.pin"),
                 ArchiveTitle: blank ? null : hidden ? Tr("sidebar.unarchive") : Tr("sidebar.archive"), MoreTitle: blank ? null : Tr("sidebar.more"),
-                Renamable: !blank, Draggable: !blank && !hidden, Status: status,
+                Renamable: !blank, Draggable: !hidden && !Flag(c, "dshHistory") && (!blank || fleets != null), Status: status,
                 StatusTitle: activity?.StatusTitle, HoverPath: path, HoverTime: activity?.HoverTime, HoverState: activity?.HoverState);
             rows.Add(row);
             paths[id] = path;
@@ -186,7 +190,7 @@ public sealed partial class SidebarCommands
             ["collapse"] = Tr("sidebar.collapse"), ["expand"] = Tr("sidebar.expandRemaining", "{n}"),
             ["leave"] = Tr("sidebar.viewOtherSessions"), ["empty"] = archived ? Tr("sidebar.noArchivedSessions") : Tr("sidebar.noSessions")
         };
-        _sidebar.ApplyCatalog(JsonSerializer.SerializeToElement(new { flat, archived, toolbar, sessions, folders, parents, cards, labels,
+        _sidebar.ApplyCatalog(JsonSerializer.SerializeToElement(new { flat, archived, toolbar, sessions, folders, parents, cards, labels, fleets,
             selectedAgent = _selectedAgent, limit = 100, limits = view?["limits"] }, Json));
     }
 }

@@ -12,6 +12,7 @@ import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'
+import { FleetInjection, FleetReceipts, hasOrigin } from './FleetMessages.tsx'
 
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
 
@@ -216,6 +217,7 @@ function UserStyleBubble({
     ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }),
     ...(skillNames === undefined ? {} : { skillNames }),
   }), [inputFacts, referenceLabels, skillNames])
+  if (hasOrigin(node.data.source)) return <FleetInjection source={node.data.source} text={prepared.text} />
   return (
     <div
       className={css.userRow}
@@ -336,7 +338,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   renderSlotChain: PropsRenderSlots<'conversation.chat.user.before'>['renderSlotChain']
 }) {
   const data = node.data
-  return (
+  return <>
     <UserStyleBubble
       node={node}
       renderSlotChain={renderSlotChain}
@@ -357,7 +359,8 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
         />
       )}
     />
-  )
+    <FleetReceipts source={data.source} />
+  </>
 })
 
 /** Injected-context keyed Chat renderer. */

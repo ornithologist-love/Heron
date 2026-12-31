@@ -1,0 +1,25 @@
+.list {
+  flex: 0 0 auto; max-height: 45%; overflow: auto; scrollbar-width: thin;
+  padding: 4px 10px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3);
+  --accent: var(--dsw-alias-state-business-primary);
+  font-size: 14px;
+}
+.list header, .row, .member { display: flex; align-items: center; min-height: 34px; border-radius: 8px; }
+.list header { justify-content: space-between; padding-left: 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.list button { display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary); cursor: pointer; padding: 5px 7px; border-radius: 7px; }
+.list button:hover, .row:hover, .member:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.list .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; text-align: left; color: var(--dsw-alias-label-primary); font-size: 14px; }
+.name b, .name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name svg { flex: none; }
+.row .name b { font-weight: 600; }
+.list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row > button:not(.name), .member > button:not(.name) { padding-inline: 5px; }
+.list .row > button:nth-last-child(-n+2) { display: none; }
+.list .row:is(:hover, :focus-within) > button:nth-last-child(-n+2) { display: inline-flex; }
+.name i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.member { margin-left: 17px; padding-left: 9px; border-left: 2px solid var(--dsw-alias-border-l4); border-radius: 0 8px 8px 0; }
+.member > button:last-child { opacity: 0; }
+.member:hover > button:last-child, .member:focus-within > button:last-child { opacity: 1; }
+.list [data-active='true'], .over { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.drop, .over { outline: 1px dashed var(--accent); border-radius: 8px; color: var(--accent); text-align: center; }
+.drop { padding: 7px; }

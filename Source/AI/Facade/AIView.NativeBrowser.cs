@@ -42,9 +42,16 @@ public sealed partial class AIView
         try
         {
             var body = args.WebMessageAsJson;
-            if (body.Length > 32768) return;
+            if (body.Length > 36 * 1024) return;
             using var message = JsonDocument.Parse(body);
             var root = message.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-pick-icon" &&
+                ReadString(root, "requestId") is { Length: > 0 and <= 128 } iconRequest)
+            {
+                _ = PickIconAsync(browser, _ownerWindow, _nativeBrowserOrigin, iconRequest, root.Clone());
+                return;
+            }
+            if (body.Length > 32768) return;
             if (_view == "dock" && root.ValueKind == JsonValueKind.Object && ReadString(root, "event") == "heron-ai-dock-close")
             {
                 PublishCloseTab(browser, null);
@@ -72,6 +79,32 @@ public sealed partial class AIView
         {
             _runtime.Logger.LogDebug("ADE browser message rejected ErrorType={ErrorType}", error.GetType().Name);
         }
+    }
+
+    public Func<Window, JsonElement, Task<JsonElement?>>? PickSidebarIcon { get; set; }
+
+    [SupportedOSPlatform("windows")]
+    private async Task PickIconAsync(CoreWebView2 browser, Window owner, Uri origin, string requestId, JsonElement request)
+    {
+        var pick = PickSidebarIcon;
+        JsonElement? result = null;
+        var failed = false;
+        try
+        {
+            if (pick != null) result = await pick(owner, request);
+        }
+        catch (Exception e)
+        {
+            failed = true;
+            _runtime.Logger.LogWarning("Icon picker failed ErrorType={Type}", e.GetType().Name);
+        }
+        try
+        {
+            if (_disposed || browser != _windowsBrowser || !SameOrigin(browser.Source, origin)) return;
+            browser.PostWebMessageAsJson(JsonSerializer.Serialize(new
+                { @event = "heron-ai-icon-picked", requestId, supported = pick != null, failed, result }, WebJson));
+        }
+        catch (Exception e) when (e is COMException or InvalidOperationException) { }
     }
 
     private bool _pickingWorkspace;

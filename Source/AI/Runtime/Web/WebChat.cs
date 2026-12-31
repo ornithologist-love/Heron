@@ -26,6 +26,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ChatFeedback? Feedback { get; set; }
     public string Title { get; set; } = "新会话";
+    public bool TemporaryTitle { get; set; }
     // The transcript keeps its turn boundaries. Only the first model request replays the inherited text.
     public int? ForkRounds { get; init; }
     public Dictionary<string, string> ForkSessions { get; init; } = new();
@@ -101,6 +102,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public ChatDocument Document => document;
     public bool Deleted => document.Deleted;
     public bool Active { get { lock (Sync) return _active != null; } }
+    internal BrowserRun? Running { get { lock (Sync) return _active; } }
     public object Sync { get; } = new();
     internal const int RefreshMilliseconds = 35;
     internal ChatPermission Permissions { get; private set; } = ChatPermission.Restore(document, settings);
@@ -346,6 +348,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (edit.Archived == true && _active != null) throw new InvalidOperationException(Tr("web.stopFirst"));
             var previous = document;
             document = previous with { Title = title ?? previous.Title, Archived = edit.Archived ?? previous.Archived,
+                TemporaryTitle = title == null ? previous.TemporaryTitle : edit.TemporaryTitle && previous.Blank,
                 ConfirmedFullAccess = edit.Archived != true && previous.ConfirmedFullAccess };
             try { Save(); }
             catch { document = previous; throw; }
@@ -680,7 +683,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     // Bind queued remote prompts to their already authorized model connection.
     // Connections live only until this active turn finishes and never enter chat storage.
     private readonly Dictionary<string, (string Model, ModelConnection Connection)> _queuedConnections = new();
-    public void Start(WebPrompt? incoming, WebModels models, HttpRequest? request, Workspaces workspaces, string? fallbackTurn)
+    public void Start(WebPrompt? incoming, WebModels models, HttpRequest? request, Workspaces workspaces, string? fallbackTurn,
+        WebAccess? delegated = null)
     {
         if (document.DSHSource != null)
             throw new InvalidOperationException(Tr("web.legacyReadOnly"));
@@ -693,7 +697,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
         var original = document;
         var item = models.Get(original.Model);
-        var access = settings.Access(request?.HttpContext);
+        var access = delegated ?? settings.Access(request?.HttpContext);
         if (item.Agent != null && access.WorkspaceRelay) throw new UnauthorizedAccessException();
         if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Any(f => f.MediaType != "text/plain") == true)
             throw new ArgumentException(Tr("web.textAttachmentsOnly"));
@@ -711,6 +715,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException(Tr("web.chatArchived"));
+            if (incoming?.FleetTargets != null)
+            {
+                if (workspaces.Fleets == null || request == null || incoming.Mode == "steer")
+                    throw new InvalidOperationException(Tr("fleet.invalidSelection"));
+                if (_active != null || document.Queue.Length > 0)
+                    throw new InvalidOperationException(Tr("fleet.busy"));
+            }
             var permission = Permissions.Effective(access);
             if (fallbackTurn != null)
             {
@@ -757,6 +768,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (item.Agent?.Protocol == "ag-ui" && prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
                 throw new ArgumentException(Tr("web.textAttachmentsOnly"));
             var turn = new TurnAccess(Permissions, access, item, batch, queued);
+            // Never start a remote dispatch with credentials inferred from a local queue drain.
+            var fleet = request != null || batch.All(p => p.LocalOrigin)
+                ? workspaces.Fleets?.Plan(this, prompt, access, item) : null;
             var members = workspaces.List().First(w => w.Path == document.Workspace).Roots.Skip(1)
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
             var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !turn.FullAccess,
@@ -776,12 +790,19 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 _queuedConnections.Remove(prompt.ID);
                 connection = pending.Connection;
             }
+            else if (delegated.HasValue) connection = models.Connect(item, access, document.ID, prompt.ID);
             else connection = request == null ? item.Local() : models.Connect(item, request, document.ID, incoming?.ID ?? prompt.ID);
             var rows = batch.Select(p => p.Item()).ToList();
-            var needsTitle = document.Rounds.Count == 0 && document.Title == "新会话" && !string.IsNullOrWhiteSpace(rows[0].Text);
+            var originalTitle = (document.Title, document.TemporaryTitle);
+            var needsTitle = document.Rounds.Count == 0 && (document.TemporaryTitle || document.Title == "新会话") &&
+                !string.IsNullOrWhiteSpace(rows[0].Text);
             if (needsTitle)
+            {
                 document.Title = string.Concat(SingleLine(rows[0].Text).EnumerateRunes().Take(42));
-            var orchestrate = settings.AllowAgentOrchestration && document.Orchestrate && item.Agent?.Protocol != "ag-ui";
+                document.TemporaryTitle = false;
+            }
+            var orchestrate = settings.AllowAgentOrchestration && prompt.Origin == null &&
+                prompt.FleetTargets is not { Length: 0 } && (fleet != null || document.Orchestrate) && item.Agent?.Protocol != "ag-ui";
             var round = new WebRound(prompt.ID, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), rows)
             {
                 Selection = new(provider.ID, provider.Model, document.Effort, document.Fast, orchestrate),
@@ -789,7 +810,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 InputPermission = item.Agent == null && prompt.Schedule == null ? permission : null,
                 GitBranch = prompt.Schedule == null && item.Agent == null && members.Length == 0
                     ? CheckoutBranch.Read(document.Workspace) : null,
-                Schedule = prompt.Schedule, SupportsSteering = item.Agent == null && prompt.Schedule == null
+                Schedule = prompt.Schedule, Origin = prompt.Origin,
+                SupportsSteering = item.Agent == null && prompt.Schedule == null && prompt.Origin == null
             };
             document.Rounds.Add(round);
             document.Queue = [];
@@ -800,7 +822,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             }
             catch
             {
-                if (needsTitle) document.Title = "新会话";
+                if (needsTitle) (document.Title, document.TemporaryTitle) = originalTitle;
                 document.Queue = previous;
                 document.Rounds.Remove(round);
                 foreach (var message in batch) document.Attachments.Remove(message.ID);
@@ -810,7 +832,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var run = _active = new(this, round, prompt, connection, !turn.Scheduled && turn.LocalModel && DockingSessions.CanOpen(settings),
                 batch, status => workspaces.Finish(this, models, round, status))
             {
-                LocalAgents = turn.LocalAgents,
+                Fleet = fleet, LocalAgents = turn.LocalAgents,
                 AgentRoutes = turn.LocalAgents ? models.Options : [],
                 SharedFullAccess = turn.FullAccess && !Permissions.Confirmed,
                 AdditionalRoots = members,

@@ -1,6 +1,8 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using Heron.ClientFramework.Shell;
 using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
 
 namespace HeronAI.Sidebar;
 
@@ -28,16 +30,24 @@ public record AISidebarRow(string Kind, string Title, string? Id = null, string?
     public bool HasSnippet => !string.IsNullOrEmpty(Snippet);
     public bool IsCard => Kind == "session" && Pinned && !Nested && HasDetail;
     public bool IsWorkspace => Kind == "workspace";
+    public string? FleetID { get; init; }
+    public string? FleetColor { get; init; }
+    bool ISidebarItem.IsGroup => Kind == "fleet";
+    internal IBrush? FleetBrush => FleetColor is { Length: 7 } hex && Color.TryParse(hex, out var color)
+        ? new ImmutableSolidColorBrush(color) : null;
+    IBrush? ISidebarItem.BranchBrush => Nested && FleetID != null ? FleetBrush ?? Brushes.Gray : null;
     public int AgentCount { get; init; }
     public bool HasAgents => AgentCount > 0;
-    public string AgentToggleTitle => Expanded ? Tr("sidebar.collapseSubsessions", AgentCount) : Tr("sidebar.expandSubsessions", AgentCount);
+    public string AgentToggleTitle => Kind == "fleet"
+        ? Expanded ? Tr("fleet.collapse", AgentCount) : Tr("fleet.expand", AgentCount)
+        : Expanded ? Tr("sidebar.collapseSubsessions", AgentCount) : Tr("sidebar.expandSubsessions", AgentCount);
     int ISidebarItem.ChildCount => AgentCount;
     string ISidebarItem.ToggleTitle => AgentToggleTitle;
     string? ISidebarItem.ActionTitle => ConnectorsTitle;
     bool ISidebarItem.ActionActive => ConnectorsActive;
     IReadOnlyList<SidebarOption>? ISidebarItem.ViewOptions => Options;
     public bool HasDetail => !string.IsNullOrEmpty(Detail);
-    public bool IsEntry => Kind is "workspace" or "session";
+    public bool IsEntry => Kind is "workspace" or "session" or "fleet";
     public bool IsEmpty => Kind == "empty";
     public bool IsOverflow => Kind == "overflow";
     public bool LeaveArchived => Kind == "leave-archived";

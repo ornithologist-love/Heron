@@ -10,6 +10,7 @@ import { installWorkspaces } from './workspaces.js'
 import { installFiles } from './files.js'
 import { installCapabilities } from './capabilities.js'
 import { installFacade } from './facade.js'
+import { installFleet } from './fleet.js'
 import { installTerminal } from './terminal.js'
 import { installArchivedPicker } from './archived-picker.js'
 import { installSkillPicker } from './skill-picker.js'
@@ -153,6 +154,7 @@ export async function apply(ctx) {
   const host = createHost(ctx, await bootstrap())
   await installWorkspaces(ctx, host)
   installFiles(ctx, host)
+  installFleet(ctx, host)
   await installSessions(ctx, host)
   await installSettings(ctx, host)
   installAccount(host)

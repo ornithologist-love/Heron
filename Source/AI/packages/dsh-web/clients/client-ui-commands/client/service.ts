@@ -252,7 +252,8 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       }
       rows.push({
         name: contribution.name,
-        ...(contribution.label === undefined ? {} : { label: contribution.label() }),
+        ...(contribution.label === undefined ? {} : { label: contribution.label(session) }),
+        ...(contribution.section && !req.query ? { section: contribution.section } : {}),
         ...(contribution.description === undefined ? {} : { description: contribution.description() }),
         ...(contribution.icon === undefined ? {} : { icon: contribution.icon }),
       })

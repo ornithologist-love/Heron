@@ -45,6 +45,9 @@ public sealed partial class AIRuntime
             JsonElement result = Result(true);
             switch (action)
             {
+                case "fleet":
+                    await Write("fleets", HttpMethod.Post, input);
+                    break;
                 case "limit":
                 case "selection":
                 case "view":
@@ -140,7 +143,9 @@ public sealed partial class AIRuntime
                     if (space == null) throw new InvalidOperationException("请选择已授权的工作区。");
                     var prefs = await Get("preferences");
                     var preset = prefs["values"]?["permission"]?["defaultPreset"]?.ToString() ?? "workspace-write";
-                    var draft = chats.FirstOrDefault(c => c["blank"]?.GetValue<bool>() == true && c["active"] == null &&
+                    var grouped = data["fleets"]?.AsArray().OfType<JsonObject>()
+                        .SelectMany(f => f["members"]!.AsArray().Select(m => m!.ToString()).Append(f["leader"]!.ToString())).ToHashSet();
+                    var draft = chats.FirstOrDefault(c => grouped?.Contains(c["id"]!.ToString()) != true && c["blank"]?.GetValue<bool>() == true && c["active"] == null &&
                         preset != "danger-full-access" && c["permission"]?.ToString() == preset && c["workspace"]?.ToString() == space["path"]?.ToString());
                     if (draft != null && args?["fresh"]?.GetValue<bool>() != true) return Result(draft["id"]);
                     var options = Rows(data, "models").Select(m => m["id"]!.ToString()).ToArray();

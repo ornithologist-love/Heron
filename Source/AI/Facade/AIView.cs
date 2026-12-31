@@ -596,6 +596,9 @@ public sealed partial class AIView : UserControl
                         && linkScheme.GetString() is "http" or "https" ? linkScheme.GetString() : "other";
                     ReportBrowserDiagnostic("link-click", $"scheme={scheme} targetBlank={root.TryGetProperty("targetBlank", out var blank) && blank.ValueKind == JsonValueKind.True} trusted={root.TryGetProperty("trusted", out var trusted) && trusted.ValueKind == JsonValueKind.True} prevented={root.TryGetProperty("prevented", out var prevented) && prevented.ValueKind == JsonValueKind.True}");
                     break;
+                case "heron-ai-fleets-changed":
+                    _runtime.NotifySessionsChanged();
+                    break;
                 case "heron-ai-sidebar" when DesktopHosted:
                     SidebarChanged?.Invoke(root.GetProperty("catalog").Clone());
                     if (!_sidebarReady)

@@ -57,6 +57,10 @@ import { WorkspacePresentationService } from './presentation.ts'
 import { Config, parseSessionNavigation, SESSION_NAVIGATION_GLOBAL, WORKSPACE_OPTIONS_GLOBAL } from '../workspace-options.ts'
 import { createWorkspaceViewStore } from './stores.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
+import { mountFleet } from './fleet/FleetDialog.tsx'
+import { FleetTarget } from './fleet/FleetTarget.tsx'
+import { registerFleetCommands } from './fleet/commands.ts'
+import { en as fleetEn, zh as fleetZh } from './fleet/labels.ts'
 import { activityLine, ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
 import { derive } from './session-actions/derived.ts'
 import { registerSessionMenus } from './session-actions/context-menus.tsx'
@@ -124,6 +128,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** The workspace browsing region and pick/create flow copy. */
     workspace: WorkspaceKey
+    'heron.fleet': keyof typeof fleetZh
   }
 }
 
@@ -188,6 +193,14 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
+
+  ctx.effect(() => ctx.locale.register('heron.fleet', { zh: fleetZh, en: fleetEn }), 'Fleet dictionaries')
+  ctx.effect(() => mountFleet(ctx.locale.bind('heron.fleet'), async options => {
+    const pick = presentation.getSnapshot().pickIcon
+    if (!pick) throw new Error()
+    return pick(options)
+  }), 'Fleet dialogs')
+  registerFleetCommands(ctx)
 
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {
     const result = await sessions.search(query, signal)
@@ -483,6 +496,9 @@ export function apply(ctx: Context): void {
       children: { 'workspace.toast': { kind: 'keyed', scope: 'root' } },
     }, RowActionToast)
   })
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'workspace.fleet',
+  }, FleetTarget))
   ctx.slots.inject('conversation.hero.workspace.icon', () => ctx.slots.register({
     name: 'conversation.hero.workspace.icon',
     inject: (): WorkspaceChipIconInjected => ({ hooks: { workspacePresentation: presentation } }),

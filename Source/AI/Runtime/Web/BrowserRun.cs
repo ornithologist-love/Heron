@@ -35,6 +35,10 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [JsonInclude]
     internal bool LocalSkills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? FleetTargets { get; init; }
+    [JsonIgnore]
+    internal FleetOrigin? Origin { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [JsonInclude]
     internal bool LocalOrigin { get; init; }
@@ -121,6 +125,10 @@ internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? GitBranch { get; set; }
     public ScheduledTurn? Schedule { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FleetOrigin? Origin { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<FleetDelivery>? Deliveries { get; set; }
     public bool SupportsSteering { get; set; }
     public long Tokens { get; set; }
     public string Owner { get; set; } = "manager";
@@ -135,6 +143,26 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     private sealed record Challenge(Approval Request, TaskCompletionSource<bool> Reply);
     private readonly List<Challenge> _requests = [];
     internal string[] AdditionalRoots { get; init; } = [];
+    internal FleetPlan? Fleet { get; init; }
+    internal string Status => round.Status;
+    internal void ReportDelivery(FleetDelivery delivery)
+    {
+        lock (chat.Sync)
+        {
+            var rows = round.Deliveries ??= [];
+            var index = rows.FindIndex(x => x.TurnID == delivery.TurnID);
+            if (index >= 0) rows[index] = delivery;
+            else rows.Add(delivery);
+            chat.Changed();
+        }
+    }
+
+    internal void CancelDelivery()
+    {
+        lock (chat.Sync)
+            if (chat.Running == this) _ = Lifetime.CancelAsync();
+    }
+
     internal bool LocalAgents { get; init; }
     internal ChannelModel[] AgentRoutes { get; init; } = [];
     internal bool SharedFullAccess { get; init; }
@@ -183,7 +211,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public Task Completion { get; set; } = Task.CompletedTask;
     public string ID => round.ID;
     public bool External => Agent != null;
-    public bool CanSteer => round.Schedule == null && !Lifetime.IsCancellationRequested && !_closed.Contains("main") &&
+    public bool CanSteer => round.Origin == null && round.Schedule == null && !Lifetime.IsCancellationRequested && !_closed.Contains("main") &&
         (_externalSteer != null || _agents.ContainsKey("main"));
     public TargetAgent[] Targets => _externalSteer == null
         ? _agents.Select(kv => new TargetAgent(kv.Key, kv.Value.Name)).ToArray()
@@ -449,7 +477,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             LiveInput? input;
             lock (chat.Sync)
             {
-                if (round.Schedule != null) return false;
+                if (round.Schedule != null || round.Origin != null) return false;
                 if (chat.Received(item.ID) || _steering.Any(m => m.Prompt.ID == item.ID)) return !promote;
                 if (Lifetime.IsCancellationRequested || _closed.Contains(target)) return false;
                 var queued = chat.Document.Queue.FirstOrDefault(p => p.ID == item.ID);
@@ -751,7 +779,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         string status = "failed";
         try
         {
-            if (External && !orchestrate && chat.Document.Rounds.All(r => r.Owner is null or "manager"))
+            if (Fleet == null && External && !orchestrate && chat.Document.Rounds.All(r => r.Owner is null or "manager"))
             {
                 await RunExternalAsync("", [], token);
                 status = "completed";

@@ -1,0 +1,58 @@
+{
+  "fleet.unavailable": {
+    "zh-Hans": "会话已归档、已删除或无法继续。",
+    "en": "This session is archived, deleted or unavailable."
+  },
+  "fleet.unsupportedLeader": {
+    "zh-Hans": "AG-UI 会话不能担任主会话。请选择支持编排的模型。",
+    "en": "An AG-UI session cannot lead a Fleet. Choose a model that supports orchestration."
+  },
+  "fleet.invalidName": {
+    "zh-Hans": "请输入 1 至 80 个字符的 Fleet 名称。",
+    "en": "Enter a Fleet name of 1 to 80 characters."
+  },
+  "fleet.invalidAppearance": {
+    "zh-Hans": "请选择有效的颜色和图标，或重新选择图片。",
+    "en": "Select a valid color and icon or choose another image."
+  },
+  "fleet.invalidSelection": {
+    "zh-Hans": "请选择有效的会话，派发时只发送文本。",
+    "en": "Select available sessions and send text only."
+  },
+  "fleet.changed": {
+    "zh-Hans": "成员或会话配置已变更，请刷新后重试。",
+    "en": "The membership or session settings changed. Refresh and try again."
+  },
+  "fleet.replaceFirst": {
+    "zh-Hans": "请先更换主会话或解散 Fleet。",
+    "en": "Choose another lead or dissolve the Fleet first."
+  },
+  "fleet.busy": {
+    "zh-Hans": "会话正在工作或已有排队消息，本次未派发。",
+    "en": "The session is busy or has queued messages. No task was sent."
+  },
+  "fleet.duplicate": {
+    "zh-Hans": "会话已收到该任务，未重复派发。",
+    "en": "The session already received this task. It was not sent again."
+  },
+  "fleet.denied": {
+    "zh-Hans": "当前权限或模型授权不允许向该会话派发。",
+    "en": "The current permissions or model authorization do not allow dispatch to this session."
+  },
+  "fleet.stopped": {
+    "zh-Hans": "成员任务已停止。",
+    "en": "The member task stopped."
+  },
+  "fleet.failed": {
+    "zh-Hans": "成员任务未完成，请打开原会话查看。",
+    "en": "The task did not finish. Open the member session for details."
+  },
+  "fleet.noResponse": {
+    "zh-Hans": "成员没有返回正文。",
+    "en": "The member returned no final answer."
+  },
+  "fleet.repeated": {
+    "zh-Hans": "每次并行派发只能选择同一个成员一次。",
+    "en": "Select each member only once per parallel dispatch."
+  }
+}

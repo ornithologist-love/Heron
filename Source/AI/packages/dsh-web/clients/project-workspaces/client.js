@@ -1,4 +1,5 @@
 import React from 'react'
+import { ICON_SIZE, imageIcon, renderIcon } from '../client-ui-workspace/client/icon-image.ts'
 
 export const inject = ['managedHost', 'workspaces', 'workspacePresentation', 'slots']
 
@@ -47,6 +48,15 @@ export async function apply(ctx) {
   let iconEditor = null
   const iconEditorSnapshot = () => iconEditor
   const openIconEditor = (target, title) => { iconEditor = { target, title, icon: settings.decorations?.[decorationKey(target)]?.icon }; notify() }
+  const pickIcon = async options => {
+    const native = globalThis.dshDesktop?.pickSidebarIcon
+    if (native) {
+      const result = await native({ ...options, presets: options.presets.map(({ key, label }) => ({ key, label })) })
+      if (result !== undefined) return result
+    }
+    if (iconEditor) return null
+    return new Promise(resolve => { iconEditor = { ...options, resolve }; notify() })
+  }
   const userIcon = (key, title) => {
     const icon = settings.decorations?.[key]?.icon
     return icon ? { src: icon.src, alt: title || '工作区', title: title || undefined } : undefined
@@ -78,7 +88,7 @@ export async function apply(ctx) {
       externalItems: externalItems(),
       layout: 'cards',
       setWorkspacePinned: (target, pinned) => saveDecoration(target, { pinned: pinned || undefined }),
-      editWorkspaceIcon: openIconEditor,
+      editWorkspaceIcon: openIconEditor, pickIcon,
     }
   }
   let presentation = displaySnapshot()
@@ -113,14 +123,6 @@ export async function apply(ctx) {
 
   const ICON_EMOJIS = ['🍜', '🎮', '🧪', '🛠️', '🚀', '📦', '🧩', '🔥', '🌲', '🏠', '🤖', '📊', '🎨', '⚙️', '🧠', '📝']
   const ICON_COLORS = ['#2f9e64', '#2f6fde', '#8b44ac', '#d9822b', '#d64545', '#3a3a42']
-  const ICON_SIZE = 64
-  // Every icon source renders into one square PNG data URL, so storage and display share one format.
-  const renderIcon = draw => {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = ICON_SIZE
-    draw(canvas.getContext('2d'))
-    return canvas.toDataURL('image/png')
-  }
   const textIcon = (text, color) => renderIcon(g => {
     g.fillStyle = color
     g.beginPath(); g.roundRect(0, 0, ICON_SIZE, ICON_SIZE, 14); g.fill()
@@ -133,32 +135,20 @@ export async function apply(ctx) {
     g.font = '50px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif'
     g.fillText(emoji, ICON_SIZE / 2, ICON_SIZE / 2 + 3)
   })
-  const imageIcon = file => new Promise((resolve, reject) => {
-    if (!file || !file.type.startsWith('image/')) return reject(Error('请选择图片文件'))
-    if (file.size > 4 * 1024 * 1024) return reject(Error('图片不能超过 4 MB'))
-    const url = URL.createObjectURL(file)
-    const image = new Image()
-    image.onload = () => {
-      URL.revokeObjectURL(url)
-      const scale = Math.min(ICON_SIZE / image.naturalWidth, ICON_SIZE / image.naturalHeight)
-      const width = image.naturalWidth * scale, height = image.naturalHeight * scale
-      resolve(renderIcon(g => g.drawImage(image, (ICON_SIZE - width) / 2, (ICON_SIZE - height) / 2, width, height)))
-    }
-    image.onerror = () => { URL.revokeObjectURL(url); reject(Error('图片无法读取')) }
-    image.src = url
-  })
   const textDecoration = (value, color) => {
     const text = [...value.trim()].slice(0, 2).join('')
     return text ? { kind: 'text', text, color, src: textIcon(text, color) } : undefined
   }
   const emojiDecoration = emoji => ({ kind: 'emoji', emoji, src: emojiIcon(emoji) })
-  const imageDecoration = async file => ({ kind: 'image', src: await imageIcon(file) })
+  const imageDecoration = async file => ({ kind: 'image', src: await imageIcon(file, {
+    invalid: '请选择图片文件', size: '图片不能超过 4 MB', decode: '图片无法读取',
+  }) })
   // Native and Web editors use the same rasterizer and serialized workspace updates.
   ctx.effect(() => {
     if (globalThis.location?.hash !== '#heron-ai-view=hosted' && globalThis.location?.hash !== '#heron-ai-view=dock') return
     const handle = event => {
-      const { id, edit } = event.detail
-      if (!ctx.workspaces.list.getSnapshot().items.some(row => row.workspaceId === id)) return
+      const { id, edit, preview } = event.detail
+      if (!preview && !ctx.workspaces.list.getSnapshot().items.some(row => row.workspaceId === id)) return
       const target = { kind: 'local', workspaceId: id }
       const current = () => settings.decorations?.[decorationKey(target)]?.icon
       event.preventDefault()
@@ -179,6 +169,7 @@ export async function apply(ctx) {
           case 'reset': break
           default: throw Error('未知的图标类型')
         }
+        if (preview) return { icon }
         saveDecoration(target, { icon })
         await writes
         if (error) throw Error(error)
@@ -191,26 +182,47 @@ export async function apply(ctx) {
   function IconEditor({ editor }) {
     const dialog = React.useRef(null)
     const fileInput = React.useRef(null)
-    const [tab, setTab] = React.useState(editor.icon?.kind === 'emoji' ? 'emoji' : editor.icon?.kind === 'text' ? 'text' : 'image')
+    const presets = editor.presets ?? []
+    const tabs = [['image', '图片'], ['emoji', 'Emoji'], ['text', '文字']]
+    if (presets.length) tabs.unshift(['preset', editor.presetTitle])
+    const [tab, setTab] = React.useState(editor.icon?.kind ?? tabs[0][0])
     const [icon, setIcon] = React.useState(editor.icon)
     const [text, setText] = React.useState(editor.icon?.kind === 'text' ? editor.icon.text : [...(editor.title || '工')][0])
     const [color, setColor] = React.useState(editor.icon?.color ?? ICON_COLORS[0])
     const [error, setError] = React.useState('')
     const [over, setOver] = React.useState(false)
     React.useEffect(() => { dialog.current.showModal(); return () => dialog.current?.close() }, [])
-    const close = () => { iconEditor = null; notify() }
-    const apply = value => { setIcon(value); setError(''); saveDecoration(editor.target, { icon: value }) }
-    const pickFile = file => { imageDecoration(file).then(apply).catch(failure => setError(failure.message)) }
+    const [loading, setLoading] = React.useState(false)
+    const preset = presets.find(p => p.key === icon?.key) ?? presets[0]
+    const close = result => { iconEditor = null; notify(); editor.resolve?.(result) }
+    const apply = value => {
+      setIcon(value)
+      setError('')
+      if (editor.target) saveDecoration(editor.target, { icon: value })
+    }
+    const pickFile = async file => {
+      if (!file || loading) return
+      setLoading(true)
+      try {
+        const next = await imageDecoration(file)
+        if (iconEditor === editor) apply(next)
+      } catch (failure) { setError(failure.message) }
+      finally { setLoading(false) }
+    }
     const applyText = (value, nextColor) => { const icon = textDecoration(value, nextColor); if (icon) apply(icon) }
     return h('dialog', { ref: dialog, className: 'heron-ai-icon-editor', 'aria-labelledby': 'heron-ai-icon-editor-title',
-      onCancel: event => { event.preventDefault(); close() } },
+      onCancel: event => { event.preventDefault(); close(null) } },
       h('header', null,
-        h('span', { className: 'heron-ai-icon-preview' }, icon ? h('img', { src: icon.src, alt: '' }) : h(Icon, { kind: 'folder' })),
-        h('div', null, h('h2', { id: 'heron-ai-icon-editor-title' }, '工作区图标'), h('p', null, editor.title)),
-        h('button', { type: 'button', className: 'heron-ai-project-close', 'aria-label': '关闭', onClick: close }, h(Icon, { kind: 'close' }))),
-      h('div', { className: 'heron-ai-icon-tabs', role: 'tablist' }, [['image', '图片'], ['emoji', 'Emoji'], ['text', '文字']].map(([id, label]) =>
-        h('button', { key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, onClick: () => setTab(id) }, label))),
-      tab === 'image' ? h('button', { type: 'button', className: 'heron-ai-icon-drop' + (over ? ' is-over' : ''),
+        h('span', { className: 'heron-ai-icon-preview' }, icon?.src ? h('img', { src: icon.src, alt: '' }) : preset ? preset.render(22) : h(Icon, { kind: 'folder' })),
+        h('div', null, h('h2', { id: 'heron-ai-icon-editor-title' }, editor.heading ?? '工作区图标'), h('p', null, editor.title)),
+        h('button', { type: 'button', className: 'heron-ai-project-close', 'aria-label': '关闭', onClick: () => close(null) }, h(Icon, { kind: 'close' }))),
+      h('div', { className: 'heron-ai-icon-tabs', role: 'tablist' }, tabs.map(([id, label]) =>
+        h('button', { key: id, type: 'button', role: 'tab', disabled: loading, 'aria-selected': tab === id, onClick: () => setTab(id) }, label))),
+      tab === 'preset' ? h('div', { className: 'heron-ai-icon-emojis' }, presets.map(item =>
+        h('button', { key: item.key, type: 'button', title: item.label, 'aria-label': item.label,
+          'aria-pressed': (!icon || icon.kind === 'preset') && preset === item,
+          onClick: () => apply({ kind: 'preset', key: item.key }) }, item.render(18))))
+      : tab === 'image' ? h('button', { type: 'button', disabled: loading, className: 'heron-ai-icon-drop' + (over ? ' is-over' : ''),
         onClick: () => fileInput.current.click(),
         onDragOver: event => { event.preventDefault(); setOver(true) }, onDragLeave: () => setOver(false),
         onDrop: event => { event.preventDefault(); setOver(false); pickFile(event.dataTransfer.files[0]) } },
@@ -229,13 +241,13 @@ export async function apply(ctx) {
         h('small', null, '最多 2 个字符')),
       error ? h('p', { className: 'heron-ai-project-error', role: 'alert' }, error) : null,
       h('footer', null,
-        h('button', { type: 'button', className: 'heron-ai-project-cancel', onClick: () => { setIcon(undefined); saveDecoration(editor.target, { icon: undefined }) } }, '恢复默认'),
+        h('button', { type: 'button', className: 'heron-ai-project-cancel', disabled: loading, onClick: () => apply(undefined) }, '恢复默认'),
         h('span', { className: 'heron-ai-project-footer-spacer' }),
-        h('button', { type: 'button', className: 'heron-ai-project-save', onClick: close }, '完成')))
+        h('button', { type: 'button', className: 'heron-ai-project-save', disabled: loading || !!error, onClick: () => close({ icon: icon ?? null }) }, '完成')))
   }
   function IconEditorOverlay() {
     const editor = React.useSyncExternalStore(subscribe, iconEditorSnapshot)
-    return editor ? h(IconEditor, { key: decorationKey(editor.target), editor }) : null
+    return editor ? h(IconEditor, { key: editor.target ? decorationKey(editor.target) : editor.heading, editor }) : null
   }
 
   function WorkspaceStatus() {

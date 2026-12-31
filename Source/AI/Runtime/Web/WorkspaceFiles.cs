@@ -69,8 +69,9 @@ internal static class WorkspaceFiles
         app.MapPost("/api/chats/{id:guid}/stop-and-archive", async (string id) =>
         {
             if (!chats.TryGetValue(id, out var chat)) throw new KeyNotFoundException();
+            workspaces.Fleets?.CheckArchive(id);
             await chat.Stop();
-            return chat.Edit(new(null, true));
+            return workspaces.Fleets?.Archive(chat, new(null, true)) ?? chat.Edit(new(null, true));
         });
         app.MapPost("/api/chats/{id:guid}/files/{operation}",
             async (string id, string operation, Query query, CancellationToken token) =>

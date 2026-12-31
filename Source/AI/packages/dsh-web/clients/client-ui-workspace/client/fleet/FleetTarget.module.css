@@ -1,0 +1,15 @@
+.target.target {
+  display: inline-flex;
+  min-width: 0;
+  max-width: min(210px, 28cqi);
+  height: 28px;
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: var(--dsw-radius-sm);
+}
+.target span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.target svg { flex: none; }
