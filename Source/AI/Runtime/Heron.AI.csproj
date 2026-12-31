@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>Heron.AI.MAF</AssemblyName>
@@ -21,4 +21,10 @@
     <PackageReference Include="ModelContextProtocol.Core" />
     <ProjectReference Include="../../Pregel/Core/Heron.Pregel.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Share the headless catalog reader without pulling in the desktop UI. -->
+    <Compile Include="../../ClientControls/Controls/Localization/TextCatalog.cs" Link="Localization/TextCatalog.cs" />
+    <HeronText Include="I18n/*.json" />
+  </ItemGroup>
+  <Import Project="../../ClientControls/Localization.targets" />
 </Project>

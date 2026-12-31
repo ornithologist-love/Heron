@@ -35,18 +35,18 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         if (input.Permission == null)
         {
             if (!Confirmed || SupportsFullAccess(model, access)) return this;
-            if (active) throw new InvalidOperationException(WebText.PreserveAccess);
+            if (active) throw new InvalidOperationException(Tr("web.preserveAccess"));
             return new(true);
         }
-        if (active) throw new InvalidOperationException(WebText.Busy);
-        if (!model.LocalHarness && model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.External);
+        if (active) throw new InvalidOperationException(Tr("web.busy"));
+        if (!model.LocalHarness && model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(Tr("web.external"));
         return input.Permission switch
         {
             "read-only" => new(true),
             "workspace-write" => new(false),
             FullAccess when !input.ConfirmFullAccess || !SupportsFullAccess(model, access) => throw new UnauthorizedAccessException(),
             FullAccess => new(true, true),
-            _ => throw new ArgumentException(WebText.InvalidPermission)
+            _ => throw new ArgumentException(Tr("web.invalidPermission"))
         };
     }
 
@@ -58,7 +58,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         if (permission == FullAccess && !(queued && model.Gateway) && !SupportsFullAccess(model, access))
             throw new UnauthorizedAccessException();
         if (input is { Schedule: null } && (permission == FullAccess || input.Permission != null) && input.Permission != permission)
-            throw new InvalidOperationException(WebText.PermissionChanged);
+            throw new InvalidOperationException(Tr("web.permissionChanged"));
     }
 }
 

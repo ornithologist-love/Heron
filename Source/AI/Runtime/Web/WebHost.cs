@@ -401,20 +401,20 @@ internal static class WebHost
         {
             var access = settings.Access(request.HttpContext);
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
-                throw new ArgumentException(WebText.SelectWorkspace);
+                throw new ArgumentException(Tr("web.selectWorkspace"));
             var model = models.Get(input.Model);
             if (access.Remote && !model.RemoteAvailable(access)) throw new UnauthorizedAccessException();
             if (input.Orchestrate && (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration))
-                throw new InvalidOperationException(WebText.OrchestrationUnavailable);
+                throw new InvalidOperationException(Tr("web.orchestrationUnavailable"));
             if (model.Agent != null && (input.History != null || input.Automation != null))
-                throw new ArgumentException(WebText.ExternalHistory);
+                throw new ArgumentException(Tr("web.externalHistory"));
             List<WebItem> seed;
             if (input.Automation is { } source)
             {
-                if (input.History != null) throw new ArgumentException(WebText.SingleHistory);
+                if (input.History != null) throw new ArgumentException(Tr("web.singleHistory"));
                 seed = Automation(source.SessionId, request).Messages;
                 if (TurnStore.Hash(seed) != source.Version)
-                    throw new InvalidOperationException(WebText.AutomationChanged);
+                    throw new InvalidOperationException(Tr("web.automationChanged"));
             }
             else seed = input.History == null ? [] : old.Load(input.History).Items;
             var scope = settings.ChatScope(model, workspace.Path);
@@ -447,7 +447,7 @@ internal static class WebHost
                 if (input.Permission is not ("read-only" or "workspace-write") ||
                     string.IsNullOrWhiteSpace(input.TaskID) || string.IsNullOrWhiteSpace(input.RunID) ||
                     string.IsNullOrWhiteSpace(input.Text) || input.Text.Length > 32000)
-                    throw new ArgumentException(WebText.InvalidAutomation);
+                    throw new ArgumentException(Tr("web.invalidAutomation"));
                 var origin = new ScheduledTurn(input.TaskID, input.RunID);
                 var turn = Guid.ParseExact(TurnStore.Hash(origin)[..32], "N").ToString();
                 var id = input.SessionID ?? Guid.ParseExact(TurnStore.Hash(new { origin, kind = "chat" })[..32], "N").ToString();
@@ -458,9 +458,9 @@ internal static class WebHost
                     {
                         if (input.SessionID != null) return Results.NotFound();
                         var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace)
-                            ?? throw new ArgumentException(WebText.WorkspaceUnavailable);
+                            ?? throw new ArgumentException(Tr("web.workspaceUnavailable"));
                         var model = models.Get(input.Model ?? "");
-                        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.UnattendedUnavailable);
+                        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(Tr("web.unattendedUnavailable"));
                         var readOnly = input.Permission == "read-only";
                         var scope = settings.ChatScope(model, workspace.Path);
                         chat = new WebChat(new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, [], [])
@@ -471,7 +471,7 @@ internal static class WebHost
                         var doc = chat.Document;
                         if (doc.Deleted || doc.Archived || doc.ParentSessionId != null) return Results.NotFound();
                         var current = models.Get(doc.Model);
-                        if (current.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.UnattendedUnavailable);
+                        if (current.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(Tr("web.unattendedUnavailable"));
                         if (!chat.Received(turn))
                         {
                             if (chat.Active || doc.Queue.Length != 0) return Results.Conflict(new { busy = true });
@@ -491,7 +491,7 @@ internal static class WebHost
             {
                 var doc = source.Document;
                 if (doc.Deleted) throw new KeyNotFoundException();
-                if (doc.DSHSource != null) throw new InvalidOperationException(WebText.CompactLegacy);
+                if (doc.DSHSource != null) throw new InvalidOperationException(Tr("web.compactLegacy"));
                 using var transcript = doc.Transcript.Open();
                 var count = input.Turns ?? doc.Rounds.TakeWhile(r => r.Status != "running").Count();
                 if (count < 0 || count > doc.Rounds.Count || (count == 0 && doc.Seed.Count == 0)
@@ -627,7 +627,7 @@ internal static class WebHost
             lock (chat.Sync)
             {
                 if (fallback && chat.Permissions.Effective(access) != input.Permission)
-                    throw new InvalidOperationException(WebText.PermissionChanged);
+                    throw new InvalidOperationException(Tr("web.permissionChanged"));
                 run = fallback && !chat.Active ? null : chat.Current(turn, request);
             }
             if (run == null || !await run.SteerAsync(input.Target, item))

@@ -1,0 +1,342 @@
+{
+  "web.attachmentLimit": {
+    "zh-Hans": "附件超过限制。",
+    "en": "Attachment limits exceeded."
+  },
+  "web.invalidName": {
+    "zh-Hans": "附件名称无效。",
+    "en": "Invalid attachment name."
+  },
+  "web.unsupportedAttachment": {
+    "zh-Hans": "仅支持图片和 UTF-8 文本。",
+    "en": "Only images and UTF-8 text are supported."
+  },
+  "web.unconfirmed": {
+    "zh-Hans": "外部 Agent 未确认本次插话，已停止自动重试，请检查会话记录。",
+    "en": "The external agent did not acknowledge your message. Automatic retries stopped. Check the conversation history."
+  },
+  "web.rateLimit": {
+    "zh-Hans": "当前渠道的请求受限（HTTP 429）。请稍后重试。若持续失败，请检查渠道额度或切换其他可用渠道。",
+    "en": "Rate limit reached (HTTP 429). Retry later. If this continues, check your quota or switch providers."
+  },
+  "web.payment": {
+    "zh-Hans": "当前渠道需要付费或额度不足（HTTP 402）。请检查余额和剩余额度，或切换到有可用额度的渠道。",
+    "en": "Payment required or insufficient quota (HTTP 402). Check your balance and quota or switch providers."
+  },
+  "web.modelSettingsError": {
+    "zh-Hans": "模型服务返回错误（HTTP {0}），请检查渠道设置。",
+    "en": "Model service error (HTTP {0}). Check your provider settings."
+  },
+  "web.serviceError": {
+    "zh-Hans": "服务返回错误（HTTP {0}）。",
+    "en": "Service error (HTTP {0})."
+  },
+  "web.transport": {
+    "zh-Hans": "无法连接模型或工具服务。",
+    "en": "Cannot connect to the model or tool service."
+  },
+  "web.approvalLimit": {
+    "zh-Hans": "同一模型步骤的工具审批次数已达上限。",
+    "en": "Tool approval limit reached for this model step."
+  },
+  "web.emptyResponse": {
+    "zh-Hans": "模型没有返回有效回复，请重试或检查渠道设置。",
+    "en": "No valid model reply. Retry or check your provider settings."
+  },
+  "web.streamClosed": {
+    "zh-Hans": "模型回复中断，未收到完成信号。已保留本轮输入。",
+    "en": "The reply ended without a completion signal. Your input was saved."
+  },
+  "web.progressOnly": {
+    "zh-Hans": "模型只返回了进度，未给出最终答复。已保留本轮输入。",
+    "en": "The model provided progress updates but no final answer. Your input was saved."
+  },
+  "web.truncated": {
+    "zh-Hans": "模型回复达到单次输出上限，已保留本轮输入。",
+    "en": "The reply reached the output limit. Your input was saved."
+  },
+  "web.budget": {
+    "zh-Hans": "已达到本轮资源上限。",
+    "en": "Resource limit reached for this turn."
+  },
+  "web.denied": {
+    "zh-Hans": "已停止重复申请被拒绝的工具。",
+    "en": "Stopped repeated requests for a denied tool."
+  },
+  "web.missingResult": {
+    "zh-Hans": "缺少工具执行结果。",
+    "en": "Missing tool result."
+  },
+  "web.duplicateCall": {
+    "zh-Hans": "宿主工具调用 ID 重复。",
+    "en": "Duplicate host tool call ID."
+  },
+  "web.unknownOutcome": {
+    "zh-Hans": "工具执行结果无法确认，请核实执行效果后再重试。",
+    "en": "Tool outcome unknown. Verify the result before retrying."
+  },
+  "web.idle": {
+    "zh-Hans": "模型连续 2 分钟没有返回数据，本轮已停止。排队消息已保留。",
+    "en": "No model data for two minutes. This turn stopped. Queued messages were retained."
+  },
+  "web.interrupted": {
+    "zh-Hans": "回合等待超时或请求中断。",
+    "en": "The turn timed out or the request was interrupted."
+  },
+  "web.modelError": {
+    "zh-Hans": "模型服务返回错误（HTTP {0}）。",
+    "en": "Model service error (HTTP {0})."
+  },
+  "web.failed": {
+    "zh-Hans": "回合执行失败（{0}）。",
+    "en": "Turn failed ({0})."
+  },
+  "web.preserveAccess": {
+    "zh-Hans": "目标模型不支持保留本轮完全权限，请在本轮结束后切换。",
+    "en": "The target model cannot retain full access for this turn. Switch after the turn ends."
+  },
+  "web.busy": {
+    "zh-Hans": "请在当前回合结束后切换权限。",
+    "en": "Wait until the current turn ends before changing permissions."
+  },
+  "web.external": {
+    "zh-Hans": "外部 Agent 使用自己的权限策略。",
+    "en": "External agents manage their own permissions."
+  },
+  "web.invalidPermission": {
+    "zh-Hans": "无效的工作区权限。",
+    "en": "Invalid workspace permissions."
+  },
+  "web.permissionChanged": {
+    "zh-Hans": "会话权限已更新，请核对后重新发送。",
+    "en": "Session permissions changed. Review them and resend."
+  },
+  "web.selectWorkspace": {
+    "zh-Hans": "请选择有效工作区。",
+    "en": "Select a valid workspace."
+  },
+  "web.orchestrationUnavailable": {
+    "zh-Hans": "当前会话不支持编排模式。",
+    "en": "This session does not support orchestration."
+  },
+  "web.externalHistory": {
+    "zh-Hans": "外部 Agent 暂不支持导入历史。",
+    "en": "External agents do not yet support history imports."
+  },
+  "web.singleHistory": {
+    "zh-Hans": "只能选择一种历史来源。",
+    "en": "Choose only one history source."
+  },
+  "web.automationChanged": {
+    "zh-Hans": "自动化会话已更新，请重新打开后继续。",
+    "en": "The automation session changed. Reopen it to continue."
+  },
+  "web.invalidAutomation": {
+    "zh-Hans": "无效的自动化会话参数。",
+    "en": "Invalid automation session parameters."
+  },
+  "web.workspaceUnavailable": {
+    "zh-Hans": "工作区不可用。",
+    "en": "Workspace unavailable."
+  },
+  "web.unattendedUnavailable": {
+    "zh-Hans": "此模型不支持无人值守执行。",
+    "en": "This model does not support unattended execution."
+  },
+  "web.compactLegacy": {
+    "zh-Hans": "请压缩旧版会话后再继续。",
+    "en": "Compact the legacy conversation before continuing."
+  },
+  "web.invalidHistoryRequest": {
+    "zh-Hans": "无效的历史续聊请求。",
+    "en": "Invalid request to resume a conversation."
+  },
+  "web.selectLegacy": {
+    "zh-Hans": "请选择旧版会话。",
+    "en": "Select a legacy conversation."
+  },
+  "web.continuationArchived": {
+    "zh-Hans": "续聊会话已归档，请先恢复。",
+    "en": "Restore the archived follow-up conversation first."
+  },
+  "web.continuationDeleted": {
+    "zh-Hans": "续聊会话已删除，请刷新后再试。",
+    "en": "The follow-up conversation was deleted. Refresh and try again."
+  },
+  "web.compactingHistory": {
+    "zh-Hans": "正在压缩历史会话。",
+    "en": "Conversation history is being compacted."
+  },
+  "web.restoreFirst": {
+    "zh-Hans": "请先恢复已归档的会话。",
+    "en": "Restore the archived conversation first."
+  },
+  "web.noHistory": {
+    "zh-Hans": "当前没有可压缩的历史。",
+    "en": "There is no history to compact."
+  },
+  "web.compactionModelChanged": {
+    "zh-Hans": "压缩模型已变更，请确认后重试。",
+    "en": "The compaction model changed. Confirm your selection and try again."
+  },
+  "web.selectApiModel": {
+    "zh-Hans": "请先选择 API 模型。",
+    "en": "Select an API model first."
+  },
+  "web.compactionFailed": {
+    "zh-Hans": "历史压缩未完成，原会话已保留。请重试或更换模型。",
+    "en": "History compaction failed. Your original conversation is intact. Retry or choose another model."
+  },
+  "web.chatChanged": {
+    "zh-Hans": "会话已变更。",
+    "en": "The conversation has changed."
+  },
+  "web.defaultWorkspaceMissing": {
+    "zh-Hans": "默认工作区不可用，原会话已保留。",
+    "en": "The default workspace is unavailable. Your original conversation is intact."
+  },
+  "web.compactWhenIdle": {
+    "zh-Hans": "请在会话空闲时压缩。",
+    "en": "Wait until the conversation is idle before compacting it."
+  },
+  "web.manualCompactionUnavailable": {
+    "zh-Hans": "当前会话不支持手动压缩。",
+    "en": "This conversation does not support manual compaction."
+  },
+  "web.shortHistory": {
+    "zh-Hans": "历史较短，暂无可压缩的内容。",
+    "en": "The history is too short to compact."
+  },
+  "web.chatNameLength": {
+    "zh-Hans": "请输入 1 到 160 个字符的会话名称。",
+    "en": "Enter a conversation name between 1 and 160 characters."
+  },
+  "web.stopFirst": {
+    "zh-Hans": "请先停止当前回合。",
+    "en": "Stop the current turn first."
+  },
+  "web.archiveFirst": {
+    "zh-Hans": "请先归档会话。",
+    "en": "Archive the conversation first."
+  },
+  "web.sidebarDisabled": {
+    "zh-Hans": "侧边栏打开工具已关闭。",
+    "en": "Opening items in the sidebar is disabled."
+  },
+  "web.tooManyOpens": {
+    "zh-Hans": "打开请求过多。",
+    "en": "Too many requests to open items."
+  },
+  "web.queueFull": {
+    "zh-Hans": "排队消息超过本轮上限，请先移除一些内容。",
+    "en": "This turn has reached its queue limit. Remove some queued content first."
+  },
+  "web.plainTextOnly": {
+    "zh-Hans": "仅支持编辑非空纯文本。",
+    "en": "You can only edit nonempty plain text."
+  },
+  "web.invalidQueueAction": {
+    "zh-Hans": "无效的队列操作。",
+    "en": "Invalid queue action."
+  },
+  "web.invalidInterjection": {
+    "zh-Hans": "请输入有效的插话消息。",
+    "en": "Enter a valid message to send during this turn."
+  },
+  "web.interjectionUnsupported": {
+    "zh-Hans": "当前回合不支持此插话方式。",
+    "en": "This turn does not support sending a message this way."
+  },
+  "web.turnEnded": {
+    "zh-Hans": "该回合已结束。",
+    "en": "This turn has ended."
+  },
+  "web.legacyReadOnly": {
+    "zh-Hans": "旧版会话仅供查看，请压缩后在新会话中继续。",
+    "en": "Legacy conversations are read-only. Compact the history to continue in a new conversation."
+  },
+  "web.messageRequired": {
+    "zh-Hans": "请输入消息或选择附件。",
+    "en": "Enter a message or select an attachment."
+  },
+  "web.textAttachmentsOnly": {
+    "zh-Hans": "AG-UI 仅支持文本附件。",
+    "en": "AG-UI only supports text attachments."
+  },
+  "web.compactingContext": {
+    "zh-Hans": "正在压缩上下文。",
+    "en": "Context is being compacted."
+  },
+  "web.settingsChanged": {
+    "zh-Hans": "会话设置已更新，请重新发送。",
+    "en": "Conversation settings changed. Please resend your message."
+  },
+  "web.chatArchived": {
+    "zh-Hans": "当前会话已归档。",
+    "en": "This conversation is archived."
+  },
+  "web.turnChanged": {
+    "zh-Hans": "会话已切换回合或权限，请核对后重新发送。",
+    "en": "The turn or permissions changed. Review them and resend your message."
+  },
+  "web.agentQueueOnly": {
+    "zh-Hans": "当前外部 Agent 未声明插话能力，请使用排队发送。",
+    "en": "This external agent has not declared support for mid-turn messages. Queue your message instead."
+  },
+  "web.chatBusy": {
+    "zh-Hans": "当前会话正在运行或正在停止。",
+    "en": "This conversation is running or stopping."
+  },
+  "web.queuePermissions": {
+    "zh-Hans": "队列中的消息使用不同权限，请恢复原权限或移除后再发送。",
+    "en": "Queued messages use different permissions. Restore the original permissions or remove those messages before sending."
+  },
+  "web.messageTooLong": {
+    "zh-Hans": "本轮消息过长。",
+    "en": "The message is too long for this turn."
+  },
+  "web.queueModelChanged": {
+    "zh-Hans": "排队期间模型已切换，请重新发送。",
+    "en": "The model changed while your message was queued. Please resend it."
+  },
+  "web.invalidPath": {
+    "zh-Hans": "路径无效。",
+    "en": "Invalid path."
+  },
+  "web.missingCardSettings": {
+    "zh-Hans": "缺少侧边卡片设置。",
+    "en": "Sidebar card settings are missing."
+  },
+  "web.invalidSetting": {
+    "zh-Hans": "设置名无效。",
+    "en": "Invalid setting name."
+  },
+  "web.cardSettingsLimit": {
+    "zh-Hans": "侧边卡片设置过大。",
+    "en": "Sidebar card settings are too large."
+  },
+  "web.selectChat": {
+    "zh-Hans": "请选择会话。",
+    "en": "Select a conversation."
+  },
+  "web.selectCommitModel": {
+    "zh-Hans": "请在 Git 卡片设置中选择可用的提交模型。",
+    "en": "Choose an available commit model in the Git card settings."
+  },
+  "web.workspaceFileMissing": {
+    "zh-Hans": "工作区文件不存在、正在使用或无法访问。",
+    "en": "The workspace file is missing, in use, or inaccessible."
+  },
+  "web.codexMissing": {
+    "zh-Hans": "未检测到本机 Codex CLI。",
+    "en": "Codex CLI was not found on this computer."
+  },
+  "web.codexStartFailed": {
+    "zh-Hans": "无法启动 Codex CLI。",
+    "en": "Could not start Codex CLI."
+  },
+  "web.codexExited": {
+    "zh-Hans": "Codex CLI 提前退出。",
+    "en": "Codex CLI exited unexpectedly."
+  }
+}

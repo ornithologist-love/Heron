@@ -62,7 +62,7 @@ internal static class CodexHost
     }
 
     private static string RequireCodex() =>
-        LocalAgents.FindCodex() ?? throw new InvalidOperationException(WebText.CodexMissing);
+        LocalAgents.FindCodex() ?? throw new InvalidOperationException(Tr("web.codexMissing"));
 
     private static async Task<JsonElement> CallOnceAsync(string method, object parameters, CancellationToken token)
     {
@@ -74,7 +74,7 @@ internal static class CodexHost
         };
         start.ArgumentList.Add("app-server");
         start.ArgumentList.Add("--stdio");
-        using var process = Process.Start(start) ?? throw new InvalidOperationException(WebText.CodexStartFailed);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException(Tr("web.codexStartFailed"));
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -121,7 +121,7 @@ internal static class CodexHost
             };
             start.ArgumentList.Add("app-server");
             start.ArgumentList.Add("--stdio");
-            var process = Process.Start(start) ?? throw new InvalidOperationException(WebText.CodexStartFailed);
+            var process = Process.Start(start) ?? throw new InvalidOperationException(Tr("web.codexStartFailed"));
             _loginProc = process;
             _loginFailure = null;
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -198,7 +198,7 @@ internal static class CodexHost
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(token);
-            if (line == null) throw new InvalidOperationException(WebText.CodexExited);
+            if (line == null) throw new InvalidOperationException(Tr("web.codexExited"));
             try
             {
                 using var doc = JsonDocument.Parse(line);

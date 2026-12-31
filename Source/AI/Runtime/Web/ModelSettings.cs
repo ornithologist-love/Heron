@@ -79,10 +79,10 @@ internal static class ModelSettings
 
         app.Use(async (context, next) =>
         {
-            var previous = WebText.English.Value;
-            WebText.English.Value = English;
+            var previous = L10n.UsesEnglish.Value;
+            L10n.UsesEnglish.Value = English;
             try { await next(context); }
-            finally { WebText.English.Value = previous; }
+            finally { L10n.UsesEnglish.Value = previous; }
         });
 
         app.MapGet("/api/preferences", () => { lock (gate) return preferences; });

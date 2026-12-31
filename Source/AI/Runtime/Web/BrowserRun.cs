@@ -8,16 +8,16 @@ internal sealed record Upload(string Name, string MediaType, string Base64, int?
 {
     internal static void CheckLimits(int count, long characters)
     {
-        if (count > 8 || characters > 12 * 1024 * 1024) throw new ArgumentException(WebText.AttachmentLimit);
+        if (count > 8 || characters > 12 * 1024 * 1024) throw new ArgumentException(Tr("web.attachmentLimit"));
     }
 
     internal static bool ValidateType(string name, string mediaType, int bytes)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Any(char.IsControl))
-            throw new ArgumentException(WebText.InvalidName);
+            throw new ArgumentException(Tr("web.invalidName"));
         if (mediaType is "image/jpeg" or "image/png" or "image/webp" or "image/gif") return true;
         if (mediaType == "text/plain" && bytes <= 512 * 1024) return false;
-        throw new ArgumentException(WebText.UnsupportedAttachment);
+        throw new ArgumentException(Tr("web.unsupportedAttachment"));
     }
 
     private object? _reference;
@@ -483,7 +483,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     chat.Save();
                     chat.Changed();
                 }
-                throw new InvalidOperationException(WebText.Unconfirmed);
+                throw new InvalidOperationException(Tr("web.unconfirmed"));
             }
             lock (chat.Sync)
             {
@@ -795,32 +795,32 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     ExternalAgentException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
                     Heron.AI.MAF.AGUIProviderException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
                     _ when TurnEngine.RequestLimitStatus(error) == 429 => Failure(
-                        WebText.RateLimit, "HTTP_429"),
+                        Tr("web.rateLimit"), "HTTP_429"),
                     _ when TurnEngine.RequestLimitStatus(error) == 402 => Failure(
-                        WebText.Payment, "HTTP_402"),
-                    System.ClientModel.ClientResultException response => Failure(WebText.ModelSettingsError(response.Status), response.Status > 0 ? $"HTTP_{response.Status}" : "MODEL_SERVICE"),
-                    HttpRequestException { StatusCode: { } statusCode } => Failure(WebText.ServiceError((int)statusCode), $"HTTP_{(int)statusCode}"),
-                    HttpRequestException => Failure(WebText.Transport, "TRANSPORT"),
-                    InvalidOperationException { Message: "Too many approval cycles." } => Failure(WebText.ApprovalLimit, "APPROVAL_LIMIT"),
-                    InvalidOperationException { Message: TurnStore.EmptyReply } => Failure(WebText.EmptyResponse, "EMPTY_RESPONSE"),
-                    InvalidOperationException { Message: TurnStore.IncompleteReply } => Failure(WebText.StreamClosed, "STREAM_CLOSED"),
-                    InvalidOperationException { Message: TurnStore.ProgressOnly } => Failure(WebText.ProgressOnly, "MALFORMED_RESPONSE"),
-                    InvalidOperationException { Message: TurnStore.TruncatedReply } => Failure(WebText.Truncated, "MAX_TOKENS"),
+                        Tr("web.payment"), "HTTP_402"),
+                    System.ClientModel.ClientResultException response => Failure(Tr("web.modelSettingsError", response.Status), response.Status > 0 ? $"HTTP_{response.Status}" : "MODEL_SERVICE"),
+                    HttpRequestException { StatusCode: { } statusCode } => Failure(Tr("web.serviceError", (int)statusCode), $"HTTP_{(int)statusCode}"),
+                    HttpRequestException => Failure(Tr("web.transport"), "TRANSPORT"),
+                    InvalidOperationException { Message: "Too many approval cycles." } => Failure(Tr("web.approvalLimit"), "APPROVAL_LIMIT"),
+                    InvalidOperationException { Message: TurnStore.EmptyReply } => Failure(Tr("web.emptyResponse"), "EMPTY_RESPONSE"),
+                    InvalidOperationException { Message: TurnStore.IncompleteReply } => Failure(Tr("web.streamClosed"), "STREAM_CLOSED"),
+                    InvalidOperationException { Message: TurnStore.ProgressOnly } => Failure(Tr("web.progressOnly"), "MALFORMED_RESPONSE"),
+                    InvalidOperationException { Message: TurnStore.TruncatedReply } => Failure(Tr("web.truncated"), "MAX_TOKENS"),
                     InvalidOperationException when error.Message.Contains("budget exhausted", StringComparison.Ordinal)
-                        => Failure(WebText.Budget, "BUDGET_EXHAUSTED"),
+                        => Failure(Tr("web.budget"), "BUDGET_EXHAUSTED"),
                     InvalidOperationException when error.Message.StartsWith("Repeated denied tool call:", StringComparison.Ordinal)
-                        => Failure(WebText.Denied, "REPEATED_TOOL_DENIAL"),
-                    InvalidOperationException { Message: "Missing tool result." } => Failure(WebText.MissingResult, "MISSING_TOOL_RESULT"),
-                    InvalidOperationException { Message: "Duplicate host tool call ID." } => Failure(WebText.DuplicateCall, "DUPLICATE_TOOL_CALL"),
+                        => Failure(Tr("web.denied"), "REPEATED_TOOL_DENIAL"),
+                    InvalidOperationException { Message: "Missing tool result." } => Failure(Tr("web.missingResult"), "MISSING_TOOL_RESULT"),
+                    InvalidOperationException { Message: "Duplicate host tool call ID." } => Failure(Tr("web.duplicateCall"), "DUPLICATE_TOOL_CALL"),
                     InvalidOperationException { Message: "Host tool outcome is uncertain or mismatched. Check the effect before retrying in a new turn." }
-                        => Failure(WebText.UnknownOutcome, "TOOL_OUTCOME_UNKNOWN"),
-                    _ when cause is ChatStreamPolicy.IdleTimeoutException => Failure(WebText.Idle, "MODEL_STREAM_IDLE"),
-                    TimeoutException or OperationCanceledException => Failure(WebText.Interrupted, "REQUEST_INTERRUPTED"),
+                        => Failure(Tr("web.unknownOutcome"), "TOOL_OUTCOME_UNKNOWN"),
+                    _ when cause is ChatStreamPolicy.IdleTimeoutException => Failure(Tr("web.idle"), "MODEL_STREAM_IDLE"),
+                    TimeoutException or OperationCanceledException => Failure(Tr("web.interrupted"), "REQUEST_INTERRUPTED"),
                     _ when cause is System.ClientModel.ClientResultException { Status: > 0 } nested
-                        => Failure(WebText.ModelError(nested.Status), $"HTTP_{nested.Status}"),
+                        => Failure(Tr("web.modelError", nested.Status), $"HTTP_{nested.Status}"),
                     _ when cause is HttpRequestException { StatusCode: { } nestedStatus }
-                        => Failure(WebText.ServiceError((int)nestedStatus), $"HTTP_{(int)nestedStatus}"),
-                    _ => Failure(WebText.Failed(cause.GetType().Name), $"0x{cause.HResult:X8}")
+                        => Failure(Tr("web.serviceError", (int)nestedStatus), $"HTTP_{(int)nestedStatus}"),
+                    _ => Failure(Tr("web.failed", cause.GetType().Name), $"0x{cause.HResult:X8}")
                 };
                 lock (chat.Sync) round.Items.Add(item with { ErrorTrace = ErrorTrace(error) });
             }
