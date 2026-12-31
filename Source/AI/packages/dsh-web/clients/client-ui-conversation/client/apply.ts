@@ -146,13 +146,6 @@ function scopedConversation(sessions: ISessions, id: SessionId): IConversation {
   return conversation
 }
 
-/** Resolve package-internal attachment operations from the public service. */
-function concreteConversation(ctx: Context): ConversationController {
-  const conversation = ctx.get('conversation') as ConversationController | undefined
-  if (conversation === undefined) throw new Error('ui-conversation: conversation service unavailable')
-  return conversation
-}
-
 /**
  * Mount the Conversation core and target-neutral presentation.
  * @param ctx - Client root context.
@@ -306,6 +299,13 @@ export function apply(ctx: Context, config: Config = Config({})): void {
 
   const inputHub = new InputHub(ctx, t)
   const composerBlocks = new ComposerBlockRegistry()
+  // A live session can render as soon as the composer slot is registered during HMR.
+  // Publish the controller first and keep its lifetime identical to that of the input hub.
+  const controller = new ConversationController(ctx, {
+    input: inputHub,
+    blocks: composerBlocks,
+    maxConcurrentFileUploads,
+  })
 
   ctx.inject(['commandUi'], (scope) => {
     const commands = scope.get('commandUi') as FileCommandRegistry
@@ -387,7 +387,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             }
             // The same rule as intake: only an ordinary Session stages image uploads.
             const ordinary = binding.session.getSnapshot().subagent === null
-            concreteConversation(ctx).rebindDraftFiles(nextId, attachmentIds, ordinary)
+            controller.rebindDraftFiles(nextId, attachmentIds, ordinary)
             if (draft.text !== '') {
               next.setDraft(draft)
               from.setDraft('')
@@ -509,7 +509,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           },
         }
       }
-      const conversation = concreteConversation(ctx)
       const shell = inputHub.shell(sessionId)
       const inputTriggers = inputHub.inputTriggers(sessionId)
       const bridge = hostPathBridge()
@@ -547,9 +546,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           try {
             // The Host stages uploads for ordinary Sessions only; a subagent continuation's images travel inline.
             const ordinary = sessions.binding(sessionId)?.session.getSnapshot().subagent === null
-            const drafts = conversation.createDrafts(sessionId, uploads, ordinary)
+            const drafts = controller.createDrafts(sessionId, uploads, ordinary)
             if (!shell.addFiles(references, drafts.map(draft => draft.id))) {
-              conversation.releaseDraftAttachments(drafts)
+              controller.releaseDraftAttachments(drafts)
               return t('attachment.dropBlocked')
             }
             return null
@@ -559,11 +558,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           }
         },
         removeAttachment: (id) => {
-          if (shell.removeAttachment(id)) conversation.releaseDraftAttachment(id)
+          if (shell.removeAttachment(id)) controller.releaseDraftAttachment(id)
         },
-        resolveDraftAttachments: ids => conversation.resolveDraftAttachments(ids),
+        resolveDraftAttachments: ids => controller.resolveDraftAttachments(ids),
         retryFileUpload: (id) => {
-          if (sessions.binding(sessionId) !== undefined) conversation.retryFileUpload(sessionId, id)
+          if (sessions.binding(sessionId) !== undefined) controller.retryFileUpload(sessionId, id)
         },
         toggleCommandMenu: inputTriggers === undefined
           ? undefined
@@ -595,7 +594,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         hooks: {
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,
-          fileUploads: conversation.fileUploads,
+          fileUploads: controller.fileUploads,
           notices: shell.notices,
           lexicon: shell.lexicon,
           menuLauncher: inputTriggers?.launcher ?? ABSENT_MENU_LAUNCHER,
@@ -620,11 +619,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     yield registerComposerBar()
   })
 
-  ctx.plugin(ConversationController, {
-    input: inputHub,
-    blocks: composerBlocks,
-    maxConcurrentFileUploads,
-  })
   ctx.plugin(todoDockEntry)
   ctx.plugin(queueDockEntry)
 }

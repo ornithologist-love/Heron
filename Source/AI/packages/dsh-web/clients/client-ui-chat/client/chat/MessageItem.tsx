@@ -12,7 +12,7 @@ import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'
-import { FleetInjection, FleetReceipts, hasOrigin } from './FleetMessages.tsx'
+import { FleetInjection, FleetReceipts, FleetRefs } from './FleetMessages.tsx'
 
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
 
@@ -217,7 +217,6 @@ function UserStyleBubble({
     ...(referenceLabels === undefined ? {} : { sessionLabels: referenceLabels }),
     ...(skillNames === undefined ? {} : { skillNames }),
   }), [inputFacts, referenceLabels, skillNames])
-  if (hasOrigin(node.data.source)) return <FleetInjection source={node.data.source} text={prepared.text} />
   return (
     <div
       className={css.userRow}
@@ -226,12 +225,15 @@ function UserStyleBubble({
       data-chat-steering-batch={batchStart ? 'start' : undefined}
     >
       {renderSlotChain('conversation.chat.user.before', { source: node.data.source, kind: node.kind }, { fallback: null })}
-      {renderFactorySlot('conversation.chat.user.content', {
-        content: prepared,
-        loadImage,
-        facts,
-        interactive,
-      })}
+      <FleetInjection source={node.data.source}>
+        <FleetRefs source={node.data.source} />
+        {renderFactorySlot('conversation.chat.user.content', {
+          content: prepared,
+          loadImage,
+          facts,
+          interactive,
+        })}
+      </FleetInjection>
       {actions?.(prepared.text)}
     </div>
   )

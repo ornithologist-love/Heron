@@ -57,6 +57,7 @@ interface ConversationAttachmentFace {
 /** Session-addressed input facade registry (SessionInputResolver face + composer-layer extras). */
 export class InputHub implements SessionInputResolver {
   private readonly shells = new WeakMap<SessionBinding, SessionInputShell>()
+  private readonly releases = new Set<() => Promise<void>>()
   private readonly beforeSend = new Set<{ readonly callback: BeforeSend }>()
 
   /**
@@ -66,7 +67,12 @@ export class InputHub implements SessionInputResolver {
   constructor(
     private readonly rootCtx: Context,
     private readonly t: TranslateNS<'conversation'>,
-  ) {}
+  ) {
+    // A Session can outlive this plugin when the conversation UI is hot-replaced.
+    rootCtx.effect(() => async () => {
+      await Promise.all([...this.releases].map(release => release()))
+    }, 'conversation.input: release retained sessions')
+  }
 
   /**
    * Resolve the facade for one session-scope ctx (SessionInputResolver face).
@@ -161,9 +167,13 @@ export class InputHub implements SessionInputResolver {
       },
     })
     this.shells.set(binding, shell)
-    // The one teardown axis: listeners, shell, and map entries all ride the
-    // scope fiber (nothing here outlives the scope).
-    actx.effect(() => {
+    const release = actx.effect(() => {
+      const catalogs = actx.inject(['inputTriggers'], (scope) => {
+        scope.effect(() => {
+          shell.refreshLexiconSubscription()
+          return () => { shell.refreshLexiconSubscription() }
+        }, 'conversation.input: reference catalogs')
+      })
       const offs = [
         actx.on('slash/input-begin-command', req =>
           shell.beginCommand(req.claim, req.span) ? true : undefined),
@@ -175,19 +185,16 @@ export class InputHub implements SessionInputResolver {
           shell.insertText(req.text, req.span, req.continue === true) ? true : undefined),
       ]
       return () => {
+        this.releases.delete(release)
         for (const off of offs) off()
         const drafts = shell.dispose()
         this.shells.delete(binding)
         const conversation = this.rootCtx.get('conversation') as ConversationAttachmentFace | undefined
         for (const attachmentId of drafts) conversation?.releaseDraftAttachment(attachmentId)
+        return catalogs.dispose()
       }
     }, 'conversation.input: session shell')
-    actx.inject(['inputTriggers'], (scope) => {
-      scope.effect(() => {
-        shell.refreshLexiconSubscription()
-        return () => { shell.refreshLexiconSubscription() }
-      }, 'conversation.input: reference catalogs')
-    })
+    this.releases.add(release)
     shell.setDraft(readConversationDraft(binding.sessionId))
     return shell
   }

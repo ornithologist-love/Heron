@@ -97,6 +97,12 @@ internal static class DockingSessions
             }
         });
 
+        app.MapGet("/api/sidebar/fleet-overview", (HttpContext context) =>
+        {
+            if (!settings.Access(context).Local) throw new UnauthorizedAccessException();
+            return Results.Ok(new { lanes = DockingFleetOverview.Read(workspaces, chats) });
+        });
+
         app.MapGet("/api/sidebar/orchestration/{sessionID}", (string sessionID, string? node) =>
         {
             var chat = Session(sessionID);
@@ -104,7 +110,8 @@ internal static class DockingSessions
             {
                 if (chat.Document.Deleted) return Results.NotFound();
                 using var transcript = chat.Document.Transcript.Open();
-                var rows = DockingOrchestration.Project(chat.Document, chat.Active);
+                var rows = DockingOrchestration.Project(chat.Document, chat.Active, id =>
+                    chats.TryGetValue(id, out var recipient) && !recipient.Deleted ? recipient.Document.Title : null);
                 if (node == null) return Results.Ok(new { nodes = rows.Select(row => row.Summary) });
                 var match = rows.FirstOrDefault(row => row.Summary.ID == node);
                 return match == null ? Results.NotFound() : Results.Ok(DockingOrchestration.Detail(match));

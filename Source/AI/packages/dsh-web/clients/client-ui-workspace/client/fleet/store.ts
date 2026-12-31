@@ -15,10 +15,10 @@ export type Dialog = {
   id?: string
   sessionId?: string
 }
-export type Choice = { kind: 'contact' | 'assign' | 'solo'; targets: string[] }
+export type Choice = { kind: 'contact' | 'assign' | 'solo'; targets: string[]; groupID?: string }
 export type Receipt = {
-  sessionID: string; turnID: string; name: string; status: 'running' | 'completed' | 'busy' | 'failed' | 'cancelled'
-  task: string; result?: string
+  sessionID: string; turnID: string; name: string; status: 'queued' | 'running' | 'completed' | 'busy' | 'failed' | 'cancelled'
+  task: string; result?: string; manual?: boolean; async?: boolean; lookup?: string; via?: { sessionID: string; name: string }
 }
 export type FleetService = {
   t(key: Label): string
@@ -33,6 +33,10 @@ export type FleetService = {
   name(id: string): string | undefined
   choose(id: string, choice: Choice | null): void
   choice(id: string): Choice | undefined
+  refs(id: string): string[]
+  addRef(id: string, target: string): void
+  removeRef(id: string, target: string): void
+  clearRefs(id: string): void
   open(id: string): Promise<void>
   update(command: object): Promise<Fleet>
   createChat(workspace: string, model: string, name: string, temporaryTitle: boolean): Promise<string>

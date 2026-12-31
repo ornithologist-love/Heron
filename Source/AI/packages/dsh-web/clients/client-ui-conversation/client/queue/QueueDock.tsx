@@ -129,7 +129,7 @@ export function QueueDock({
   const allowed = useAccess('session/prompt')
   const canSend = useSession(s => s.subagent === null && !s.removed) && allowed &&
     !running && pendingSubmissions.length === 0 && queue.length > 0
-  const canSteer = running && inbox?.canSteer !== false
+  const steerAvailable = running && inbox?.canSteer !== false
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
   const [editing, setEditing] = useState<{ id: MessageId; text: string; restore?: UserTextEdit['restore'] } | null>(null)
   const [busy, setBusy] = useState<MessageId | null>(null)
@@ -204,11 +204,14 @@ export function QueueDock({
         <ul id={listId} className={css.list} hidden={!listVisible}>
           {listVisible && queue.map((row) => {
             const attachments = queueAttachments(row.content)
-            const text = textOf(row.content)
+            const source = row.source as { queueLabel?: string; fixedSender?: boolean; separateTurn?: boolean }
+            const canSteer = steerAvailable && !source.separateTurn
+            const text = source.fixedSender ? null : textOf(row.content)
             return (
               <li key={row.id} className={css.row}>
                 {/* Single-item strip has no count header, so the row itself carries the queue glyph. */}
                 {rowCount === 1 && <span className={css.lead} aria-hidden><IconQueueOutlineRegular /></span>}
+                {source.queueLabel && <span className={css.route} title={source.queueLabel}>{source.queueLabel}</span>}
                 {editing?.id === row.id
                   ? (
                     <InlineEditor

@@ -325,7 +325,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         lock (Sync) return new { document.ID, Title = SingleLine(document.Title), Model = SelectedModel(remote), document.Workspace,
             dshHistory = document.DSHSource != null, compactingHistory = document.DSHSource != null && _compacting,
             hasContinuation = Continuation is { Deleted: false },
-            queued = document.Queue.Select(p => new { p.ID, p.Text, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
+            queued = document.Queue.Select(p => new { p.ID, p.Text, p.Origin, p.FleetTargets, p.FleetRefs, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),
             steering = _active?.Steering, document.ContextTokens,
             totalTokens = _totalTokens, document.InputTokens, document.OutputTokens, document.CachedInputTokens,
             document.CreatedByTaskID, document.ParentSessionId, subagentCatalog = document.Transcript.Children,
@@ -453,6 +453,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
     }
 
+    private long _deliveryRevision;
+    internal void SaveDelivery(WebRound round)
+    {
+        round.DeliveryRevision = ++_deliveryRevision;
+        Save();
+        Changed();
+    }
+
     public void Save()
     {
         document.Updated = Math.Max(document.Updated + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -564,8 +572,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         }
         finally
         {
-            foreach (var pending in _queuedConnections.Values) pending.Connection.Dispose();
-            _queuedConnections.Clear();
+            if (_active == null)
+            {
+                foreach (var pending in _queuedConnections.Values) pending.Connection.Dispose();
+                _queuedConnections.Clear();
+            }
             WebHost.Activity(false);
             Changed();
         }
@@ -574,12 +585,17 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public bool Received(string id) => document.Withdrawn.Contains(id) ||
         document.Rounds.Any(r => r.ID == id || r.Items.Any(m => m.Role == "user" && m.ID == id));
 
-    private void SaveQueue(WebPrompt[] next, string? removed = null)
+    private static void ValidateQueue(WebPrompt[] next)
     {
         if (next.Length > 64 || next.Sum(p => (long)p.Text.Length) > 500_000 ||
             next.Sum(p => p.Files?.Length ?? 0) > 8 ||
             next.Sum(p => p.Files?.Sum(f => (long)f.Base64.Length) ?? 0) > 12 * 1024 * 1024)
             throw new InvalidOperationException(Tr("web.queueFull"));
+    }
+
+    private void SaveQueue(WebPrompt[] next, string? removed = null)
+    {
+        ValidateQueue(next);
         var before = document.Queue;
         var previous = document.Withdrawn;
         document.Queue = next;
@@ -589,9 +605,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         Changed();
     }
 
-    public async Task<string?> UpdateQueueAsync(string id, QueueEdit edit, HttpRequest request)
+    public async Task<string?> UpdateQueueAsync(string id, QueueEdit edit, HttpRequest request, FleetDirectory? fleets = null)
     {
-        BrowserRun? run;
+        BrowserRun? run = null;
         WebPrompt item;
         lock (Sync)
         {
@@ -606,9 +622,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             {
                 case "remove":
                     SaveQueue(document.Queue.Where(p => p.ID != id).ToArray(), id);
-                    return null;
+                    if (_queuedConnections.Remove(id, out var pending)) pending.Connection.Dispose();
+                    break;
                 case "edit":
-                    if (string.IsNullOrWhiteSpace(edit.Text) || item.Files is { Length: > 0 })
+                    if (item.Origin != null || string.IsNullOrWhiteSpace(edit.Text) || item.Files is { Length: > 0 })
                         throw new ArgumentException(Tr("web.plainTextOnly"));
                     var next = document.Queue.ToArray();
                     next[index] = item with { Text = edit.Text };
@@ -621,7 +638,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 default: throw new ArgumentException(Tr("web.invalidQueueAction"));
             }
         }
-        return await run.SteerAsync("main", item, promote: true) ? null : "session/steer-unavailable";
+        if (edit.Kind == "remove")
+        {
+            fleets?.Update(item.Origin, document.ID, item.ID, "cancelled");
+            return null;
+        }
+        return await run!.SteerAsync("main", item, promote: true) ? null : "session/steer-unavailable";
     }
 
     internal void ValidateControl(WebAccess access)
@@ -681,8 +703,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     }
 
     // Bind queued remote prompts to their already authorized model connection.
-    // Connections live only until this active turn finishes and never enter chat storage.
-    private readonly Dictionary<string, (string Model, ModelConnection Connection)> _queuedConnections = new();
+    // Connections and identities live only through uninterrupted queue drains, never in chat storage.
+    private readonly Dictionary<string, (string Model, ModelConnection Connection, WebAccess Access)> _queuedConnections = new();
     public void Start(WebPrompt? incoming, WebModels models, HttpRequest? request, Workspaces workspaces, string? fallbackTurn,
         WebAccess? delegated = null)
     {
@@ -699,8 +721,6 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var item = models.Get(original.Model);
         var access = delegated ?? settings.Access(request?.HttpContext);
         if (item.Agent != null && access.WorkspaceRelay) throw new UnauthorizedAccessException();
-        if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Any(f => f.MediaType != "text/plain") == true)
-            throw new ArgumentException(Tr("web.textAttachmentsOnly"));
         var provider = item.Provider;
         var (window, output) = provider.Limits();
         if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException(Tr("web.workspaceUnavailable"));
@@ -715,13 +735,13 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
             if (document.Archived) throw new InvalidOperationException(Tr("web.chatArchived"));
-            if (incoming?.FleetTargets != null)
-            {
-                if (workspaces.Fleets == null || request == null || incoming.Mode == "steer")
-                    throw new InvalidOperationException(Tr("fleet.invalidSelection"));
-                if (_active != null || document.Queue.Length > 0)
-                    throw new InvalidOperationException(Tr("fleet.busy"));
-            }
+            if (incoming?.FleetGroup != null && incoming.FleetTargets == null ||
+                incoming?.FleetTargets != null && (request == null || incoming.Mode == "steer") ||
+                incoming?.SeparateTurn == true && workspaces.Fleets == null)
+                throw new InvalidOperationException(Tr("fleet.invalidSelection"));
+            var queued = request == null && incoming == null && document.Queue.Length > 0 &&
+                _queuedConnections.ContainsKey(document.Queue[0].ID);
+            if (queued) access = _queuedConnections[document.Queue[0].ID].Access;
             var permission = Permissions.Effective(access);
             if (fallbackTurn != null)
             {
@@ -731,29 +751,55 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 if (!last.SupportsSteering && item.Agent?.Protocol != "ag-ui")
                     throw new InvalidOperationException(Tr("web.agentQueueOnly"));
             }
-            var queued = request == null && document.Queue.Length > 0 &&
-                _queuedConnections.ContainsKey(document.Queue[0].ID);
             if (_active != null && request != null) ValidateControl(access);
             var sendingQueue = incoming == null && request != null;
             Permissions.ValidateTurn(access, item, sendingQueue ? document.Queue[0] : incoming, document.Queue.Length != 0 || _active != null, queued);
+            var previous = document.Queue;
+            var queueOnly = _active != null || incoming?.Origin != null && previous.Length > 0;
+            if (queueOnly && (incoming?.Mode != "queue" || _active?.Lifetime.IsCancellationRequested == true))
+                throw new InvalidOperationException(Tr("web.chatBusy"));
             if (incoming != null) incoming = access.Admit(incoming);
-            if (_active != null)
+            // A new message can resume a paused queue. If it cannot join the first batch, admit
+            // it as a queued message now and retain its own authorization for the later turn.
+            var deferred = incoming != null && previous.Length > 0 && (incoming.SeparateTurn || previous.Any(p => p.SeparateTurn));
+            if (incoming != null && (queueOnly || deferred))
             {
-                if (incoming?.Mode != "queue" || _active.Lifetime.IsCancellationRequested)
-                    throw new InvalidOperationException(Tr("web.chatBusy"));
-                var pending = request != null && access.InteractiveRemote
-                    ? models.Connect(item, request, document.ID, incoming.ID) : null;
-                try { SaveQueue([..document.Queue, incoming with { Permission = Permission }]); }
-                catch { pending?.Dispose(); throw; }
-                if (pending != null) _queuedConnections[incoming.ID] = (item.ID, pending);
+                incoming = incoming with { Permission = permission };
+                if (incoming.FleetTargets != null) workspaces.Fleets!.Plan(this, incoming, access, item);
+                if (incoming.FleetRefs is { Length: > 0 } ids) workspaces.Fleets!.ResolveRefs(document.ID, ids);
+                if (incoming.FleetTargets is not { Length: > 0 } && item.Agent?.Protocol == "ag-ui" &&
+                    incoming.Files?.Any(f => f.MediaType != "text/plain") == true)
+                    throw new ArgumentException(Tr("web.textAttachmentsOnly"));
+            }
+            void PersistQueue(Action save)
+            {
+                if (!access.InteractiveRemote || incoming == null || !queueOnly && !deferred)
+                {
+                    save();
+                    return;
+                }
+                var owner = access.ForDelegation(models.Options);
+                var pending = request == null ? models.Connect(item, access, document.ID, incoming.ID)
+                    : models.Connect(item, request, document.ID, incoming.ID);
+                try { save(); }
+                catch { pending.Dispose(); throw; }
+                _queuedConnections[incoming.ID] = (item.ID, pending, owner);
+            }
+            if (queueOnly)
+            {
+                PersistQueue(() => SaveQueue([..previous, incoming!]));
                 return;
             }
-            var previous = document.Queue;
             if (previous.Any(p => p.Permission != Permission && Permission != "read-only"))
                 throw new InvalidOperationException(Tr("web.queuePermissions"));
-            WebPrompt[] batch = incoming == null ? previous : [..previous, incoming];
+            WebPrompt[] waiting = incoming == null ? previous : [..previous, incoming];
+            // Never combine prompts with different recipients or references. Keep ordinary queued typing batched.
+            var count = waiting[0].SeparateTurn ? 1 : waiting.TakeWhile(p => !p.SeparateTurn).Count();
+            var batch = waiting[..count];
+            var remaining = waiting[count..];
+            if (deferred) ValidateQueue(remaining);
             if (sendingQueue)
-                batch = previous.Select(p => p with
+                batch = batch.Select(p => p with
                 {
                     LocalOrigin = p.LocalOrigin && access.Local,
                     RemoteDesktopAccess = p.RemoteDesktopAccess && access.RemoteAgents
@@ -765,12 +811,21 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             };
             if (prompt.Text.Length > 500_000) throw new ArgumentException(Tr("web.messageTooLong"));
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
-            if (item.Agent?.Protocol == "ag-ui" && prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
+            if (prompt.FleetTargets is not { Length: > 0 } && item.Agent?.Protocol == "ag-ui" &&
+                prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
                 throw new ArgumentException(Tr("web.textAttachmentsOnly"));
             var turn = new TurnAccess(Permissions, access, item, batch, queued);
-            // Never start a remote dispatch with credentials inferred from a local queue drain.
-            var fleet = request != null || batch.All(p => p.LocalOrigin)
-                ? workspaces.Fleets?.Plan(this, prompt, access, item) : null;
+            // A queued remote send keeps its own authorization. Missing credentials must never reroute it locally.
+            var authorized = request != null || delegated.HasValue || queued || batch.All(p => p.LocalOrigin);
+            if (prompt.SeparateTurn && (workspaces.Fleets == null || !authorized))
+                throw new InvalidOperationException(Tr("fleet.unavailable"));
+            var fleet = authorized ? workspaces.Fleets?.Plan(this, prompt, access, item) : null;
+            var fleetRefs = prompt.FleetRefs is { Length: > 0 } rawRefs
+                ? workspaces.Fleets!.ResolveRefs(document.ID, rawRefs) : [];
+            var routing = !authorized || item.Agent?.Protocol == "ag-ui" ? null :
+                workspaces.Fleets?.Routing(document.ID, prompt, access);
+            if ((prompt.UseFleetSkill || prompt.Origin?.Lookup != null) && routing == null)
+                throw new InvalidOperationException(Tr("fleet.unavailable"));
             var members = workspaces.List().First(w => w.Path == document.Workspace).Roots.Skip(1)
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
             var setup = new Headless(provider, settings.State, document.ID, prompt.ID, true, !turn.FullAccess,
@@ -790,9 +845,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 _queuedConnections.Remove(prompt.ID);
                 connection = pending.Connection;
             }
+            // A local send does not consume the sender's provider credentials.
+            else if (fleet?.Manual == true && access.LocalModel) connection = new(provider, null, null);
             else if (delegated.HasValue) connection = models.Connect(item, access, document.ID, prompt.ID);
             else connection = request == null ? item.Local() : models.Connect(item, request, document.ID, incoming?.ID ?? prompt.ID);
-            var rows = batch.Select(p => p.Item()).ToList();
+            var rows = batch.Select(p => p.Item(refs: fleetRefs)).ToList();
             var originalTitle = (document.Title, document.TemporaryTitle);
             var needsTitle = document.Rounds.Count == 0 && (document.TemporaryTitle || document.Title == "新会话") &&
                 !string.IsNullOrWhiteSpace(rows[0].Text);
@@ -801,24 +858,26 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 document.Title = string.Concat(SingleLine(rows[0].Text).EnumerateRunes().Take(42));
                 document.TemporaryTitle = false;
             }
-            var orchestrate = settings.AllowAgentOrchestration && prompt.Origin == null &&
-                prompt.FleetTargets is not { Length: 0 } && (fleet != null || document.Orchestrate) && item.Agent?.Protocol != "ag-ui";
+            var orchestrate = settings.AllowAgentOrchestration && !prompt.SeparateTurn &&
+                (fleet != null || document.Orchestrate) && item.Agent?.Protocol != "ag-ui";
             var round = new WebRound(prompt.ID, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), rows)
             {
                 Selection = new(provider.ID, provider.Model, document.Effort, document.Fast, orchestrate),
                 // A queued batch contains foreground input even when it starts without a new HTTP prompt.
-                InputPermission = item.Agent == null && prompt.Schedule == null ? permission : null,
-                GitBranch = prompt.Schedule == null && item.Agent == null && members.Length == 0
+                InputPermission = item.Agent == null && prompt.Schedule == null && fleet?.Manual != true && prompt.Origin == null ? permission : null,
+                GitBranch = fleet?.Manual != true && prompt.Schedule == null && item.Agent == null && members.Length == 0
                     ? CheckoutBranch.Read(document.Workspace) : null,
                 Schedule = prompt.Schedule, Origin = prompt.Origin,
-                SupportsSteering = item.Agent == null && prompt.Schedule == null && prompt.Origin == null
+                Deliveries = fleet is { Manual: true }
+                    ? fleet.Members.Select(m => FleetDelivery.Outgoing(fleet, m, rows[0].Text)).ToList() : null,
+                SupportsSteering = item.Agent == null && prompt.Schedule == null && prompt.Origin?.Manual != false && fleet?.Manual != true
             };
             document.Rounds.Add(round);
-            document.Queue = [];
+            document.Queue = remaining;
             try
             {
                 foreach (var message in batch) Remember(message);
-                Save();
+                PersistQueue(Save);
             }
             catch
             {
@@ -829,10 +888,16 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 connection.Dispose();
                 throw;
             }
-            var run = _active = new(this, round, prompt, connection, !turn.Scheduled && turn.LocalModel && DockingSessions.CanOpen(settings),
-                batch, status => workspaces.Finish(this, models, round, status))
+            foreach (var message in batch)
+                if (_queuedConnections.Remove(message.ID, out var consumed)) consumed.Connection.Dispose();
+            // The routing model chooses a recipient and quotes the message. It must not
+            // expand the attached sessions or files into its own outgoing text.
+            var relay = routing?.CarryContext == true;
+            var modelPrompt = relay ? prompt with { FleetRefs = null, Files = null } : prompt;
+            var run = _active = new(this, round, modelPrompt, connection, !turn.Scheduled && turn.LocalModel && DockingSessions.CanOpen(settings),
+                relay ? [modelPrompt] : batch, status => workspaces.Finish(this, models, round, status))
             {
-                Fleet = fleet, LocalAgents = turn.LocalAgents,
+                Fleet = fleet, Routing = routing, Sessions = !turn.Scheduled ? workspaces.Fleets : null, FleetRefs = relay ? [] : fleetRefs, LocalAgents = turn.LocalAgents,
                 AgentRoutes = turn.LocalAgents ? models.Options : [],
                 SharedFullAccess = turn.FullAccess && !Permissions.Confirmed,
                 AdditionalRoots = members,
@@ -849,7 +914,9 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             {
                 using (running) await run.ExecuteAsync(setup, orchestrate);
             });
-            if (needsTitle && turn.LocalModel && !preview && !turn.Scheduled && document.CreatedByTaskID == null)
+            if (prompt.Origin is { ReturnsReply: true })
+                workspaces.Fleets?.Update(prompt.Origin, document.ID, prompt.ID, "running");
+            if (needsTitle && fleet?.Manual != true && turn.LocalModel && !preview && !turn.Scheduled && document.CreatedByTaskID == null)
             {
                 var initial = document.Title;
                 var first = rows[0].Text;
@@ -986,6 +1053,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         using var transcript = document.Transcript.Open();
         var first = true;
         var count = 0;
+        var deliveryRevision = 0L;
         var projected = new HashSet<string>();
         while (!token.IsCancellationRequested)
         {
@@ -1003,12 +1071,16 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 {
                     images = document.Attachments.Keys.Where(projected.Add).ToDictionary(id => id, ImageReferences),
                     chat = Summary(remote: canView != null), from, rounds = document.Rounds.Skip(from), opens = _opens.ToArray(),
+                    receiptUpdates = from > 0 && deliveryRevision != _deliveryRevision
+                        ? document.Rounds.Take(from).Where(r => r.DeliveryRevision > deliveryRevision)
+                            .Select(r => new { r.ID, r.Deliveries }) : null,
                     seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets,
                     manualCompaction = _manualCompaction is { } operation ? new { operation.CommandId, operation.Started } : null
                 }, Bridge.Json);
                 _opens.Clear();
                 first = false;
                 count = document.Rounds.Count;
+                deliveryRevision = _deliveryRevision;
             }
             await send(data);
             await next.WaitAsync(token);

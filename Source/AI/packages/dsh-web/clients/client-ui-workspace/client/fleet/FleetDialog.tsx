@@ -56,7 +56,7 @@ function Picker({ fleet, list, picked, toggle, single = false, recipients = fals
         const subtitle = [recipients && (group?.name || t('other')), details(fleet, c)].filter(Boolean).join(' · ')
         return <button key={c.id} type="button" className={css.row} aria-pressed={checked} onClick={() => toggle(c.id)}
           title={[c.title, subtitle, c.workspace].join('\n')}
-          disabled={recipients && !checked && (!!status || picked.length >= 16)}>
+          disabled={recipients && !checked && picked.length >= 16}>
           <span className={css.check} data-radio={single}>{checked && <IconCheckOutlineMedium size={12} />}</span>
           <ModelMark model={model} />
           <span className={css.desc}><strong>{fleet.name(c.id) || t('untitled')}</strong><small>{subtitle}</small></span>
@@ -127,20 +127,21 @@ function Panel({ fleet, input, pickIcon }: { fleet: FleetService; input: Dialog;
       disabled: model?.externalProtocol === 'ag-ui' ? t('unsupported') : undefined }
   }), [create, fresh, candidates, models, t])
   const members = selected.filter(id => fresh || !create || id !== leader)
-  const eligible = !recipients || members.every(id => candidates.some(c => c.id === id && !c.active && !c.queued?.length))
+  const eligible = !recipients || ((mode !== 'assign' || group?.leader === sessionID) &&
+    members.every(id => candidates.some(c => c.id === id)))
   const disabled = pending || (titleRequired && !validName) || (newChat && (!model || !workspace)) ||
     !eligible || (create && !fresh && !leaders.some(item => item.id === leader && !item.disabled)) || (((add && !fresh) || recipients) && !members.length) ||
     (mode === 'join' && !target)
   const close = () => { if (!pending) fleet.show() }
   const toggle = (id: string) => setSelected(previous => previous.includes(id)
-    ? previous.filter(x => x !== id) : mode === 'contact' ? [id] : [...previous, id])
+    ? previous.filter(x => x !== id) : previous.length < 16 ? [...previous, id] : previous)
   const manage = (mode: Dialog['mode'], sessionId = group?.leader) => fleet.show({ mode, id: group?.id, sessionId })
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (disabled || (mode === 'manage' && !editing)) return
     setError('')
     if (mode === 'contact' || mode === 'assign') {
-      fleet.choose(sessionID, { kind: mode, targets: members })
+      fleet.choose(sessionID, { kind: mode, targets: members, ...(mode === 'assign' ? { groupID: group!.id } : {}) })
       close()
       return
     }
@@ -205,9 +206,9 @@ function Panel({ fleet, input, pickIcon }: { fleet: FleetService; input: Dialog;
         {mode === 'join' && <FleetSelect t={t} label="join" value={target} onChange={setTarget}
           options={groups.map(g => ({ id: g.id, label: g.name, icon: <FleetMark value={g} size={18} /> }))} />}
         {create && <div className={css.line}><span>{t('members')}</span><small>{t('later')}</small></div>}
-        {recipients && <small>{t(mode === 'assign' && members.length >= 16 ? 'limit' : 'oneTime')}</small>}
+        {recipients && <small>{t(members.length >= 16 ? 'limit' : 'oneTime')}</small>}
         {picker && <Picker fleet={fleet} list={create && !fresh ? candidates.filter(c => c.id !== leader) : candidates}
-          picked={members} toggle={toggle} recipients={recipients} single={mode === 'contact'} />}
+          picked={members} toggle={toggle} recipients={recipients} />}
         {hint && <div className={css.note}><strong>{mode === 'dissolve' ? group?.name : fleet.name(sessionID)}</strong>
           <p>{t(hint)}</p></div>}
         {mode === 'manage' && group && <fieldset className={css.management} disabled={editing}>

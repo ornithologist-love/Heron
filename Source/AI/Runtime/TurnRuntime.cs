@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Heron.AI.Workflow;
 using Heron.Pregel;
@@ -97,7 +97,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         }
         string answer;
         await using (var tools = new AgentWorkflowTools(context, owner, roster,
-            () => fleet?.Manual == true ? "fleet-" + store.ID : CurrentCall!.CallId,
+            () => CurrentCall!.CallId,
             () =>
             {
                 if (external?.External == true) external.StopForHandoff(_externalHandoffThread);
@@ -107,16 +107,6 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
         {
             AIFunction[] functions = [];
             string? dynamicNote = null;
-            if (fleet is { Manual: true })
-            {
-                // An explicit mention forwards the exact message once. The sender's model does not reinterpret it.
-                var replies = await tools.Fanout(fleet.Members.Select(m => m.ID).ToArray(), prompt, token);
-                answer = string.Join("\n\n", replies.Messages.Select(m =>
-                    (replies.Messages.Count > 1 ? fleet.Members.First(x => x.ID == m.Agent).Name + "\n" : "") + m.Text));
-                Emit(answer);
-                store.Stage(store.Previous with { Answer = answer });
-                return;
-            }
             if (fleet != null)
             {
                 if (roster.Count > 0 && orchestrate && _catalog.IsBuiltIn(owner))
@@ -151,6 +141,12 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
                 instructions += OrchestrationGuide(functions.Any(f => f.Name == "ListAgentTargets"));
             }
             else instructions += " If the user asks for a specific model or executor to do the work, do not substitute or perform it yourself when delegation is unavailable.";
+            if (external?.Sessions is { } sessions && (external.FleetRefs.Length > 0 || fleet?.Members.Length > 0) &&
+                direct is { NoTools: false, Scheduled: false } && _catalog.IsBuiltIn(owner) && external.Agent?.Protocol != "ag-ui")
+                functions = [.. functions, .. BindSessionContext(sessions,
+                    new(external.ChatID, external.FleetRefs, fleet), ref instructions)];
+            if (external?.Routing is { } routing && direct is { NoTools: false, Scheduled: false } && _catalog.IsBuiltIn(owner))
+                functions = [.. functions, .. BindFleetRouting(routing, ref instructions)];
             if (_catalog.IsHost(owner) && browser is BrowserRun { External: false, OpenTool: { } open }) functions = [.. functions, open];
             if (direct?.Scheduled == true && _catalog.IsHost(owner) && browser is BrowserRun { Desktop: { } desktop })
                 functions = [.. functions, .. desktop.Tools()];

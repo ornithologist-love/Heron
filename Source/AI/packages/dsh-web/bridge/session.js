@@ -1,7 +1,7 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { attachment } from './api.js'
 import { childTranscript } from './child-transcript.js'
-import { skillRequest } from './skill-picker.js'
+import { fleetSkill, skillRequest } from './skill-picker.js'
 import { ProcessActivity } from './process-activity.js'
 import { isSurfaceEligibleType } from '../wire/session/surface.ts'
 import { planItems } from '../clients/client-ui-tool/client/tool/toolviews/plan-summary.ts'
@@ -273,6 +273,7 @@ class Journal {
           message.source.fleetKey = this.chatID + '/' + round.id
           if (round.origin) message.source.fleetOrigin = round.origin
         }
+        if (item.refs?.length) message.source.fleetRefs = item.refs
         if (item.parent) {
           // DSH identifies a steer by the next-step inbox claim preceding its message.
           this.event('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [message] })
@@ -448,9 +449,24 @@ export function installSessions(ctx, host) {
     return chat
   }
 
+  function queueSource(item) {
+    const source = { kind: 'user', rpcId: item.id }
+    const fleet = host.fleet
+    if (!fleet || !(item.origin || item.fleetTargets || item.fleetRefs?.length || item.refs?.length)) return source
+    const name = id => fleet.name(id) || fleet.t('untitled')
+    const labels = []
+    if (item.origin) labels.push(fleet.t('from') + ' ' + item.origin.name)
+    if (item.fleetTargets) labels.push(item.fleetTargets.length
+      ? fleet.t('sendTo') + ' ' + item.fleetTargets.map(name).join('、') : fleet.t('solo'))
+    if (item.fleetRefs) labels.push(...item.fleetRefs.map(id => '@' + name(id)))
+    if (item.refs) labels.push(...item.refs.map(ref => '@' + ref.name))
+    return { ...source, queueLabel: labels.join(' · '), fixedSender: !!item.origin,
+      separateTurn: !!(item.origin || item.fleetTargets) }
+  }
+
   function inboxRows(items) {
     return (items ?? []).map(item => ({
-      id: item.id, role: 'user', source: { kind: 'user', rpcId: item.id },
+      id: item.id, role: 'user', source: queueSource(item),
       content: [
         ...(item.text ? [{ type: 'text', text: item.text }] : []),
         ...(item.files ?? []).map(attachment => ({ type: 'file', attachment })),
@@ -565,6 +581,7 @@ export function installSessions(ctx, host) {
     return stream(signal, send => {
       const receipts = !child && host.fleet ? host.fleet.follow(id) : null
       const stop = host.follow(id, data => {
+        if (data.receiptUpdates) receipts?.observe(data.receiptUpdates)
         receipts?.observe(data.rounds)
         publish(data.chat)
         for (const [message, list] of Object.entries(data.images ?? {}))
@@ -634,8 +651,9 @@ export function installSessions(ctx, host) {
     const chat = get(sessionId)
     const path = 'chats/' + chat.id + '/turns'
     const choice = host.fleet?.choice(chat.id)
-    if (choice && chat.active) throw Error(host.fleet.t('busySender'))
-    if (choice?.targets.length && content.some(part => part.type !== 'text')) throw Error(host.fleet.t('onlyText'))
+    const refs = host.fleet?.refs(chat.id) ?? []
+    host.fleet?.validate(chat.id, choice, refs)
+    const fleetRefs = refs.length ? refs : undefined
     const permission = host.permissionSelection(chat)?.currentValue ?? chat.permission
     const text = content.filter(part => part.type === 'text').map(part => part.text).join('')
     const parts = content.filter(part => part.type !== 'text')
@@ -646,15 +664,18 @@ export function installSessions(ctx, host) {
       return { ...await attachment(receipt.file), width: receipt.ref.width, height: receipt.ref.height }
     }))
     const external = host.info.models.find(m => m.id === chat.model)?.externalProtocol
-    if (chat.active && mode === 'steer' && info.chatAccess.remote && !external)
-      await api(path, { id: requestId, text, files, mode, permission, steerTurn: chat.active }, 'POST', signal)
-    else if (chat.active && mode === 'steer' && chat.canSteer !== false)
+    // Routing and skill discovery need their own tool scope. Ordinary steers can include references.
+    const separate = !!choice || /^\/fleet-skill(?:\s|$)/.test(text)
+    if (!separate && chat.active && mode === 'steer' && info.chatAccess.remote && !external)
+      await api(path, { id: requestId, text, files, mode, permission, steerTurn: chat.active, fleetRefs }, 'POST', signal)
+    else if (!separate && chat.active && mode === 'steer' && chat.canSteer !== false)
       await api(path + '/' + chat.active + '/steer', { target: 'main', text, requestId, files,
-        permission, queueIfClosed: true }, 'POST', signal)
+        permission, queueIfClosed: true, fleetRefs }, 'POST', signal)
     else
-      await api(path, { id: requestId, text, files, mode: choice ? undefined : chat.active ? 'queue' : mode, permission,
-        fleetTargets: choice?.targets }, 'POST', signal)
+      await api(path, { id: requestId, text, files, mode: chat.active ? 'queue' : separate ? undefined : mode, permission,
+        fleetTargets: choice?.targets, fleetGroup: choice?.groupID, fleetRefs }, 'POST', signal)
     if (choice && host.fleet.choice(chat.id) === choice) host.fleet.choose(chat.id, null)
+    if (refs.length && host.fleet.refs(chat.id) === refs) host.fleet.clearRefs(chat.id)
     for (const part of parts) receipts.delete(part.receiptId)
     return { accepted: true }
   }
@@ -683,15 +704,17 @@ export function installSessions(ctx, host) {
     const chat = get(sessionId)
     const model = info.models.find(m => m.id === chat.model)
     const feedback = host.feedbackAvailable(sessionId) ? [feedbackCommand] : []
+    const routing = fleetSkill(host, model)
+    if (routing) feedback.push(routing)
     if (model?.agentCommands) return [...feedback, { name: 'skills', description: '查看当前执行器的技能与命令' },
-      ...(await agentCommands(chat).catch(() => [])).filter(row => !feedback.length || row.name !== feedbackCommand.name)]
-    if (model?.externalProtocol) return feedback
+      ...(await agentCommands(chat).catch(() => [])).filter(row => !feedback.some(item => item.name === row.name))]
+    if (model?.externalProtocol) return routing ? [...feedback, { name: 'skills', description: '查看可用技能' }] : feedback
     const rows = [...feedback,
       { name: 'compact', description: '压缩当前会话上下文' },
       { name: 'permission', description: '切换权限' },
     ]
+    if (info.skills || routing) rows.push({ name: 'skills', description: '查看可用技能' })
     if (!info.skills) return rows
-    rows.push({ name: 'skills', description: '查看可用技能' })
     const skills = await api('skills', undefined, 'GET', signal).catch(() => {
       signal?.throwIfAborted()
       return [] // /skills still opens its own retryable picker if discovery fails here.
@@ -723,7 +746,7 @@ export function installSessions(ctx, host) {
       }
       if (name === 'skills') {
         return undefined // The local command decoration owns the searchable picker.
-      } else if (model?.agentCommands) {
+      } else if (model?.agentCommands || (name === 'fleet-skill' && fleetSkill(host, model))) {
         await prompt({ requestId: commandId, sessionId, content: [{ type: 'text', text: line }, ...attachments] })
       } else if (name === 'compact') {
         if (args.length || attachments.length) throw Error('/compact 不接受参数或附件。')

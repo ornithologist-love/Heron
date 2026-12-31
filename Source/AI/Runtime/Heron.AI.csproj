@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>Heron.AI.MAF</AssemblyName>
@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Heron.AI.Tests" />
+    <EmbeddedResource Include="Skills/fleet-skill/SKILL.md" LogicalName="Heron.AI.FleetSkill" />
     <EmbeddedResource Include="Providers/codebuddy-models.json" LogicalName="Heron.AI.CodeBuddy.Models" />
   </ItemGroup>
   <ItemGroup>

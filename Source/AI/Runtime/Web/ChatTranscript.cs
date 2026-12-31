@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 internal sealed class ChatTranscript(string id, List<WebItem> seed, List<WebRound> rounds)
 {
     private sealed record Body(string ID, List<WebItem> Seed, List<WebRound> Rounds);
-    private sealed record Index(bool HasSeed, int RoundCount, bool Running, bool Completed, long Tokens, object[] Children);
+    private sealed record Index(bool HasSeed, int RoundCount, bool Running, bool Completed, bool HasOutstandingMessages, long Tokens,
+        object[] Children, DockingFleetOverview.Snapshot Overview);
     private volatile Body? _body = new(id, seed, rounds);
     private Index? _index;
     private string? _file;
@@ -18,8 +19,12 @@ internal sealed class ChatTranscript(string id, List<WebItem> seed, List<WebRoun
     internal int RoundCount => _body?.Rounds.Count ?? _index!.RoundCount;
     internal bool Running => _body is { } body ? body.Rounds.LastOrDefault()?.Status == "running" : _index!.Running;
     internal bool Completed => _body?.Rounds.Any(r => r.Status == "completed") ?? _index!.Completed;
+    internal bool HasOutstandingMessages => _body?.Rounds.Any(r => r.Deliveries?.Any(d => d.Awaiting) == true)
+        ?? _index!.HasOutstandingMessages;
     internal long Tokens(int? inherited) => _body?.Rounds.Skip(inherited ?? 0).Sum(r => r.Tokens) ?? _index!.Tokens;
     internal object[] Children => _body is { } body ? DockingSessions.Catalog(body.Rounds) : _index!.Children;
+    internal DockingFleetOverview.Snapshot Overview(bool active, int inherited) => _body is { } body
+        ? DockingFleetOverview.Recent(body.Rounds, inherited, active) : _index!.Overview;
 
     // A one-off read (e.g. feedback lookup) does not add anything to the catalog.
     internal List<WebItem> Seed => Read().Seed;
@@ -62,7 +67,8 @@ internal sealed class ChatTranscript(string id, List<WebItem> seed, List<WebRoun
     private void Unload()
     {
         if (_file == null || _body == null) return; // Unsaved previews have no other copy.
-        _index = new(HasSeed, RoundCount, Running, Completed, Tokens(_inherited), Children);
+        _index = new(HasSeed, RoundCount, Running, Completed, HasOutstandingMessages, Tokens(_inherited), Children,
+            Overview(false, _inherited));
         _body = null;
     }
 

@@ -220,6 +220,15 @@
   object-fit: cover;
 }
 
+.route {
+  max-width: 38%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-state-business-primary);
+}
+
 .preview {
   flex: 1 1 auto;
   min-width: 0;

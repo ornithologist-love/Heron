@@ -62,7 +62,10 @@ internal sealed class WorkflowMCP : IAsyncDisposable
         {
             var options = new McpServerOptions { ToolCollection = new() };
             foreach (var function in functions)
-                options.ToolCollection.Add(McpServerTool.Create(function));
+                options.ToolCollection.Add(McpServerTool.Create(function,
+                    function.Name is "FindFleetSession" or "ListSessions" or "ReadSession"
+                        ? new McpServerToolCreateOptions { ReadOnly = true, Destructive = false, OpenWorld = false, Idempotent = true }
+                        : null));
             try
             {
                 await using var server = McpServer.Create(new StreamServerTransport(pipe, pipe, "heron"), options);

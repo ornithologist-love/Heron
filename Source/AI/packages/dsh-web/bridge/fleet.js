@@ -3,7 +3,7 @@
 export function installFleet(ctx, host) {
   const { info, api } = host
   if (!Array.isArray(info.fleets)) return
-  const subscribers = new Set(), choices = new Map(), journals = new Map(), receiptListeners = new Map()
+  const subscribers = new Set(), choices = new Map(), refs = new Map(), journals = new Map(), receiptListeners = new Map()
   let ui, dialog, version = 0
   let groups, bySession, chats
   function notify() {
@@ -16,12 +16,10 @@ export function installFleet(ctx, host) {
     for (const g of groups)
       for (const id of [g.leader, ...g.members]) bySession.set(id, g)
     chats = new Map(info.chats.filter(c => !c.parentSessionId && !c.dshHistory && !c.archived).map(c => [c.id, c]))
-    for (const [id, choice] of choices) {
-      const g = bySession.get(id)
-      if (!chats.has(id) || choice.targets.some(target => !chats.has(target)) ||
-          (choice.kind !== 'contact' && (g?.leader !== id || choice.targets.some(target => !g.members.includes(target)))))
-        choices.delete(id)
-    }
+    // A refresh must never redirect a draft to the local agent or remove an explicit reference.
+    // Preserve selection identity across refreshes while a send is in flight.
+    for (const id of choices.keys()) if (!chats.has(id)) choices.delete(id)
+    for (const id of refs.keys()) if (!chats.has(id)) refs.delete(id)
     notify()
   }
   index()
@@ -81,6 +79,32 @@ export function installFleet(ctx, host) {
     choose(id, choice) {
       if (choice) choices.set(id, choice)
       else choices.delete(id)
+      notify()
+    },
+    refs: id => refs.get(id) ?? [],
+    validate(id, choice, references) {
+      const group = bySession.get(id)
+      if (references.some(key => !chats.has(key)) || choice?.targets.some(key => !chats.has(key)) ||
+          (choice && choice.kind !== 'contact' && (group?.leader !== id || group.id !== choice.groupID ||
+            choice.targets.some(key => !group.members.includes(key)))))
+        throw Error(fleet.t('unavailable'))
+    },
+    addRef(id, target) {
+      const current = refs.get(id) ?? []
+      if (target === id || current.includes(target) || current.length >= 16) return
+      refs.set(id, [...current, target])
+      notify()
+    },
+    removeRef(id, target) {
+      const current = refs.get(id)
+      if (!current) return
+      const next = current.filter(x => x !== target)
+      if (next.length) refs.set(id, next)
+      else refs.delete(id)
+      notify()
+    },
+    clearRefs(id) {
+      if (!refs.delete(id)) return
       notify()
     },
     publish(chat) {

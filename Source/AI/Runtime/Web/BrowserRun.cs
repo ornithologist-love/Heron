@@ -37,8 +37,19 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     internal bool LocalSkills { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string[]? FleetTargets { get; init; }
-    [JsonIgnore]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? FleetRefs { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FleetGroup { get; init; }
+    // Retain the authenticated sender in a queued message. HTTP admission rejects caller-supplied origins.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal FleetOrigin? Origin { get; init; }
+    private const string Skill = "/fleet-skill";
+    internal bool UseFleetSkill => Origin == null && FleetTargets == null && Schedule == null &&
+        Text?.StartsWith(Skill, StringComparison.Ordinal) == true && (Text.Length == Skill.Length || char.IsWhiteSpace(Text[Skill.Length]));
+    internal bool DiscoveryOnly => UseFleetSkill && string.IsNullOrWhiteSpace(Text[Skill.Length..]);
+    internal string InputText => !UseFleetSkill ? Text : DiscoveryOnly ? Tr("fleet.discover") : Text[Skill.Length..].Trim();
+    internal bool SeparateTurn => Origin != null || FleetTargets != null || FleetRefs is { Length: > 0 } || UseFleetSkill;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     [JsonInclude]
     internal bool LocalOrigin { get; init; }
@@ -54,15 +65,15 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     [System.Text.Json.Serialization.JsonIgnore]
     public ScheduledTurn? Schedule { get; init; }
 
-    public WebItem Item(string? target = null)
+    public WebItem Item(string? target = null, FleetRef[]? refs = null)
     {
         var text = Text.Trim();
         if (Files is { Length: > 0 }) text += "\n" + string.Join("\n", Files.Select(f => "📎 " + f.Name));
-        return new("user", text.Trim(), ID, target);
+        return new("user", text.Trim(), ID, target) { Refs = refs is { Length: > 0 } ? refs : null };
     }
     public ChatMessage Message()
     {
-        var message = new ChatMessage(ChatRole.User, Text) { MessageId = ID };
+        var message = new ChatMessage(ChatRole.User, InputText) { MessageId = ID };
         foreach (var content in BrowserRun.Files(Files)) message.Contents.Add(content);
         return message;
     }
@@ -73,6 +84,8 @@ internal sealed record WebItem(string Role, string Text, string? ID = null, stri
     string? Status = null, string? Detail = null, string? ToolInput = null, string? ToolOutput = null,
     long? Started = null, long? Ended = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FleetRef[]? Refs { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SourceCommandId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -129,6 +142,15 @@ internal sealed record WebRound(string ID, long Started, List<WebItem> Items)
     public FleetOrigin? Origin { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<FleetDelivery>? Deliveries { get; set; }
+    internal long DeliveryRevision { get; set; }
+    internal string VisibleAnswer()
+    {
+        var answer = WebItem.Answer(Items);
+        if (Deliveries is not { Count: > 0 }) return answer;
+        var replies = Deliveries.Where(d => (d.Manual || d.Async) && d.Status == "completed")
+            .Select(d => $"{d.Name}: {d.Result}");
+        return string.Join("\n", replies.Prepend(answer).Where(text => !string.IsNullOrWhiteSpace(text)));
+    }
     public bool SupportsSteering { get; set; }
     public long Tokens { get; set; }
     public string Owner { get; set; } = "manager";
@@ -144,6 +166,10 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     private readonly List<Challenge> _requests = [];
     internal string[] AdditionalRoots { get; init; } = [];
     internal FleetPlan? Fleet { get; init; }
+    internal FleetRouting? Routing { get; init; }
+    internal FleetDirectory? Sessions { get; init; }
+    internal FleetRef[] FleetRefs { get; init; } = [];
+    internal string ChatID => chat.Document.ID;
     internal string Status => round.Status;
     internal void ReportDelivery(FleetDelivery delivery)
     {
@@ -211,7 +237,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
     public Task Completion { get; set; } = Task.CompletedTask;
     public string ID => round.ID;
     public bool External => Agent != null;
-    public bool CanSteer => round.Origin == null && round.Schedule == null && !Lifetime.IsCancellationRequested && !_closed.Contains("main") &&
+    public bool CanSteer => round.Origin?.Manual != false && round.Schedule == null && !Lifetime.IsCancellationRequested && !_closed.Contains("main") &&
         (_externalSteer != null || _agents.ContainsKey("main"));
     public TargetAgent[] Targets => _externalSteer == null
         ? _agents.Select(kv => new TargetAgent(kv.Key, kv.Value.Name)).ToArray()
@@ -264,7 +290,13 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
 
     public ChatMessage[] Input(string text, bool first)
     {
-        var messages = chat.UnfinishedInput(round).Concat(batch.Select(p => p.Message()));
+        var messages = chat.UnfinishedInput(round).Concat(batch.Select(p =>
+        {
+            var message = p.Message();
+            if (p == batch[0] && _messageContext != null)
+                message.Contents.Insert(0, new TextContent(_messageContext + "\n\n"));
+            return message;
+        }));
         return first ? [.. chat.Document.InitialMessages().Select(item =>
         {
             var message = chat.Replay(item).Message();
@@ -473,11 +505,18 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         TaskCompletionSource? recorded = null;
         try
         {
+            if (item.FleetTargets != null || item.UseFleetSkill || item.Origin != null || round.Schedule != null || round.Origin?.Manual == false)
+                return false;
+            var refs = item.FleetRefs is { Length: > 0 } ids
+                ? Sessions?.ResolveRefs(ChatID, ids) ?? throw new InvalidOperationException(Tr("fleet.unavailable")) : [];
+            var inputPrompt = refs.Length == 0 ? item : item with
+            {
+                Text = Sessions!.ReferenceContext(ChatID, refs) + "\n\n" + item.Text
+            };
             Func<WebPrompt, CancellationToken, Task<bool>>? external;
             LiveInput? input;
             lock (chat.Sync)
             {
-                if (round.Schedule != null || round.Origin != null) return false;
                 if (chat.Received(item.ID) || _steering.Any(m => m.Prompt.ID == item.ID)) return !promote;
                 if (Lifetime.IsCancellationRequested || _closed.Contains(target)) return false;
                 var queued = chat.Document.Queue.FirstOrDefault(p => p.ID == item.ID);
@@ -491,14 +530,14 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     recorded = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 }
                 if (promote) Promoting = item.ID;
-                if (input != null) _steering.Add((item, item.Item(target)));
+                if (input != null) _steering.Add((item, item.Item(target, refs)));
             }
             bool accepted;
             try
             {
                 accepted = input != null
-                    ? await input.SteerAsync(target, item.Message())
-                    : await external!(item with { Recorded = recorded!.Task }, Lifetime.Token);
+                    ? await input.SteerAsync(target, inputPrompt.Message())
+                    : await external!(inputPrompt with { Recorded = recorded!.Task }, Lifetime.Token);
             }
             catch when (external != null)
             {
@@ -519,7 +558,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 if (external != null)
                 {
                     chat.Remember(item);
-                    round.Items.Add(item.Item(target));
+                    round.Items.Add(item.Item(target, refs));
                 }
                 if (promote) chat.Document.Queue = chat.Document.Queue.Where(p => p.ID != item.ID).ToArray();
                 if (target == "main" && _steering.Any(m => m.Prompt.ID == item.ID))
@@ -690,9 +729,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         _foregroundStop = foregroundStop;
         if (chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0)
             throw new InvalidOperationException("External agents require a plain text conversation.");
-        var text = prompt.Text;
-        var baseContext = string.IsNullOrWhiteSpace(instructions) ? null :
-            workflow == null ? instructions : instructions + "\nUse the heron MCP tools for delegation.";
+        var text = prompt.InputText;
+        var baseContext = string.IsNullOrWhiteSpace(instructions) ? null : instructions;
         if (AdditionalRoots.Length != 0 && connection.Agent!.Protocol != "ag-ui")
             baseContext = "Additional workspace directories:\n" + string.Join("\n", AdditionalRoots) + (baseContext == null ? "" : "\n\n" + baseContext);
         var contextHash = baseContext == null ? null : TurnStore.Hash(baseContext);
@@ -707,6 +745,8 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         var context = existingSession != null && contextHash != null &&
             existingContextKey == TurnStore.Hash(new { session = existingSession, contextHash })
             ? null : baseContext;
+        // Per-message references and replies must survive a native thread resume even if the roster is unchanged.
+        if (_messageContext != null) context = context == null ? _messageContext : context + "\n\n" + _messageContext;
         // Keep the raw user text separate for native skill resolution. Ordinary prompts place the host prelude ahead of user text.
         var uploads = prompt.Files;
         if (existingSession == null && chat.Document.ForkRounds != null)
@@ -772,6 +812,9 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         return trace.ToString();
     }
 
+    private string? _messageContext;
+    private FleetDelivery[] _pendingReplies = [];
+
     public async Task ExecuteAsync(Headless setup, bool orchestrate)
     {
         var token = Lifetime.Token;
@@ -779,7 +822,19 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         string status = "failed";
         try
         {
-            if (Fleet == null && External && !orchestrate && chat.Document.Rounds.All(r => r.Owner is null or "manager"))
+            if (Fleet is { Manual: true } send)
+            {
+                status = send.Directory.Send(this, send, prompt, round.Deliveries!, token) ? "completed" : "failed";
+                return;
+            }
+            if (prompt.Schedule == null)
+            {
+                if (Routing?.Resolving != true)
+                    lock (chat.Sync) _pendingReplies = FleetDelivery.Pending(chat.Document);
+                _messageContext = FleetDelivery.Context(_pendingReplies, prompt.Origin,
+                    FleetRefs.Length > 0 ? Sessions!.ReferenceContext(ChatID, FleetRefs) : null);
+            }
+            if (Fleet == null && Routing == null && FleetRefs.Length == 0 && External && !orchestrate && chat.Document.Rounds.All(r => r.Owner is null or "manager"))
             {
                 await RunExternalAsync("", [], token);
                 status = "completed";
@@ -794,7 +849,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             var runtime = new TurnRuntime(setup, null, new Bridge(), setup.Provider.Model, [], store, budget, this);
             try
             {
-                var outcome = await TurnEngine.RunAsync(runtime, store, setup.State, prompt.Text, orchestrate, token);
+                var outcome = await TurnEngine.RunAsync(runtime, store, setup.State, prompt.InputText, orchestrate, token);
                 lock (chat.Sync)
                 {
                     if (outcome.HandoffThread is { } thread)
@@ -859,7 +914,12 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             await _steerGate.WaitAsync();
             try
             {
-                lock (chat.Sync) _closed.Add("main");
+                lock (chat.Sync)
+                {
+                    _closed.Add("main");
+                    if (status == "completed")
+                        foreach (var reply in _pendingReplies) reply.Remembered = true;
+                }
                 finish(status);
                 Lifetime.Dispose();
             }

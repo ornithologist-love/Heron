@@ -16,8 +16,8 @@
     "en": "Select a valid color and icon or choose another image."
   },
   "fleet.invalidSelection": {
-    "zh-Hans": "请选择有效的会话，派发时只发送文本。",
-    "en": "Select available sessions and send text only."
+    "zh-Hans": "请选择有效的收件会话或引用。",
+    "en": "Choose valid recipients or references."
   },
   "fleet.changed": {
     "zh-Hans": "成员或会话配置已变更，请刷新后重试。",
@@ -28,31 +28,39 @@
     "en": "Choose another lead or dissolve the Fleet first."
   },
   "fleet.busy": {
-    "zh-Hans": "会话正在工作或已有排队消息，本次未派发。",
-    "en": "The session is busy or has queued messages. No task was sent."
+    "zh-Hans": "对方会话忙碌，未发送消息。",
+    "en": "The session is busy. The message was not sent."
   },
   "fleet.duplicate": {
-    "zh-Hans": "会话已收到该任务，未重复派发。",
-    "en": "The session already received this task. It was not sent again."
+    "zh-Hans": "对方已收到这条消息。",
+    "en": "This message was already received."
   },
   "fleet.denied": {
-    "zh-Hans": "当前权限或模型授权不允许向该会话派发。",
-    "en": "The current permissions or model authorization do not allow dispatch to this session."
+    "zh-Hans": "当前权限或模型授权不允许向该会话发送消息。",
+    "en": "The current permissions or model authorization do not allow messaging this session."
   },
   "fleet.stopped": {
-    "zh-Hans": "成员任务已停止。",
-    "en": "The member task stopped."
+    "zh-Hans": "对方已停止回复。",
+    "en": "The session stopped responding."
   },
   "fleet.failed": {
-    "zh-Hans": "成员任务未完成，请打开原会话查看。",
-    "en": "The task did not finish. Open the member session for details."
+    "zh-Hans": "未收到回复，请打开对方会话查看。",
+    "en": "No reply was received. Open the session for details."
+  },
+  "fleet.unresolved": {
+    "zh-Hans": "主会话未确认收件人「{0}」，消息未转发。",
+    "en": "The lead could not confirm the recipient “{0}”. The message was not forwarded."
   },
   "fleet.noResponse": {
-    "zh-Hans": "成员没有返回正文。",
-    "en": "The member returned no final answer."
+    "zh-Hans": "对方没有返回正文。",
+    "en": "The session returned no final answer."
+  },
+  "fleet.discover": {
+    "zh-Hans": "列出可联系的会话并说明怎样发送消息。这次只查询，不发送。",
+    "en": "List available sessions and explain how to contact one. Only look up names this turn."
   },
   "fleet.repeated": {
-    "zh-Hans": "每次并行派发只能选择同一个成员一次。",
-    "en": "Select each member only once per parallel dispatch."
+    "zh-Hans": "同一条消息不能重复选择收件人。",
+    "en": "Select each recipient only once."
   }
 }

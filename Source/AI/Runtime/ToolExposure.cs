@@ -35,7 +35,8 @@ internal sealed class ToolExposure
         tool.Name is "exec_command" or "write_stdin" or "apply_patch" or "view_image" or SessionPlan.ToolName or
             "read" or "read_lines" or "ls" or "grep" or "run_shell" or "web_search" or "web_fetch" or
             "load_skill" or "read_skill_resource" or "run_skill_script" or
-            "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat" or "ListAgentTargets";
+            "Spawn" or "Wait" or "Fanout" or "ContinueAgent" or "Handoff" or "GroupChat" or "ListAgentTargets" or
+            "ListSessions" or "ReadSession" or "FindFleetSession" or "SendFleetMessage" or "ForwardFleetMessage";
 
     public IList<AITool> Select(IList<AITool> tools, IEnumerable<AITool> external, AgentDefinition role)
     {

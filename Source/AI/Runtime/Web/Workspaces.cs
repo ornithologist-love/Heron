@@ -120,6 +120,9 @@ internal sealed class Workspaces(WebSettings settings)
             if (round.GitBranch != null && (status != "completed" || round.GitBranch != CheckoutBranch.Read(chat.Document.Workspace)))
                 round.GitBranch = null;
             chat.Finish(() => Start(chat, null, models, null));
+            if (round.Origin is { ReturnsReply: true })
+                Fleets?.Update(round.Origin, chat.Document.ID, round.ID, status,
+                    status == "completed" ? WebItem.Answer(round.Items) : null);
         }
     }
 

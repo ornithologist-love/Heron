@@ -8,6 +8,36 @@ namespace Heron.AI.Tests;
 public sealed class ChatTranscriptTests
 {
     [Fact]
+    [Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle")]
+    public void FleetOverviewKeepsReceiptsWithoutReadingColdHistoryOrInheritingWork()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var doc = new ChatDocument("sender", "model", "workspace", true, "scope", [], [
+                new("old", 1, []) { Status = "completed", Deliveries = [new("a", "inherited", "A", "ignore", "completed")] },
+                new("send", 2, [new("tool", "agent", "child", "op", "completed", ToolOutput: "private")
+                    { Agent = new("thread", "Spawn", "short label", 1, 1, 1) }])
+                {
+                    Status = "completed", Deliveries = [new("b", "receipt", "B", "request", "running", Async: true)]
+                },
+                new("latest", 3, []) { Status = "completed" }
+            ]) { ForkRounds = 1 };
+            TurnStore.Write(path, doc);
+            var cold = ChatTranscript.ReadSummary(path);
+            File.Delete(path);
+            var snapshot = cold.Transcript.Overview(false, 1);
+            Assert.Equal("completed", snapshot.Status);
+            Assert.Equal(new[] { "send/sent/receipt", "send/member/0" }, snapshot.Tasks.Select(n => n.ID));
+            Assert.Equal("running", snapshot.Tasks[0].Status);
+            Assert.Equal("short label", snapshot.Tasks[1].Summary);
+            Assert.DoesNotContain("private", JsonSerializer.Serialize(snapshot));
+            Assert.False(cold.Transcript.Loaded);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task LargeImageResponsePreservesEscapedBase64AndAttachmentIndices()
     {
         var path = Path.GetTempFileName();

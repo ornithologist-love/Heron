@@ -1,25 +1,36 @@
-import { useSyncExternalStore } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
 import {
   IconBranchOutlineRegular, IconCheckCircleOutlineRegular, IconClockOutlineRegular, IconWarningOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { service, type FleetService } from '../../../client-ui-workspace/client/fleet/store.ts'
 import css from './FleetMessages.module.css'
 
-type Source = { fleetKey?: string; fleetOrigin?: { sessionID: string; name: string; manual: boolean } }
-export function hasOrigin(source: unknown) {
-  return !!(service() && (source as Source)?.fleetOrigin)
-}
-
-export function FleetInjection({ source, text }: { source: unknown; text: string }) {
+type FleetRef = { sessionID: string; name: string }
+type Source = { fleetKey?: string; fleetOrigin?: { sessionID: string; name: string; manual: boolean; lookup?: { query: string }; via?: FleetRef }; fleetRefs?: FleetRef[] }
+export function FleetInjection({ source, children }: { source: unknown; children: ReactNode }) {
   const origin = (source as Source)?.fleetOrigin
   const fleet = service()
-  if (!origin || !fleet) return null
+  if (!origin || !fleet) return children
   return <div className={css.injection} data-manual={origin.manual}>
     <button type="button" title={fleet.t('open')} disabled={!fleet.chats.has(origin.sessionID)}
       onClick={() => void fleet.open(origin.sessionID)}>
       <IconBranchOutlineRegular size={15} />{fleet.t('from')} {origin.name} ↗
     </button>
-    <div>{text}</div>
+    {origin.lookup && <span>{fleet.t('lookup')} · {origin.lookup.query}</span>}
+    {origin.via && <span>{fleet.t('via')} {origin.via.name}</span>}
+    {children}
+  </div>
+}
+
+export function FleetRefs({ source }: { source: unknown }) {
+  const refs = (source as Source)?.fleetRefs
+  const fleet = service()
+  if (!refs?.length || !fleet) return null
+  return <div className={css.refs}>
+    {refs.map(ref => <button key={ref.sessionID} type="button" title={fleet.t('open')}
+      disabled={!fleet.chats.has(ref.sessionID)} onClick={() => void fleet.open(ref.sessionID)}>
+      <IconBranchOutlineRegular size={13} /><span>@ {ref.name} ↗</span>
+    </button>)}
   </div>
 }
 
@@ -42,9 +53,11 @@ function Receipts({ fleet, turn }: { fleet: FleetService; turn: string }) {
           row.status === 'failed' ? <IconWarningOutlineRegular size={14} /> : <IconClockOutlineRegular size={14} />}
           {fleet.t(row.status)}</span>
       </button>
-      <div>{row.task}</div>
-      {row.result && row.status !== 'completed' && <p>{row.result}</p>}
-      {row.result && row.status === 'completed' && <details>
+      {row.via && <div>{fleet.t('via')} {row.via.name}</div>}
+      {row.lookup && <div>{fleet.t('lookup')} · {row.lookup}</div>}
+      {!row.manual && <div>{row.task}</div>}
+      {row.result && (row.manual || row.async || row.status !== 'completed') && <p>{row.result}</p>}
+      {row.result && !row.manual && !row.async && row.status === 'completed' && <details>
         <summary>{fleet.t('details')}</summary><p>{row.result}</p>
       </details>}
     </article>)}

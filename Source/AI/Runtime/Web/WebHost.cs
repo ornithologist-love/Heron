@@ -24,7 +24,7 @@ internal sealed record ForkChat(int? Turns);
 internal sealed record EditChat(string? Title, bool? Archived, bool TemporaryTitle = false);
 internal sealed record WebDecision(string Challenge, bool Allow);
 internal sealed record Steer(string Target, string Text, Guid? RequestId = null, Upload[]? Files = null,
-    string? Permission = null, bool QueueIfClosed = false);
+    string? Permission = null, bool QueueIfClosed = false, string[]? FleetRefs = null);
 internal sealed record QueueEdit(string Kind, string? Text);
 
 internal static class WebHost
@@ -132,6 +132,7 @@ internal static class WebHost
                 doc.DSHSource = legacy.ID;
             chats[doc.ID] = chat;
         }
+        workspaces.Fleets?.RecoverMessages();
         foreach (var child in chats.Values)
             if (!child.Deleted && child.Document.ContinuedFrom is { } source && chats.TryGetValue(source, out var parent))
                 parent.Continuation = child;
@@ -584,6 +585,9 @@ internal static class WebHost
         {
             var chat = OpenChat(id);
             var access = settings.Access(request.HttpContext);
+            if (prompt.Origin != null || (prompt.FleetTargets != null || prompt.FleetGroup != null) && prompt.Mode == "steer" ||
+                prompt.SeparateTurn && prompt.Mode is "compact" or "compact-history" or "open-history")
+                return Results.BadRequest(new { error = Tr("fleet.invalidSelection") });
             // A managed model grant is issued for this exact turn ID and route.
             if (prompt.Mode == "compact")
             {
@@ -615,7 +619,7 @@ internal static class WebHost
             var chat = OpenChat(id);
             var errorCode = edit.Kind == "send"
                 ? workspaces.SendQueue(chat, item, models, request)
-                : await chat.UpdateQueueAsync(item, edit, request);
+                : await chat.UpdateQueueAsync(item, edit, request, workspaces.Fleets);
             return new { errorCode };
         });
         app.MapPost("/api/chats/{id}/turns/{turn}/steer", async (string id, string turn, Steer input, HttpRequest request) =>
@@ -624,7 +628,8 @@ internal static class WebHost
                 string.IsNullOrWhiteSpace(input.Text) && input.Files is not { Length: > 0 }) return Results.BadRequest();
             var chat = OpenChat(id);
             var access = settings.Access(request.HttpContext);
-            var item = access.Admit(new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission));
+            var item = access.Admit(new WebPrompt((input.RequestId ?? Guid.NewGuid()).ToString("D"), input.Text, input.Files, input.Permission)
+                { FleetRefs = input.FleetRefs });
             // DSH's foreground gesture becomes a follow-up only on a definite miss.
             // Bare protocol requests and targeted child messages never change turns.
             var fallback = input.QueueIfClosed && input.Target == "main" && input.RequestId != null && input.Permission != null;

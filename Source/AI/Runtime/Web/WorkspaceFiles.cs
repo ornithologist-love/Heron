@@ -63,7 +63,13 @@ internal static class WorkspaceFiles
         app.MapDelete("/api/chats/{id:guid}", (string id) =>
         {
             if (!chats.TryGetValue(id, out var chat)) return Results.NotFound();
-            chat.DeleteArchived();
+            lock (workspaces.Sync)
+            {
+                var waiting = chat.Document.Queue;
+                chat.DeleteArchived();
+                foreach (var message in waiting)
+                    workspaces.Fleets?.Update(message.Origin, id, message.ID, "cancelled");
+            }
             return Results.NoContent();
         });
         app.MapPost("/api/chats/{id:guid}/stop-and-archive", async (string id) =>

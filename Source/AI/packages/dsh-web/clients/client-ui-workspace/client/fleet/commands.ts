@@ -22,8 +22,8 @@ function* contacts(fleet: FleetService, sender: string) {
   }
 }
 
-function availableContact(fleet: FleetService, sender: string, chat?: Chat): chat is Chat {
-  return !!chat && chat.id !== sender && !chat.active && !chat.queued?.length && listedChat(fleet, chat)
+function referenceableChat(fleet: FleetService, sender: string, chat?: Chat): chat is Chat {
+  return !!chat && chat.id !== sender && listedChat(fleet, chat)
 }
 
 /** The + launcher opens the command source, so each action has a single registration. */
@@ -31,10 +31,6 @@ export function registerFleetCommands(ctx: Context) {
   const fleet = service()
   if (!fleet) return
   const main = (id: string) => fleet.group(id)?.leader === id
-  const idle = (id: string) => {
-    const chat = fleet.chats.get(id)
-    return !!chat && !chat.active && !chat.queued?.length
-  }
   const contact = (sessionId: string) => fleet.show({ mode: 'contact', sessionId })
 
   ctx.inject(['commandUi'], scope => {
@@ -57,30 +53,33 @@ export function registerFleetCommands(ctx: Context) {
     command('fleet-main', IconBranchOutlineRegular, 'back',
       id => !!fleet.group(id) && !main(id), id => { void fleet.open(fleet.group(id)!.leader) })
     command('fleet-assign', IconUsersOutlineRegular, 'assign',
-      id => main(id) && idle(id) && !!fleet.group(id)?.members.length,
+      id => main(id) && !!fleet.group(id)?.members.length,
       sessionId => fleet.show({ mode: 'assign', sessionId, id: fleet.group(sessionId)?.id }))
     command('fleet-solo', IconUserOutlineRegular, 'solo',
-      id => main(id) && idle(id) && fleet.choice(id)?.kind !== 'solo',
-      id => fleet.choose(id, { kind: 'solo', targets: [] }))
+      id => main(id) && fleet.choice(id)?.kind !== 'solo',
+      id => fleet.choose(id, { kind: 'solo', targets: [], groupID: fleet.group(id)!.id }))
     command('fleet-auto', IconAgentPresetOutlineRegular, 'auto',
       main, id => fleet.choose(id, null))
-    command('fleet-contact', IconPaperPlaneOutlineRegular, 'contact', idle, contact)
+    command('fleet-contact', IconPaperPlaneOutlineRegular, 'contact', () => true, contact)
   })
 
   ctx.inject(['inputTriggers', 'sessions'], scope => {
     const source: InputTriggerSource = {
       name: 'fleet', trigger: '@', order: 10, showGroupTitle: false,
       async candidates({ sessionId }, { query, quoted, drilled }) {
-        if (quoted || drilled || !idle(sessionId)) return []
+        if (quoted || drilled) return []
+        const picked = fleet.refs(sessionId)
+        if (picked.length >= 16) return []
         const key = query.trim().toLowerCase().replace(/^fleet(?::|$)/, '')
         const rows: InputTriggerCandidate[] = []
         for (const chat of contacts(fleet, sessionId)) {
-          if (!availableContact(fleet, sessionId, chat) || !matchesChat(fleet, chat, key)) continue
+          if (picked.includes(chat.id) || !referenceableChat(fleet, sessionId, chat) || !matchesChat(fleet, chat, key)) continue
           const group = fleet.group(chat.id)
           const role = group?.leader === chat.id ? fleet.t('main') : group?.name ?? fleet.t('other')
+          const status = chat.active ? fleet.t('busy') : chat.queued?.length ? fleet.t('queued') : ''
           rows.push({
             name: fleet.name(chat.id) || fleet.t('untitled'), value: chat.id, section: 'Fleet',
-            description: [role, details(fleet, chat)].filter(Boolean).join(' · '),
+            description: [role, status, details(fleet, chat)].filter(Boolean).join(' · '),
             icon: group?.leader === chat.id ? ({ size }) => createElement(FleetMark, { value: group, size }) : 'session',
           })
           // Limit rendered options, not the searchable directory.
@@ -90,13 +89,13 @@ export function registerFleetCommands(ctx: Context) {
       },
       onPick({ session: { sessionId }, span, candidate }) {
         const target = candidate.value && fleet.chats.get(candidate.value)
-        if (!idle(sessionId) || !target || !availableContact(fleet, sessionId, target)) return
+        if (!target || !referenceableChat(fleet, sessionId, target)) return
         const session = scope.sessions.scope(sessionId)
         if (!session || !session.bail(session, 'slash/input-consume-token', { guard: { kind: 'span', span } })) return
-        fleet.choose(sessionId, { kind: 'contact', targets: [target.id] })
+        fleet.addRef(sessionId, target.id)
         return 'handled'
       },
     }
-    scope.effect(() => scope.inputTriggers.registerSource(source), 'Fleet @ contact')
+    scope.effect(() => scope.inputTriggers.registerSource(source), 'Fleet @ reference')
   })
 }
