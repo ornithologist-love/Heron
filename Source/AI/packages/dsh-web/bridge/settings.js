@@ -291,9 +291,6 @@ export async function installSettings(ctx, host) {
     theme = next
     host.emit('settings/document-updated')
   }
-  ctx.provide('heronAIThemes', {
-    updateExternal: id => applyTheme({ 'heron-ai-warm-jade': 'light', 'heron-ai-ink-jade': 'dark' }[id])
-  })
   let generation = 0
   let models = JSON.stringify(host.info.models)
   const read = ns => {

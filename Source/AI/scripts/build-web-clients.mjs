@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { heronThemeCss } from './heron-theme.mjs'
 import { transform } from 'lightningcss'
 import { bundleCrepeTheme, crepeThemeModule } from './crepe-theme.ts'
 import { shellAliases } from './build-web-shell.mjs'
@@ -55,6 +56,8 @@ function assets(inputs) {
         return { loader: 'text', contents: worker.outputFiles[0].contents }
       })
       builder.onLoad({ filter: /\.(css|mjs)$/ }, async args => {
+        if (args.suffix === '?inline' && path.basename(args.path) === 'design-platform.css')
+          return { loader: 'text', contents: await heronThemeCss(await fs.readFile(args.path, 'utf8')) }
         if (['?inline', '?raw'].includes(args.suffix))
           return { loader: 'text', contents: await fs.readFile(args.path) }
         if (args.path.endsWith('.css') && !args.path.endsWith('.module.css')) {

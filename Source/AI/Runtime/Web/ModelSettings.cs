@@ -69,6 +69,15 @@ internal static class ModelSettings
         });
         var file = Path.Combine(settings.WebState, "preferences.json");
         var preferences = TurnStore.Read<Preferences>(file) ?? new Preferences(0, []);
+        // Normalize saved theme IDs once for both the native settings page and WebUI.
+        if (preferences.Values.TryGetValue("ui-theme", out var appearance) && appearance.ValueKind == JsonValueKind.Object &&
+            appearance.TryGetProperty("preference", out var mode) && mode.ValueKind == JsonValueKind.String &&
+            mode.GetString() is "heron-ai-warm-jade" or "heron-ai-ink-jade")
+        {
+            var fields = appearance.Deserialize<Dictionary<string, JsonElement>>()!;
+            fields["preference"] = JsonSerializer.SerializeToElement(mode.GetString() == "heron-ai-ink-jade" ? "dark" : "light");
+            preferences.Values["ui-theme"] = JsonSerializer.SerializeToElement(fields);
+        }
         var gate = new object();
         bool English()
         {

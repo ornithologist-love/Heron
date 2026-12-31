@@ -3,7 +3,7 @@
 import z from '@deepseek-ai/schemastery'
 
 /** Built-in preferences accepted at the registry and settings boundaries. */
-export const THEME_PREFERENCES = ['light', 'dark', 'system', 'host', 'heron-ai-warm-jade', 'heron-ai-ink-jade'] as const
+export const THEME_PREFERENCES = ['light', 'dark', 'system', 'host'] as const
 
 /** Settings namespace owned by the theme plugin. */
 export const THEME_SETTINGS_NAMESPACE = 'ui-theme'

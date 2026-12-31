@@ -5,7 +5,6 @@
  * surface. Selection follows the persisted preference, never the resolved
  * active theme.
  */
-import { HERON_AI_THEMES } from '../palettes.ts'
 import clsx from 'clsx'
 import {
   IconDarkOutlineMedium, IconFollowsystemOutlineMedium, IconLightOutlineMedium,
@@ -46,9 +45,6 @@ export function AppearanceRow({ t, setTheme, useStore, hostLabel }: AppearanceRo
   const choices = [
     ...builtins.map(({ id, labelKey, Icon }) => ({ id, label: t(labelKey), Icon })),
     ...(hostLabel ? [{ id: 'host' as const, label: hostLabel, Icon: IconFollowsystemOutlineMedium }] : []),
-    ...HERON_AI_THEMES.map(({ id, label, colorScheme }) => ({
-      id, label, Icon: colorScheme === 'dark' ? IconDarkOutlineMedium : IconLightOutlineMedium,
-    })),
   ]
   const preference = useStore(s => s.preference)
   return (

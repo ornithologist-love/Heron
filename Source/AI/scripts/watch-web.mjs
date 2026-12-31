@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { buildClients } from './build-web-clients.mjs'
+import { themeFile } from './heron-theme.mjs'
 import modules from '../packages/dsh-web/clients.json' with { type: 'json' }
 
 const www = process.argv[2]
@@ -34,6 +35,12 @@ async function rebuild() {
     }
   } finally { running = false }
 }
+
+watch(themeFile, () => {
+  pending.add(modules.find(row => row.id === '@deepseek-ai/dsh-client-ui-theme'))
+  clearTimeout(timer)
+  timer = setTimeout(rebuild, 150)
+})
 
 watch(clients, { recursive: true }, (_, file) => {
   if (!file || !/\.(?:[cm]?[jt]sx?|css|svg|webp)$/.test(file)) return

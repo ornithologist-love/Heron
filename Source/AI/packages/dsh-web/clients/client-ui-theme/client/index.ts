@@ -19,7 +19,6 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the SlotRegistry service merge (ctx.slots).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { HERON_AI_THEMES } from '../palettes.ts'
 import type { AppearanceRowInjected } from './AppearanceRow.tsx'
 import { AppearanceRow } from './AppearanceRow.tsx'
 import type { FontSettingsInjected } from './FontSettingsGroup.tsx'
@@ -182,7 +181,7 @@ const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
 export class ThemeRuntime {
   private readonly ctx: ClientContext
   private readonly host: ConfigForm<ThemeSettings>
-  private themes: ThemeDefinition[] = [...BUILTIN_THEMES, ...HERON_AI_THEMES]
+  private themes: ThemeDefinition[] = [...BUILTIN_THEMES]
   private hostMode: 'light' | 'dark' = 'light'
   private preference: ThemePreference
   private fontSizes: FontSizes = bootstrapFontSizes()
@@ -401,7 +400,7 @@ export class ThemeRuntime {
 
   private buildSnapshot(): ThemeSnapshot {
     const resolvedId = this.preference === 'host'
-      ? (this.hostMode === 'dark' ? 'heron-ai-ink-jade' : 'heron-ai-warm-jade')
+      ? this.hostMode
       : this.preference === 'system'
       ? (this.media?.matches === true ? 'dark' : 'light')
       : this.preference

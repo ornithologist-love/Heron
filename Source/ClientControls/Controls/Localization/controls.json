@@ -1,7 +1,7 @@
 {
   "theme.system": { "zh-Hans": "跟随系统", "en": "Follow system" },
-  "theme.light": { "zh-Hans": "浅色", "en": "Light" },
-  "theme.dark": { "zh-Hans": "深色", "en": "Dark" },
+  "theme.light": { "zh-Hans": "暖玉", "en": "Warm Jade" },
+  "theme.dark": { "zh-Hans": "墨玉", "en": "Ink Jade" },
   "dialog.confirm": { "zh-Hans": "确认", "en": "Confirm" },
   "dialog.cancel": { "zh-Hans": "取消", "en": "Cancel" },
   "files.tree": { "zh-Hans": "工作区文件树", "en": "Workspace file tree" },

@@ -3,8 +3,8 @@
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'appearance.title': '外观',
-  'appearance.light': '浅色',
-  'appearance.dark': '深色',
+  'appearance.light': '暖玉',
+  'appearance.dark': '墨玉',
   'appearance.system': '跟随系统',
   'fontSize.text.title': '字号大小',
   'fontSize.text.description': '仅影响会话内容的字号',
@@ -35,8 +35,8 @@ export type ThemeKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'appearance.title': 'Appearance',
-  'appearance.light': 'Light',
-  'appearance.dark': 'Dark',
+  'appearance.light': 'Warm Jade',
+  'appearance.dark': 'Ink Jade',
   'appearance.system': 'System',
   'fontSize.text.title': 'Font size',
   'fontSize.text.description': 'Only affects conversation content',

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Heron.ClientControls.Localization;
 
 namespace HeronAI.Facade;
 
@@ -130,7 +131,8 @@ public partial class AISettingsView
         var hostName = string.IsNullOrWhiteSpace(HostDisplayName) ? "宿主" : HostDisplayName.Trim();
         Group("语言与外观", $"只影响 AI 界面，不改变{hostName}其他页面。");
         Choice("界面语言", "locale", "preference", "zh", null, ("zh", "中文"), ("en", "English"), ("ja", "日本語"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("ru", "Русский"), ("pt", "Português"));
-        Choice("主题", theme, "preference", "host", null, ("host", $"跟随{hostName}"), ("system", "跟随系统"), ("light", "浅色"), ("dark", "深色"), ("heron-ai-warm-jade", "暖玉"), ("heron-ai-ink-jade", "墨玉"));
+        Choice("主题", theme, "preference", "host", null, ("host", $"跟随{hostName}"),
+            ("system", ControlText.Catalog["theme.system"]), ("light", ControlText.Catalog["theme.light"]), ("dark", ControlText.Catalog["theme.dark"]));
 
         Group("对话行为", "设置消息怎么发送、工具步骤怎么显示。");
         Choice("AI 忙时发送", "ui-conversation", "busyEnter", "queue", "排队会等当前回合结束；引导会尝试把消息加入当前回合。", ("queue", "排队"), ("steer", "引导当前回合"));

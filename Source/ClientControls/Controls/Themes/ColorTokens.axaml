@@ -1,5 +1,5 @@
 <!--
-  Heron color Tokens. The light theme uses Warm Jade. The dark theme uses the warm gray background and green accents approved in Gallery's Warm Gray Dark theme.
+  Heron Warm Jade and Ink Jade. These brushes also supply the WebUI at build time.
 
   Three layers:
     1. Base colors     *Color      Define available colors without assigning roles. Pages must never reference them directly.
@@ -139,7 +139,7 @@
   <SolidColorBrush x:Key="BorderFocusBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="BorderSelectedBrush">#518B72</SolidColorBrush>
 
-  <!-- Actions (blue) -->
+  <!-- Actions -->
   <SolidColorBrush x:Key="AccentBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="AccentHoverBrush">#22664F</SolidColorBrush>
   <SolidColorBrush x:Key="AccentPressedBrush">#1C5542</SolidColorBrush>
