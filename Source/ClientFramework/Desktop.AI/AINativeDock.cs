@@ -33,7 +33,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         ("editor", "文件"),
         ("git", "更改"),
         ("terminal-bottom", "终端"),
-        ("subagent", "子任务"),
+        ("subagent", Tr("tasks.title")),
     ];
 
     private readonly AIRuntime _runtime;
@@ -313,7 +313,7 @@ public sealed class AINativeDock : UserControl, IDisposable
                 () => _createCommitDiff,
                 TryActivateExistingTab,
                 (diffId, diffTitle, filePath, view) => OpenCommitDiffTab(id, diffId, diffTitle, filePath, view)));
-        if (request.Type == "subagent") return AIDockTab.Native(id, title, request.Type,
+        if (request.Type == "subagent") return AIDockTab.Native(id, Tr("tasks.title"), request.Type,
             new AIOrchestrationView(_runtime, _conversation, _conversation.DockSessionID ?? sessionID));
         if (request.Type == "editor" && request.Path is { Length: > 0 } path)
             return AIDockTab.Native(id, title, request.Type, new AIWorkspaceDocument(_runtime, sessionID, path, request.Line));

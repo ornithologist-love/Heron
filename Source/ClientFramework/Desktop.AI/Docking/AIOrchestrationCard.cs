@@ -48,18 +48,24 @@ internal sealed class AIOrchestrationCard
     {
         var (state, icon, label) = node.Status switch
         {
-            "running" or "approved" => ("running", Icon.ArrowSync, "进行中"),
-            "completed" => ("succeeded", Icon.CheckmarkCircle, "已完成"),
-            "failed" => ("failed", Icon.DismissCircle, "失败"),
-            "rejected" or "denied" => ("failed", Icon.DismissCircle, "已拒绝"),
-            "interrupted" or "cancelled" => ("cancelled", Icon.RecordStop, "已中断"),
-            "waiting" => ("pending", Icon.Clock, "等待"),
+            "running" or "approved" => ("running", Icon.ArrowSync, Tr("tasks.active")),
+            "completed" => ("succeeded", Icon.CheckmarkCircle, Tr("tasks.completed")),
+            "failed" => ("failed", Icon.DismissCircle, Tr("tasks.failed")),
+            "rejected" or "denied" => ("failed", Icon.DismissCircle, Tr("tasks.rejected")),
+            "interrupted" or "cancelled" => ("cancelled", Icon.RecordStop, Tr("tasks.interrupted")),
+            "waiting" => ("pending", Icon.Clock, Tr("tasks.waiting")),
+            "queued" => ("pending", Icon.Clock, Tr("tasks.queued")),
+            "busy" => ("failed", Icon.DismissCircle, Tr("tasks.busy")),
+            _ when node.Kind == "session" => ("pending", Icon.Chat, Tr("tasks.idle")),
             _ when kind != null => ("pending", node.Kind == "main" ? Icon.Chat : Icon.Flowchart, ""),
             _ => ("pending", Icon.Clock, ""),
         };
         if (kind != null) label = label.Length == 0 ? kind : $"{kind} · {label}";
-        var accessibleName = $"查看详情：{node.Title}" + (label.Length == 0 ? "" : $" · {label}");
+        var isSession = node.Kind == "session";
+        var accessibleName = Tr(isSession ? "tasks.openNamed" : "tasks.detailNamed", node.Title)
+            + (label.Length == 0 ? "" : $" · {label}");
         if (AutomationProperties.GetName(Button) == accessibleName) return;
+        if (isSession && Button.Content is FluentIcon glyph) glyph.Icon = Icon.Chat;
         _title.Text = node.Title;
         _status.Text = label;
         _status.IsVisible = label.Length > 0;

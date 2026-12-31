@@ -1,0 +1,218 @@
+{
+  "tasks.title": {
+    "zh-Hans": "任务管理",
+    "en": "Tasks"
+  },
+  "tasks.overview": {
+    "zh-Hans": "总览",
+    "en": "Overview"
+  },
+  "tasks.lanes": {
+    "zh-Hans": "全部 Fleet 泳道",
+    "en": "All Fleet lanes"
+  },
+  "tasks.overviewSearch": {
+    "zh-Hans": "搜索 Fleet、会话或任务",
+    "en": "Search Fleets, sessions or tasks"
+  },
+  "tasks.overviewCount": {
+    "zh-Hans": "{0} 个 Fleet · {1} 个会话 · 进行中 {2} · 异常 {3}",
+    "en": "{0} Fleets · {1} sessions · {2} active · {3} with issues"
+  },
+  "tasks.laneCount": {
+    "zh-Hans": "{0} 个会话",
+    "en": "{0} sessions"
+  },
+  "tasks.laneActive": {
+    "zh-Hans": "{0} 进行中",
+    "en": "{0} active"
+  },
+  "tasks.laneIssues": {
+    "zh-Hans": "{0} 异常",
+    "en": "{0} with issues"
+  },
+  "tasks.noFleets": {
+    "zh-Hans": "还没有 Fleet。新建后可在这里查看各组进度。",
+    "en": "Create a Fleet to see its activity here."
+  },
+  "tasks.leader": {
+    "zh-Hans": "主会话",
+    "en": "Lead"
+  },
+  "tasks.member": {
+    "zh-Hans": "成员",
+    "en": "Member"
+  },
+  "tasks.idle": {
+    "zh-Hans": "空闲",
+    "en": "Idle"
+  },
+  "tasks.completed": {
+    "zh-Hans": "已完成",
+    "en": "Completed"
+  },
+  "tasks.failed": {
+    "zh-Hans": "失败",
+    "en": "Failed"
+  },
+  "tasks.waiting": {
+    "zh-Hans": "等待中",
+    "en": "Waiting"
+  },
+  "tasks.rejected": {
+    "zh-Hans": "已拒绝",
+    "en": "Rejected"
+  },
+  "tasks.interrupted": {
+    "zh-Hans": "已中断",
+    "en": "Interrupted"
+  },
+  "tasks.openNamed": {
+    "zh-Hans": "打开会话「{0}」",
+    "en": "Open session {0}"
+  },
+  "tasks.detailNamed": {
+    "zh-Hans": "查看详情「{0}」",
+    "en": "View details for {0}"
+  },
+  "tasks.collapseLane": {
+    "zh-Hans": "折叠「{0}」",
+    "en": "Collapse {0}"
+  },
+  "tasks.expandLane": {
+    "zh-Hans": "展开「{0}」",
+    "en": "Expand {0}"
+  },
+  "tasks.search": {
+    "zh-Hans": "搜索子 Agent、会话或消息",
+    "en": "Search agents, sessions or messages"
+  },
+  "tasks.refresh": {
+    "zh-Hans": "刷新任务",
+    "en": "Refresh tasks"
+  },
+  "tasks.agent": {
+    "zh-Hans": "子 Agent",
+    "en": "Subagents"
+  },
+  "tasks.current": {
+    "zh-Hans": "当前会话",
+    "en": "Current session"
+  },
+  "tasks.active": {
+    "zh-Hans": "进行中",
+    "en": "Active"
+  },
+  "tasks.issues": {
+    "zh-Hans": "异常",
+    "en": "Issues"
+  },
+  "tasks.graph": {
+    "zh-Hans": "任务编排图",
+    "en": "Task graph"
+  },
+  "tasks.tree": {
+    "zh-Hans": "任务树形列表",
+    "en": "Task tree"
+  },
+  "tasks.close": {
+    "zh-Hans": "关闭任务详情",
+    "en": "Close details"
+  },
+  "tasks.details": {
+    "zh-Hans": "任务详情",
+    "en": "Task details"
+  },
+  "tasks.opening": {
+    "zh-Hans": "正在读取详情…",
+    "en": "Loading details…"
+  },
+  "tasks.open": {
+    "zh-Hans": "打开对方会话",
+    "en": "Open session"
+  },
+  "tasks.openFailed": {
+    "zh-Hans": "无法打开该会话。",
+    "en": "Could not open this session."
+  },
+  "tasks.work": {
+    "zh-Hans": "任务",
+    "en": "Task"
+  },
+  "tasks.output": {
+    "zh-Hans": "输出",
+    "en": "Output"
+  },
+  "tasks.message": {
+    "zh-Hans": "消息",
+    "en": "Message"
+  },
+  "tasks.reply": {
+    "zh-Hans": "回复",
+    "en": "Reply"
+  },
+  "tasks.emptyDetail": {
+    "zh-Hans": "暂无详情。",
+    "en": "No details available."
+  },
+  "tasks.detailError": {
+    "zh-Hans": "无法读取任务详情。",
+    "en": "Could not load task details."
+  },
+  "tasks.select": {
+    "zh-Hans": "选择会话以查看任务。",
+    "en": "Choose a session to view its tasks."
+  },
+  "tasks.stale": {
+    "zh-Hans": "刷新失败，正在显示上次结果。",
+    "en": "Refresh failed. Showing the previous results."
+  },
+  "tasks.error": {
+    "zh-Hans": "无法读取任务，请刷新重试。",
+    "en": "Could not load tasks. Refresh to retry."
+  },
+  "tasks.loading": {
+    "zh-Hans": "正在读取任务…",
+    "en": "Loading tasks…"
+  },
+  "tasks.empty": {
+    "zh-Hans": "本会话还没有子 Agent 任务或 Fleet 消息。",
+    "en": "No subagent tasks or Fleet messages in this session."
+  },
+  "tasks.noMatch": {
+    "zh-Hans": "没有匹配项。",
+    "en": "No matches."
+  },
+  "tasks.matches": {
+    "zh-Hans": "{0} 项匹配",
+    "en": "{0} matches"
+  },
+  "tasks.count": {
+    "zh-Hans": "子 Agent {0} · Fleet 消息 {1} · 进行中 {2}",
+    "en": "Subagents {0} · Fleet messages {1} · Active {2}"
+  },
+  "tasks.send": {
+    "zh-Hans": "Fleet 发出",
+    "en": "Fleet sent"
+  },
+  "tasks.receive": {
+    "zh-Hans": "Fleet 收到",
+    "en": "Fleet received"
+  },
+  "tasks.lookup": {
+    "zh-Hans": "Fleet 代查",
+    "en": "Fleet lookup"
+  },
+  "tasks.queued": {
+    "zh-Hans": "排队中",
+    "en": "Queued"
+  },
+  "tasks.busy": {
+    "zh-Hans": "忙碌",
+    "en": "Busy"
+  },
+  "tasks.parallel": {
+    "zh-Hans": "{0} 位收件人",
+    "en": "{0} recipients"
+  }
+}

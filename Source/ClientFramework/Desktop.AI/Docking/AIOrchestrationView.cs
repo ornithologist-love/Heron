@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -20,12 +21,13 @@ namespace Heron.ClientFramework.AI;
 
 internal sealed class AIOrchestrationView : DockPanel, IDisposable
 {
-    private enum ViewMode { Graph, Stages, Tree }
+    private enum ViewMode { Overview, Graph, Stages, Tree }
     private sealed record Detail(string? Assignment, string? Output, string? Provider, string? Model);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly AIRuntime _runtime;
     private readonly AIView _conversation;
+    private readonly AIFleetOverview _overview;
     private readonly NodeGraphCanvas _graph = new() { InitialMinimumZoom = .64, PreserveViewportOnUpdate = true };
     private readonly AIOrchestrationStages _stages = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" } };
@@ -40,18 +42,25 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         FontSize = 12.5, BorderThickness = new Thickness(0), Padding = new Thickness(12, 8),
         VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top,
     };
-    private readonly Button _graphMode = DockChrome.SegmentButton("节点图", Icon.Flowchart),
+    private readonly Button _overviewMode = DockChrome.SegmentButton(Tr("tasks.overview"), Icon.Layer),
+        _graphMode = DockChrome.SegmentButton("节点图", Icon.Flowchart),
         _stageMode = DockChrome.SegmentButton("阶段", Icon.TextBulletList),
         _treeMode = DockChrome.SegmentButton("树形列表", Icon.List);
-    private readonly Button _active = DockChrome.FilterChip("进行中"), _issues = DockChrome.FilterChip("异常");
-    private readonly TextBox _search = new() { PlaceholderText = "搜索子任务", MinWidth = 0, MinHeight = 26, FontSize = 12, Padding = new Thickness(8, 3) };
+    private readonly Button _active = DockChrome.FilterChip(Tr("tasks.active")), _issues = DockChrome.FilterChip(Tr("tasks.issues"));
+    private readonly Button _agents = DockChrome.FilterChip(Tr("tasks.agent")), _fleet = DockChrome.FilterChip("Fleet");
+    private readonly Button _open = WorkspaceHeaderTab.Tool(Icon.Chat, Tr("tasks.open"), 13);
+    private readonly TextBox _search = new() { PlaceholderText = Tr("tasks.search"), MinWidth = 0, MinHeight = 26, FontSize = 12, Padding = new Thickness(8, 3) };
     private readonly Button _fit = WorkspaceHeaderTab.Tool(Icon.ArrowFit, "适应编排图");
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly List<AIOrchestrationCard> _cards = [];
     private readonly HashSet<string> _collapsed = new(StringComparer.Ordinal);
     private AIOrchestrationNode[] _nodes = [], _graphNodes = [];
+    private AIFleetOverview.Lane[] _lanes = [];
+    private JsonNode? _lastLanes;
+    private bool _initialOverview = true;
     private AIOrchestrationProjection.Row[] _rows = [];
     private AIOrchestrationFilter _filter;
+    private AIOrchestrationSource _source;
     private int _matchCount;
     private string? _sessionID, _selectedID;
     private CancellationTokenSource? _refresh, _detailRequest;
@@ -62,6 +71,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     {
         _runtime = runtime;
         _conversation = conversation;
+        _overview = new(Select, target => _ = OpenSessionAsync(target));
         _sessionID = initialSession ?? conversation.DockSessionID;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _detail.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
@@ -70,13 +80,14 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         var graphStyles = new Uri("avares://Heron.ClientControls/Themes/AutomationGraph.axaml");
         Styles.Add(new StyleInclude(graphStyles) { Source = graphStyles });
 
-        var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新子任务");
+        var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, Tr("tasks.refresh"));
         _fit.Click += (_, _) => _graph.Fit();
         refresh.Click += async (_, _) => { await RefreshAsync(); await LoadDetailAsync(); };
+        _overviewMode.Click += (_, _) => SetMode(ViewMode.Overview);
         _graphMode.Click += (_, _) => SetMode(ViewMode.Graph);
         _stageMode.Click += (_, _) => SetMode(ViewMode.Stages);
         _treeMode.Click += (_, _) => SetMode(ViewMode.Tree);
-        var modes = DockChrome.SegmentSwitch(_stageMode, _graphMode, _treeMode);
+        var modes = DockChrome.SegmentSwitch(_overviewMode, _stageMode, _graphMode, _treeMode);
         modes.HorizontalAlignment = HorizontalAlignment.Left;
         var rightTools = new StackPanel
         {
@@ -93,19 +104,25 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         SetDock(header, Dock.Top);
         Children.Add(header);
         _search.Classes.Add("compact");
-        AutomationProperties.SetName(_search, "搜索子任务");
+        AutomationProperties.SetName(_search, Tr("tasks.search"));
         _search.TextChanged += (_, _) => RenderProjection(resetView: true);
+        _agents.Click += (_, _) => ToggleSource(AIOrchestrationSource.Subagent);
+        _fleet.Click += (_, _) => ToggleSource(AIOrchestrationSource.Fleet);
         _active.Click += (_, _) => ToggleFilter(AIOrchestrationFilter.Active);
         _issues.Click += (_, _) => ToggleFilter(AIOrchestrationFilter.Issues);
         var filters = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,Auto"),
             ColumnSpacing = 6,
             Margin = new Thickness(8, 6, 8, 4),
         };
         filters.Children.Add(_search);
-        Grid.SetColumn(_active, 1);
-        Grid.SetColumn(_issues, 2);
+        Grid.SetColumn(_agents, 1);
+        Grid.SetColumn(_fleet, 2);
+        Grid.SetColumn(_active, 3);
+        Grid.SetColumn(_issues, 4);
+        filters.Children.Add(_agents);
+        filters.Children.Add(_fleet);
         filters.Children.Add(_active);
         filters.Children.Add(_issues);
         SetDock(filters, Dock.Top);
@@ -115,31 +132,37 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         SetDock(_state, Dock.Top);
         Children.Add(_state);
         Children.Add(_body);
-        _body.Children.Add(new Grid { Children = { _graph, _stages, _list } });
+        _body.Children.Add(new Grid { Children = { _overview, _graph, _stages, _list } });
         Grid.SetRow(_splitter, 1);
         Grid.SetRow(_detail, 2);
         _body.Children.Add(_splitter);
         _body.Children.Add(_detail);
         _detail.IsVisible = _splitter.IsVisible = false;
 
-        var close = WorkspaceHeaderTab.Tool(Icon.Dismiss, "关闭子任务详情", 12);
+        var close = WorkspaceHeaderTab.Tool(Icon.Dismiss, Tr("tasks.close"), 12);
         close.Click += (_, _) => Select(null);
-        var detailHeaderRow = new DockPanel { Children = { close, _detailTitle } };
+        _open.IsVisible = false;
+        _open.Click += async (_, _) =>
+        {
+            if (SelectedNode?.SessionID is { } target) await OpenSessionAsync(target);
+        };
+        var detailHeaderRow = new DockPanel { Children = { close, _open, _detailTitle } };
+        SetDock(_open, Dock.Right);
         SetDock(close, Dock.Right);
         var detailHeader = DockChrome.Toolbar(detailHeaderRow, new Thickness(10, 4, 6, 4));
         SetDock(detailHeader, Dock.Top);
         _detail.Children.Add(detailHeader);
         _detail.Children.Add(_text);
-        AutomationProperties.SetName(_text, "子任务输出详情");
+        AutomationProperties.SetName(_text, Tr("tasks.details"));
         ScrollViewer.SetVerticalScrollBarVisibility(_text, ScrollBarVisibility.Auto);
-        AutomationProperties.SetName(_graph, "子任务编排图");
-        AutomationProperties.SetName(_list, "子任务树形列表");
+        AutomationProperties.SetName(_graph, Tr("tasks.graph"));
+        AutomationProperties.SetName(_list, Tr("tasks.tree"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
         _list.ItemTemplate = TreeTemplate(ToggleBranch);
         _graph.SelectionChanged += i => { if (!_syncing) Select(i >= 0 && i < _graphNodes.Length ? _graphNodes[i].ID : null); };
         _list.SelectionChanged += (_, _) => { if (!_syncing) Select((_list.SelectedItem as AIOrchestrationProjection.Row)?.Node.ID); };
 
-        SetMode(ViewMode.Graph);
+        SetMode(ViewMode.Overview);
         conversation.DockSessionChanged += ChangeSession;
         _timer.Tick += async (_, _) => { if (CanPoll) await RefreshAsync(); else StopPolling(); };
         AttachedToVisualTree += (_, _) => UpdatePolling();
@@ -148,7 +171,18 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         LayoutUpdated += (_, _) => { if (CanPoll != _timer.IsEnabled) UpdatePolling(); };
     }
 
-    private bool CanPoll => !_disposed && _sessionID != null && IsEffectivelyVisible && this.IsAttachedToVisualTree();
+    private async Task OpenSessionAsync(string target)
+    {
+        try { await _conversation.OpenSessionAsync(target); }
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidOperationException or TaskCanceledException or TimeoutException)
+        {
+            if (SelectedNode?.SessionID == target) _text.Text = Tr("tasks.openFailed");
+            else _state.Text = Tr("tasks.openFailed");
+        }
+    }
+
+    private bool Global => _mode == ViewMode.Overview;
+    private bool CanPoll => !_disposed && (Global || _sessionID != null) && IsEffectivelyVisible && this.IsAttachedToVisualTree();
     private void UpdatePolling()
     {
         if (!CanPoll) { StopPolling(); return; }
@@ -170,9 +204,16 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
     private void ChangeSession(string? id)
     {
         if (id == _sessionID) return;
-        StopPolling();
         _sessionID = id;
+        if (!Global) ResetScope();
+    }
+
+    private void ResetScope()
+    {
+        StopPolling();
         _hasSnapshot = _refreshFailed = false;
+        _lastLanes = null;
+        _lanes = [];
         _collapsed.Clear();
         Select(null);
         _nodes = [];
@@ -182,28 +223,47 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
 
     private async Task RefreshAsync()
     {
-        if (!CanPoll || _sessionID is not { } id || _refresh != null) return;
+        if (!CanPoll || _refresh != null) return;
         using var request = _refresh = new CancellationTokenSource();
         try
         {
-            var response = await _runtime.DockOrchestrationAsync(id, token: request.Token);
+            var response = Global ? await _runtime.DockFleetOverviewAsync(request.Token)
+                : await _runtime.DockOrchestrationAsync(_sessionID!, token: request.Token);
             request.Token.ThrowIfCancellationRequested();
-            var nodes = response["nodes"]?.Deserialize<AIOrchestrationNode[]>(Json) ?? [];
+            var old = SelectedNode;
+            if (Global)
+            {
+                var data = response["lanes"] ?? throw new JsonException();
+                if (!JsonNode.DeepEquals(_lastLanes, data))
+                {
+                    _lanes = data.Deserialize<AIFleetOverview.Lane[]>(Json) ?? [];
+                    _lastLanes = data;
+                    if (_initialOverview && _lanes.Length == 0 && _sessionID != null)
+                    {
+                        SetMode(ViewMode.Graph);
+                        return;
+                    }
+                    RenderProjection(resetView: false);
+                }
+            }
+            else
+            {
+                var nodes = response["nodes"]?.Deserialize<AIOrchestrationNode[]>(Json) ?? [];
+                if (!_nodes.SequenceEqual(nodes))
+                {
+                    _stagesDirty |= !SameTopology(_nodes, nodes);
+                    _nodes = nodes;
+                    RenderProjection(resetView: false);
+                }
+            }
+            _initialOverview = false;
             _hasSnapshot = true;
             _refreshFailed = false;
-            if (!_nodes.SequenceEqual(nodes))
+            if (SelectedNode is { } updated && updated != old)
             {
-                var old = SelectedNode;
-                _stagesDirty |= !SameTopology(_nodes, nodes);
-                _nodes = nodes;
-                if (SelectedNode == null) Select(null);
-                RenderProjection(resetView: false);
-                if (SelectedNode is { } updated && updated != old)
-                {
-                    SetDetailHeading(updated);
-                    if (updated.Status != old?.Status && !updated.IsBusy) CancelDetail();
-                    _ = LoadDetailAsync();
-                }
+                SetDetailHeading(updated);
+                if (updated.Status != old?.Status && !updated.IsBusy) CancelDetail();
+                _ = LoadDetailAsync();
             }
             SyncState();
             if (SelectedNode?.IsBusy == true) _ = LoadDetailAsync();
@@ -214,25 +274,41 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         finally { if (_refresh == request) _refresh = null; }
     }
 
-    private bool HasFilter => _filter != AIOrchestrationFilter.All || !string.IsNullOrWhiteSpace(_search.Text);
+    private bool HasFilter => _source != AIOrchestrationSource.All || _filter != AIOrchestrationFilter.All || !string.IsNullOrWhiteSpace(_search.Text);
     private AIOrchestrationNode? SelectedNode => _nodes.FirstOrDefault(n => n.ID == _selectedID);
+
+    private void ToggleSource(AIOrchestrationSource source)
+    {
+        _source = _source == source ? AIOrchestrationSource.All : source;
+        DockChrome.SetFilterSelected(_agents, _source == AIOrchestrationSource.Subagent, Tr("tasks.agent"));
+        DockChrome.SetFilterSelected(_fleet, _source == AIOrchestrationSource.Fleet, "Fleet");
+        RenderProjection(resetView: true);
+    }
 
     private void ToggleFilter(AIOrchestrationFilter filter)
     {
         _filter = _filter == filter ? AIOrchestrationFilter.All : filter;
-        DockChrome.SetFilterSelected(_active, _filter == AIOrchestrationFilter.Active, "进行中");
-        DockChrome.SetFilterSelected(_issues, _filter == AIOrchestrationFilter.Issues, "异常");
+        DockChrome.SetFilterSelected(_active, _filter == AIOrchestrationFilter.Active, Tr("tasks.active"));
+        DockChrome.SetFilterSelected(_issues, _filter == AIOrchestrationFilter.Issues, Tr("tasks.issues"));
         RenderProjection(resetView: true);
     }
 
     private void RenderProjection(bool resetView)
     {
-        var projection = AIOrchestrationProjection.Filter(_nodes, _search.Text, _filter, _collapsed);
+        if (Global)
+        {
+            _nodes = _overview.Render(_lanes, _search.Text, _filter, _source, resetView);
+            if (SelectedNode == null) Select(null);
+            SyncState();
+            return;
+        }
+        var projection = AIOrchestrationProjection.Filter(_nodes, _search.Text, _filter, _collapsed, _source);
         // A phase reflects all its workers, including those hidden by the current filter.
         var members = _nodes.Where(n => n.Kind == "agent").ToLookup(n => n.ParentID, StringComparer.Ordinal);
         var nodes = projection.Graph.Select(node => node.Kind == "phase"
             ? node with { Status = AIOrchestrationStages.PhaseStatus(members[node.ID]) } : node).ToArray();
         var geometryChanged = !SameTopology(_graphNodes, nodes);
+        if (_selectedID != null && !nodes.Any(node => node.ID == _selectedID)) Select(null);
         _graphNodes = nodes;
         _stagesDirty |= geometryChanged;
         _resetStageScroll |= geometryChanged && resetView;
@@ -328,11 +404,12 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         else if (_body.RowDefinitions[2].Height.Value == 0) _body.RowDefinitions[2].Height = new GridLength(.55, GridUnitType.Star);
         _detail.IsVisible = _splitter.IsVisible = node != null;
         _text.Text = "";
-        if (node != null) { SetDetailHeading(node); _text.Text = "正在读取子任务详情…"; _ = LoadDetailAsync(); }
+        if (node != null) { SetDetailHeading(node); _text.Text = Tr("tasks.opening"); _ = LoadDetailAsync(); }
     }
 
     private void SyncSelection()
     {
+        if (Global) { _overview.Select(_selectedID); return; }
         _graph.SelectNode(Array.FindIndex(_graphNodes, node => node.ID == _selectedID));
         _list.SelectedIndex = Array.FindIndex(_rows, row => row.Node.ID == _selectedID);
         if (_mode == ViewMode.Stages) _stages.Select(_selectedID);
@@ -340,36 +417,48 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
 
     private void CancelDetail() { _detailRequest?.Cancel(); _detailRequest = null; }
 
-    private void SetDetailHeading(AIOrchestrationNode node) => _detailTitle.Text = $"{node.Title} · {Subtitle(node)}";
+    private void SetDetailHeading(AIOrchestrationNode node)
+    {
+        _detailTitle.Text = $"{node.Title} · {Subtitle(node)}";
+        _open.IsVisible = node.SessionID != null;
+    }
 
     private async Task LoadDetailAsync()
     {
-        if (!CanPoll || _detailRequest != null || _sessionID is not { } session || _selectedID is not { } node) return;
+        if (!CanPoll || _detailRequest != null || SelectedNode is not { } selected ||
+            (selected.OwnerID ?? _sessionID) is not { } session) return;
         using var request = _detailRequest = new CancellationTokenSource();
         try
         {
-            var response = await _runtime.DockOrchestrationAsync(session, node, request.Token);
+            var response = await _runtime.DockOrchestrationAsync(session, selected.DetailID ?? selected.ID, request.Token);
             request.Token.ThrowIfCancellationRequested();
             var detail = response.Deserialize<Detail>(Json);
             var sections = new List<string>();
             if (detail?.Model is { Length: > 0 } model) sections.Add($"模型：{detail.Provider} · {model}");
-            if (detail?.Assignment is { Length: > 0 } assignment) sections.Add("任务\n" + assignment);
-            if (detail?.Output is { Length: > 0 } output) sections.Add("输出\n" + output);
-            var text = sections.Count == 0 ? "没有可预览的任务或输出。" : string.Join("\n\n", sections);
+            var fleet = SelectedNode?.IsFleet == true;
+            if (detail?.Assignment is { Length: > 0 } assignment) sections.Add(Tr(fleet ? "tasks.message" : "tasks.work") + "\n" + assignment);
+            if (detail?.Output is { Length: > 0 } output) sections.Add(Tr(fleet ? "tasks.reply" : "tasks.output") + "\n" + output);
+            var text = sections.Count == 0 ? Tr("tasks.emptyDetail") : string.Join("\n\n", sections);
             if (_text.Text != text) _text.Text = text;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or JsonException or TaskCanceledException)
-        { if (!request.IsCancellationRequested) _text.Text = "无法读取子任务详情。"; }
+        { if (!request.IsCancellationRequested) _text.Text = Tr("tasks.detailError"); }
         finally { if (_detailRequest == request) _detailRequest = null; }
     }
 
     private void SetMode(ViewMode mode)
     {
+        var global = Global;
+        if (_mode != mode) _initialOverview = false;
         _mode = mode;
+        _overviewMode.Classes.Set("selected", Global);
+        _search.PlaceholderText = Tr(Global ? "tasks.overviewSearch" : "tasks.search");
+        AutomationProperties.SetName(_search, _search.PlaceholderText);
         _graphMode.Classes.Set("selected", mode == ViewMode.Graph);
         _stageMode.Classes.Set("selected", mode == ViewMode.Stages);
         _treeMode.Classes.Set("selected", mode == ViewMode.Tree);
+        if (Global != global) ResetScope();
         if (mode == ViewMode.Stages) SyncStages();
         if (mode == ViewMode.Stages) _stages.Select(_selectedID);
         SyncState();
@@ -377,40 +466,53 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
 
     private void SyncState()
     {
-        var count = _nodes.Count(n => n.Kind == "agent");
-        _state.Text = _sessionID == null ? "选择一个会话以查看子任务编排。" : _refreshFailed ?
-            (_hasSnapshot ? "刷新失败，正在显示上次结果。" : "无法读取子任务编排，请刷新重试。") : !_hasSnapshot ? "正在读取子任务编排…" :
-            count == 0 ? "本会话还没有子任务。" : HasFilter ? (_matchCount == 0 ? "没有匹配的子任务或编排。" : $"{_matchCount} 项匹配 · 保留上级链路") :
-            $"{_nodes.Count(n => n.Kind == "run")} 次编排 · {count} 项子任务 · {_nodes.Count(n => n.Kind == "agent" && n.IsBusy)} 项进行中";
+        var agents = _nodes.Count(n => n.Kind == "agent");
+        var messages = _nodes.Count(n => n.Kind == "fleet");
+        var count = agents + messages;
+        var running = _nodes.Count(n => n.Kind is "agent" or "fleet" && n.IsBusy);
+        _state.Text = !Global && _sessionID == null ? Tr("tasks.select") : _refreshFailed ?
+            Tr(_hasSnapshot ? "tasks.stale" : "tasks.error") : !_hasSnapshot ? Tr("tasks.loading") :
+            Global ? _overview.State :
+            count == 0 ? Tr("tasks.empty") : HasFilter ? (_matchCount == 0 ? Tr("tasks.noMatch") : Tr("tasks.matches", _matchCount)) :
+            Tr("tasks.count", agents, messages, running);
         var hasResults = count > 0 && _graphNodes.Length > 1;
+        _overview.IsVisible = Global && _lanes.Length > 0;
         _graph.IsVisible = hasResults && _mode == ViewMode.Graph;
         _stages.IsVisible = hasResults && _mode == ViewMode.Stages;
         _list.IsVisible = hasResults && _mode == ViewMode.Tree;
+        _fit.IsVisible = _mode == ViewMode.Graph;
         _fit.IsEnabled = _graph.IsVisible;
-        _search.IsEnabled = _active.IsEnabled = _issues.IsEnabled = _hasSnapshot;
+        _search.IsEnabled = _agents.IsEnabled = _fleet.IsEnabled = _active.IsEnabled = _issues.IsEnabled = _hasSnapshot;
     }
 
-    private static string KindLabel(AIOrchestrationNode node) =>
-        node.Kind switch { "main" => "主会话", "run" => node.Operation switch
+    internal static string KindLabel(AIOrchestrationNode node) =>
+        node.IsFleet ? Tr(node.Operation switch
+        {
+            "FleetReceive" => "tasks.receive", "FleetLookup" => "tasks.lookup", _ => "tasks.send"
+        }) : node.Kind switch { "main" => Tr("tasks.current"), "run" => node.Operation switch
         {
             "Spawn" => "派发", "Fanout" => "并行", "GroupChat" => "多轮协作", "Handoff" => "交接", "ContinueAgent" => "续接", _ => "编排",
-        }, "phase" => "阶段", _ => "子任务" };
+        }, "phase" => "阶段", _ => Tr("tasks.agent") };
 
     private static string Subtitle(AIOrchestrationNode node)
     {
         var kind = KindLabel(node);
-        var status = node.Status switch
-        {
-            "running" or "approved" => "运行中", "waiting" => "等待中", "completed" => "已完成", "failed" => "失败",
-            "interrupted" or "cancelled" => "已中断", "rejected" or "denied" => "已拒绝", _ => null,
-        };
+        var status = StatusLabel(node);
         return status == null ? kind : $"{kind} · {status}";
     }
 
-    private static string StatusBrush(AIOrchestrationNode node) => node.Status switch
+    internal static string? StatusLabel(AIOrchestrationNode node) => node.Status switch
+    {
+        "queued" => Tr("tasks.queued"), "busy" => Tr("tasks.busy"),
+        "running" or "approved" => Tr("tasks.active"), "waiting" => Tr("tasks.waiting"),
+        "completed" => Tr("tasks.completed"), "failed" => Tr("tasks.failed"),
+        "interrupted" or "cancelled" => Tr("tasks.interrupted"), "rejected" or "denied" => Tr("tasks.rejected"), _ => null,
+    };
+
+    internal static string StatusBrush(AIOrchestrationNode node) => node.Status switch
     {
         "completed" => "SuccessFgBrush", "running" or "approved" => "InfoFgBrush", "failed" or "rejected" or "denied" => "DangerFgBrush",
-        "waiting" or "interrupted" or "cancelled" => "WarningFgBrush", _ => "FgSecondaryBrush",
+        "waiting" or "queued" or "busy" or "interrupted" or "cancelled" => "WarningFgBrush", _ => "FgSecondaryBrush",
     };
 
     private static TextBlock Label(string text, double size, bool bold = false) =>

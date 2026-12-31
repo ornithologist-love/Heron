@@ -83,7 +83,7 @@ public sealed class WorkspaceSidebarView : SidebarTree
         _ => Icon.Layer
     };
 
-    private static Control FleetIcon(AISidebarRow row)
+    internal static Control FleetIcon(AISidebarRow row)
     {
         var color = row.FleetBrush;
         var badge = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), ClipToBounds = true };

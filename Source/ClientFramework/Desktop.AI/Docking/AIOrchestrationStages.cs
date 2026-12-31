@@ -28,14 +28,19 @@ internal sealed class AIOrchestrationStages : ScrollViewer
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Content = _root;
+        AddSelectionStyle(Styles);
+        AutomationProperties.SetName(this, "子任务阶段图");
+    }
+
+    internal static void AddSelectionStyle(Styles styles)
+    {
         var selected = new Style(selector => selector.OfType<Button>().Class("subagentDetails").Class("selected").Template().OfType<ContentPresenter>());
         selected.Setters.Add(new Setter(BackgroundProperty, new DynamicResourceExtension("AccentSubtleBrush")));
         selected.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension("BorderSelectedBrush")));
-        Styles.Add(selected);
+        styles.Add(selected);
         var selectedIcon = new Style(selector => selector.OfType<Button>().Class("subagentDetails").Class("selected").Descendant().OfType<FluentIcon>());
         selectedIcon.Setters.Add(new Setter(FluentIcon.ForegroundProperty, new DynamicResourceExtension("FgLinkBrush")));
-        Styles.Add(selectedIcon);
-        AutomationProperties.SetName(this, "子任务阶段图");
+        styles.Add(selectedIcon);
     }
 
     // Only rounds in the same recorded run have a known sequential relationship.
@@ -98,7 +103,7 @@ internal sealed class AIOrchestrationStages : ScrollViewer
                 var caption = new Border
                 {
                     Classes = { "graphChip" }, HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = $"{members.Length} 路并行" },
+                    Child = new TextBlock { Text = node.IsFleet ? Tr("tasks.parallel", members.Length) : $"{members.Length} 路并行" },
                 };
                 body.Children.Add(new WidthNeutralDecorator { Child = caption, Margin = new Thickness(12, 0, 12, 8) });
             }
@@ -156,7 +161,7 @@ internal sealed class AIOrchestrationStages : ScrollViewer
 
     internal void Update(AIOrchestrationNode node)
     {
-        if (_cards.TryGetValue(node.ID, out var card)) card.Update(node);
+        if (_cards.TryGetValue(node.ID, out var card)) card.Update(node, node.IsFleet ? AIOrchestrationView.KindLabel(node) : null);
     }
 
     internal void Select(string? id)
