@@ -356,28 +356,16 @@ window.__ModuleLoader__.load({
           return { optionsSessionId: sessionId, directory, loadOptions: load, saveOptions: save };
         }
       }, NativeComposerToolbar));
-      ctx.slots.inject('conversation.composer.dock', () => {
-        const phone = matchMedia('(max-width: 767px)');
-        const remote = window.__HERON_AI_REMOTE__;
-        const hideStats = window.__HERON_AI_SESSION_VIEW__ || (remote && (remote.layout ?? 'phone') === 'phone') ||
-          location.hash === '#heron-ai-view=session' || new URL(location.href).searchParams.get('view') === 'session' ||
-          document.documentElement.hasAttribute('data-mobile');
-        let releaseStats;
-        const update = () => {
-          if (hideStats || phone.matches) {
-            if (releaseStats) return;
-            const slots = ['activity', 'usage'].map((id, order) => ctx.slots.register({
-              name: 'conversation.composer.dock', id, order, priority: -100,
-            }, Hidden));
-            releaseStats = () => { for (const release of slots) release(); };
-          } else if (releaseStats) {
-            releaseStats();
-            releaseStats = undefined;
-          }
-        };
-        update();
-        phone.addEventListener('change', update);
-        return () => { phone.removeEventListener('change', update); releaseStats?.(); };
+      // Desktop panes can be narrower than a phone breakpoint after docking or zooming.
+      // Only the host's mobile and standalone session views suppress the statistics row.
+      const remote = window.__HERON_AI_REMOTE__;
+      const hideStats = window.__HERON_AI_SESSION_VIEW__ || (remote && (remote.layout ?? 'phone') === 'phone') ||
+        location.hash === '#heron-ai-view=session' || new URL(location.href).searchParams.get('view') === 'session' ||
+        document.documentElement.hasAttribute('data-mobile');
+      if (hideStats) ctx.slots.inject('conversation.composer.dock', function* () {
+        for (const [order, id] of ['activity', 'usage'].entries()) {
+          yield ctx.slots.register({ name: 'conversation.composer.dock', id, order, priority: -100 }, Hidden);
+        }
       });
     }
     return {inject: ['slots', 'managedHost'], ToolbarItem, ComposerToolbar, NativeComposerToolbar, chooseLayout, apply};
