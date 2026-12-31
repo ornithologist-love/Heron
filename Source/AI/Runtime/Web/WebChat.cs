@@ -710,7 +710,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             using var transcript = document.Transcript.Open();
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
-            if (document.Archived) throw new InvalidOperationException(WebText.ChatArchived);
+            if (document.Archived) throw new InvalidOperationException(Tr("web.chatArchived"));
             var permission = Permissions.Effective(access);
             if (fallbackTurn != null)
             {
