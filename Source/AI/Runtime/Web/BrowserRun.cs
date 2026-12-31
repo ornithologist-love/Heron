@@ -8,16 +8,16 @@ internal sealed record Upload(string Name, string MediaType, string Base64, int?
 {
     internal static void CheckLimits(int count, long characters)
     {
-        if (count > 8 || characters > 12 * 1024 * 1024) throw new ArgumentException("附件超过限制。");
+        if (count > 8 || characters > 12 * 1024 * 1024) throw new ArgumentException(WebText.AttachmentLimit);
     }
 
     internal static bool ValidateType(string name, string mediaType, int bytes)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Any(char.IsControl))
-            throw new ArgumentException("附件名称无效。");
+            throw new ArgumentException(WebText.InvalidName);
         if (mediaType is "image/jpeg" or "image/png" or "image/webp" or "image/gif") return true;
         if (mediaType == "text/plain" && bytes <= 512 * 1024) return false;
-        throw new ArgumentException("仅支持图片和 UTF-8 文本。");
+        throw new ArgumentException(WebText.UnsupportedAttachment);
     }
 
     private object? _reference;
@@ -483,7 +483,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                     chat.Save();
                     chat.Changed();
                 }
-                throw new InvalidOperationException("外部 Agent 未确认本次插话，已停止自动重试，请检查会话记录。");
+                throw new InvalidOperationException(WebText.Unconfirmed);
             }
             lock (chat.Sync)
             {
@@ -794,29 +794,33 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
                 {
                     ExternalAgentException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
                     Heron.AI.MAF.AGUIProviderException failure => Failure(failure.Message, "EXTERNAL_AGENT"),
-                    System.ClientModel.ClientResultException response => Failure($"模型服务返回错误（HTTP {response.Status}），请检查渠道设置。", response.Status > 0 ? $"HTTP_{response.Status}" : "MODEL_SERVICE"),
-                    HttpRequestException { StatusCode: { } statusCode } => Failure($"服务返回错误（HTTP {(int)statusCode}）。", $"HTTP_{(int)statusCode}"),
-                    HttpRequestException => Failure("无法连接模型或工具服务。", "TRANSPORT"),
-                    InvalidOperationException { Message: "Too many approval cycles." } => Failure("同一模型步骤的工具审批次数已达上限。", "APPROVAL_LIMIT"),
-                    InvalidOperationException { Message: TurnStore.EmptyReply } => Failure("模型没有返回有效回复，请重试或检查渠道设置。", "EMPTY_RESPONSE"),
-                    InvalidOperationException { Message: TurnStore.IncompleteReply } => Failure("模型回复中断，未收到完成信号。已保留本轮输入。", "STREAM_CLOSED"),
-                    InvalidOperationException { Message: TurnStore.ProgressOnly } => Failure("模型只返回了进度，未给出最终答复。已保留本轮输入。", "MALFORMED_RESPONSE"),
-                    InvalidOperationException { Message: TurnStore.TruncatedReply } => Failure("模型回复达到单次输出上限，已保留本轮输入。", "MAX_TOKENS"),
+                    _ when TurnEngine.RequestLimitStatus(error) == 429 => Failure(
+                        WebText.RateLimit, "HTTP_429"),
+                    _ when TurnEngine.RequestLimitStatus(error) == 402 => Failure(
+                        WebText.Payment, "HTTP_402"),
+                    System.ClientModel.ClientResultException response => Failure(WebText.ModelSettingsError(response.Status), response.Status > 0 ? $"HTTP_{response.Status}" : "MODEL_SERVICE"),
+                    HttpRequestException { StatusCode: { } statusCode } => Failure(WebText.ServiceError((int)statusCode), $"HTTP_{(int)statusCode}"),
+                    HttpRequestException => Failure(WebText.Transport, "TRANSPORT"),
+                    InvalidOperationException { Message: "Too many approval cycles." } => Failure(WebText.ApprovalLimit, "APPROVAL_LIMIT"),
+                    InvalidOperationException { Message: TurnStore.EmptyReply } => Failure(WebText.EmptyResponse, "EMPTY_RESPONSE"),
+                    InvalidOperationException { Message: TurnStore.IncompleteReply } => Failure(WebText.StreamClosed, "STREAM_CLOSED"),
+                    InvalidOperationException { Message: TurnStore.ProgressOnly } => Failure(WebText.ProgressOnly, "MALFORMED_RESPONSE"),
+                    InvalidOperationException { Message: TurnStore.TruncatedReply } => Failure(WebText.Truncated, "MAX_TOKENS"),
                     InvalidOperationException when error.Message.Contains("budget exhausted", StringComparison.Ordinal)
-                        => Failure("已达到本轮资源上限。", "BUDGET_EXHAUSTED"),
+                        => Failure(WebText.Budget, "BUDGET_EXHAUSTED"),
                     InvalidOperationException when error.Message.StartsWith("Repeated denied tool call:", StringComparison.Ordinal)
-                        => Failure("已停止重复申请被拒绝的工具。", "REPEATED_TOOL_DENIAL"),
-                    InvalidOperationException { Message: "Missing tool result." } => Failure("缺少工具执行结果。", "MISSING_TOOL_RESULT"),
-                    InvalidOperationException { Message: "Duplicate host tool call ID." } => Failure("宿主工具调用 ID 重复。", "DUPLICATE_TOOL_CALL"),
+                        => Failure(WebText.Denied, "REPEATED_TOOL_DENIAL"),
+                    InvalidOperationException { Message: "Missing tool result." } => Failure(WebText.MissingResult, "MISSING_TOOL_RESULT"),
+                    InvalidOperationException { Message: "Duplicate host tool call ID." } => Failure(WebText.DuplicateCall, "DUPLICATE_TOOL_CALL"),
                     InvalidOperationException { Message: "Host tool outcome is uncertain or mismatched. Check the effect before retrying in a new turn." }
-                        => Failure("工具执行结果无法确认，请核实执行效果后再重试。", "TOOL_OUTCOME_UNKNOWN"),
-                    _ when cause is ChatStreamPolicy.IdleTimeoutException => Failure("模型连续 2 分钟没有返回数据，本轮已停止。排队消息已保留。", "MODEL_STREAM_IDLE"),
-                    TimeoutException or OperationCanceledException => Failure("回合等待超时或请求中断。", "REQUEST_INTERRUPTED"),
+                        => Failure(WebText.UnknownOutcome, "TOOL_OUTCOME_UNKNOWN"),
+                    _ when cause is ChatStreamPolicy.IdleTimeoutException => Failure(WebText.Idle, "MODEL_STREAM_IDLE"),
+                    TimeoutException or OperationCanceledException => Failure(WebText.Interrupted, "REQUEST_INTERRUPTED"),
                     _ when cause is System.ClientModel.ClientResultException { Status: > 0 } nested
-                        => Failure($"模型服务返回错误（HTTP {nested.Status}）。", $"HTTP_{nested.Status}"),
+                        => Failure(WebText.ModelError(nested.Status), $"HTTP_{nested.Status}"),
                     _ when cause is HttpRequestException { StatusCode: { } nestedStatus }
-                        => Failure($"服务返回错误（HTTP {(int)nestedStatus}）。", $"HTTP_{(int)nestedStatus}"),
-                    _ => Failure($"回合执行失败（{cause.GetType().Name}）。", $"0x{cause.HResult:X8}")
+                        => Failure(WebText.ServiceError((int)nestedStatus), $"HTTP_{(int)nestedStatus}"),
+                    _ => Failure(WebText.Failed(cause.GetType().Name), $"0x{cause.HResult:X8}")
                 };
                 lock (chat.Sync) round.Items.Add(item with { ErrorTrace = ErrorTrace(error) });
             }

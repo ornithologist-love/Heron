@@ -646,7 +646,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             {
                 if (Received(prompt.ID)) return true;
                 if (prompt.Permission != Permissions.Effective(settings.Access(request.HttpContext)))
-                    throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
+                    throw new InvalidOperationException(WebText.PermissionChanged);
                 if (_active == null) return false;
                 run = Current(turn, request);
                 if (run.External || document.Rounds[^1].Schedule != null)

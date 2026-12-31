@@ -35,18 +35,18 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         if (input.Permission == null)
         {
             if (!Confirmed || SupportsFullAccess(model, access)) return this;
-            if (active) throw new InvalidOperationException("目标模型不支持保留本轮完全权限，请在本轮结束后切换。");
+            if (active) throw new InvalidOperationException(WebText.PreserveAccess);
             return new(true);
         }
-        if (active) throw new InvalidOperationException("请在当前回合结束后切换权限。");
-        if (!model.LocalHarness && model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("外部 Agent 使用自己的权限策略。");
+        if (active) throw new InvalidOperationException(WebText.Busy);
+        if (!model.LocalHarness && model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.External);
         return input.Permission switch
         {
             "read-only" => new(true),
             "workspace-write" => new(false),
             FullAccess when !input.ConfirmFullAccess || !SupportsFullAccess(model, access) => throw new UnauthorizedAccessException(),
             FullAccess => new(true, true),
-            _ => throw new ArgumentException("无效的工作区权限。")
+            _ => throw new ArgumentException(WebText.InvalidPermission)
         };
     }
 
@@ -58,7 +58,7 @@ internal readonly record struct ChatPermission(bool ReadOnly, bool Confirmed = f
         if (permission == FullAccess && !(queued && model.Gateway) && !SupportsFullAccess(model, access))
             throw new UnauthorizedAccessException();
         if (input is { Schedule: null } && (permission == FullAccess || input.Permission != null) && input.Permission != permission)
-            throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
+            throw new InvalidOperationException(WebText.PermissionChanged);
     }
 }
 

@@ -627,7 +627,7 @@ internal static class WebHost
             lock (chat.Sync)
             {
                 if (fallback && chat.Permissions.Effective(access) != input.Permission)
-                    throw new InvalidOperationException("会话权限已更新，请核对后重新发送。");
+                    throw new InvalidOperationException(WebText.PermissionChanged);
                 run = fallback && !chat.Active ? null : chat.Current(turn, request);
             }
             if (run == null || !await run.SteerAsync(input.Target, item))

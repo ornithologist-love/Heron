@@ -70,6 +70,21 @@ internal static class ModelSettings
         var file = Path.Combine(settings.WebState, "preferences.json");
         var preferences = TurnStore.Read<Preferences>(file) ?? new Preferences(0, []);
         var gate = new object();
+        bool English()
+        {
+            lock (gate)
+                return preferences.Values.TryGetValue("locale", out var locale) && locale.ValueKind == JsonValueKind.Object &&
+                    locale.TryGetProperty("preference", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() == "en";
+        }
+
+        app.Use(async (context, next) =>
+        {
+            var previous = WebText.English.Value;
+            WebText.English.Value = English;
+            try { await next(context); }
+            finally { WebText.English.Value = previous; }
+        });
+
         app.MapGet("/api/preferences", () => { lock (gate) return preferences; });
         app.MapPost("/api/preferences", (PreferenceChange update, HttpRequest request) =>
         {

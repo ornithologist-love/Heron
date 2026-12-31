@@ -2,6 +2,22 @@ using Heron.Pregel;
 
 internal static class TurnEngine
 {
+    // Keep only the status across the graph boundary. SDK messages can include response bodies.
+    internal static int? RequestLimitStatus(Exception? error)
+    {
+        for (; error != null; error = error.InnerException)
+        {
+            int? status = error switch
+            {
+                System.ClientModel.ClientResultException response => response.Status,
+                HttpRequestException http => (int?)http.StatusCode,
+                _ => null
+            };
+            if (status is 402 or 429) return status;
+        }
+        return null;
+    }
+
     public static async Task<Conversation> RunAsync(TurnRuntime runtime, TurnStore store, string state, string prompt,
         bool orchestrate, CancellationToken token)
     {
@@ -14,6 +30,12 @@ internal static class TurnEngine
             {
                 providerFailure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);
                 throw;
+            }
+            catch (Exception e) when (RequestLimitStatus(e) is int status)
+            {
+                var failure = new HttpRequestException($"HTTP {status}", null, (System.Net.HttpStatusCode)status);
+                providerFailure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure);
+                throw failure;
             }
         });
         var compiled = graph.SetEntry(entry).Compile();
