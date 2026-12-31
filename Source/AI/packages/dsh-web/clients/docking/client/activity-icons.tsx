@@ -1,7 +1,7 @@
 /**
  * The glyph of one MERGED ACTIVITY line on the Tasks page — the icon the tree
- * mode's live row draws beside the host's own wording ("正在读取文件",
- * "正在运行命令 · npm run build", …).
+ * mode's live row draws beside the host's own wording ("Reading file",
+ * "Running command · npm run build", …).
  *
  * The key is the host's `ProcessActivity` category (the same union
  * `process-activity.ts` reproduces from the chat bundle), not a tool name: the

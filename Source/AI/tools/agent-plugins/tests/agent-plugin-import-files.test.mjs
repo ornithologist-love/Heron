@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { zipSync } from 'fflate'
 import { extractAgentPluginZip } from '../import-files.mjs'
 
-// Anchor: Docs/architecture/extensions.md#导入-agent-plugin
+// Anchor: Docs/architecture/extensions.md#import-agent-plugin
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'agent-plugin-zip-'))

@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/ARCHITECTURE.md#工作区文件菜单
+// Anchor: Docs/architecture/ARCHITECTURE.md#workspace-file-menu
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseFileLink } from '../packages/dsh-web/shell-src/ui-primitives/markdown/file-link.ts'

@@ -20,7 +20,7 @@ function load(originOfDocument, isTop) {
   return { desktop: scope.dshDesktop, sent, dispatch: data => { for (const listener of listeners) listener({ data }) } }
 }
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#h54-ade-原生-browser-tab
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h54-ade-native-browser-tab
 test('the native browser channel is installed only in the top-level application document', () => {
   assert.equal(load(origin, false).desktop, undefined)
   assert.equal(load('https://example.test', true).desktop, undefined)

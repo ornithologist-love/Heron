@@ -7,7 +7,7 @@ covers: [packages/dsh-web, packages/dsh-web/bridge, scripts/build.mjs, scripts/b
 
 Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直接修改相应的 TSX、CSS 和服务代码。产品名、品牌、业务数据和策略留在产品包。
 
-## 源码与构建
+## Source and Build
 
 目录与实现入口见[模块地图](module-map.md)。`shell-src` 提供 Web 壳，`wire` 维护共享协议，`bridge` 把浏览器请求接入 .NET 宿主。
 
@@ -23,7 +23,7 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 复用已有服务和插槽，避免复制整份上游组件、构建后改写产物或依赖内部样式类名。上游已提供相同接口时，随[源码升级](../guides/git-workflow.md#更新-dsh-web)移除本地重复实现。
 
-### 会话与消息反馈
+### Session and Message Feedback
 
 `/feedback`（或 `/反馈`）及会话菜单打开反馈表单；命令附带纯文本时直接记录备注。助手回复下方可点赞、点踩、附加分类和说明，重按当前评价即撤回。只有本机浏览器会话可以访问；远程与网关不提供这些入口。反馈保存在 `<stateDir>/maf/web/chats/<id>.json`，不外发、不进入消息流或模型上下文，删除会话时清除，分叉不复制。
 
@@ -42,11 +42,11 @@ Heron.AI 直接维护 [DSH Web 源码](../../packages/dsh-web)。内置界面直
 
 会话任务由[原生 Pregel 自动化](../../../../Docs/pregel-avalonia.md)调度。Web 读取宿主的任务状态并检查归档限制。旧 DSH 计划记录不恢复调度。
 
-## 仓内组件
+## In-Repo Components
 
 工作台的 `compat` 提供右侧页签服务与插槽，`FileTree` 渲染文件树。嵌入会话沿用本机界面，避免再次挂载工作台和宿主桥。`capabilities` 注册连接器与技能页，`mcp-manager`、`skill-manager` 提供展示组件。工作区资源归属和服务入口见[扩展架构](extensions.md#4-工作区-tab-的归属)。
 
-桌面 `#heron-ai-view=dock` 只保留标签注册与打开请求，不挂载 Web 工作台和会话头抽屉开关。宿主负责标签条、分栏和独立窗口。`#heron-ai-view=tab` 复用单个 Web 标签组件并铺满页面。桥接协议见[宿主接入契约](HOST-INTEGRATION.md#h6-多窗口与生命周期)。
+桌面 `#heron-ai-view=dock` 只保留标签注册与打开请求，不挂载 Web 工作台和会话头抽屉开关。宿主负责标签条、分栏和独立窗口。`#heron-ai-view=tab` 复用单个 Web 标签组件并铺满页面。桥接协议见[宿主接入契约](HOST-INTEGRATION.md#h6-multi-window-and-lifecycle)。
 
 文档预览保留 PDF 渲染；未注册渲染器的 Word（`.doc`、`.docx`）和 PowerPoint（`.ppt`、`.pptx`）按二进制处理，不回退为纯文本。可用的外部打开动作由宿主提供。
 

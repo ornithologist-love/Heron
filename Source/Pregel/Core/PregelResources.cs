@@ -51,6 +51,16 @@ public sealed class PregelLocalResourceCoordinator : IPregelResourceCoordinator
     public PregelLocalResourceCoordinator(string? resourceLockDirectory = null, string? coordinatorId = null)
         : this(resourceLockDirectory, coordinatorId, new PregelMutexCoordinator()) { }
 
+    // A cooperating host mirrors its external grants in the same directory as manual runs.
+    // Each grant has its own pool: nested grants already inherit capacity on the server.
+    public static PregelLocalResourceCoordinator ForManualRun(string directory) =>
+        new(directory, null, new PregelMutexCoordinator()) { _mode = FileLeaseMode.Manual };
+
+    public static PregelLocalResourceCoordinator ForExternalGrant(string directory) =>
+        new(directory, null, new PregelMutexCoordinator()) { _mode = FileLeaseMode.ExternalGrant };
+
+    private FileLeaseMode _mode;
+
     /// <summary>
     /// Persists an external-coordinator binding only when no local queued or granted file lease
     /// remains active. The callback runs under the same gate as local resource admission and
@@ -130,7 +140,7 @@ public sealed class PregelLocalResourceCoordinator : IPregelResourceCoordinator
             granted = await _pool.AcquireAsync(entry.Request.Rules, entry.Parent?.Inner,
                 resources => waiting(resources.Select(resource => new PregelResourceWaitState(
                     resource.Key, resource.Used, resource.MaxConcurrency, resource.QueuedAhead)).ToArray()),
-                deadline.Token, _resourceLockDirectory).ConfigureAwait(false);
+                deadline.Token, _resourceLockDirectory, _mode).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.Request.QueueDeadlineUtc is { } expires && DateTimeOffset.UtcNow >= expires)
                 throw QueueTimeout();

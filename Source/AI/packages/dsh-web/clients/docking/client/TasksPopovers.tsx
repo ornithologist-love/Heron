@@ -193,7 +193,7 @@ function JumpActions(props: {
  * The merged activity is a SUBTITLE, not a fact: it sits under the title in
  * the card's smallest voice instead of filling a row of the key/value grid
  * (where the right-aligned value column ellipsised it at 280px and the label
- * "最近活动" spent a third of the width saying what the position already says).
+ * "Recent activity" spent a third of the width saying what the position already says).
  * With no process data at all the block renders nothing — a settled node must
  * never claim to be analysing a request.
  */

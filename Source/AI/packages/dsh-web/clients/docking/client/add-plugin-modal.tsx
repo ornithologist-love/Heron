@@ -1,16 +1,16 @@
 /**
  * The "add plugin" modals (Side card settings → the dashed cards at the
- * end of the 侧边栏内容 / 文件预览 grids): declare that the sidebar's
+ * end of the Sidebar content / File preview grids): declare that the sidebar's
  * extension points — tab pages and file previewers — are open to plugins
  * (registered through `ctx.betterSidebar`), point at the GitHub topic page
  * for discovery, and show the repo's recommended plugin catalog of the
  * matching kind (name / url / description / install script).
  *
  * Per entry there are two actions:
- * - 「跳转」opens the plugin's repo in a REAL new browser tab (window.open
+ * - 「Go to repo」opens the plugin's repo in a REAL new browser tab (window.open
  *   — a button, so the sidebar link takeover cannot reroute it);
- * - 「安装」only COPIES the install script to the clipboard (writeClipboard)
- *   with a transient "已复制" feedback on the button — the user pastes and
+ * - 「Install」only COPIES the install script to the clipboard (writeClipboard)
+ *   with a transient "Copied" feedback on the button — the user pastes and
  *   runs it wherever they manage their DSH profile. No terminal is opened,
  *   nothing is closed, nothing can fail outward.
  *
@@ -37,14 +37,14 @@ function catalogOf(kind: PluginKind): readonly PluginEntry[] {
   return kind === 'tab' ? builtinTabPlugins : builtinViewerPlugins
 }
 
-/** How long the "已复制" feedback stays on the copy button. */
+/** How long the "Copied" feedback stays on the copy button. */
 const COPIED_FEEDBACK_MS = 1500
 
 /** The modal body: the GitHub topic button + the recommended plugin list
  *  with per-entry jump/copy buttons (extracted for direct testing). */
 export function PluginListBody(props: { service: BetterSidebarService; kind: PluginKind }) {
   const { kind } = props
-  // Which entry's copy button currently shows the "已复制" feedback.
+  // Which entry's copy button currently shows the "Copied" feedback.
   const [copiedId, setCopiedId] = useState<string | null>(null)
   // Live catalog filter (name / id / description). A free-text search keeps
   // the list usable once the catalogs grow beyond a handful of entries:
@@ -74,7 +74,7 @@ export function PluginListBody(props: { service: BetterSidebarService; kind: Plu
   }
 
   /** Copy the entry's install script to the clipboard and flash the button's
-   *  "已复制" label for a moment. The feedback ONLY appears after a
+   *  "Copied" label for a moment. The feedback ONLY appears after a
    *  successful write — when the clipboard is unavailable or denied
    *  (writeClipboard resolves false) nothing is shown, so the user is never
    *  told to paste a command that was not placed on the clipboard. Never

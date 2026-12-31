@@ -35,7 +35,7 @@ import css from './tasks-graph.module.css'
  * One nesting level of the tree: it exists as a COMPONENT so every level can own
  * a FLIP host of its own. The library watches a container's direct children
  * only, so a single host on the scroll container would animate the top level and
- * leave every nested fold to blink — the reader's "嵌套层级也要有动效".
+ * leave every nested fold to blink — the reader's "Nested levels need animations too".
  */
 /** The human name of a row, whatever kind it is (the disclosure names it). */
 function nodeLabel(node: TasksNode): string {
@@ -61,9 +61,9 @@ export interface TasksTreeProps {
   collapsedIds: ReadonlySet<string>
   /** One row's disclosure control. */
   onToggleCollapse(nodeId: string): void
-  /** 全部收起: hide every subtree. */
+  /** Collapse all: hide every subtree. */
   onCollapseAll(): void
-  /** 全部展开: show every subtree again. */
+  /** Expand all: show every subtree again. */
   onExpandAll(): void
   onNodeInfo(node: TasksAgentNode, anchor: HTMLElement): void
   onWorkflowInfo(node: TasksWorkflowNode, anchor: HTMLElement): void
@@ -340,7 +340,7 @@ export function TasksTree(props: TasksTreeProps): ReactNode {
           The tree's OWN disclosure axis, beside the settled-leaf rule: every
           subtree out, or every subtree back in. Words rather than glyphs — the
           two axes would otherwise wear the same chevron vocabulary and the
-          reader could not tell 折叠已完成的节点 from 收起所有子级.
+          reader could not tell Collapse completed nodes from Collapse all children.
         */}
         <Button
           variant="ghost"

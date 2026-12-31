@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/dsh-customization.md#会话与消息反馈
+// Anchor: Docs/architecture/dsh-customization.md#session-and-message-feedback
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installFeedback } from '../packages/dsh-web/bridge/feedback.js'

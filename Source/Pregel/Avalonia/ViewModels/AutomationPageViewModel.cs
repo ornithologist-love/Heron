@@ -43,7 +43,7 @@ public sealed partial class AutomationPageViewModel : ViewModelBase, IDisposable
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private string? _historyKey;
     private bool _selectNewestRun;
-    // The single unsaved 「新建」 row and its form. Kept while the user looks at other tasks; gone on save/discard.
+    // The single unsaved "New" row and its form. Kept while the user looks at other tasks; gone on save/discard.
     private AutomationTaskItemViewModel? _draft;
     private AutomationEditorViewModel? _draftEditor;
 

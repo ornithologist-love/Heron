@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/extensions.md#本机-agent
+// Anchor: Docs/architecture/extensions.md#local-agent
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import test from 'node:test'

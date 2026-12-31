@@ -9,7 +9,7 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 - 个人模型在「设置 → 模型」填写渠道、端点和模型 ID，或先查询端点的 `/models`。保存后成为默认模型。支持 `openai-completions` 和 `openai-responses`。
 - 部署方在[随包内容](../architecture/extensions.md#发行方内容)中提供 `provider-catalog.json`。需要账号登录或宿主身份时，把 `product.json` 放进同一个内容包。
-- Codex、ACP 和 AG-UI 使用宿主配置的 [外部 Agent](../architecture/HOST-INTEGRATION.md#web-调用本机-agent)，单独管理线程和工具。
+- Codex、ACP 和 AG-UI 使用宿主配置的 [外部 Agent](../architecture/HOST-INTEGRATION.md#web-calling-local-agent)，单独管理线程和工具。
 
 ## 声明目录
 
@@ -61,4 +61,4 @@ covers: [Runtime/Providers/provider-catalog.json, Runtime/ModelProvider.cs, Runt
 
 Web 宿主从配置 `modelGatewayUrl` 或环境变量 `HERON_AI_MODEL_GATEWAY_URL` 读取网关地址。地址限制与普通模型相同，路径须以 `/api/model-gateway/` 结尾。默认使用独占网关，设置 `modelGatewayMode: "remote"` 后仅远程回合使用网关，本机保留普通模型、账号渠道和外部 Agent。
 
-网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。[排队消息](../architecture/ARCHITECTURE.md#web-插话与排队)的连接仅留在内存。无头自动化使用自己的服务凭据。
+网关接管声明了 `credential` 对象的非共享 `openai-completions` 渠道，排除 `automation`。远程代理标记 `X-Dsh-Model-Remote: 1`，并通过 `X-Dsh-Model-Grant` 传递本轮短期授权。宿主核对会话、请求、用户字段和有效期。缺少有效授权或选择不支持网关的渠道时拒绝请求，不使用本机凭据。[排队消息](../architecture/ARCHITECTURE.md#web-interjection-and-queueing)的连接仅留在内存。无头自动化使用自己的服务凭据。

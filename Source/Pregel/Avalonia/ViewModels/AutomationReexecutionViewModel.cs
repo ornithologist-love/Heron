@@ -37,12 +37,12 @@ public sealed partial class AutomationReexecutionViewModel : ObservableObject
         _started = started;
     }
 
-    // ===== 入口 =====
+    // ===== Entry Points =====
     [ObservableProperty] private bool _showContinue;
     [ObservableProperty] private bool _canContinue;
     [ObservableProperty] private string _continueToolTip = ContinueTip;
 
-    // ===== 确认面板 =====
+    // ===== Confirmation Panel =====
     [ObservableProperty] private bool _isConfirmOpen;
     [ObservableProperty] private bool _isChecking;
     [ObservableProperty] private string _confirmTitle = "";
@@ -54,7 +54,7 @@ public sealed partial class AutomationReexecutionViewModel : ObservableObject
     public bool CanConfirm => IsConfirmOpen && !IsChecking && !IsStarting && !HasConfirmProblem && _pending != null;
     public string DismissText => HasConfirmProblem ? "关闭" : "取消";
 
-    // ===== 来源与派生 =====
+    // ===== Source and Derived Runs =====
     [ObservableProperty] private string _sourceCaption = "";
     [ObservableProperty] private string _sourceLinkText = "";
     [ObservableProperty] private bool _canOpenSource;

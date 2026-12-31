@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+// Anchor: Docs/architecture/dsh-customization.md#in-repo-components
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { unviewableBinaryPath } from '../packages/dsh-web/clients/client-ui-sidebar-documentpreview/client/document/unviewable.ts'

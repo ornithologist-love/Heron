@@ -9,7 +9,7 @@
  * A task edit is a sustained interaction (a long markdown description), so it
  * gets the same lifecycle a watched job output gets: it survives clicking
  * elsewhere and only the close button or Escape ends it. Details render as
- * multi-line MARKDOWN; 编辑 switches the same window into multi-line editing,
+ * multi-line MARKDOWN; Edit switches the same window into multi-line editing,
  * and the footer keeps its actions while the body scrolls.
  * Actions: owner reassignment (Pills, CAS-immediate), edit/save, reopen or
  * complete, and a two-step delete.
@@ -436,8 +436,8 @@ export function TaskWindow(props: TaskWindowProps): ReactNode {
                   REJECTS `complete` on a queued task ("only an in-progress
                   task can complete"), so the primary action has to follow the
                   transition rather than promise one that cannot happen. One
-                  primary per window: it is the affirmative change, so 编辑
-                  stays a plain outline and 删除 keeps the danger ink.
+                  primary per window: it is the affirmative change, so Edit
+                  stays a plain outline and Delete keeps the danger ink.
                 */}
                 {task.status === 'completed'
                   ? (

@@ -1,7 +1,7 @@
 /**
  * The quote chip: "add to conversation" on a viewer selection mints a
  * reference chip into the composer draft instead of pasting the fenced text
- * block. The chip reads as `引用 a.md L12-15`, clicking it re-opens the file in
+ * block. The chip reads as `Quote a.md L12-15`, clicking it re-opens the file in
  * the sidebar editor and lands on the quoted lines (with a temporary flash),
  * and sending serializes it back to the same fenced block the pre-chip insert
  * produced — the model sees identical text, byte for byte.
@@ -91,7 +91,7 @@ export interface QuoteRecord {
   cwd?: string
   /** The quoted source span, when the selection mapped to lines. */
   lines?: SelectionLines
-  /** The chip's visible text (`引用 a.md L12-15`). */
+  /** The chip's visible text (`Quote a.md L12-15`). */
   label: string
   /** What copying the chip yields (the `path:lines` header line). */
   clipboardText: string

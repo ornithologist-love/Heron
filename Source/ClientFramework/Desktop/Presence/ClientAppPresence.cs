@@ -83,7 +83,7 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
 
     private void OnPresentationChanged(AppPresentation presentation)
     {
-        // 呈现过程本身会引发激活、可见性等回调；它们是执行的副产物，不是新的业务输入。
+        // Rendering itself triggers activation, visibility, and other callbacks. These are side effects of rendering, not new business inputs.
         _applying = true;
         try
         {
@@ -114,8 +114,8 @@ public sealed class ClientAppPresence : IClientAppPresence, IDisposable
         _lastWorkBenchState = state;
         if (_applying) return;
 
-        // 最小化由操作系统驱动，但"让出前台时 AI 面不应留在前台"是一条业务规则，
-        // 因此以业务事件形态进入状态机，而不是让窗口去监听窗口。
+        // The OS controls minimization, but business rules require the AI pane to leave the foreground when the app does,
+        // so pass this to the state machine as a business event instead of having windows listen to each other.
         if (state == WindowState.Minimized) Advance(AppSignal.AppDeactivated, false);
         else if (previous == WindowState.Minimized) Advance(AppSignal.AppActivated, false);
     }

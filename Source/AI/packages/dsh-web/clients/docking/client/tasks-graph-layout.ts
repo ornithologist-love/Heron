@@ -140,7 +140,7 @@ export interface LayoutOptions {
  *
  * The tail's reservation is computed from the TEXT, not fixed at the maximum:
  * a card that reserved three lines to show one would wear a 26px hole above its
- * bar (the reader's own "空荡荡" report, in a different place), so the estimate
+ * bar (the reader's own "looks empty" report, in a different place), so the estimate
  * is deliberately conservative — it floors the wrapped line count, which means
  * a long tail is clamped one line short rather than overflowing the box.
  */

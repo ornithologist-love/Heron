@@ -10,7 +10,7 @@
              x:DataType="pages:AutomationLayoutMock"
              Background="{DynamicResource BgContentBrush}">
   <UserControl.DataTemplates>
-    <!-- 步骤节点：固定 52px 高，宽度由所在面板统一 -->
+    <!-- Step nodes: Fixed height of 52px, with a uniform width set by the parent panel -->
     <DataTemplate DataType="pages:MockGraphNode">
       <Panel>
         <Border Classes="graphStep" IsVisible="{Binding !IsStage}"
@@ -50,7 +50,7 @@
           </Panel>
         </Border>
 
-        <!-- Stage：标题行固定 40px（连线锚点 = 20），内容区只放步骤 -->
+        <!-- Stage: Fixed 40px title row (connector anchor = 20), with only steps in the content area -->
         <Border Classes="graphStage" IsVisible="{Binding IsStage}"
                 Classes.running="{Binding IsRunning}" Classes.failed="{Binding IsFailed}" Classes.review="{Binding IsReview}">
           <StackPanel>
@@ -73,7 +73,7 @@
                 </StackPanel>
               </Grid>
             </graphs:WidthNeutralDecorator>
-            <!-- 说明行：进入条件、并行路数。只在需要时出现，不影响标题行连线锚点 -->
+            <!-- Details row: Entry conditions and number of parallel branches. Shown only when needed, without affecting the title row's connector anchor -->
             <graphs:WidthNeutralDecorator IsVisible="{Binding HasStageNote}">
               <StackPanel Margin="12,0,12,8" Orientation="Horizontal" Spacing="6">
                 <Border Classes="graphChip" IsVisible="{Binding IsParallel}">
@@ -99,7 +99,7 @@
   </UserControl.Styles>
 
   <DockPanel>
-    <!-- Gallery 控制条（不属于设计稿） -->
+    <!-- Gallery controls (not part of the design) -->
     <Border DockPanel.Dock="Top" Padding="24,14" BorderBrush="{DynamicResource BorderDefaultBrush}" BorderThickness="0,0,0,1">
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="12">
@@ -126,14 +126,14 @@
 
     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
       <ThemeVariantScope HorizontalAlignment="Left" Margin="24,20">
-        <!-- 模拟应用内容区：BgApp 底 + 一张页面面板，高度对齐 1314×874 窗口里的可用区域 -->
+        <!-- Mock app content area: BgApp background + one page panel, with the height matching the available space in a 1314×874 window -->
         <Border Background="{DynamicResource BgAppBrush}" Padding="12" CornerRadius="14"
                 Width="{Binding PreviewWidth}" Height="640"
                 Classes.compact="{Binding IsCompact}">
           <Border Classes="mockShell">
             <Grid ColumnDefinitions="272,Auto,*">
 
-              <!-- ================= 左列：任务列表 ================= -->
+              <!-- ================= Left column: Task list ================= -->
               <Border Classes="sidePane">
                 <DockPanel Margin="12,14,12,12">
                   <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="4,0,0,12">
@@ -215,9 +215,9 @@
 
               <Border Grid.Column="1" Classes="vline" />
 
-              <!-- ================= 主区 ================= -->
+              <!-- ================= Main area ================= -->
               <DockPanel Grid.Column="2" IsVisible="{Binding HasTask}">
-                <!-- 紧凑头部：名称与描述同排，触发方式与状态置于第二行 -->
+                <!-- Compact header: Name and description on the same row, trigger type and status on the second row -->
                 <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto"
                       ColumnSpacing="10" RowSpacing="3" Margin="20,12,20,0">
                   <Border Grid.RowSpan="2" Classes="headIcon" VerticalAlignment="Center">
@@ -258,7 +258,7 @@
                     </Button>
                   </StackPanel>
                 </Grid>
-                <!-- 页签：替代左侧 48px 图标栏 -->
+                <!-- Tabs: Replace the 48px icon bar on the left -->
                 <StackPanel DockPanel.Dock="Top" Margin="20,6,20,0">
                   <ListBox Classes="tabs" ItemsSource="{Binding PageTabs}" SelectedIndex="{Binding TabIndex}">
                     <ListBox.ItemsPanel>
@@ -273,7 +273,7 @@
                 </StackPanel>
                 <Border DockPanel.Dock="Top" Classes="hline" />
 
-                <!-- 底部：运行报告 / 日志，默认一条底栏 -->
+                <!-- Run log drawer (collapsed to one bar by default) -->
                 <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" IsVisible="{Binding IsRunsTab}">
                   <DockPanel>
                     <Button DockPanel.Dock="Top" Classes="logDrawerHeader" Click="OnToggleDrawer"
@@ -298,7 +298,7 @@
                 </Border>
 
                 <Panel>
-                <!-- 运行记录页 -->
+                <!-- Run history page -->
                 <Grid ColumnDefinitions="240,Auto,*" IsVisible="{Binding IsRunsTab}">
                   <DockPanel Margin="10,14,10,10">
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="12,0,0,8">
@@ -327,7 +327,7 @@
                   <Border Grid.Column="1" Classes="vline" />
 
                   <DockPanel Grid.Column="2" IsVisible="{Binding HasRun}">
-                    <!-- 本次运行摘要：通用的概要栏 -->
+                    <!-- Current run summary: Shared summary bar -->
                     <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="20,14">
                       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="6">
@@ -372,7 +372,7 @@
                   </StackPanel>
                 </Grid>
 
-                <!-- 编排页：沿用共享样式的概要栏、脚本重载入口和图样式 -->
+                <!-- Orchestration page: Reuse the shared summary bar, script reload control, and graph styles -->
                 <DockPanel IsVisible="{Binding IsOrchestrationTab}">
                   <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="20,14">
                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
@@ -398,7 +398,7 @@
                     </ItemsControl>
                   </ScrollViewer>
                 </DockPanel>
-                <!-- 参数设置页：左侧锚点导航，右侧连续滚动分区 -->
+                <!-- Parameter settings page: Anchor navigation on the left, continuously scrolling sections on the right -->
                 <Grid IsVisible="{Binding IsSettingsTab}" ColumnDefinitions="160,*" ColumnSpacing="28"
                       Margin="24,18,20,20">
                   <ListBox x:Name="ParameterNavigation" Classes="sectionNav" VerticalAlignment="Top" SelectedIndex="0"
@@ -412,7 +412,7 @@
                   <ScrollViewer x:Name="ParameterScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto"
                                 HorizontalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="ParameterSections" Spacing="24" MaxWidth="640" HorizontalAlignment="Left" Margin="0,0,12,24">
-                <!-- 触发器分区 -->
+                <!-- Triggers section -->
                 <StackPanel x:Name="TriggerSection">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,12">
                     <StackPanel Spacing="3">

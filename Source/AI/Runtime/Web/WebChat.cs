@@ -149,28 +149,28 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         Workspaces workspaces, HttpRequest request, Action<WebChat> register, CancellationToken token)
     {
         if (!Guid.TryParseExact(prompt.ID, "D", out _) || prompt.Text != "" || prompt.Files != null)
-            throw new ArgumentException("无效的历史续聊请求。");
+            throw new ArgumentException(WebText.InvalidHistoryRequest);
         ChatDocument original;
         ChannelModel model;
         lock (Sync)
         {
             original = document;
-            if (Deleted || original.DSHSource == null) throw new InvalidOperationException("请选择旧版会话。");
+            if (Deleted || original.DSHSource == null) throw new InvalidOperationException(WebText.SelectLegacy);
             if (Continuation is { Deleted: false } existing)
             {
-                if (existing.Document.Archived) throw new InvalidOperationException("续聊会话已归档，请先恢复。");
+                if (existing.Document.Archived) throw new InvalidOperationException(WebText.ContinuationArchived);
                 return existing;
             }
-            if (prompt.Mode == "open-history") throw new InvalidOperationException("续聊会话已删除，请刷新后再试。");
-            if (_compacting) throw new InvalidOperationException("正在压缩历史会话。");
-            if (original.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
-            if (!original.Transcript.HasSeed) throw new InvalidOperationException("当前没有可压缩的历史。");
+            if (prompt.Mode == "open-history") throw new InvalidOperationException(WebText.ContinuationDeleted);
+            if (_compacting) throw new InvalidOperationException(WebText.CompactingHistory);
+            if (original.Archived) throw new InvalidOperationException(WebText.RestoreFirst);
+            if (!original.Transcript.HasSeed) throw new InvalidOperationException(WebText.NoHistory);
             var access = settings.Access(request.HttpContext);
             var selected = SelectedModel(access.Remote);
             if (prompt.HistoryModel != null && prompt.HistoryModel != selected)
-                throw new InvalidOperationException("压缩模型已变更，请确认后重试。");
+                throw new InvalidOperationException(WebText.CompactionModelChanged);
             model = models.Get(selected);
-            if (model.Agent != null) throw new InvalidOperationException("请先选择 API 模型。");
+            if (model.Agent != null) throw new InvalidOperationException(WebText.SelectApiModel);
             if (access.Remote && !model.RemoteAvailable(access))
                 throw new UnauthorizedAccessException();
             settings.ValidateChatScope(original, model);
@@ -193,7 +193,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException))
             {
                 // Provider failures may contain the entire transcript or an authorization header.
-                throw new InvalidOperationException("历史压缩未完成，原会话已保留。请重试或更换模型。");
+                throw new InvalidOperationException(WebText.CompactionFailed);
             }
             // The MAF reducer skips a one-message history. Use RunBudget's text
             // estimate until the first native turn reports its actual input.
@@ -202,14 +202,14 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             lock (Sync)
             {
                 token.ThrowIfCancellationRequested();
-                if (Deleted || document.Archived) throw new InvalidOperationException("会话已变更。");
+                if (Deleted || document.Archived) throw new InvalidOperationException(WebText.ChatChanged);
                 // Summarizing stored text needs no workspace. Only the new chat needs
                 // a live registration; never restore the old path or widen permissions.
                 var owner = workspaces.ByPath(original.Workspace);
                 var reuseWorkspace = owner != null && settings.IsWorkspace(owner.Path);
                 var workspace = reuseWorkspace ? owner!.Path : settings.Workspace;
                 if (!settings.IsWorkspace(workspace))
-                    throw new InvalidOperationException("默认工作区不可用，原会话已保留。");
+                    throw new InvalidOperationException(WebText.DefaultWorkspaceMissing);
                 var child = new ChatDocument(Guid.NewGuid().ToString(), model.ID, workspace,
                     !reuseWorkspace || original.ReadOnly || original.ConfirmedFullAccess, settings.ChatScope(model, workspace),
                     [new("compaction", summary, prompt.ID, Status: "manual")], [])
@@ -243,11 +243,11 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             // Capture the execution model once. The picker configures the next turn.
             original = document;
             if (Deleted || original.Archived || Active || _compacting || document.Queue.Length != 0)
-                throw new InvalidOperationException("请在会话空闲时压缩。");
+                throw new InvalidOperationException(WebText.CompactWhenIdle);
             model = models.Get(original.Model);
             if (model.Agent != null || settings.Access(request.HttpContext).WorkspaceRelay)
-                throw new InvalidOperationException("当前会话不支持手动压缩。");
-            if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException("工作区不可用。");
+                throw new InvalidOperationException(WebText.ManualCompactionUnavailable);
+            if (!settings.IsWorkspace(original.Workspace)) throw new InvalidOperationException(WebText.WorkspaceUnavailable);
             settings.ValidateChatScope(original, model);
             _compacting = true;
             _manualCompaction = (id, started);
@@ -258,7 +258,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             using var transcript = original.Transcript.Open();
             using var store = new TurnStore(settings.State, original.Scope, original.InitialModel ?? model.Provider.Model,
                 original.RuntimeID ?? original.ID, id, new { compact = true });
-            if (store.Previous.Session is not { } saved) throw new InvalidOperationException("当前没有可压缩的历史。");
+            if (store.Previous.Session is not { } saved) throw new InvalidOperationException(WebText.NoHistory);
             using var connection = models.Connect(model, request, original.ID, requestId ?? id);
             using var client = connection.CreateClient();
             var history = new InMemoryChatHistoryProvider();
@@ -271,7 +271,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             var messages = history.GetMessages(session);
             var reduced = await compactor.PrepareAsync(messages.ToArray(), client, null,
                 store.ManualCheckpoint, _ => { }, token, manual: true);
-            if (!compactor.Changed) throw new InvalidOperationException("历史较短，暂无可压缩的内容。");
+            if (!compactor.Changed) throw new InvalidOperationException(WebText.ShortHistory);
             var pressure = await ContextCompactor.EstimateAsync(reduced, token);
             history.SetMessages(session, reduced.ToList());
             var updated = await agent.SerializeSessionAsync(session, cancellationToken: token);
@@ -281,7 +281,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 // replace the document but do not change the committed history.
                 if (Deleted || document.Archived || document.ID != original.ID ||
                     document.SessionHash(model.Provider.Model) != original.SessionHash(model.Provider.Model))
-                    throw new InvalidOperationException("会话已变更。");
+                    throw new InvalidOperationException(WebText.ChatChanged);
                 token.ThrowIfCancellationRequested();
                 store.Stage(store.Previous with { Session = updated, Model = model.Provider.Model });
                 store.Commit();
@@ -342,8 +342,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (Deleted) throw new KeyNotFoundException();
             var title = edit.Title?.Trim();
             if (title is { Length: 0 or > 160 } || title?.Any(char.IsControl) == true)
-                throw new ArgumentException("请输入 1 到 160 个字符的会话名称。");
-            if (edit.Archived == true && _active != null) throw new InvalidOperationException("请先停止当前回合。");
+                throw new ArgumentException(WebText.ChatNameLength);
+            if (edit.Archived == true && _active != null) throw new InvalidOperationException(WebText.StopFirst);
             var previous = document;
             document = previous with { Title = title ?? previous.Title, Archived = edit.Archived ?? previous.Archived,
                 ConfirmedFullAccess = edit.Archived != true && previous.ConfirmedFullAccess };
@@ -362,7 +362,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         lock (Sync)
         {
             if (Deleted) return;
-            if (!document.Archived || _active != null) throw new InvalidOperationException("请先归档会话。");
+            if (!document.Archived || _active != null) throw new InvalidOperationException(WebText.ArchiveFirst);
             // Retain the ID so an original DSH transcript stays hidden after restart.
             var removed = document with { Deleted = true, ConfirmedFullAccess = false, Attachments = new(), ForkSessions = new(), Title = "", Transcript = new(document.ID, [], []), ExternalSession = null, Queue = [], NextStep = [], Withdrawn = [], Feedback = null };
             if (!preview || document.Transcript.RoundCount > 0) removed.Transcript.Save(FileName, removed);
@@ -399,7 +399,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public void SetAgentOption(string option, JsonElement value)
     {
         if (Deleted) throw new KeyNotFoundException();
-        if (document.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+        if (document.Archived) throw new InvalidOperationException(WebText.RestoreFirst);
         var previous = document;
         document = previous with { AgentOptions = new(previous.AgentOptions ?? []) { [option] = value.Clone() } };
         try { Save(); }
@@ -512,10 +512,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         lock (Sync)
         {
             if (Deleted || document.Archived || !DockingSessions.CanOpen(settings))
-                throw new InvalidOperationException("侧边栏打开工具已关闭。");
+                throw new InvalidOperationException(WebText.SidebarDisabled);
             var target = WorkspaceFiles.Resolve(document.Workspace, path);
             var kind = Directory.Exists(target) ? "folder" : "file";
-            if (_opens.Count >= 32) throw new InvalidOperationException("打开请求过多。");
+            if (_opens.Count >= 32) throw new InvalidOperationException(WebText.TooManyOpens);
             _opens.Enqueue(new { sessionId = document.ID, kind, target });
             Changed();
             return "Requested " + kind + " in the current workspace.";
@@ -576,7 +576,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         if (next.Length > 64 || next.Sum(p => (long)p.Text.Length) > 500_000 ||
             next.Sum(p => p.Files?.Length ?? 0) > 8 ||
             next.Sum(p => p.Files?.Sum(f => (long)f.Base64.Length) ?? 0) > 12 * 1024 * 1024)
-            throw new InvalidOperationException("排队消息超过本轮上限，请先移除一些内容。");
+            throw new InvalidOperationException(WebText.QueueFull);
         var before = document.Queue;
         var previous = document.Withdrawn;
         document.Queue = next;
@@ -597,7 +597,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (access.InteractiveRemote) ValidateControl(access);
             var index = Array.FindIndex(document.Queue, p => p.ID == id);
             if (index < 0 || _active?.Promoting == id) return "session/queue-item-not-found";
-            if (Deleted || document.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+            if (Deleted || document.Archived) throw new InvalidOperationException(WebText.RestoreFirst);
             item = document.Queue[index];
             switch (edit.Kind)
             {
@@ -606,7 +606,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     return null;
                 case "edit":
                     if (string.IsNullOrWhiteSpace(edit.Text) || item.Files is { Length: > 0 })
-                        throw new ArgumentException("仅支持编辑非空纯文本。");
+                        throw new ArgumentException(WebText.PlainTextOnly);
                     var next = document.Queue.ToArray();
                     next[index] = item with { Text = edit.Text };
                     SaveQueue(next);
@@ -615,7 +615,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     run = _active;
                     if (run == null) return "session/steer-unavailable";
                     break;
-                default: throw new ArgumentException("无效的队列操作。");
+                default: throw new ArgumentException(WebText.InvalidQueueAction);
             }
         }
         return await run.SteerAsync("main", item, promote: true) ? null : "session/steer-unavailable";
@@ -636,7 +636,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     {
         if (!Guid.TryParseExact(prompt.ID, "D", out _) || prompt.Text == null || prompt.Text.Length > 100_000 ||
             string.IsNullOrWhiteSpace(prompt.Text) && prompt.Files is not { Length: > 0 })
-            throw new ArgumentException("请输入有效的插话消息。");
+            throw new ArgumentException(WebText.InvalidInterjection);
         BrowserRun.Files(prompt.Files);
         while (true)
         {
@@ -650,7 +650,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 if (_active == null) return false;
                 run = Current(turn, request);
                 if (run.External || document.Rounds[^1].Schedule != null)
-                    throw new InvalidOperationException("当前回合不支持此插话方式。");
+                    throw new InvalidOperationException(WebText.InterjectionUnsupported);
                 changed = (_change ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             }
             if (await run.SteerAsync("main", prompt)) return true;
@@ -664,7 +664,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         {
             ValidateControl(settings.Access(request.HttpContext));
             return _active != null && _active.ID == id ? _active :
-                throw new InvalidOperationException("该回合已结束。");
+                throw new InvalidOperationException(WebText.TurnEnded);
         }
     }
     public Task Stop()
@@ -683,12 +683,12 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public void Start(WebPrompt? incoming, WebModels models, HttpRequest? request, Workspaces workspaces, string? fallbackTurn)
     {
         if (document.DSHSource != null)
-            throw new InvalidOperationException("旧版会话仅供查看，请压缩后在新会话中继续。");
+            throw new InvalidOperationException(WebText.LegacyReadOnly);
         if (incoming is { } input)
         {
             if (!Guid.TryParseExact(input.ID, "D", out _) || input.Text == null || input.Text.Length > 500_000 ||
                 string.IsNullOrWhiteSpace(input.Text) && !(input.Files?.Length > 0))
-                throw new ArgumentException("请输入消息或选择附件。");
+                throw new ArgumentException(WebText.MessageRequired);
             BrowserRun.Files(input.Files);
         }
         var original = document;
@@ -696,29 +696,29 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var access = settings.Access(request?.HttpContext);
         if (item.Agent != null && access.WorkspaceRelay) throw new UnauthorizedAccessException();
         if (item.Agent?.Protocol == "ag-ui" && incoming?.Files?.Any(f => f.MediaType != "text/plain") == true)
-            throw new ArgumentException("AG-UI 仅支持文本附件。");
+            throw new ArgumentException(WebText.TextAttachmentsOnly);
         var provider = item.Provider;
         var (window, output) = provider.Limits();
-        if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException("工作区不可用。");
+        if (!settings.IsWorkspace(document.Workspace)) throw new InvalidOperationException(WebText.WorkspaceUnavailable);
         var servers = settings.Servers(document.Workspace);
         lock (Sync)
         {
             if (Deleted) throw new KeyNotFoundException();
-            if (_compacting) throw new InvalidOperationException("正在压缩上下文。");
-            if (!ReferenceEquals(original, document)) throw new InvalidOperationException("会话设置已更新，请重新发送。");
+            if (_compacting) throw new InvalidOperationException(WebText.CompactingContext);
+            if (!ReferenceEquals(original, document)) throw new InvalidOperationException(WebText.SettingsChanged);
             settings.ValidateChatScope(original, item, servers);
             using var transcript = document.Transcript.Open();
             if (incoming != null && (Received(incoming.ID) || document.Queue.Any(p => p.ID == incoming.ID) ||
                 _active?.Steering.Any(m => m.ID == incoming.ID) == true)) return;
-            if (document.Archived) throw new InvalidOperationException("当前会话已归档。");
+            if (document.Archived) throw new InvalidOperationException(WebText.ChatArchived);
             var permission = Permissions.Effective(access);
             if (fallbackTurn != null)
             {
                 if (document.Rounds.LastOrDefault() is not { Status: "running" or "completed" } last ||
                     last.ID != fallbackTurn || incoming?.Permission != permission)
-                    throw new InvalidOperationException("会话已切换回合或权限，请核对后重新发送。");
+                    throw new InvalidOperationException(WebText.TurnChanged);
                 if (!last.SupportsSteering && item.Agent?.Protocol != "ag-ui")
-                    throw new InvalidOperationException("当前外部 Agent 未声明插话能力，请使用排队发送。");
+                    throw new InvalidOperationException(WebText.AgentQueueOnly);
             }
             var queued = request == null && document.Queue.Length > 0 &&
                 _queuedConnections.ContainsKey(document.Queue[0].ID);
@@ -729,7 +729,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (_active != null)
             {
                 if (incoming?.Mode != "queue" || _active.Lifetime.IsCancellationRequested)
-                    throw new InvalidOperationException("当前会话正在运行或正在停止。");
+                    throw new InvalidOperationException(WebText.ChatBusy);
                 var pending = request != null && access.InteractiveRemote
                     ? models.Connect(item, request, document.ID, incoming.ID) : null;
                 try { SaveQueue([..document.Queue, incoming with { Permission = Permission }]); }
@@ -739,7 +739,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             }
             var previous = document.Queue;
             if (previous.Any(p => p.Permission != Permission && Permission != "read-only"))
-                throw new InvalidOperationException("队列中的消息使用不同权限，请恢复原权限或移除后再发送。");
+                throw new InvalidOperationException(WebText.QueuePermissions);
             WebPrompt[] batch = incoming == null ? previous : [..previous, incoming];
             if (sendingQueue)
                 batch = previous.Select(p => p with
@@ -752,10 +752,10 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 Text = string.Join("\n", batch.Select(p => p.Text)),
                 Files = batch.SelectMany(p => p.Files ?? []).ToArray()
             };
-            if (prompt.Text.Length > 500_000) throw new ArgumentException("本轮消息过长。");
+            if (prompt.Text.Length > 500_000) throw new ArgumentException(WebText.MessageTooLong);
             if (batch.Length > 1) BrowserRun.Files(prompt.Files);
             if (item.Agent?.Protocol == "ag-ui" && prompt.Files?.Any(f => f.MediaType != "text/plain") == true)
-                throw new ArgumentException("AG-UI 仅支持文本附件。");
+                throw new ArgumentException(WebText.TextAttachmentsOnly);
             var turn = new TurnAccess(Permissions, access, item, batch, queued);
             var members = workspaces.List().First(w => w.Path == document.Workspace).Roots.Skip(1)
                 .Select(r => r.Path).Where(settings.IsWorkspace).Select(path => WorkspaceFiles.Resolve(path, path)).ToArray();
@@ -772,7 +772,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (queued)
             {
                 var pending = _queuedConnections[prompt.ID];
-                if (pending.Model != item.ID) throw new InvalidOperationException("排队期间模型已切换，请重新发送。");
+                if (pending.Model != item.ID) throw new InvalidOperationException(WebText.QueueModelChanged);
                 _queuedConnections.Remove(prompt.ID);
                 connection = pending.Connection;
             }

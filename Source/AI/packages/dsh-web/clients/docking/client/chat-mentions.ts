@@ -20,7 +20,7 @@ interface ChatFileMentions {
   ): MarkdownFileMentions | undefined
 }
 
-/** 根据会话工作目录判定绝对 Markdown 路径，并拒绝宿主会改写的 POSIX 路径。 */
+/** Use the session's working directory to identify absolute Markdown paths and reject POSIX paths the host would rewrite. */
 export function isAbsoluteMarkdownPath(value: string, cwd?: string): boolean {
   if (!/\.(?:md|markdown)$/i.test(value) || /[\s\p{Cc}]/u.test(value)) return false
   const windowsWorkspace = cwd !== undefined && (/^[A-Za-z]:[\\/]/.test(cwd)
@@ -42,7 +42,7 @@ function triggerPropsOf(
   }
 }
 
-/** 在宿主文件认领结果之后追加绝对 Markdown 路径入口。 */
+/** Append absolute Markdown path entries after the host's file claim results. */
 export function markdownMentionsFor(
   owner: { openFile: (path: string) => void },
   stock: MarkdownFileMentions | undefined,
@@ -66,7 +66,7 @@ export function markdownMentionsFor(
   }
 }
 
-/** 随宿主服务生命周期注册聊天 Markdown 路径，并在释放后停止扩展认领结果。 */
+/** Register chat Markdown paths for the host service's lifetime and stop extending claim results after disposal. */
 export function registerChatMarkdownMentions(ctx: Context): () => Promise<void> {
   const seat = ctx.inject(['chatFileMentions'], injected => {
     const service = injected.get('chatFileMentions') as ChatFileMentions

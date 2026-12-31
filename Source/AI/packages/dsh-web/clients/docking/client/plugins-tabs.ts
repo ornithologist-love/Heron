@@ -1,6 +1,6 @@
 /**
  * The built-in catalog of TAB-registration plugins (sidebar pages),
- * shown in the "add tab plugin" modal (Side card settings → 侧边栏内容 grid
+ * shown in the "add tab plugin" modal (Side card settings → Sidebar Content grid
  * → the dashed card). Adding an entry: append one object here (unique
  * `id` = npm package name, `name` / `description` = i18n-friendly (add a
  * `pluginXxxName` / `pluginXxxDesc` key in locales.ts), `url` = GitHub repo,
@@ -105,7 +105,7 @@ export const builtinTabPlugins: readonly PluginEntry[] = [
     url: 'https://github.com/Awoodwhale/dsh-agent-persona',
     description: () => t('pluginAgentPersonaDesc'),
     // Scopes system-prompt personas by workspace or session and serves them from a
-    // 「人设」tab (with its own settings page). The tab registers through this plugin's
+    // "Persona" tab (with its own settings page). The tab registers through this plugin's
     // service, so better-sidebar is installed first; the package is on npm, so the
     // install line needs no git form.
     install: 'cd ~/.dsh && dsh plugin --profile web add dsh-better-sidebar && dsh plugin --profile web add dsh-agent-persona',

@@ -34,7 +34,7 @@ public partial class AutomationPageView : UserControl
             if (e.Property == BoundsProperty)
                 UpdateRunLogHeight();
         };
-        // 由 ResponsivePage 的容器宽度决定任务列表和历史记录的布局。
+        // The container width of ResponsivePage determines the layout of the task list and history.
         PageRoot.PropertyChanged += (_, e) =>
         {
             if (e.Property == ResponsivePage.SizeModeProperty || e.Property == BoundsProperty)
@@ -160,7 +160,7 @@ public partial class AutomationPageView : UserControl
             CompactHistoryPopup.IsOpen = false;
         if (e.PropertyName != nameof(AutomationPageViewModel.SettingsFocusGroup)
             || _viewModel?.SettingsFocusGroup is not { } group) return;
-        // 等展开动画开始、布局完成后再滚动，否则目标位置还是收起时的。
+        // Wait for the expand animation to start and layout to finish before scrolling. Otherwise, the target position still reflects the collapsed state.
         DispatcherTimer.RunOnce(() => FocusSettingsGroup(group), TimeSpan.FromMilliseconds(200));
     }
 
@@ -190,7 +190,7 @@ public partial class AutomationPageView : UserControl
 
     private void OnReviewFocusRequested(object? sender, EventArgs e)
     {
-        // 关闭子图后主图才重新可见，等布局完成再滚动。
+        // The main graph becomes visible again only after the subgraph closes. Wait for layout to finish before scrolling.
         DispatcherTimer.RunOnce(() => ReviewPanel?.BringIntoView(), TimeSpan.FromMilliseconds(100));
     }
 
@@ -212,7 +212,7 @@ public partial class AutomationPageView : UserControl
     private void OnPageKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape) return;
-        // 内嵌弹窗统一接管自己的 Esc，不触发底层任务页的快捷键。
+        // Embedded dialogs handle Esc themselves so shortcuts on the underlying task page do not fire.
         if (HistoryDialog.IsOpen || GlobalSettingsDialog.IsOpen || _viewModel is { IsTemplateMenuOpen: true } or { ShowScriptBrowser: true }) return;
         if (CompactTasksOpen || CompactHistoryPopup.IsOpen)
         {

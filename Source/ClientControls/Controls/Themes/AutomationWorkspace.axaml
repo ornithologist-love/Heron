@@ -2,7 +2,7 @@
     <StyleInclude Source="avares://Heron.ClientControls/Themes/AutomationGraph.axaml" />
     <StyleInclude Source="avares://Heron.ClientControls/Themes/AutomationTaskCard.axaml" />
 
-    <!-- ===== 外壳：平铺贴合宿主画布，列之间只用 1px 分隔线 ===== -->
+    <!-- ===== Shell: fill the host canvas edge to edge, with only 1px dividers between columns ===== -->
     <Style Selector="Border.mockShell">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -21,7 +21,7 @@
       <Setter Property="Background" Value="{DynamicResource BgSurfaceSubtleBrush}" />
     </Style>
 
-    <!-- ===== 文字层级 ===== -->
+    <!-- ===== Text hierarchy ===== -->
     <Style Selector="TextBlock.paneTitle">
       <Setter Property="FontSize" Value="15" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -56,7 +56,7 @@
       <Setter Property="Foreground" Value="{DynamicResource FgMetaBrush}" />
     </Style>
 
-    <!-- ===== 状态色：圆点 / 文字 / 图标共用同一组类名 ===== -->
+    <!-- ===== Status colors: dots / text / icons share the same class names ===== -->
     <Style Selector="Ellipse.dot">
       <Setter Property="Width" Value="7" />
       <Setter Property="Height" Value="7" />
@@ -86,7 +86,7 @@
     <Style Selector="fi|FluentIcon.stIcon.failed"><Setter Property="Foreground" Value="{DynamicResource DangerIconBrush}" /></Style>
     <Style Selector="fi|FluentIcon.stIcon.running"><Setter Property="Foreground" Value="{DynamicResource InfoIconBrush}" /></Style>
 
-    <!-- ===== 扁平列表：无描边，悬停浅底，选中浅品牌底 + 左侧色条 ===== -->
+    <!-- ===== Flat list: no outlines, a light background on hover, and a light brand background + left color bar when selected ===== -->
     <Style Selector="ListBox.flat">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -123,7 +123,7 @@
       <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
     </Style>
 
-    <!-- 任务行：舒适 / 紧凑两档 -->
+    <!-- Task rows: comfortable / compact density options -->
     <Style Selector="Grid.taskRow">
       <Setter Property="Margin" Value="14,10,12,10" />
       <Setter Property="RowSpacing" Value="4" />
@@ -166,7 +166,7 @@
       <Setter Property="Foreground" Value="{DynamicResource InfoIconBrush}" />
     </Style>
 
-    <!-- ===== 筛选胶囊 ===== -->
+    <!-- ===== Filter pills ===== -->
     <Style Selector="ListBox.chips">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -202,7 +202,7 @@
       <Setter Property="FontWeight" Value="Medium" />
     </Style>
 
-    <!-- ===== 文字页签：下划线指示，替代 48px 图标栏 ===== -->
+    <!-- ===== Text tabs: underline the active tab, replacing the 48px icon bar ===== -->
     <Style Selector="ListBox.tabs">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -248,7 +248,7 @@
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <!-- ===== 头部图标块 ===== -->
+    <!-- ===== Header icon block ===== -->
     <Style Selector="Border.headIcon">
       <Setter Property="Width" Value="28" />
       <Setter Property="Height" Value="28" />
@@ -265,7 +265,7 @@
       <Setter Property="Foreground" Value="{DynamicResource FgLinkBrush}" />
     </Style>
 
-    <!-- ===== 参数设置分区导航 ===== -->
+    <!-- ===== Parameter settings section navigation ===== -->
     <Style Selector="ListBox.sectionNav">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -296,7 +296,7 @@
       <Setter Property="Foreground" Value="{DynamicResource FgLinkBrush}" />
     </Style>
 
-    <!-- 整条日志栏作为一个按钮，支持鼠标及键盘展开 / 收起。 -->
+    <!-- Full-width log drawer toggle button -->
     <Style Selector="Button.logDrawerHeader">
       <Setter Property="Height" Value="40" />
       <Setter Property="Padding" Value="24,0,14,0" />
@@ -319,7 +319,7 @@
       <Setter Property="Background" Value="{DynamicResource BgPressedBrush}" />
     </Style>
 
-    <!-- ===== Gallery 控制条 ===== -->
+    <!-- ===== Gallery control bar ===== -->
     <Style Selector="TextBlock.ctlLabel">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />

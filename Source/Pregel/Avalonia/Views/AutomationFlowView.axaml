@@ -7,7 +7,7 @@
              x:DataType="vm:AutomationPageViewModel"
              x:Name="Flow">
   <UserControl.Resources>
-    <!-- 步骤节点：固定 52px 高，样式见 Heron.ClientControls/Themes/AutomationGraph.axaml -->
+    <!-- Step nodes: fixed height of 52px. See Heron.ClientControls/Themes/AutomationGraph.axaml for styles. -->
     <DataTemplate x:Key="GraphStepTemplate" x:DataType="vm:AutomationStepItemViewModel">
       <Border Classes="graphStep"
               Classes.plan="{Binding IsPlan}" Classes.pending="{Binding IsPending}" Classes.running="{Binding IsRunning}"
@@ -90,7 +90,7 @@
         </Panel>
       </Border>
     </DataTemplate>
-    <!-- Stage：标题行固定 40px（横向主图连线锚点 = 20），说明行放并行路数与进入条件 -->
+    <!-- Stage: fixed 40px title row (horizontal main graph connection anchor = 20). The description row shows the parallel branch count and entry conditions. -->
     <DataTemplate x:Key="GraphStageTemplate" x:DataType="vm:AutomationStepItemViewModel">
       <Panel>
         <ContentControl Content="{Binding}" ContentTemplate="{StaticResource GraphStepTemplate}" IsVisible="{Binding !HasStageHeader}" />

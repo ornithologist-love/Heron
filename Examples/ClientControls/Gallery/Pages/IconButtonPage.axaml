@@ -12,7 +12,7 @@
                    Text="图标按钮支持四向文字排布，可设置圆角、背景、阴影和状态圆点。" />
       </StackPanel>
 
-      <!--  1. 语义变体  -->
+      <!--  1. Semantic variants  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="语义变体 · 图标 + 文字" />
@@ -51,7 +51,7 @@
         </StackPanel>
       </Border>
 
-      <!--  2. 仅图标  -->
+      <!--  2. Icon only  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="仅图标（必须带 Tooltip）" />
@@ -84,7 +84,7 @@
         </StackPanel>
       </Border>
 
-      <!--  3. 文字位置与排列  -->
+      <!--  3. Text position and layout  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="文字位置 · 横排 / 竖排" />
@@ -117,7 +117,7 @@
         </StackPanel>
       </Border>
 
-      <!--  4. 圆角与形状  -->
+      <!--  4. Corner radius and shape  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="圆角与形状" />
@@ -144,7 +144,7 @@
         </StackPanel>
       </Border>
 
-      <!--  5. 背景与阴影 / 状态信号灯  -->
+      <!--  5. Background and shadow / status lights  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="背景与阴影" />
@@ -221,7 +221,7 @@
         </StackPanel>
       </Border>
 
-      <!--  6. 功能设置按钮场景  -->
+      <!--  6. Feature settings button examples  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="场景 · 工具栏" />
@@ -273,7 +273,7 @@
         </StackPanel>
       </Border>
 
-      <!--  7. 交互状态  -->
+      <!--  7. Interaction states  -->
       <Border Classes="card">
         <StackPanel Spacing="10">
           <TextBlock Classes="textSectionTitle" Text="交互状态" />

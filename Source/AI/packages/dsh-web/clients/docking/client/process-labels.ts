@@ -1,7 +1,7 @@
 /**
  * The two labels the Tasks page borrows from the main conversation's merged
- * activity display: the LIVE line ("正在运行命令 · npm run build") and the
- * DONE title for a settled range ("已读取文件、执行了命令").
+ * activity display: the LIVE line ("Running command · npm run build") and the
+ * DONE title for a settled range ("Read files, ran commands").
  *
  * Both are ports of the host's own composition
  * (`dsh-client-ui-chat`'s `ProcessGroupHeader` + `step-process.js`
@@ -57,8 +57,8 @@ export function liveActivityLabel(
 
 /**
  * The settled range's title: the top three categories' `done.*` wording joined
- * the way the host joins it (two labels share the "已" prefix; more than three
- * append the "等" suffix). Counts are never printed.
+ * the way the host joins it (two labels share the "Already" prefix; more than three
+ * append the "and more" suffix). Counts are never printed.
  *
  * @param summary - a stage's summary.
  * @param t - host translator (defaults to the `chat` namespace bridge).

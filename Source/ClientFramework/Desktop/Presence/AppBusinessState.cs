@@ -34,7 +34,7 @@ public sealed class AppBusinessState
         var from = _presence;
         var (next, presentation) = Reduce(from, signal, aiChatPreferredAtBoot, _resumePresence);
 
-        // 进入"不在前台"的形态前记录本次运行的形态，用于回到前台时恢复。
+        // Save the current layout for this session before leaving the foreground so it can be restored on return.
         if (next is AppPresence.Minimized or AppPresence.InBackground &&
             from is not (AppPresence.Minimized or AppPresence.InBackground))
             _resumePresence = from;
@@ -49,12 +49,12 @@ public sealed class AppBusinessState
         AppPresence presence, AppSignal signal, bool aiChatPreferredAtBoot, AppPresence resume) =>
         (presence, signal) switch
         {
-            // 启动：宿主带入 AI 面是否可用，可用时立即展开。
+            // Startup: the host specifies whether the AI pane is available. Expand it immediately if available.
             (AppPresence.NotStarted, AppSignal.AppReady) => aiChatPreferredAtBoot
                 ? (AppPresence.AIChatAlongside, AppPresentation.PresentAIChat)
                 : (AppPresence.WorkBenchOnly, AppPresentation.None),
 
-            // 只有工作台。
+            // Workbench only.
             (AppPresence.WorkBenchOnly, AppSignal.ToggleAIChat) =>
                 (AppPresence.AIChatAlongside, AppPresentation.PresentAIChat),
             (AppPresence.WorkBenchOnly, AppSignal.AppDeactivated) =>
@@ -62,7 +62,7 @@ public sealed class AppBusinessState
             (AppPresence.WorkBenchOnly, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
 
-            // 两个面并列。
+            // Both panes side by side.
             (AppPresence.AIChatAlongside, AppSignal.ToggleAIChat) =>
                 (AppPresence.WorkBenchOnly, AppPresentation.ConcealAIChat),
             (AppPresence.AIChatAlongside, AppSignal.CloseAIChat) =>
@@ -72,17 +72,17 @@ public sealed class AppBusinessState
             (AppPresence.AIChatAlongside, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
 
-            // 不在前台：按记忆恢复。
+            // Out of the foreground: restore the saved layout.
             (AppPresence.Minimized, AppSignal.AppActivated) => Resume(resume),
             (AppPresence.Minimized, AppSignal.ActivateApp) => Resume(resume),
             (AppPresence.Minimized, AppSignal.CollapseToBackground) =>
                 (AppPresence.InBackground, AppPresentation.SendToBackground),
             (AppPresence.InBackground, AppSignal.ActivateApp) => Resume(resume),
 
-            // 终态。
+            // Final state.
             (_, AppSignal.ExitApp) => (AppPresence.Exiting, AppPresentation.TearDown),
 
-            // 业务上不可达的组合：静默空转，结构性取代散落各处的防御式判断。
+            // Silently ignore combinations that business rules make unreachable, replacing scattered defensive checks.
             _ => (presence, AppPresentation.None)
         };
 

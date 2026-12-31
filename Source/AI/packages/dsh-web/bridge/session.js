@@ -122,12 +122,14 @@ class Journal {
     } })
   }
 
-  preview(id, text, kind = 'text') {
-    if (!this.live || this.live.id !== id || this.live.kind !== kind) {
+  preview(id, text, kind = 'text', removedIndent = 0) {
+    // A late phase can change the prefix. Restart instead of slicing the
+    // normalized text at an offset measured against the original text.
+    if (!this.live || this.live.id !== id || this.live.kind !== kind || this.live.removedIndent !== removedIndent) {
       if (this.live) {
         this.frame({ type: 'end', index: this.live.index, outcome: { kind: 'superseded' } })
       }
-      this.live = { id, kind, index: 0, length: 0 }
+      this.live = { id, kind, index: 0, length: 0, removedIndent }
       this.frame({ type: 'start', ...this.position, startedAfterSeq: this.cursor })
     }
     const delta = text.slice(this.live.length)
@@ -289,16 +291,17 @@ class Journal {
         this.event('step/end', this.position)
         this.position = null
       } else if (item.role === 'assistant') {
-        // Commentary is prose: remove only an initial Markdown code indent.
-        // Keep the provider transcript, inline spaces and subsequent lines unchanged.
+        // Some streams omit phase. A following tool identifies the preceding
+        // progress message without treating an unlabelled final answer as prose.
         const commentary = item.phase === 'commentary'
+          || (!item.phase && round.items[this.index + 1]?.role === 'tool')
         const text = commentary
           ? item.text.replace(/^((?:[ \t]*(?:\r\n|\r(?!\n)|\n))*)(?: {4}| {0,3}\t)[ \t]*(?=[^ \t\r\n])/u, '$1')
           : item.text
         content[0].text = text
         if (running && (item.status === 'streaming' || (!item.status && this.index === round.items.length - 1))) {
           // Wait for the first non-blank character before committing its prefix to an append-only stream.
-          if (!commentary || /[^ \t\r\n]/u.test(text)) this.preview(id, text)
+          if (/[^ \t\r\n]/u.test(text)) this.preview(id, text, 'text', item.text.length - text.length)
           break
         }
         this.event('assistant/message', { ...this.position, stream: [],

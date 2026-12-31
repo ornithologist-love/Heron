@@ -31,6 +31,7 @@ public sealed class RemoteAutomationEnvironment
     public required Func<string?> ResourceServerUrl { get; init; }
 
     public required Func<string> ResourceDomainDirectory { get; init; }
+    public Func<string, bool> SharesManualLock { get; init; } = static _ => false;
 
     public required Func<TimeSpan?> ResourceQueueTimeout { get; init; }
 

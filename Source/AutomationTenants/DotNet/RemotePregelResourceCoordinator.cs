@@ -75,6 +75,9 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
 
     public static TimeSpan? ConfiguredQueueTimeout() => RemoteAutomationEnvironment.Current.ResourceQueueTimeout();
 
+    public static IDisposable EnterManualDomain() =>
+        PregelResourceScope.Enter(PregelLocalResourceCoordinator.ForManualRun(ResourceDomainDirectory));
+
     /// <summary>All CLI graph entry points participate in an already bound resource domain.</summary>
     public static IDisposable EnterCurrentDomain()
     {
@@ -88,9 +91,10 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
     {
         var message = new PregelResourceMessage { MachineName = Environment.MachineName, Request = request };
         IReadOnlyList<PregelResourceWaitState>? lastWaiting = null;
+        PregelResourceContext? granted = null;
         try
         {
-            while (true)
+            while (granted == null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
@@ -98,8 +102,8 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
                     var response = await SendAsync("acquire", message, cancellationToken).ConfigureAwait(false);
                     if (response.State == "granted" && response.Context != null)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        return new RemoteLease(this, request, response.Context);
+                        granted = response.Context;
+                        break;
                     }
                     ThrowIfFailed(response);
                     var currentWaiting = response.Waiting ?? [];
@@ -116,10 +120,17 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
                 }
                 await Task.Delay(750, cancellationToken).ConfigureAwait(false);
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            var localRules = request.Rules.Where(rule => RemoteAutomationEnvironment.Current.SharesManualLock(rule.Key)).ToArray();
+            // Server contexts cannot be used as parents in a process-local coordinator.
+            var local = localRules.Length == 0 ? null :
+                await PregelLocalResourceCoordinator.ForExternalGrant(ResourceDomainDirectory).AcquireAsync(
+                    request with { Rules = localRules, ParentContext = null }, waiting, cancellationToken).ConfigureAwait(false);
+            return new RemoteLease(this, request, granted, local);
         }
-        catch (Exception error) when (error is not PregelException)
+        catch (Exception error) when (granted != null || error is not PregelException)
         {
-            await ReleaseDurablyAsync(request, null,
+            await ReleaseDurablyAsync(request, granted,
                 confirmWithdrawal: error is OperationCanceledException).ConfigureAwait(false);
             throw;
         }
@@ -255,12 +266,16 @@ public sealed class RemotePregelResourceCoordinator(string serverUrl, string? te
 
     private sealed record ResourceMode(string Server);
     private sealed class RemoteLease(RemotePregelResourceCoordinator owner, PregelResourceRequest request,
-        PregelResourceContext context) : IPregelResourceLease
+        PregelResourceContext context, IPregelResourceLease? local) : IPregelResourceLease
     {
         private int _released;
         public PregelResourceContext Context => context;
-        public ValueTask DisposeAsync() => Interlocked.Exchange(ref _released, 1) == 0
-            ? owner.ReleaseDurablyAsync(request, context) : ValueTask.CompletedTask;
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            try { if (local != null) await local.DisposeAsync().ConfigureAwait(false); }
+            finally { await owner.ReleaseDurablyAsync(request, context).ConfigureAwait(false); }
+        }
     }
 }
 

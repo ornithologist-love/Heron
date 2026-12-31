@@ -344,7 +344,7 @@ test(protocol + ' native Handoff stops the old turn and resumes the receiving th
   }
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 for (const provider of ['codex', 'agy', 'cursor']) test(provider + ' lists and preserves native skill or command in orchestrated turns', { timeout: 30000 }, async t => {
   const codex = provider === 'codex'
   const { call, chat, until } = await launch(t, codex ? 'codex' : 'acp', managerPeer, provider)
@@ -395,7 +395,7 @@ test('a native manager can delegate to a registered API model without reusing it
   assert.deepEqual(reply.execution, { id: target, provider: 'orchard', model: 'orchard-api' })
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 test('Codex scopes child approvals, acknowledges concurrent steering and resumes the exact thread for cancellation', {
   timeout: 30000
 }, async t => {
@@ -560,7 +560,7 @@ async function promptSteeringPeer() {
   }
 }
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 test('native ACP follow-ups hand over the reply ID without completing the parent turn or duplicating queued input', {
   timeout: 30000
 }, async t => {
@@ -592,7 +592,7 @@ test('native ACP follow-ups hand over the reply ID without completing the parent
   assert.equal(rounds[1].items.at(-1).text, 'high:gold')
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 test('ACP negotiates a model on new and load, processes steering during approval and suppresses replay', {
   timeout: 30000
 }, async t => {
@@ -735,7 +735,7 @@ async function agyFanoutPermissionPeer() {
   }
 }
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 for (const provider of ['agy', 'cursor']) test(provider + ' read-only Fanout workers can list workspace files without inheriting shell or edit authority', {
   timeout: 30000
 }, async t => {
@@ -786,7 +786,7 @@ async function orchestrationContextPeer() {
   }
 }
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 for (const protocol of ['codex', 'acp']) test(protocol + ' injects orchestration instructions once per session and refreshes after solo switch', {
   timeout: 30000
 }, async t => {

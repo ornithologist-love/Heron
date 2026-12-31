@@ -1,28 +1,28 @@
 <!--
-  Heron 颜色 Token。亮色采用暖玉，暗色采用 Gallery「暖灰暗色」确认的暖灰底与绿色强调。
+  Heron color Tokens. The light theme uses Warm Jade. The dark theme uses the warm gray background and green accents approved in Gallery's Warm Gray Dark theme.
 
-  三层结构：
-    1. 原始色阶  *Color      只定义有哪些颜色，不表达用途；页面禁止直接引用。
-    2. 语义 Token *Brush      背景 / 文字 / 边框 / 操作 / 状态 / 导航；页面只引用这一层。
-    3. 组件 Token            ButtonPrimaryBrush 等既有名称（HeronTheme.axaml），迁移时改为指向语义层。
+  Three layers:
+    1. Base colors     *Color      Define available colors without assigning roles. Pages must never reference them directly.
+    2. Semantic Tokens *Brush      Background / text / border / action / status / navigation. Pages reference only this layer.
+    3. Component Tokens            Existing names such as ButtonPrimaryBrush (HeronTheme.axaml). Point them to the semantic layer during migration.
 
-  颜色职责：
-    Jade     亮色品牌区域；暗色导航使用中性暖灰
-    Neutral  正文、辅助文字、内容背景、边框、分隔线（文字阶饱和度 < 6%，保持灰黑）
-    玉绿     主操作、链接、焦点；Light 深玉绿 / Dark 翠绿，选中底色保持中性
-    Success / Warning / Danger / Info  有明确业务含义的状态反馈
+  Color roles:
+    Jade     Brand areas in the light theme. Dark navigation uses neutral warm gray.
+    Neutral  Body text, secondary text, content backgrounds, borders, and dividers (text saturation < 6% to keep it gray or black).
+    Jade green  Primary actions, links, and focus. Light uses deep jade green / Dark uses emerald green. Selection backgrounds stay neutral.
+    Success / Warning / Danger / Info  Status feedback with a specific business meaning.
 
-  HeronTheme 与 Semi 组件通过语义资源统一取色；Blue 色阶只用于信息状态。
+  HeronTheme and Semi components use the same semantic color resources. The Blue scale is only for informational states.
 
-  主题变体：Light = 暖玉（原全部取值，逐字节保持不变）；Dark = 墨玉（暖灰底、局部绿色强调，
-  色板来源为本文件配套任务设计，Dark 分支内的语义/组件层通过 StaticResource/DynamicResource
-  引用 Dark 分支的色阶键，随 RequestedThemeVariant 自动切换）。
+  Theme variants: Light = Warm Jade (all original values preserved byte for byte). Dark = Ink Jade (warm gray background with green accents,
+  based on the design for the task associated with this file). The semantic and component layers in the Dark branch use StaticResource/DynamicResource
+  to reference color keys in the Dark branch and switch automatically with RequestedThemeVariant.
 -->
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <ResourceDictionary.ThemeDictionaries>
 
-    <!-- ===== Light 暖玉（原取值原样保留） ===== -->
+    <!-- ===== Light Warm Jade (original values preserved) ===== -->
     <ResourceDictionary x:Key="Light">
   <Thickness x:Key="CardFrameThickness">1</Thickness>
   <Thickness x:Key="QuietContainerFrameThickness">1</Thickness>
@@ -44,9 +44,9 @@
   <FontWeight x:Key="ButtonEmphasisLargeFontWeight">SemiBold</FontWeight>
   <x:Boolean x:Key="ButtonEffectsVisible">True</x:Boolean>
   <BoxShadows x:Key="IconButtonIntroGlowShadow">0 0 8 1 #551769E0</BoxShadows>
-  <!-- ===== 1. 原始色阶 ===== -->
+  <!-- ===== 1. Base colors ===== -->
 
-  <!-- Jade 玉色：Jade600 由 #668760 压暗至 #5D7B57，白底对比 4.73 -->
+  <!-- Jade: Jade600 darkened from #668760 to #5D7B57 for a contrast ratio of 4.73 on white -->
   <Color x:Key="Jade50Color">#F8FAF4</Color>
   <Color x:Key="Jade100Color">#F1F6E7</Color>
   <Color x:Key="Jade200Color">#E2EBD5</Color>
@@ -58,13 +58,13 @@
   <Color x:Key="Jade800Color">#335039</Color>
   <Color x:Key="Jade900Color">#22382B</Color>
 
-  <!-- Sage 灰玉：Jade 的低饱和版本（饱和度约减半），只用于侧栏大面积底色，避免“泛绿”。 -->
+  <!-- Sage: A muted version of Jade (about half the saturation), used only for large sidebar backgrounds to avoid a green tint. -->
   <Color x:Key="Sage100Color">#F2F4EE</Color>
   <Color x:Key="Sage200Color">#E6EAE1</Color>
   <Color x:Key="Sage300Color">#D9E2D0</Color>
   <Color x:Key="Sage400Color">#C7D2BD</Color>
 
-  <!-- Neutral 中性：浅阶带极轻暖绿，深阶近纯灰 -->
+  <!-- Neutral: Lighter shades have a faint warm green tint. Darker shades are nearly pure gray. -->
   <Color x:Key="Neutral0Color">#FFFFFF</Color>
   <Color x:Key="Neutral50Color">#F8F9F6</Color>
   <Color x:Key="Neutral100Color">#F1F3EE</Color>
@@ -77,7 +77,7 @@
   <Color x:Key="Neutral800Color">#2A2E2A</Color>
   <Color x:Key="Neutral900Color">#181B19</Color>
 
-  <!-- Blue 操作 / 信息（沿用现值） -->
+  <!-- Blue actions / information (current values retained) -->
   <Color x:Key="Blue50Color">#EFF6FF</Color>
   <Color x:Key="Blue100Color">#DBEAFE</Color>
   <Color x:Key="Blue200Color">#BFDBFE</Color>
@@ -86,30 +86,30 @@
   <Color x:Key="Blue700Color">#145BC1</Color>
   <Color x:Key="Blue800Color">#104A9F</Color>
 
-  <!-- Emerald 成功：偏蓝翠绿，与玉色拉开色相 -->
+  <!-- Emerald success: A bluish emerald green to distinguish it from Jade -->
   <Color x:Key="Emerald50Color">#ECFDF5</Color>
   <Color x:Key="Emerald200Color">#A7F3D0</Color>
   <Color x:Key="Emerald600Color">#059669</Color>
   <Color x:Key="Emerald700Color">#047857</Color>
 
-  <!-- Amber 警告 -->
+  <!-- Amber warning -->
   <Color x:Key="Amber50Color">#FFFBEB</Color>
   <Color x:Key="Amber200Color">#FDE68A</Color>
   <Color x:Key="Amber500Color">#F59E0B</Color>
   <Color x:Key="Amber700Color">#B45309</Color>
 
-  <!-- Red 危险 -->
+  <!-- Red danger -->
   <Color x:Key="Red50Color">#FEF2F2</Color>
   <Color x:Key="Red100Color">#FEE2E2</Color>
   <Color x:Key="Red200Color">#FECACA</Color>
   <Color x:Key="Red600Color">#DC2626</Color>
   <Color x:Key="Red700Color">#B91C1C</Color>
 
-  <!-- ===== 2. 语义 Token ===== -->
+  <!-- ===== 2. Semantic Tokens ===== -->
 
-  <!-- 背景 -->
+  <!-- Backgrounds -->
   <SolidColorBrush x:Key="BgAppBrush" Color="{StaticResource Sage100Color}" />
-  <!-- 内容区比卡片深一档，白卡片才能浮起来；Neutral50 太接近白，会让页面发“素”。 -->
+  <!-- The content area is one shade darker than the cards so white cards stand out. Neutral50 is too close to white and makes the page look flat. -->
   <SolidColorBrush x:Key="BgContentBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="BgSurfaceBrush" Color="{StaticResource Neutral0Color}" />
   <SolidColorBrush x:Key="BgSurfaceSubtleBrush" Color="{StaticResource Neutral50Color}" />
@@ -117,10 +117,10 @@
   <SolidColorBrush x:Key="BgPressedBrush" Color="{StaticResource Neutral200Color}" />
   <SolidColorBrush x:Key="BgDisabledBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="BgSelectedBrush">#EAF2ED</SolidColorBrush>
-  <!-- 分段切换的选中块：必须比 BgContent 轨道明显亮一档，浅色用白、深色用抬升灰。 -->
+  <!-- Selected segment: Must be visibly lighter than the BgContent track. Use white in the light theme and a lighter gray in the dark theme. -->
   <SolidColorBrush x:Key="SegmentSelectedBgBrush" Color="{StaticResource Neutral0Color}" />
 
-  <!-- 文字（Fg 前缀，避免覆盖 HeronTheme 现有 Text* 名称） -->
+  <!-- Text (Fg prefix avoids overriding existing Text* names in HeronTheme) -->
   <SolidColorBrush x:Key="FgPrimaryBrush" Color="{StaticResource Neutral900Color}" />
   <SolidColorBrush x:Key="FgDefaultBrush" Color="{StaticResource Neutral700Color}" />
   <SolidColorBrush x:Key="FgSecondaryBrush" Color="{StaticResource Neutral600Color}" />
@@ -132,21 +132,21 @@
 
   <SolidColorBrush x:Key="DividerBrush">#EEF2F6</SolidColorBrush>
 
-  <!-- 边框 -->
+  <!-- Borders -->
   <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="BorderDefaultBrush" Color="{StaticResource Neutral200Color}" />
   <SolidColorBrush x:Key="BorderStrongBrush" Color="{StaticResource Neutral300Color}" />
   <SolidColorBrush x:Key="BorderFocusBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="BorderSelectedBrush">#518B72</SolidColorBrush>
 
-  <!-- 操作（蓝） -->
+  <!-- Actions (blue) -->
   <SolidColorBrush x:Key="AccentBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="AccentHoverBrush">#22664F</SolidColorBrush>
   <SolidColorBrush x:Key="AccentPressedBrush">#1C5542</SolidColorBrush>
   <SolidColorBrush x:Key="AccentSubtleBrush">#EAF2ED</SolidColorBrush>
   <SolidColorBrush x:Key="AccentSubtleHoverBrush">#DBEADF</SolidColorBrush>
 
-  <!-- 品牌 / 导航：大面积用 Sage 灰玉降饱和；选中比悬停再深一档，并配 Jade 深色文字与竖条做锚点。 -->
+  <!-- Brand / navigation: Use muted Sage for large areas. Selection is one shade darker than hover, with dark Jade text and a vertical bar to mark it. -->
   <SolidColorBrush x:Key="NavBgBrush" Color="{StaticResource Sage100Color}" />
   <SolidColorBrush x:Key="NavHoverBgBrush" Color="{StaticResource Sage200Color}" />
   <SolidColorBrush x:Key="NavSelectedBgBrush" Color="{StaticResource Sage300Color}" />
@@ -157,7 +157,7 @@
   <SolidColorBrush x:Key="NavSelectedIconBrush" Color="{StaticResource Jade700Color}" />
   <SolidColorBrush x:Key="BrandDividerBrush" Color="{StaticResource Jade300Color}" />
 
-  <!-- 状态：Fg 文字 / Icon 图形 / Bg 浅底 / Border 描边 / Solid 实心徽标底 -->
+  <!-- Status: Fg text / Icon graphics / Bg light background / Border outline / Solid filled badge background -->
   <SolidColorBrush x:Key="SuccessFgBrush" Color="{StaticResource Emerald700Color}" />
   <SolidColorBrush x:Key="SuccessIconBrush" Color="{StaticResource Emerald600Color}" />
   <SolidColorBrush x:Key="SuccessBgBrush" Color="{StaticResource Emerald50Color}" />
@@ -188,9 +188,9 @@
   <SolidColorBrush x:Key="NeutralStatusBgBrush" Color="{StaticResource Neutral100Color}" />
   <SolidColorBrush x:Key="NeutralStatusBorderBrush" Color="{StaticResource Neutral200Color}" />
 
-  <!-- ===== 3. 组件 Token（自 HeronTheme.axaml Styles.Resources 迁入，键名不变） ===== -->
+  <!-- ===== 3. Component Tokens (moved from HeronTheme.axaml Styles.Resources with key names unchanged) ===== -->
 
-  <!-- 文字 -->
+  <!-- Text -->
   <SolidColorBrush x:Key="TextPrimaryBrush">#172033</SolidColorBrush>
   <SolidColorBrush x:Key="TextDefaultBrush">#334155</SolidColorBrush>
   <SolidColorBrush x:Key="TextSecondaryBrush">#64748B</SolidColorBrush>
@@ -209,8 +209,8 @@
   <SolidColorBrush x:Key="TextWarningBrush">#B45309</SolidColorBrush>
   <SolidColorBrush x:Key="TextDangerBrush">#DC2626</SolidColorBrush>
 
-  <!-- 标签页：编辑器式直角标签，靠填充区分三态，选中态另加顶部高亮线（TabSelectedRailBrush）。
-       亮色下填充比窗口底亮一档 = 靠近；暗色同样以更亮表达更近。 -->
+  <!-- Tabs: Editor-style tabs with square corners. Fill colors distinguish the three states. Selected tabs also have a top highlight (TabSelectedRailBrush).
+       In the light theme, a fill one shade lighter than the window background looks closer. The dark theme uses the same effect. -->
   <SolidColorBrush x:Key="TabHoverBgBrush">#E3E7E0</SolidColorBrush>
   <SolidColorBrush x:Key="TabPressedBgBrush">#CDD2C9</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBgBrush">#FFFFFF</SolidColorBrush>
@@ -218,7 +218,7 @@
   <StaticResource x:Key="TabSelectedRailBrush" ResourceKey="AccentBrush" />
   <SolidColorBrush x:Key="TabDetailFgBrush">#737A72</SolidColorBrush>
 
-  <!-- 按钮 -->
+  <!-- Buttons -->
   <SolidColorBrush x:Key="ButtonPrimaryBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonPrimaryHoverBrush">#22664F</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonPrimaryPressedBrush">#1C5542</SolidColorBrush>
@@ -244,13 +244,13 @@
   <SolidColorBrush x:Key="ContentSplitterBrush" Color="{DynamicResource Neutral200Color}" />
   <SolidColorBrush x:Key="ContentSplitterHoverBrush" Color="{DynamicResource Blue100Color}" />
 
-  <!-- 标题栏明暗切换 Switch（轨道 + 滑块，两种主色 token × 明暗 = 4 键） -->
+  <!-- Title bar light/dark Switch (track + thumb, two primary color tokens × light/dark = 4 keys) -->
   <SolidColorBrush x:Key="ThemeSwitchOnBrush" Color="{StaticResource Jade600Color}" />
   <SolidColorBrush x:Key="ThemeSwitchOnKnobBrush" Color="{StaticResource Jade50Color}" />
   <SolidColorBrush x:Key="ThemeSwitchOffBrush" Color="{StaticResource Jade300Color}" />
   <SolidColorBrush x:Key="ThemeSwitchOffKnobBrush" Color="{StaticResource Jade600Color}" />
 
-  <!-- 组件级内联色值键（HeronTheme 样式改引这些键） -->
+  <!-- Keys for inline component colors (HeronTheme styles now reference these keys) -->
   <SolidColorBrush x:Key="CardBgBrush">#FFFFFF</SolidColorBrush>
   <SolidColorBrush x:Key="FieldLabelFgBrush">#475569</SolidColorBrush>
   <SolidColorBrush x:Key="DropAreaBgBrush">#F2F7EC</SolidColorBrush>
@@ -258,7 +258,7 @@
   <SolidColorBrush x:Key="LogFilterCheckedBgBrush">#EAF2ED</SolidColorBrush>
   <SolidColorBrush x:Key="LogFilterCheckedFgBrush">#28745B</SolidColorBrush>
   <SolidColorBrush x:Key="ComboBoxEmptyBgBrush">#FAFBFC</SolidColorBrush>
-  <!-- 页面输入框/子面板底色（Light 与原页面硬编码 #F8FAFC/#FAFBFD 一致，Dark 为墨玉取值） -->
+  <!-- Page input and subpanel backgrounds (Light matches the original hardcoded #F8FAFC/#FAFBFD, Dark uses Ink Jade values) -->
   <SolidColorBrush x:Key="InputBgBrush">#F8FAFC</SolidColorBrush>
   <SolidColorBrush x:Key="SubPanelBgBrush">#FAFBFD</SolidColorBrush>
   <SolidColorBrush x:Key="CalloutBgBrush">#F4F8FC</SolidColorBrush>
@@ -273,7 +273,7 @@
   <StaticResource x:Key="ButtonDefaultPressedBorderBrush" ResourceKey="BorderStrongBrush" />
   <StaticResource x:Key="ButtonDefaultDisabledBorderBrush" ResourceKey="BorderDefaultBrush" />
 
-  <!-- 输入区底色固定，悬停与焦点通过边框反馈。TextBox 模板状态由 HeronTheme 保留控件自定义底色。 -->
+  <!-- The input background stays fixed. Borders indicate hover and focus. HeronTheme preserves the control's custom background across TextBox template states. -->
   <StaticResource x:Key="TextBoxDefaultBackground" ResourceKey="InputBgBrush" />
   <StaticResource x:Key="TextBoxDefaultBorderBrush" ResourceKey="BorderDefaultBrush" />
   <StaticResource x:Key="TextBoxPointeroverBorderBrush" ResourceKey="BorderStrongBrush" />
@@ -284,7 +284,7 @@
   <StaticResource x:Key="ComboBoxSelectorBorderBrush" ResourceKey="BorderDefaultBrush" />
   <StaticResource x:Key="ComboBoxSelectorPointeroverBorderBrush" ResourceKey="BorderStrongBrush" />
 
-  <!-- Semi 交互资源适配：模板按组件键取色，不能只改上游 SemiColorPrimary。 -->
+  <!-- Semi interaction resources: templates read colors by component key, so changing SemiColorPrimary alone is not enough. -->
   <StaticResource x:Key="TextBoxFocusBorderBrush" ResourceKey="AccentBrush" />
   <StaticResource x:Key="TextBoxBorderedPointeroverBorderBrush" ResourceKey="AccentHoverBrush" />
   <StaticResource x:Key="RadioButtonUncheckIconPointeroverBorderBrush" ResourceKey="AccentHoverBrush" />
@@ -337,7 +337,7 @@
   <StaticResource x:Key="TextBoxSelectionForeground" ResourceKey="FgOnAccentBrush" />
     </ResourceDictionary>
 
-    <!-- ===== Dark 墨玉：Gallery 确认的暖灰层次，绿色仅用于操作与焦点 ===== -->
+    <!-- ===== Dark Ink Jade: warm gray shades confirmed in Gallery, with green only for actions and focus ===== -->
     <ResourceDictionary x:Key="Dark">
   <Thickness x:Key="CardFrameThickness">1</Thickness>
   <Thickness x:Key="QuietContainerFrameThickness">0</Thickness>
@@ -360,15 +360,15 @@
   <x:Boolean x:Key="ButtonEffectsVisible">False</x:Boolean>
   <BoxShadows x:Key="IconButtonIntroGlowShadow">0 0 8 1 #551769E0</BoxShadows>
 
-  <!-- Semi 默认按钮也遵循无描边、无阴影的平面样式。 -->
+  <!-- Default Semi buttons also use a flat style with no borders or shadows. -->
   <Thickness x:Key="ButtonBorderThickness">0</Thickness>
   <SolidColorBrush x:Key="ButtonDefaultBorderBrush">Transparent</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonDefaultPointeroverBorderBrush">Transparent</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonDefaultPressedBorderBrush">Transparent</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonDefaultDisabledBorderBrush">Transparent</SolidColorBrush>
-  <!-- ===== 1. 原始色阶：中性暖灰与品牌色 ===== -->
+  <!-- ===== 1. Base color scales: neutral warm grays and brand colors ===== -->
 
-  <!-- Jade 玉色：深色反转，600-800 变亮作为品牌强调，900 最亮用于深底文字 -->
+  <!-- Jade: inverted for dark mode. 600-800 are lighter for brand accents, and 900 is the lightest for text on dark backgrounds. -->
   <Color x:Key="Jade50Color">#1D231C</Color>
   <Color x:Key="Jade100Color">#20261F</Color>
   <Color x:Key="Jade200Color">#232B21</Color>
@@ -380,13 +380,13 @@
   <Color x:Key="Jade800Color">#8FBE7F</Color>
   <Color x:Key="Jade900Color">#A9CF9B</Color>
 
-  <!-- Sage 灰玉：侧栏大面积底色（暗） -->
+  <!-- Sage gray-green: dark background for large sidebar areas -->
   <Color x:Key="Sage100Color">#252524</Color>
   <Color x:Key="Sage200Color">#2C2C2A</Color>
   <Color x:Key="Sage300Color">#40403D</Color>
   <Color x:Key="Sage400Color">#4A4A46</Color>
 
-  <!-- Neutral 中性：深底浅字反转 -->
+  <!-- Neutral: inverted for light text on dark backgrounds -->
   <Color x:Key="Neutral0Color">#2C2C2A</Color>
   <Color x:Key="Neutral50Color">#252524</Color>
   <Color x:Key="Neutral100Color">#242423</Color>
@@ -399,7 +399,7 @@
   <Color x:Key="Neutral800Color">#D8D8D4</Color>
   <Color x:Key="Neutral900Color">#EEEEEC</Color>
 
-  <!-- Blue 操作 / 信息 -->
+  <!-- Blue actions / information -->
   <Color x:Key="Blue50Color">#16202E</Color>
   <Color x:Key="Blue100Color">#1B2735</Color>
   <Color x:Key="Blue200Color">#274467</Color>
@@ -408,30 +408,30 @@
   <Color x:Key="Blue700Color">#66A2F0</Color>
   <Color x:Key="Blue800Color">#3E7BD6</Color>
 
-  <!-- Emerald 成功 -->
+  <!-- Emerald success -->
   <Color x:Key="Emerald50Color">#12271E</Color>
   <Color x:Key="Emerald200Color">#1F4D38</Color>
   <Color x:Key="Emerald600Color">#34D399</Color>
   <Color x:Key="Emerald700Color">#4ADE80</Color>
 
-  <!-- Amber 警告 -->
+  <!-- Amber warning -->
   <Color x:Key="Amber50Color">#2B2110</Color>
   <Color x:Key="Amber200Color">#57431A</Color>
   <Color x:Key="Amber500Color">#F59E0B</Color>
   <Color x:Key="Amber700Color">#FBBF24</Color>
 
-  <!-- Red 危险 -->
+  <!-- Red danger -->
   <Color x:Key="Red50Color">#2C1517</Color>
   <Color x:Key="Red100Color">#3A1A1D</Color>
   <Color x:Key="Red200Color">#5C2B2F</Color>
   <Color x:Key="Red600Color">#F87171</Color>
   <Color x:Key="Red700Color">#F87171</Color>
 
-  <!-- ===== 2. 语义 Token ===== -->
+  <!-- ===== 2. Semantic Token ===== -->
 
-  <!-- 背景 -->
+  <!-- Backgrounds -->
   <SolidColorBrush x:Key="BgAppBrush">#252524</SolidColorBrush>
-  <!-- 内容区比卡片深一档，卡片才能浮起来 -->
+  <!-- The content area is one shade darker than the cards so they stand out. -->
   <SolidColorBrush x:Key="BgContentBrush">#242423</SolidColorBrush>
   <SolidColorBrush x:Key="BgSurfaceBrush">#2C2C2A</SolidColorBrush>
   <SolidColorBrush x:Key="BgSurfaceSubtleBrush">#252524</SolidColorBrush>
@@ -439,10 +439,10 @@
   <SolidColorBrush x:Key="BgPressedBrush">#464642</SolidColorBrush>
   <SolidColorBrush x:Key="BgDisabledBrush">#353533</SolidColorBrush>
   <SolidColorBrush x:Key="BgSelectedBrush">#40403D</SolidColorBrush>
-  <!-- 分段切换的选中块：必须比 BgContent 轨道明显亮一档，浅色用白、深色用抬升灰。 -->
+  <!-- The selected segment must be noticeably lighter than the BgContent track. Use white in light mode and a lighter gray in dark mode. -->
   <SolidColorBrush x:Key="SegmentSelectedBgBrush">#40403D</SolidColorBrush>
 
-  <!-- 暖灰底上的文字层级；辅助文字与选中底保持至少 4.5:1。 -->
+  <!-- Text hierarchy on warm gray backgrounds. Keep secondary text contrast against the selected background at 4.5:1 or higher. -->
   <SolidColorBrush x:Key="FgPrimaryBrush">#EEEEEC</SolidColorBrush>
   <SolidColorBrush x:Key="FgDefaultBrush">#D8D8D4</SolidColorBrush>
   <SolidColorBrush x:Key="FgSecondaryBrush">#B8B8B2</SolidColorBrush>
@@ -454,21 +454,21 @@
 
   <SolidColorBrush x:Key="DividerBrush">#373734</SolidColorBrush>
 
-  <!-- 边框 -->
+  <!-- Borders -->
   <SolidColorBrush x:Key="BorderSubtleBrush">#2D2D2A</SolidColorBrush>
   <SolidColorBrush x:Key="BorderDefaultBrush">#3B3B38</SolidColorBrush>
   <SolidColorBrush x:Key="BorderStrongBrush">#75756F</SolidColorBrush>
   <SolidColorBrush x:Key="BorderFocusBrush">#07C160</SolidColorBrush>
   <SolidColorBrush x:Key="BorderSelectedBrush">#07C160</SolidColorBrush>
 
-  <!-- 小面积强调保留 #07C160；实心按钮使用更深的绿底、灰白常规字重。 -->
+  <!-- Keep #07C160 for small accents. Solid buttons use a darker green background with regular-weight off-white text. -->
   <SolidColorBrush x:Key="AccentBrush">#07C160</SolidColorBrush>
   <SolidColorBrush x:Key="AccentHoverBrush">#0DB064</SolidColorBrush>
   <SolidColorBrush x:Key="AccentPressedBrush">#0CA660</SolidColorBrush>
   <SolidColorBrush x:Key="AccentSubtleBrush">#40403D</SolidColorBrush>
   <SolidColorBrush x:Key="AccentSubtleHoverBrush">#464642</SolidColorBrush>
 
-  <!-- 品牌 / 导航 -->
+  <!-- Brand / navigation -->
   <SolidColorBrush x:Key="NavBgBrush">#252524</SolidColorBrush>
   <SolidColorBrush x:Key="NavHoverBgBrush">#2C2C2A</SolidColorBrush>
   <SolidColorBrush x:Key="NavSelectedBgBrush">#40403D</SolidColorBrush>
@@ -479,7 +479,7 @@
   <SolidColorBrush x:Key="NavSelectedIconBrush">#EEEEEC</SolidColorBrush>
   <SolidColorBrush x:Key="BrandDividerBrush">#41413D</SolidColorBrush>
 
-  <!-- 状态 -->
+  <!-- States -->
   <SolidColorBrush x:Key="SuccessFgBrush" Color="{StaticResource Emerald700Color}" />
   <SolidColorBrush x:Key="SuccessIconBrush" Color="{StaticResource Emerald600Color}" />
   <SolidColorBrush x:Key="SuccessBgBrush" Color="{StaticResource Emerald50Color}" />
@@ -510,9 +510,9 @@
   <SolidColorBrush x:Key="NeutralStatusBgBrush">#30302E</SolidColorBrush>
   <SolidColorBrush x:Key="NeutralStatusBorderBrush">#373734</SolidColorBrush>
 
-  <!-- ===== 3. 组件 Token（与 Light 分支同名键，墨玉取值） ===== -->
+  <!-- ===== 3. Component Token (same keys as the Light branch, with Ink Jade values) ===== -->
 
-  <!-- 文字 -->
+  <!-- Text -->
   <SolidColorBrush x:Key="TextPrimaryBrush">#EEEEEC</SolidColorBrush>
   <SolidColorBrush x:Key="TextDefaultBrush">#D8D8D4</SolidColorBrush>
   <SolidColorBrush x:Key="TextSecondaryBrush">#B8B8B2</SolidColorBrush>
@@ -531,8 +531,8 @@
   <SolidColorBrush x:Key="TextWarningBrush">#FBBF24</SolidColorBrush>
   <SolidColorBrush x:Key="TextDangerBrush">#F87171</SolidColorBrush>
 
-  <!-- 标签页：暗色靠「更亮 = 更近」表达凸起；悬停落在窗口底与选中之间，三态必须互不相同。
-       选中态顶部高亮线复用强调色，与亮色保持一致。 -->
+  <!-- Tabs: in dark mode, lighter shades look closer. The hover shade falls between the window background and the selected shade. All three states must be distinct.
+       The top highlight line on the selected tab uses the same accent color as in light mode. -->
   <SolidColorBrush x:Key="TabHoverBgBrush">#2C2C2A</SolidColorBrush>
   <SolidColorBrush x:Key="TabPressedBgBrush">#333330</SolidColorBrush>
   <SolidColorBrush x:Key="TabSelectedBgBrush">#40403D</SolidColorBrush>
@@ -540,7 +540,7 @@
   <StaticResource x:Key="TabSelectedRailBrush" ResourceKey="AccentBrush" />
   <SolidColorBrush x:Key="TabDetailFgBrush">#8E8E88</SolidColorBrush>
 
-  <!-- 按钮 -->
+  <!-- Buttons -->
   <SolidColorBrush x:Key="ButtonPrimaryBrush">#198F4F</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonPrimaryHoverBrush">#168046</SolidColorBrush>
   <SolidColorBrush x:Key="ButtonPrimaryPressedBrush">#14763F</SolidColorBrush>
@@ -566,13 +566,13 @@
   <SolidColorBrush x:Key="ContentSplitterBrush">#41413D</SolidColorBrush>
   <SolidColorBrush x:Key="ContentSplitterHoverBrush">#40403D</SolidColorBrush>
 
-  <!-- 标题栏明暗切换 Switch（墨玉取值：轨道暗主色，滑块提亮） -->
+  <!-- Title bar light/dark Switch (Ink Jade values: dark primary color for the track, lighter thumb) -->
   <SolidColorBrush x:Key="ThemeSwitchOnBrush">#07C160</SolidColorBrush>
   <SolidColorBrush x:Key="ThemeSwitchOnKnobBrush">#FFFFFF</SolidColorBrush>
   <SolidColorBrush x:Key="ThemeSwitchOffBrush">#40403D</SolidColorBrush>
   <SolidColorBrush x:Key="ThemeSwitchOffKnobBrush">#B8B8B2</SolidColorBrush>
 
-  <!-- 组件级内联色值键（墨玉取值） -->
+  <!-- Component-level inline color keys (Ink Jade values) -->
   <SolidColorBrush x:Key="CardBgBrush">#2A2A28</SolidColorBrush>
   <SolidColorBrush x:Key="FieldLabelFgBrush">#B8B8B2</SolidColorBrush>
   <SolidColorBrush x:Key="DropAreaBgBrush">#252524</SolidColorBrush>
@@ -588,7 +588,7 @@
   <StaticResource x:Key="ButtonDefaultBackground" ResourceKey="ButtonNeutralBrush" />
   <StaticResource x:Key="ButtonDefaultPointeroverBackground" ResourceKey="ButtonNeutralHoverBrush" />
   <StaticResource x:Key="ButtonDefaultPressedBackground" ResourceKey="ButtonNeutralPressedBrush" />
-  <!-- 输入区底色固定，悬停与焦点通过边框反馈。TextBox 模板状态由 HeronTheme 保留控件自定义底色。 -->
+  <!-- The input background stays fixed. Borders indicate hover and focus. HeronTheme preserves the control's custom background across TextBox template states. -->
   <StaticResource x:Key="TextBoxDefaultBackground" ResourceKey="InputBgBrush" />
   <StaticResource x:Key="TextBoxDefaultBorderBrush" ResourceKey="BorderStrongBrush" />
   <StaticResource x:Key="TextBoxPointeroverBorderBrush" ResourceKey="BorderStrongBrush" />
@@ -599,7 +599,7 @@
   <StaticResource x:Key="ComboBoxSelectorBorderBrush" ResourceKey="BorderStrongBrush" />
   <StaticResource x:Key="ComboBoxSelectorPointeroverBorderBrush" ResourceKey="BorderStrongBrush" />
 
-  <!-- Semi 交互资源适配：模板按组件键取色，不能只改上游 SemiColorPrimary。 -->
+  <!-- Semi interaction resources: templates read colors by component key, so changing SemiColorPrimary alone is not enough. -->
   <StaticResource x:Key="TextBoxFocusBorderBrush" ResourceKey="AccentBrush" />
   <StaticResource x:Key="TextBoxBorderedPointeroverBorderBrush" ResourceKey="AccentHoverBrush" />
   <StaticResource x:Key="RadioButtonUncheckIconPointeroverBorderBrush" ResourceKey="AccentHoverBrush" />

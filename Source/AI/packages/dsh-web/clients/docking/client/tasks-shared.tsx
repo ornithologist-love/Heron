@@ -61,7 +61,7 @@ export function stateLabel(state: TasksNodeState): string {
  * read (the card's bottom bar and the node detail popover).
  *
  * - a RUNNING node shows the host's own live wording for its newest range
- *   ("正在读取文件 · main.ts"), which is what the main conversation shows for
+ *   ("Reading file · main.ts"), which is what the main conversation shows for
  *   the same work;
  * - a settled one shows the same summary in its completed form (the host's
  *   `done.*` phrasing) — running wording on a finished node would claim it is
@@ -107,14 +107,14 @@ export function taskStatusKey(status: TaskStatusFacts['status']): CopyKey {
  * every task that is not queued — which makes `!ready` the wrong test for
  * "blocked": a claimed task (in_progress) and a finished one both report
  * `ready: false`, and reading the flag alone labelled a task that is actively
- * being worked on as 阻塞 (reproduced on the real board: claiming a task made
- * its Tag flip from 待办 to 阻塞).
+ * being worked on as Blocked (reproduced on the real board: claiming a task made
+ * its Tag flip from To do to Blocked).
  */
 export function taskBlocked(task: TaskStatusFacts): boolean {
   return task.status === 'pending' && !task.ready
 }
 
-/** The status word of a task row: its own status, or 阻塞 when held up. */
+/** The status word of a task row: its own status, or Blocked when held up. */
 export function taskStatusLabel(task: TaskStatusFacts): string {
   return t(taskBlocked(task) ? 'teamTaskBlocked' : taskStatusKey(task.status))
 }
@@ -176,8 +176,8 @@ export function modeLabel(mode: TasksAgentNode['mode']): string | undefined {
 
 /**
  * The mono meta line of an agent card — at most two short tokens:
- * - the topology root: 主代理 · 状态
- * - any other agent: 模式 · 状态 (a teammate without a catalog mode falls back
+ * - the topology root: Main agent · Status
+ * - any other agent: Mode · Status (a teammate without a catalog mode falls back
  *   to its team role, the one durable identity the roster still carries — the
  *   `agentTeam` projection has no model field to print, see team-projection.ts)
  */
@@ -192,14 +192,14 @@ export function agentMeta(node: TasksAgentNode): string {
 
 /**
  * The identity CHIP of an agent card: the word that rides BESIDE the kind badge
- * (一次性 / 可持续), or the one team state the badge cannot express (准备中 /
- * 出错).
+ * (One-shot / Persistent), or the one team state the badge cannot express (Preparing /
+ * Error).
  *
  * It is a chip and not a line of its own because the mode is the same word on
  * every card of its kind: as a mono meta line it cost a 16px row to repeat
- * itself, and the reader's report was exactly "模型一次性的子代理一直显示一次性".
- * A plain teammate answers undefined — the badge already reads 成员 — and the
- * root answers undefined too (its badge reads 主代理).
+ * itself, and the reader's report was exactly "One-shot model subagents always show One-shot".
+ * A plain teammate answers undefined — the badge already reads Member — and the
+ * root answers undefined too (its badge reads Main agent).
  *
  * The state stays out of it: the card's bottom bar carries it (its dot, and its
  * word whenever no activity line takes that place), and the accessible name
@@ -294,7 +294,7 @@ export function TaskLine(props: {
  * A running node with neither reads as thinking.
  *
  * The glyph follows the summary's own CATEGORY (the host's `ProcessActivity`),
- * so "正在读取文件" is prefixed by the read family and "正在运行命令" by the
+ * so "Reading file" is prefixed by the read family and "Running command" by the
  * command one — one fixed glyph made every row claim to be a shell command.
  */
 export function LiveLine(props: { live: SidebarChildLiveView | undefined }): ReactNode {
@@ -339,10 +339,10 @@ export function foldPreviews(previews: readonly string[], count: number): string
 }
 
 /**
- * The fold aggregate's failures, as its own line: `出错 N`, or undefined when
+ * The fold aggregate's failures, as its own line: `Errors N`, or undefined when
  * the group has none. The `done` row's bottom bar prints exactly this and
  * nothing else, because the badge above it already carries the count
- * (`✓ N 已完成`) — the same number twice on a 190px card was one of them
+ * (`✓ N completed`) — the same number twice on a 190px card was one of them
  * saying it again.
  */
 export function foldErrorTally(node: TasksFoldNode): string | undefined {
@@ -353,10 +353,10 @@ export function foldErrorTally(node: TasksFoldNode): string | undefined {
  * The fold aggregate's full tally (its accessible name and tooltip).
  *
  * The two groups read differently on purpose. The `done` row counts its
- * finished members and calls out failures beside them (`✓ 4 已完成 · 出错 1`
- * — a row of nothing but failures is `出错 N`), because "✓ N 已完成" alone
+ * finished members and calls out failures beside them (`✓ 4 completed · Errors 1`
+ * — a row of nothing but failures is `Errors N`), because "✓ N completed" alone
  * would quietly include them. The `idle` row says what the members are doing
- * now: nothing (`N 待命`), which is why they were swept away.
+ * now: nothing (`N idle`), which is why they were swept away.
  *
  * The VISIBLE surfaces split this differently: the graph card's badge carries
  * the count and its bar carries {@link foldErrorTally}, so the tally's count

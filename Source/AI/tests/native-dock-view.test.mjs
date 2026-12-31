@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { isHostedDesktop, isNativeDock, isTabView, isSessionView } from '../packages/dsh-web/bridge/view-mode.js'

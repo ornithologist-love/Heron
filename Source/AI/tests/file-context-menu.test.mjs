@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/ARCHITECTURE.md#工作区文件菜单
+// Anchor: Docs/architecture/ARCHITECTURE.md#workspace-file-menu
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'

@@ -42,17 +42,17 @@ covers: [packages/dsh-web/clients/**, packages/dsh-web/bridge/**, Runtime/Plugin
 
 模型目录提供可选模型，宿主控制凭据和传输。只有随包 `product.json` 能为渠道配置登录、身份文件、请求头和目标服务。远程目录不具备这些权限。目录来源、解析顺序和模型网关见[模型目录与执行接入](../guides/provider-catalog.md)。
 
-### 本机 Agent
+### Local Agent
 
-[本机进程](../../Runtime/ACP/)由目标机安装、登录和更新，[AG-UI](../../Runtime/AGUI/)连接宿主登记的 HTTP 服务。模型选择、协议和续接限制见[宿主契约](HOST-INTEGRATION.md#web-调用本机-agent)。
+[本机进程](../../Runtime/ACP/)由目标机安装、登录和更新，[AG-UI](../../Runtime/AGUI/)连接宿主登记的 HTTP 服务。模型选择、协议和续接限制见[宿主契约](HOST-INTEGRATION.md#web-calling-local-agent)。
 
-### 技能与工具
+### Skills and Tools
 
 MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互和[获准的远程交互](HOST-INTEGRATION.md#远程交互权限)还可读取目标机用户的 `.agents/skills`、`.claude/skills`、`.codex/skills`。按名称去重，个人版本优先，源文件保持不变。
 
 连接器技能页、MAF 的 `/skills` 和模型共用目录。选择技能只替换草稿中的命令标记。只读技能工具可自动批准，写入和 Shell 仍受会话授权限制。Web Agent 的 `tool_search` 见[工作区工具与发现](ARCHITECTURE.md#工作区工具与发现)。
 
-### 插件声明连接器
+### Plugin Connector Declaration
 
 随包标准 Agent Plugin 在 `plugin.json` 的 `extensions["io.heron-ai"]` 下声明展示信息。下例将已存在的服务归入同一张卡片。
 
@@ -77,7 +77,7 @@ MAF 从 `--skills-dir` 和已启用包的 `skills/` 读取技能。本机交互�
 
 `servers` 的键引用本包或其他随包内容提供的服务。C# 先读取全部随包服务，再解析卡片引用。卡片仅展示实际存在的成员。其余成员按包名或包标题归组。图标限 `./assets/` 下的 PNG 或 SVG，最大 256 KiB。服务端点来自 MCP 配置。属于本包的服务可在对应元数据中声明 `authType`、`scopes` 和 `enabled`。
 
-### 托管 MCP Connector
+### Hosted MCP Connector
 
 Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大小写，重名时依次优先采用**宿主配置、已启用的自定义服务、已启用包的服务**。插件之间重复声明服务名会被拒绝。合并后按协议、主机与端口过滤宿主保留地址，回环主机按同一主机处理。
 
@@ -91,7 +91,7 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 
 标准包用 `plugin.json`、可选的 `mcp.json`、`skills/` 和 `assets/` 交付。构建将随包清单改名为 `agent-plugin.json`，避免被桌面宿主识别成 .NET 插件。个人安装保留 `plugin.json`。个人包只能贡献允许的声明式内容，不能注入浏览器模块、启动本机命令或指定凭据来源。
 
-### 导入 Agent Plugin
+### Import Agent Plugin
 
 `--agent-plugin install <目录或 ZIP>` 在本机校验并安装标准包。ZIP 最大 16 MiB，内容最多 64 MiB、2,048 个路径。拒绝链接、越界或冲突路径、私密文件名和不支持的清单字段。个人包的 MCP 服务只允许无凭据的 `type` 和 `url`，传输及地址限制与自定义服务一致。
 
@@ -99,7 +99,7 @@ Web 展示目录和实际回合共用 `WebSettings.Servers`。服务名忽略大
 
 源码工具 `node tools/agent-plugins/cli.mjs` 可离线发现 Claude Code、Codex、Antigravity 来源，预览并将选中的服务或技能转换到新目录。转换 stdio 声明需要显式允许。转换结果仍须通过目标宿主的准入检查。
 
-### 导出 Agent Plugin
+### Export Agent Plugin
 
 运行时 `--agent-plugin export <id> --output <新文件.zip>` 或 `--agent-plugin export --directory <目录> --output <新文件.zip>` 输出标准 ZIP。导出只读标准包内容，不读取宿主合并后的 MCP 配置或凭据库。接收者在目标环境完成授权。
 

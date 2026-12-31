@@ -14,7 +14,7 @@ internal static class Docking
         string? Worktree, string? Language, string? Branch, string? Cursor, bool Staged, string? Rev, string? Hash, int? Count, int Skip, int StartLine, int EndLine,
         Dictionary<string, JsonElement>? Patch, long? ExpectedRevision)
     {
-        public string FilePath => Path is { Length: > 0 and <= 4096 } ? Path : throw new ArgumentException("路径无效。");
+        public string FilePath => Path is { Length: > 0 and <= 4096 } ? Path : throw new ArgumentException(WebText.InvalidPath);
     }
 
     public static void Register(RouteGroupBuilder app, CancellationToken stopping, WebSettings settings, Func<string, WebChat> openChat,
@@ -42,14 +42,14 @@ internal static class Docking
                 {
                     if (input.ExpectedRevision is { } revision && revision != saved.Revision)
                         throw new InvalidOperationException("settings-conflict");
-                    if (input.Patch == null) throw new ArgumentException("缺少侧边卡片设置。");
+                    if (input.Patch == null) throw new ArgumentException(WebText.MissingCardSettings);
                     foreach (var (key, value) in input.Patch)
                     {
-                        if (key is "__proto__" or "prototype" or "constructor") throw new ArgumentException("设置名无效。");
+                        if (key is "__proto__" or "prototype" or "constructor") throw new ArgumentException(WebText.InvalidSetting);
                         saved.Value[key] = value;
                     }
                     if (JsonSerializer.SerializeToUtf8Bytes(saved.Value).Length > 1024 * 1024)
-                        throw new ArgumentException("侧边卡片设置过大。");
+                        throw new ArgumentException(WebText.CardSettingsLimit);
                     saved = saved with { Revision = checked(saved.Revision + 1) };
                     TurnStore.Write(preferences, saved);
                 }
@@ -66,7 +66,7 @@ internal static class Docking
                 if (method == "git.models") return DockingGit.CommitModels(models(), null, false);
                 if (method == "git.commit-model") return CommitRoute(null).Describe();
             }
-            var chat = openChat(input.SessionId ?? throw new ArgumentException("请选择会话。"));
+            var chat = openChat(input.SessionId ?? throw new ArgumentException(WebText.SelectChat));
             ChatDocument doc;
             lock (chat.Sync)
             {
@@ -105,7 +105,7 @@ internal static class Docking
                             if (doc.Deleted || doc.Archived || !ReferenceEquals(doc, chat.Document) ||
                                 !workspaces.List().Any(w => w.Path == root))
                                 throw new UnauthorizedAccessException();
-                        return route.Model ?? throw new InvalidOperationException("请在 Git 卡片设置中选择可用的提交模型。");
+                        return route.Model ?? throw new InvalidOperationException(WebText.SelectCommitModel);
                     }
                     return await DockingGit.SuggestMessage(root, input, SelectModel, token);
                 }
@@ -159,7 +159,7 @@ internal static class Docking
             catch (FileNotFoundException) when (method == "fs.stat") { return new { kind = "missing" }; }
             catch (DirectoryNotFoundException) when (method == "fs.stat") { return new { kind = "missing" }; }
             catch (FileNotFoundException) when (method == "fs.write") { throw new InvalidOperationException("fs-conflict"); }
-            catch (IOException) { throw new InvalidOperationException("工作区文件不存在、正在使用或无法访问。"); }
+            catch (IOException) { throw new InvalidOperationException(WebText.WorkspaceFileMissing); }
         });
     }
 }

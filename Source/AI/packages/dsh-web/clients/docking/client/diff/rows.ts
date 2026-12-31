@@ -127,7 +127,7 @@ export function diffLines(oldText: string, newText: string): DiffRow[] {
 /** One rendered hunk: change rows plus the surrounding context window. */
 export interface HunkSegment { readonly kind: 'hunk'; readonly rows: readonly DiffRow[] }
 
-/** One collapsed run of unchanged rows (the "… n 行" fold). */
+/** One collapsed run of unchanged rows (the "… n rows" fold). */
 export interface FoldSegment {
   readonly kind: 'fold'
   /** The rows this fold hides, when the producer knows them (session diffs
@@ -341,7 +341,7 @@ const pathEncoder = new TextEncoder()
 const pathDecoder = new TextDecoder()
 
 /**
- * Undo git's C-quoting of a path (`"a/\346\226\207.md"` → `a/中文.md`).
+ * Undo git's C-quoting of a path (`"a/\346\226\207.md"` → `a/\u6587.md`).
  * git quotes a path holding a byte outside ASCII, a control character, a
  * quote or a backslash; `-c core.quotePath=false` (see `runGit`) already
  * removes the non-ASCII half for our own commands, so this is the remaining

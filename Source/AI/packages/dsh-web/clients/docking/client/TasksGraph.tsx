@@ -172,7 +172,7 @@ export function ViewModeToggle(props: {
  * EXPAND (chevron down), and while they are open it offers to FOLD (chevron
  * up, the same collapse direction the cards' own bar buttons wear). The old
  * single checklist glyph read identically in both states, which is what the
- * reader reported as "折叠按钮和展开一样".
+ * reader reported as "The collapse and expand buttons look the same".
  */
 export function FoldToggleButton(props: { folded: boolean; onToggleFold(): void }): ReactNode {
   const { folded, onToggleFold } = props
@@ -204,7 +204,7 @@ export function TasksGraph(props: TasksGraphProps): ReactNode {
    * translates the movers in UNSCALED units, while this layer carries the
    * fit's `transform: scale(k)`. Inside that layer the leaving card's pinned
    * box cannot even be expressed (its position jumps) and every mover travels
-   * k× its true distance — reproduced live as "折叠展开的动效都特别怪".
+   * k× its true distance — reproduced live as "The collapse and expand animations both look really odd".
    * Cards therefore arrive with the CSS entrance in tasks-graph.module.css
    * (mount-only, no geometry math) and leave instantly; the edges they hang
    * from are not animated either, so nothing disagrees with them.
@@ -846,7 +846,7 @@ function renderWorkflowNode(
  *
  * The count is printed ONCE: the badge above names it, so the bar carries the
  * ACTION instead (a bare chevron in an otherwise empty strip read as a broken
- * card), plus the one fact the badge cannot say — a stray failure ("出错 N"
+ * card), plus the one fact the badge cannot say — a stray failure ("N failed"
  * would otherwise hide inside the ✓). The full tally stays the card's
  * accessible name and tooltip, which a screen reader reads instead of the
  * badge's inner text.

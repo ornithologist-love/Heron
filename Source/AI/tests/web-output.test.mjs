@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/dsh-customization.md#源码与构建
+// Anchor: Docs/architecture/dsh-customization.md#source-and-build
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'

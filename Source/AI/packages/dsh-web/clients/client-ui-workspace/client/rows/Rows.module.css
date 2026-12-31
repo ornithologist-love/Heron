@@ -301,7 +301,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* Sized for the longest relative label ("57分钟"), so a minute-level row and a
+/* Sized for the longest relative label ("57 minutes"), so a minute-level row and a
    day-level row below it end on the same right edge. */
 .time {
   flex: none;

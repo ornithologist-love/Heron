@@ -4,11 +4,11 @@
  *
  * The section is DECLARATIVE — it renders the enable/disable inventory from
  * the sidebar service's registries instead of hardcoding rows:
- *  - 常规: new conversations open the panel by default (a toggle row), the
+ *  - General: new conversations open the panel by default (a toggle row), the
  *    default panel width as a percent of the window (number input row), and
  *    the open-path interception toggle — the DSH settings-row recipe
  *    (title/desc left + control right, hairline separators).
- *  - 侧边栏内容: one SMALL CARD per REGISTERED tab type (built-ins and
+ *  - Sidebar content: one SMALL CARD per REGISTERED tab type (built-ins and
  *    external plugins alike), laid out in a responsive grid that wraps
  *    several cards per row — icon chip + title + type id, clicked to toggle
  *    the switch persisted in `prefs.tabsEnabled[id]`. Programmatic-only
@@ -16,7 +16,7 @@
  *    `dsh-remote:file`) are NOT listed: they have no + menu row and no
  *    native guide entry, so a switch could only break their opens without
  *    hiding anything (#1009).
- *  - 文件预览: one SMALL CARD per REGISTERED file viewer — icon chip + title
+ *  - File preview: one SMALL CARD per REGISTERED file viewer — icon chip + title
  *    + the extensions it covers, clicked to toggle `prefs.viewersEnabled[id]`.
  *
  * Every group lives in a container card (the DSH PluginCard recipe: l2
@@ -635,7 +635,7 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
   // Which feature's secondary settings popup is open (null = closed).
   const [settingsFor, setSettingsFor] = useState<TabDescriptor | FileViewerDescriptor | null>(null)
   // Whether the "add plugin" modal (a dashed card at the end of the
-  // 侧边栏内容 / 文件预览 grids) is open, and for which extension point
+  // Sidebar content / File preview grids) is open, and for which extension point
   // (null = closed).
   const [addPluginsOpen, setAddPluginsOpen] = useState<PluginKind | null>(null)
   const optimisticRef = useRef(prefs)
@@ -858,7 +858,7 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
     <div className={css.section}>
       <p className={css.intro}>{t('settingsIntro')}</p>
 
-      {/* 常规: the DSH settings-row recipe — title/desc left, control right. */}
+      {/* General: the DSH settings-row recipe — title/desc left, control right. */}
       <div className={css.group}>
         <div className={css.groupHeading}>{t('settingsGeneralTitle')}</div>
         <div className={css.row}>
@@ -874,9 +874,9 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
         </div>
       </div>
 
-      {/* 自定义 CSS: the user-space escape hatch. The retired "位置兼容模式"
+      {/* Custom CSS: the user-space escape hatch. The retired "Position compatibility mode"
           scheme dropdown (auto / web / shell presets / custom) lived on the
-          常规 row and its gear popup held this textarea next to a strip-px
+          General row and its gear popup held this textarea next to a strip-px
           number row; the whole strip mechanism was removed, so the textarea
           is the only thing that row ever really owned and it now has its own
           group. Applied whenever non-empty (last in the cascade). */}
@@ -891,7 +891,7 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
         />
       </div>
 
-      {/* 手机: the narrow-viewport adaptations. Both switches only ever change
+      {/* Mobile: the narrow-viewport adaptations. Both switches only ever change
           what happens on a NARROW viewport (the plugin's own 768px bracket),
           so a desktop reader's behaviour is untouched whatever they pick —
           and neither one rewrites the wide-viewport switches above. */}
@@ -921,7 +921,7 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
         </div>
       </div>
 
-      {/* 侧边栏内容: one small card per registered tab type in a responsive
+      {/* Sidebar content: one small card per registered tab type in a responsive
           grid; features declaring `settings.toggles` open their settings in
           the popup (gear corner button) instead of nested inline rows. */}
       <div className={css.group}>
@@ -965,7 +965,7 @@ export function SideCardSection({ store, service }: SideCardSectionProps) {
         </div>
       </div>
 
-      {/* 文件预览: one small card per registered file viewer. */}
+      {/* File preview: one small card per registered file viewer. */}
       <div className={css.group}>
         <div className={css.groupHeading}>
           <span>{t('settingsViewersTitle')}</span>

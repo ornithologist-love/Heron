@@ -5,8 +5,8 @@
  * or, when there is no activity to show, the state word — plus the fold
  * chevron once the node has settled).
  *
- * The state word YIELDS to the activity line: "运行中 · 正在读取文件" and
- * "已完成 · 已读取文件" both printed the state twice inside one 22px strip,
+ * The state word YIELDS to the activity line: "Running · Reading files" and
+ * "Completed · Read files" both printed the state twice inside one 22px strip,
  * and the dot beside them already carries it. `idle` and `error` keep their
  * word — neither "waiting for a turn" nor "failed" is implied by any activity
  * wording, so dropping them would hide the one thing that bar has to say.
@@ -39,15 +39,15 @@ export type CardFoldKind = 'done' | 'idle'
 
 /**
  * The kind badge's word: the SAME vocabulary the rest of the page uses (the
- * header already calls the root "主代理"), so no sixth word is invented for it.
+ * header already calls the root "Main agent"), so no sixth word is invented for it.
  *
  * The two aggregates say different things, because they hold different work:
- * `done` keeps "✓ N 已完成" (finished and failed rows alike) while `idle`
+ * `done` keeps "✓ N completed" (finished and failed rows alike) while `idle`
  * counts its waiting members. One mixed row could only have hedged
- * ("✓ 2 已完成 · 3 待命"), which is exactly what splitting them removed.
+ * ("✓ 2 completed · 3 on standby"), which is exactly what splitting them removed.
  *
  * The badge is where an aggregate's COUNT lives, so it interpolates the real
- * number: the idle branch used to print the literal copy 'N 个待命', which
+ * number: the idle branch used to print the literal copy 'N on standby', which
  * read as an unfilled placeholder on every idle aggregate.
  * @param kind - card kind.
  * @param count - folded member count (the fold aggregate's badge only).
@@ -98,7 +98,7 @@ export function CardTop(props: {
   phase?: { index: number; title?: string }
   /**
    * The identity CHIP beside the kind badge — the node's own mode word
-   * (一次性 / 可持续) or the one team state the badge cannot express. It shares
+   * (One-time / Ongoing) or the one team state the badge cannot express. It shares
    * the badge row on purpose: as a mono line of its own it repeated the same
    * word on every card and spent a 16px row saying it.
    */

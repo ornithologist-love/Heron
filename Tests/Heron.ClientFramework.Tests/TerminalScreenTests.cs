@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Heron.ClientFramework.Tests;
 
-[Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期")]
+[Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle")]
 public sealed class TerminalScreenTests
 {
     [Fact]

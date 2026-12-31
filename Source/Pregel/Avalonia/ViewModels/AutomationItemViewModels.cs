@@ -40,7 +40,7 @@ public sealed partial class AutomationTaskItemViewModel(string id, bool isDraft 
     [ObservableProperty] private AutomationTaskAvailability _availability;
     [ObservableProperty] private double? _progress;
 
-    // ===== 列表卡片（样式见 Heron.ClientControls/Themes/AutomationTaskCard.axaml） =====
+    // ===== List cards (see Heron.ClientControls/Themes/AutomationTaskCard.axaml for styles) =====
     [ObservableProperty] private string _cardStatus = "";
     [ObservableProperty] private string _cardTime = "";
     [ObservableProperty] private AutomationCardTone _cardTone = AutomationCardTone.Idle;
@@ -878,7 +878,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
 
     internal void RefreshTheme()
     {
-        // PlanPreview 每次读取都会创建节点；通知绑定重取，才能更新屏幕上的预览实例。
+        // PlanPreview creates nodes on every read. Notify the binding to read it again so the onscreen preview updates.
         OnPropertyChanged(nameof(PlanPreview));
         foreach (var violation in Violations) violation.RefreshTheme();
     }
@@ -917,7 +917,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
     internal bool TrySave()
     {
         if (_ifError.Length > 0) { Error = _ifError; return false; }
-        // 只物化真正的存储默认值；「全局设置」的值不写进任务，留空即沿用全局。
+        // Only store actual storage defaults. Leave global settings out of the task. Blank values inherit global settings.
         foreach (var field in Fields.Where(f => f.IsVisible && !f.Field.IsReadOnly && string.IsNullOrWhiteSpace(f.Value) && f.Field.EmptyValue != null))
             field.Value = field.Field.EmptyValue!;
         var task = BuildDraft();
@@ -966,7 +966,7 @@ public sealed partial class AutomationEditorViewModel : ObservableObject
         ManualEnabled = ManualEnabled,
         NotifyOnSuccess = NotifyOnSuccess,
         AllowParallel = AllowParallel,
-        // 留空的参数不保存：读取时回落到全局设置与输入默认值，否则空串会挡住全局值。
+        // Skip blank parameters when saving so reads fall back to global settings and input defaults. An empty string would block the global value.
         Parameters = Fields.Where(f => !f.Field.IsReadOnly && !string.IsNullOrWhiteSpace(f.Value))
             .ToDictionary(f => f.Key, f => f.Value)
     };
@@ -1121,7 +1121,7 @@ public sealed partial class AutomationFieldViewModel : ObservableObject
     public AutomationFieldViewModel(AutomationField field, string value, Action changed)
     {
         Field = field;
-        // 任务参数优先；留空时才用「全局设置」的值，该值只作占位，不写回任务。
+        // Task parameters take priority. Use global settings only as placeholders for blank values and never write them back to the task.
         if (field.IsReadOnly) value = field.DefaultValue;
         _value = field.Kind == DisplayFieldKind.Folder && string.IsNullOrWhiteSpace(value)
             ? field.DefaultValue : value;
@@ -1249,7 +1249,7 @@ public sealed partial class AutomationFieldViewModel : ObservableObject
 
     internal void RefreshGlobalValue()
     {
-        // 全局值只作留空时的回退：不覆盖任务已填的值，也不把它们变成「使用全局值」。
+        // Global values only fill in blanks. Don't overwrite existing task values or switch them to "Use global value".
         OnPropertyChanged(nameof(Placeholder));
         OnPropertyChanged(nameof(Hint));
     }
@@ -1290,7 +1290,7 @@ internal static class AutomationPalette
         return firstLine.Length > 120 ? firstLine[..120] + "…" : firstLine;
     }
 
-    // 暗色下状态文字与节点轮廓分开取色，避免文字过暗或整个节点描边过亮。
+    // In dark mode, choose separate colors for status text and node outlines so the text isn't too dark or the entire outline too bright.
     public static IBrush Success => new SolidColorBrush(Color.Parse(IsDark ? "#4ADE80" : "#15803D"));
     public static IBrush Danger => new SolidColorBrush(Color.Parse(IsDark ? "#F87171" : "#DC2626"));
     public static IBrush Primary => new SolidColorBrush(Color.Parse(IsDark ? "#82B4F5" : "#1769E0"));
@@ -1301,10 +1301,10 @@ internal static class AutomationPalette
     public static IBrush PrimaryOutline => IsDark ? new SolidColorBrush(Color.Parse("#507DB0")) : Primary;
     public static IBrush WarningOutline => IsDark ? new SolidColorBrush(Color.Parse("#A88744")) : Warning;
 
-    // ThemeService 在广播前更新 Current，避免控件主题变化时读到应用尚未更新的旧值。
+    // ThemeService updates Current before broadcasting so controls never read the old app theme when their theme changes.
     private static bool IsDark => ThemeService.Current == "dark";
 
-    // 页面在实际主题变化时刷新绑定，已结束的运行和节点也会重新取色。
+    // The page refreshes bindings when the actual theme changes, so completed runs and nodes also get updated colors.
     public static IBrush Warning => new SolidColorBrush(Color.Parse(IsDark ? "#FBBF24" : "#B45309"));
     public static IBrush Muted => new SolidColorBrush(Color.Parse(IsDark ? "#92928C" : "#94A3B8"));
     public static IBrush SuccessSoft => new SolidColorBrush(Color.Parse(IsDark ? "#12271E" : "#ECFDF3"));

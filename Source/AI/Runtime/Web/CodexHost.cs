@@ -62,7 +62,7 @@ internal static class CodexHost
     }
 
     private static string RequireCodex() =>
-        LocalAgents.FindCodex() ?? throw new InvalidOperationException("未检测到本机 Codex CLI。");
+        LocalAgents.FindCodex() ?? throw new InvalidOperationException(WebText.CodexMissing);
 
     private static async Task<JsonElement> CallOnceAsync(string method, object parameters, CancellationToken token)
     {
@@ -74,7 +74,7 @@ internal static class CodexHost
         };
         start.ArgumentList.Add("app-server");
         start.ArgumentList.Add("--stdio");
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Codex CLI。");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException(WebText.CodexStartFailed);
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -121,7 +121,7 @@ internal static class CodexHost
             };
             start.ArgumentList.Add("app-server");
             start.ArgumentList.Add("--stdio");
-            var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Codex CLI。");
+            var process = Process.Start(start) ?? throw new InvalidOperationException(WebText.CodexStartFailed);
             _loginProc = process;
             _loginFailure = null;
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -198,7 +198,7 @@ internal static class CodexHost
         while (true)
         {
             var line = await process.StandardOutput.ReadLineAsync(token);
-            if (line == null) throw new InvalidOperationException("Codex CLI 提前退出。");
+            if (line == null) throw new InvalidOperationException(WebText.CodexExited);
             try
             {
                 using var doc = JsonDocument.Parse(line);

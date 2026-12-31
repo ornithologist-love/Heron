@@ -70,7 +70,7 @@ public sealed class AutomationRunRecorder : IPregelRunObserver
 
     public void OnEvent(PregelRunEvent value)
     {
-        // Evidence first: the file log must be complete even when a UI subscriber misbehaves.
+        // Write file evidence first so UI subscriber failures cannot drop logs.
         try { _files.OnEvent(value); }
         catch (Exception ex) { Serilog.Log.Warning(ex, "[Automation] evidence write failed"); }
 
@@ -502,7 +502,7 @@ public sealed class AutomationRunRecorder : IPregelRunObserver
         return _record;
     }
 
-    /// <summary>Progress and log lines are live-only and limited to ~4 updates per second.</summary>
+    /// <summary>Throttles live progress/log notifications to ~4/sec.</summary>
     private AutomationRunRecord? Throttled()
     {
         // Always keep the live snapshot current, even when notifications are coalesced.

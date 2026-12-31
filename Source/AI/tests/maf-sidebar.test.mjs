@@ -58,7 +58,7 @@ test('native new session delegates once to workspace navigation without preselec
   assert.equal(window.heronAIPresentation, undefined)
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle
 test('desktop presentation checks the visible transcript in every split pane', async t => {
   const messages = []
   const transcript = (id, { hidden = false, painted = true, x = 0 } = {}) => ({
@@ -216,14 +216,14 @@ test('desktop workspace projection follows Web selection, visibility and pin ord
   assert.equal(desktopCatalog({ ...input, presentation: { external: { hideLocalWorkspaces: true }, items: [] } }).catalog.hidden, true)
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md#原生模型回合
+// Anchor: Docs/architecture/ARCHITECTURE.md#native-model-turn
 test('commentary does not render initial indentation as code in previews or history', async () => {
   const { installSessions, parseGfm, parseGfmWithMath } = await sidebarModule(`
     export { installSessions } from '../../../bridge/session.js'
     export { parseGfm, parseGfmWithMath } from '../../../shell-src/ui-primitives/markdown/parse.ts'
   `, 'node')
   const chat = { id: 'example', model: 'sample' }
-  const item = { role: 'assistant', phase: 'commentary', status: 'streaming', text: '\r\n    ' }
+  const item = { role: 'assistant', status: 'streaming', text: '\r\n    ' }
   const round = { id: 'one', status: 'running', items: [{ role: 'user', text: 'example' }, item] }
   let send
   const host = {
@@ -235,12 +235,16 @@ test('commentary does not render initial indentation as code in previews or hist
   const follow = () => host.remote.session.follow({ address: { sessionId: chat.id } }, AbortSignal.timeout(3000)).getReader()
   const reader = follow()
   await reader.read()
+  item.phase = 'commentary'
   item.text += '正 在 检查'
   send()
   assert.equal((await reader.read()).value.frame.type, 'start')
   const { frame } = (await reader.read()).value
   assert.equal(frame.chunk.text, '\r\n正 在 检查')
   assert.equal(parseGfm(frame.chunk.text).children[0].type, 'paragraph')
+  item.text += '  继续'
+  send()
+  assert.equal((await reader.read()).value.frame.chunk.text, '  继续')
   await reader.cancel()
 
   item.status = 'completed'
@@ -255,12 +259,41 @@ test('commentary does not render initial indentation as code in previews or hist
     .map(r => r.event.data.message.content[0].text)
   const [paragraph, fence] = parseGfmWithMath(progress).children
   assert.equal(paragraph.type, 'paragraph')
-  assert.equal(paragraph.children[0].value, '正 在 检查')
+  assert.equal(paragraph.children[0].value, '正 在 检查  继续')
   assert.equal(fence.type, 'code')
   assert.equal(fence.value, '    keep indentation')
   assert.equal(item.text.startsWith('\r\n    '), true)
   assert.equal(reasoning, indented)
   assert.equal(answer, indented)
+
+  // Chat completion streams can omit phase even after the tool arrives.
+  delete item.phase
+  item.text = ' '.repeat(14) + 'Checking files.\n\n    sample()'
+  round.items.splice(2, 0, { role: 'tool', id: 'lookup', text: 'lookup', status: 'completed' })
+  delete round.items.at(-1).phase
+  const unlabelled = follow()
+  const snapshot = (await unlabelled.read()).value
+  await unlabelled.cancel()
+  const texts = snapshot.records.filter(r => r.event.type === 'assistant/message')
+    .map(r => r.event.data.message.content[0].text)
+  assert.deepEqual(texts, ['Checking files.\n\n    sample()', indented, indented])
+  assert.deepEqual(parseGfmWithMath(texts[0]).children.map(n => n.type), ['paragraph', 'code'])
+
+  round.status = 'running'
+  round.items.splice(2)
+  item.status = 'streaming'
+  item.text = '    sample()'
+  const late = follow()
+  await late.read()
+  assert.equal((await late.read()).value.frame.type, 'start')
+  assert.equal((await late.read()).value.frame.chunk.text, item.text)
+  item.phase = 'commentary'
+  item.text += ' finished'
+  send()
+  assert.equal((await late.read()).value.frame.outcome.kind, 'superseded')
+  assert.equal((await late.read()).value.frame.type, 'start')
+  assert.equal((await late.read()).value.frame.chunk.text, 'sample() finished')
+  await late.cancel()
 })
 
 // Anchor: Docs/architecture/ARCHITECTURE.md
@@ -373,7 +406,7 @@ test('live and replayed manual compaction settle the same native command node', 
   assert.ok(records.every(({ event }) => compactionDefinition.match(event) === null))
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 test('native web activity replays with API search semantics and its own clock', async () => {
   const { installSessions, toolDefinition, webCardModel } = await sidebarModule(`
     export { installSessions } from '../../../bridge/session.js'
@@ -441,7 +474,7 @@ test('sidebar forks the latest prefix and chat forks only at a recorded turn end
   assert.equal(refreshes, 2)
 })
 
-// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+// Anchor: Docs/architecture/dsh-customization.md#in-repo-components
 test('workbench rename uses the tab Session and checks access again before opening the dialog', async () => {
   const { createSessionTabRename, SESSION_TAB_TYPE, createSnapshotStore } = await sidebarModule(`
     export { createSessionTabRename, SESSION_TAB_TYPE } from '../../docking/client/session-tab-rename.ts'
@@ -464,7 +497,7 @@ test('workbench rename uses the tab Session and checks access again before openi
   assert.deepEqual(requests, [[tab.id, summary.title]])
 })
 
-// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+// Anchor: Docs/architecture/dsh-customization.md#in-repo-components
 test('workbench session tabs show the runtime mode the session projection publishes', async t => {
   const { sessionRuntimeMode, runtimeModeOf, RuntimeModeChip, createElement, renderToStaticMarkup } = await sidebarModule(`
     export { sessionRuntimeMode, runtimeModeOf } from '../../docking/client/runtime-mode.ts'
@@ -496,7 +529,7 @@ test('workbench session tabs show the runtime mode the session projection publis
   assert.equal(renderToStaticMarkup(createElement(RuntimeModeChip, { mode: undefined })), '')
 })
 
-// Anchor: Docs/architecture/dsh-customization.md#仓内组件
+// Anchor: Docs/architecture/dsh-customization.md#in-repo-components
 test('terminal builtin registers as a multi-instance content tab for center left/right docking', async t => {
   globalThis.window = Object.assign(new EventTarget(), {
     innerWidth: 1400, innerHeight: 900,

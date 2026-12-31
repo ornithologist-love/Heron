@@ -105,7 +105,7 @@ export interface TasksWorkflowNode {
 /**
  * Which kind of state one fold aggregate holds. The two are SEPARATE rows:
  * mixing them meant the aggregate had to explain itself with a tally and its
- * badge had to hedge ("✓ N 已完成 · N 待命"), and a reader who wanted to sweep
+ * badge had to hedge ("✓ N completed · N idle"), and a reader who wanted to sweep
  * the waiting teammates away had to take the finished work with them.
  */
 export type TasksFoldKind = 'done' | 'idle'
@@ -122,9 +122,9 @@ export interface TasksFoldNode {
   count: number
   /** How many of {@link count} are done (the badge's own count). */
   doneCount: number
-  /** How many are waiting for a turn (待命 idle members, never executing). */
+  /** How many are waiting for a turn (standby idle members, never executing). */
   idleCount: number
-  /** How many ended in a failure (出错); they belong to the `done` group. */
+  /** How many ended in a failure (Error); they belong to the `done` group. */
   errorCount: number
   /** All hidden agent ids, including descendants, in topology order. */
   memberIds: string[]

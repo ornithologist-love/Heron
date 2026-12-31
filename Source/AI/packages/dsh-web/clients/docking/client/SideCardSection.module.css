@@ -4,7 +4,7 @@
  *   l2 hairline, 16px radius, layer-3 fill) with a heading + inventory count
  *   badge (the settings catalogHeading recipe), opening with a one-line
  *   intro (the DSH section heading+intro recipe);
- * - 常规 holds full-width settings rows (the DSH settings-row recipe:
+ * - General holds full-width settings rows (the DSH settings-row recipe:
  *   title/desc left + control right, hairline separators) whose toggles are
  *   custom switches — a real checkbox (native semantics and focus) driving
  *   a styled track/thumb;

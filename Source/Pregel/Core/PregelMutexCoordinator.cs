@@ -8,7 +8,8 @@ internal sealed class PregelMutexCoordinator
     private readonly LinkedList<Request> Queue = new();
 
     public async Task<Lease> AcquireAsync(IReadOnlyList<PregelMutexRule> rules, Lease? parent,
-        Action<IReadOnlyList<WaitState>> waiting, CancellationToken token, string? resourceLockDirectory = null)
+        Action<IReadOnlyList<WaitState>> waiting, CancellationToken token, string? resourceLockDirectory = null,
+        FileLeaseMode mode = FileLeaseMode.Local)
     {
         token.ThrowIfCancellationRequested();
         resourceLockDirectory ??= parent?.ResourceLockDirectory;
@@ -50,7 +51,7 @@ internal sealed class PregelMutexCoordinator
             token.ThrowIfCancellationRequested();
             if (resourceLockDirectory != null)
                 lease.External = await FilePregelResourceLease.AcquireAsync(resourceLockDirectory,
-                    request.Rules, waiting, token).ConfigureAwait(false);
+                    request.Rules, waiting, token, mode).ConfigureAwait(false);
             return lease;
         }
         catch

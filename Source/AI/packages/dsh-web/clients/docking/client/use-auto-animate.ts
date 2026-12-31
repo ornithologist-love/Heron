@@ -12,7 +12,7 @@
  *   `transform: scale(k)`, and the library pins a leaving card with absolute
  *   `left/top` derived from `getBoundingClientRect()` (a box the scaled layer
  *   cannot express) and translates movers in unscaled units (k× the true
- *   distance). Measured live, that read as "折叠展开的动效都特别怪"; the canvas
+ *   distance). Measured live, that read as "The collapse and expand animations look really odd"; the canvas
  *   uses the CSS entrance on `.node` instead, and leaving cards are removed
  *   instantly — the edges they hang from are not animated, so nothing
  *   disagrees with them.

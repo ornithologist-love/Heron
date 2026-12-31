@@ -5,10 +5,12 @@ using System.Text.Json;
 
 namespace Heron.Pregel;
 
+internal enum FileLeaseMode { Local, Manual, ExternalGrant }
+
 /// <summary>Optional process-independent admission for existing mutex rules. Open handles own claims.</summary>
 internal sealed class FilePregelResourceLease(FileStream handle) : IDisposable
 {
-    private sealed record Claim(string Id, long Created, PregelMutexRule[] Rules, bool Granted);
+    private sealed record Claim(string Id, long Created, PregelMutexRule[] Rules, bool Granted, bool External = false);
 
     internal static bool TryBindExternalCoordinator(string root, Action persistBinding)
     {
@@ -73,7 +75,8 @@ internal sealed class FilePregelResourceLease(FileStream handle) : IDisposable
         + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
 
     public static async Task<FilePregelResourceLease> AcquireAsync(string root, PregelMutexRule[] rules,
-        Action<IReadOnlyList<PregelMutexCoordinator.WaitState>> waiting, CancellationToken token)
+        Action<IReadOnlyList<PregelMutexCoordinator.WaitState>> waiting, CancellationToken token,
+        FileLeaseMode mode = FileLeaseMode.Local)
     {
         root = Path.GetFullPath(root);
         Directory.CreateDirectory(root);
@@ -82,7 +85,7 @@ internal sealed class FilePregelResourceLease(FileStream handle) : IDisposable
         FileStream? handle = null;
         try
         {
-            var claim = new Claim(id, DateTime.UtcNow.Ticks, rules, false);
+            var claim = new Claim(id, DateTime.UtcNow.Ticks, rules, false, mode == FileLeaseMode.ExternalGrant);
             bool reported = false;
             while (true)
             {
@@ -90,7 +93,7 @@ internal sealed class FilePregelResourceLease(FileStream handle) : IDisposable
                 PregelMutexCoordinator.WaitState[] blocked;
                 using (AcquireGate(root))
                 {
-                    if (File.Exists(Path.Combine(root, PregelLocalResourceCoordinator.ExternalBindingFileName)))
+                    if (mode == FileLeaseMode.Local && File.Exists(Path.Combine(root, PregelLocalResourceCoordinator.ExternalBindingFileName)))
                         throw new PregelException("mutex_external_coordinator_required",
                             "资源锁目录已绑定外部协调器；请通过已配置的 Pregel 资源协调器执行。");
                     handle ??= new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
@@ -114,8 +117,10 @@ internal sealed class FilePregelResourceLease(FileStream handle) : IDisposable
                     blocked = rules.Select(rule =>
                     {
                         var matching = claims.Where(c => c.Rules.Any(r => r.Key.Equals(rule.Key, StringComparison.OrdinalIgnoreCase))).ToArray();
-                        var used = matching.Count(c => c.Granted);
-                        var earlier = matching.Any(c => !c.Granted && (c.Created < claim.Created || c.Created == claim.Created && string.CompareOrdinal(c.Id, claim.Id) < 0));
+                        // A nested server grant must not queue behind a manual run waiting on its parent.
+                        var inherited = claim.External && matching.Any(c => c.External && c.Granted);
+                        var used = matching.Count(c => c.Granted && !(claim.External && c.External));
+                        var earlier = !inherited && matching.Any(c => !c.Granted && (c.Created < claim.Created || c.Created == claim.Created && string.CompareOrdinal(c.Id, claim.Id) < 0));
                         return new PregelMutexCoordinator.WaitState(rule.Key, used, rule.MaxConcurrency, earlier);
                     }).Where(s => s.Used >= s.MaxConcurrency || s.QueuedAhead).ToArray();
                     if (blocked.Length == 0)

@@ -171,8 +171,8 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* The current session: a THICKER accent edge (the reader's ask was "边框加粗
-   高亮", and the previous 2px left stripe was the card's one leftover piece of
+/* The current session: a THICKER accent edge (the reader's ask was "make the border
+   thicker and highlight it", and the previous 2px left stripe was the card's one leftover piece of
    chrome — it also doubled the level edge on the root card, which is why the
    two read as a single bar).
    2px, not 1.5px: Chromium FLOORS a sub-pixel border width at device-pixel
@@ -210,7 +210,7 @@
    the skin contract forbids literal colours, so the ramp mixes the one accent
    token. The level is carried by the TOP SEGMENT'S FAINT TINT alone — the 2px
    left edge it used to add was the one piece of card chrome the reader asked
-   to remove ("就是左侧的竖条，这个去掉"), and the tint was lifted a notch
+   to remove ("Remove the vertical stripe on the left"), and the tint was lifted a notch
    (7/5/3.5/2.5% → 9/7/5/3.5%) to compensate for the lost contrast. */
 .depth0 { --card-tint: 9%; }
 .depth1 { --card-tint: 7%; }
@@ -410,7 +410,7 @@
    range, and the bar's primary content — it takes the state word's place for a
    running node's native status and a settled node's summary. It deliberately
    keeps the BAR's font — no mono family. Where the state word DOES stay beside
-   it (`空闲` / `出错`) the two stacks do not share metrics: measured at 11px,
+   it (`Idle` / `Error`) the two stacks do not share metrics: measured at 11px,
    the sans stack reports ascent/descent 11/2 against the mono stack's 10/3, so
    a mono activity line sits 1px LOWER than the state word it follows (the
    reader reported exactly that misalignment). The mono face bought nothing here
@@ -1021,8 +1021,8 @@
 }
 
 /* The meta line's value: the value rung of the card (12px secondary), the same
-   one `.popValue` puts in the node detail's grid — so "负责人 designer" and
-   "状态 已完成" are set at the same scale. */
+   one `.popValue` puts in the node detail's grid — so "Owner designer" and
+   "Status Completed" are set at the same scale. */
 .jobPopValue {
   font: var(--dsw-font-xxs-12);
   line-height: 1.45;
@@ -1189,7 +1189,7 @@
 /* The node's merged activity, set under the title instead of in the key/value
    grid: it says what the node is DOING (a subtitle), and the grid's
    right-aligned value column ellipsised it at the popover's 280px while its
-   "最近活动" key spent a third of the width naming the position. */
+   "Recent activity" key spent a third of the width naming the position. */
 .popActivityBlock {
   display: flex;
   flex-direction: column;
@@ -1520,7 +1520,7 @@
 }
 
 /* The card's action grading: exactly one primary action per card (the
-   affirmative one — 保存 / 完成 / 重新打开), and the destructive action keeps
+   affirmative one — Save / Complete / Reopen), and the destructive action keeps
    its danger ink in EVERY state instead of only after the first click. Both
    rules are scoped to the action bar so they out-rank the button primitive
    (`.Button_outline` is (0,1,0) and ships `background: transparent`) whatever

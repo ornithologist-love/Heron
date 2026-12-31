@@ -1,5 +1,5 @@
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-调用本机-agent
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#随包-ag-ui-适配器
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#bundled-ag-ui-adapter
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pickerModels } from '../packages/dsh-web/bridge/modelCatalog.js'

@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/extensions.md#技能与工具
+// Anchor: Docs/architecture/extensions.md#skills-and-tools
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { installSkillPicker } from '../packages/dsh-web/bridge/skill-picker.js'

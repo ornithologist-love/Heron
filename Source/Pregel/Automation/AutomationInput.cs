@@ -138,7 +138,7 @@ internal sealed class AutomationInputSchema
         foreach (var (property, field) in _bindings)
         {
             if (field.IsReadOnly) continue;
-            // 优先级：任务参数 > 全局设置 > 输入默认值；全局设置留空时回落到默认值。
+            // Priority: task parameters > global settings > input defaults. Blank global settings fall back to defaults.
             string? text = task.Parameters.TryGetValue(field.Key, out var saved)
                 && (task.ParametersResolved || !string.IsNullOrWhiteSpace(saved)) ? saved : null;
             if (text == null && !task.ParametersResolved)

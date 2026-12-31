@@ -1,6 +1,6 @@
 /**
  * The built-in catalog of FILE-PREVIEWER plugins (file-type previewers),
- * shown in the "add preview plugin" modal (Side card settings → 文件预览
+ * shown in the "add preview plugin" modal (Side card settings → File Preview
  * grid → the dashed card). Adding an entry: append one object here (unique
  * `id` = npm package name, `name` / `description` = i18n-friendly (add a
  * `pluginXxxName` / `pluginXxxDesc` key in locales.ts), `url` = GitHub repo,

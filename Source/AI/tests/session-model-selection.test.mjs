@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/ARCHITECTURE.md#原生模型回合
+// Anchor: Docs/architecture/ARCHITECTURE.md#native-model-turn
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'

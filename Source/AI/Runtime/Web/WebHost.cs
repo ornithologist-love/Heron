@@ -401,20 +401,20 @@ internal static class WebHost
         {
             var access = settings.Access(request.HttpContext);
             var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace) ??
-                throw new ArgumentException("请选择有效工作区。");
+                throw new ArgumentException(WebText.SelectWorkspace);
             var model = models.Get(input.Model);
             if (access.Remote && !model.RemoteAvailable(access)) throw new UnauthorizedAccessException();
             if (input.Orchestrate && (model.Agent?.Protocol == "ag-ui" || !settings.AllowAgentOrchestration))
-                throw new InvalidOperationException("当前会话不支持编排模式。");
+                throw new InvalidOperationException(WebText.OrchestrationUnavailable);
             if (model.Agent != null && (input.History != null || input.Automation != null))
-                throw new ArgumentException("外部 Agent 暂不支持导入历史。");
+                throw new ArgumentException(WebText.ExternalHistory);
             List<WebItem> seed;
             if (input.Automation is { } source)
             {
-                if (input.History != null) throw new ArgumentException("只能选择一种历史来源。");
+                if (input.History != null) throw new ArgumentException(WebText.SingleHistory);
                 seed = Automation(source.SessionId, request).Messages;
                 if (TurnStore.Hash(seed) != source.Version)
-                    throw new InvalidOperationException("自动化会话已更新，请重新打开后继续。");
+                    throw new InvalidOperationException(WebText.AutomationChanged);
             }
             else seed = input.History == null ? [] : old.Load(input.History).Items;
             var scope = settings.ChatScope(model, workspace.Path);
@@ -447,7 +447,7 @@ internal static class WebHost
                 if (input.Permission is not ("read-only" or "workspace-write") ||
                     string.IsNullOrWhiteSpace(input.TaskID) || string.IsNullOrWhiteSpace(input.RunID) ||
                     string.IsNullOrWhiteSpace(input.Text) || input.Text.Length > 32000)
-                    throw new ArgumentException("无效的自动化会话参数。");
+                    throw new ArgumentException(WebText.InvalidAutomation);
                 var origin = new ScheduledTurn(input.TaskID, input.RunID);
                 var turn = Guid.ParseExact(TurnStore.Hash(origin)[..32], "N").ToString();
                 var id = input.SessionID ?? Guid.ParseExact(TurnStore.Hash(new { origin, kind = "chat" })[..32], "N").ToString();
@@ -458,9 +458,9 @@ internal static class WebHost
                     {
                         if (input.SessionID != null) return Results.NotFound();
                         var workspace = workspaces.List().FirstOrDefault(w => w.ID == input.Workspace)
-                            ?? throw new ArgumentException("工作区不可用。");
+                            ?? throw new ArgumentException(WebText.WorkspaceUnavailable);
                         var model = models.Get(input.Model ?? "");
-                        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        if (model.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.UnattendedUnavailable);
                         var readOnly = input.Permission == "read-only";
                         var scope = settings.ChatScope(model, workspace.Path);
                         chat = new WebChat(new ChatDocument(id, model.ID, workspace.Path, readOnly, scope, [], [])
@@ -471,7 +471,7 @@ internal static class WebHost
                         var doc = chat.Document;
                         if (doc.Deleted || doc.Archived || doc.ParentSessionId != null) return Results.NotFound();
                         var current = models.Get(doc.Model);
-                        if (current.Agent?.Protocol == "ag-ui") throw new InvalidOperationException("此模型不支持无人值守执行。");
+                        if (current.Agent?.Protocol == "ag-ui") throw new InvalidOperationException(WebText.UnattendedUnavailable);
                         if (!chat.Received(turn))
                         {
                             if (chat.Active || doc.Queue.Length != 0) return Results.Conflict(new { busy = true });
@@ -491,7 +491,7 @@ internal static class WebHost
             {
                 var doc = source.Document;
                 if (doc.Deleted) throw new KeyNotFoundException();
-                if (doc.DSHSource != null) throw new InvalidOperationException("请压缩旧版会话后再继续。");
+                if (doc.DSHSource != null) throw new InvalidOperationException(WebText.CompactLegacy);
                 using var transcript = doc.Transcript.Open();
                 var count = input.Turns ?? doc.Rounds.TakeWhile(r => r.Status != "running").Count();
                 if (count < 0 || count > doc.Rounds.Count || (count == 0 && doc.Seed.Count == 0)

@@ -6,8 +6,8 @@
  *
  * Insert shape (agreed with the product owner):
  * - Selection ≤ SELECTION_LIMIT characters: a fenced code block whose info
- *   line is `相对路径:起止行` and whose body is the selected text.
- * - Selection over the limit: a single plain-text line `相对路径:起止行`
+ *   line is `relativePath:startLine-endLine` and whose body is the selected text.
+ * - Selection over the limit: a single plain-text line `relativePath:startLine-endLine`
  *   (no fence, no content).
  * - The path is relative to the session cwd (the same projection the
  *   explorer's @ button uses); an unknown cwd falls back to the absolute

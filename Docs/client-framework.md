@@ -53,7 +53,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `PluginPageHost` 保留 `KeepMounted` 页面，只有活动页可见且接受命中测试。`NativePageDeck` 首次访问时创建视图，切页只切换可见性，`NativePageActivity` 通知页面暂停或恢复刷新。`TryReleaseView` 成功后移除缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时由宿主清理。
 
-桌面 AI 主面板由 `AINativeDock` 承载。对话 WebView 使用 `dock` 视图，与工具页共用[工作区标签条](client-controls.md#workspace-tabs)，支持同栏重排、分栏和拖出独立窗口。单会话侧窗仍使用 `session` 视图。视图协议与布局恢复见[宿主接入契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期)。
+桌面 AI 主面板由 `AINativeDock` 承载。对话 WebView 使用 `dock` 视图，与工具页共用[工作区标签条](client-controls.md#workspace-tabs)，支持同栏重排、分栏和拖出独立窗口。单会话侧窗仍使用 `session` 视图。视图协议与布局恢复见[宿主接入契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle)。
 
 <a id="shell-window"></a>
 

@@ -3,9 +3,9 @@
              xmlns:fi="using:FluentIcons.Avalonia"
              x:Class="Heron.ClientControls.Gallery.Pages.ColorSystemPage">
   <!--
-    色彩规范页（Jade 软玉方向）。所有颜色只引用 ColorTokens.axaml 中的语义 Token。
-    本页的 spec* 样式是"新规范预览"，生产页面迁移前 HeronTheme 中的 button* 仍保持旧外观；
-    迁移时把 button* 指向同一组语义 Token，即可与本页一致。
+    Color guidelines page (Jade, inspired by nephrite). All colors use only semantic Token references from ColorTokens.axaml.
+    The spec* styles on this page preview the new guidelines. Until production pages migrate, button* in HeronTheme keeps its old look.
+    During migration, point button* to the same set of semantic Token values to match this page.
   -->
   <UserControl.Styles>
     <Style Selector="Border.section">
@@ -59,7 +59,7 @@
       <Setter Property="Foreground" Value="{DynamicResource FgDefaultBrush}" />
     </Style>
 
-    <!-- ===== 按钮（新规范预览） ===== -->
+    <!-- ===== Buttons (preview of the new guidelines) ===== -->
     <Style Selector="Button.spec">
       <Setter Property="MinHeight" Value="36" />
       <Setter Property="Padding" Value="14,7" />
@@ -179,7 +179,7 @@
       <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
 
-    <!-- ===== 状态徽标 / 圆点 ===== -->
+    <!-- ===== Status badges / dots ===== -->
     <Style Selector="Border.badge">
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="5" />
@@ -191,7 +191,7 @@
       <Setter Property="FontSize" Value="12" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <!-- 徽标内图标：IconSize 枚举会给 20px 盒子，这里用 FontSize 精确到 14px 盒 / 12px 字形，与 12px 文字等高居中 -->
+    <!-- Badge icon: The IconSize enum gives a 20px box. Use FontSize here for a 14px box and a 12px glyph, centered to match the 12px text. -->
     <Style Selector="fi|FluentIcon.badgeIcon">
       <Setter Property="FontSize" Value="14" />
       <Setter Property="IconVariant" Value="Filled" />
@@ -251,7 +251,7 @@
     <Style Selector="Ellipse.dot.danger"><Setter Property="Fill" Value="{DynamicResource DangerIconBrush}" /></Style>
     <Style Selector="Ellipse.dot.neutral"><Setter Property="Fill" Value="{DynamicResource NeutralStatusIconBrush}" /></Style>
 
-    <!-- ===== 导航方案 A ===== -->
+    <!-- ===== Navigation option A ===== -->
     <Style Selector="Border.navItem">
       <Setter Property="Height" Value="40" />
       <Setter Property="CornerRadius" Value="8" />
@@ -294,7 +294,7 @@
       <Setter Property="Background" Value="{DynamicResource NavIndicatorBrush}" />
     </Style>
 
-    <!-- ===== 工作区卡片（选中归蓝色） ===== -->
+    <!-- ===== Workspace cards (blue when selected) ===== -->
     <Style Selector="Border.workspaceCard">
       <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
@@ -315,14 +315,14 @@
   <ScrollViewer VerticalScrollBarVisibility="Auto" Background="{DynamicResource BgContentBrush}">
     <StackPanel Margin="28,22" Spacing="18" MaxWidth="1040" HorizontalAlignment="Left">
 
-      <!-- 页头 -->
+      <!-- Page header -->
       <StackPanel Spacing="6">
         <TextBlock Classes="h1" Text="色彩规范 · Jade 软玉" />
         <TextBlock Classes="note"
                    Text="Token 定义在 Client.Controls/Themes/ColorTokens.axaml。色阶、语义 Token 与对比度表格均从资源字典实时读取并计算；修改 Token 后重启 Gallery 即可核对。页面只允许引用语义 Token，禁止写死色值。" />
       </StackPanel>
 
-      <!-- 1. 颜色职责 -->
+      <!-- 1. Color roles -->
       <Border Classes="section">
         <StackPanel Spacing="14">
           <TextBlock Classes="h2" Text="1 · 颜色职责" />
@@ -365,7 +365,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 2. 原始色阶 -->
+      <!-- 2. Base color scales -->
       <Border Classes="section">
         <StackPanel Spacing="16">
           <StackPanel Spacing="4">
@@ -376,7 +376,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 3. 语义 Token -->
+      <!-- 3. Semantic Tokens -->
       <Border Classes="section">
         <StackPanel Spacing="12">
           <StackPanel Spacing="4">
@@ -387,7 +387,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 4. 对比度 -->
+      <!-- 4. Contrast -->
       <Border Classes="section">
         <StackPanel Spacing="12">
           <StackPanel Spacing="4">
@@ -398,7 +398,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 5. 按钮 -->
+      <!-- 5. Buttons -->
       <Border Classes="section">
         <StackPanel Spacing="14">
           <StackPanel Spacing="4">
@@ -477,7 +477,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 6. 状态 -->
+      <!-- 6. Status -->
       <Border Classes="section">
         <StackPanel Spacing="14">
           <StackPanel Spacing="4">
@@ -542,7 +542,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 7. 导航 + 工作区卡片 -->
+      <!-- 7. Navigation + workspace cards -->
       <Border Classes="section">
         <StackPanel Spacing="14">
           <StackPanel Spacing="4">
@@ -551,7 +551,7 @@
           </StackPanel>
 
           <Grid ColumnDefinitions="220,*" ColumnSpacing="20">
-            <!-- 侧栏 -->
+            <!-- Sidebar -->
             <Border Background="{DynamicResource NavBgBrush}" CornerRadius="10" Padding="0,8">
               <StackPanel>
                 <Border Classes="navItem selected">
@@ -602,7 +602,7 @@
               </StackPanel>
             </Border>
 
-            <!-- 工作区列表 -->
+            <!-- Workspace list -->
             <StackPanel Grid.Column="1" Spacing="6" MaxWidth="420" HorizontalAlignment="Left">
               <Border Classes="workspaceCard">
                 <StackPanel Spacing="5">
@@ -637,7 +637,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 8. 使用规则 -->
+      <!-- 8. Usage rules -->
       <Border Classes="section">
         <StackPanel Spacing="12">
           <TextBlock Classes="h2" Text="8 · 使用规则" />

@@ -1,8 +1,8 @@
 <Styles xmlns="https://github.com/avaloniaui">
     <!--
-      编辑器式标签：直角、紧凑、彼此紧贴，选中态靠顶部高亮线与内容区同色来表达。
-      边框只保留顶部一条：它是选中指示器，不是描边，因此未选中时透明而非隐藏，
-      避免切换时标签高度跳动。
+      Editor-style tabs are compact, with square corners and no gaps. Selected tabs have a highlighted top edge and match the content background.
+      Keep only the top border. It indicates selection, so make it transparent when unselected instead of hiding it
+      to keep the tab height stable when switching tabs.
     -->
     <Style Selector="Border.workspaceTab">
         <Setter Property="CornerRadius" Value="0" />
@@ -14,12 +14,12 @@
     <Style Selector="Border.workspaceTab:pointerover">
         <Setter Property="Background" Value="{DynamicResource TabHoverBgBrush}" />
     </Style>
-    <!-- 选中：顶部高亮线 + 与内容区同底色。 -->
+    <!-- Selected: highlighted top edge + same background as the content area. -->
     <Style Selector="Border.workspaceTab.selected">
         <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedRailBrush}" />
     </Style>
-    <!-- 选中后 hover 不再换色：同一枚标签在指针下变色会让人以为选中态丢了。 -->
+    <!-- Keep the selected tab's color on hover. A color change under the pointer can make it look unselected. -->
     <Style Selector="Border.workspaceTab.selected:pointerover">
         <Setter Property="Background" Value="{DynamicResource TabSelectedBgBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource TabSelectedRailBrush}" />
@@ -27,7 +27,7 @@
     <Style Selector="Border.workspaceTab.pressed">
         <Setter Property="Background" Value="{DynamicResource TabPressedBgBrush}" />
     </Style>
-    <!-- 键盘焦点用整圈描边，不能和顶部高亮线争同一个属性。 -->
+    <!-- Use a full outline for keyboard focus so it doesn't share a property with the top highlight. -->
     <Style Selector="Border.workspaceTab:focus-within">
         <Setter Property="BorderBrush" Value="{DynamicResource ButtonFocusBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -45,7 +45,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="24" />
-        <!-- 编辑器式标签偏窄偏矮：左右 10px 留白足够分开标题与关闭按钮。 -->
+        <!-- Editor-style tabs are narrow and short. 10px of padding on each side is enough to separate the title and close button. -->
         <Setter Property="Padding" Value="10,0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -59,12 +59,12 @@
         <Setter Property="FontWeight" Value="Regular" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
     </Style>
-    <!-- 选中靠底色和字色提亮，不再用绿色加粗：一条标签栏里绿色只该出现在状态点和高亮线上。 -->
+    <!-- Indicate selection with a brighter background and text instead of bold green text. Reserve green for status dots and highlight lines in the tab bar. -->
     <Style Selector="Border.workspaceTab.selected TextBlock.workspaceTabCaption">
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
-    <!-- 次要文本（提交人等）永远比标题暗一档，选中也不提亮，避免两个信息抢读。 -->
+    <!-- Keep secondary text (author, etc.) a shade darker than the title, even when selected, so it doesn't compete with the title. -->
     <Style Selector="TextBlock.workspaceTabDetail">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="FontWeight" Value="Regular" />
@@ -101,7 +101,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{DynamicResource FgSecondaryBrush}" />
         <Setter Property="CornerRadius" Value="0" />
-        <!-- 平时淡出：十几个标签并排时，关闭按钮不该和标题抢读。 -->
+        <!-- Fade out by default so close buttons don't compete with titles when a dozen or more tabs are open side by side. -->
         <Setter Property="Opacity" Value="0.28" />
     </Style>
     <Style Selector="Border.workspaceTab:pointerover Button.workspaceTabClose, Border.workspaceTab.selected Button.workspaceTabClose">

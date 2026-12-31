@@ -376,7 +376,7 @@ export function SubagentView(props: {
   /**
    * Tree-mode SUBTREE disclosure: rows whose children the reader folded away.
    * Kept here (not inside TasksTree) so switching modes and coming back keeps
-   * the shape the reader left, and cleared by 全部展开.
+   * the shape the reader left, and cleared by Expand all.
    */
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [popover, setPopover] = useState<PagePopover | null>(null)
@@ -522,7 +522,7 @@ export function SubagentView(props: {
     })
   }, [])
 
-  /** 全部收起: every node that HAS children, so only the roots stay visible. */
+  /** Collapse all: every node that HAS children, so only the roots stay visible. */
   const collapseAllTree = useCallback((): void => {
     const parents = new Set<string>()
     for (const node of model) if (node.parentId !== undefined) parents.add(node.parentId)
@@ -531,7 +531,7 @@ export function SubagentView(props: {
       : parents))
   }, [model])
 
-  /** 全部展开: forget every subtree fold. */
+  /** Expand all: forget every subtree fold. */
   const expandAllTree = useCallback((): void => {
     setCollapsedIds(current => (current.size === 0 ? current : new Set()))
   }, [])

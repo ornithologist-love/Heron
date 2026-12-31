@@ -528,7 +528,7 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
                 leaseGuard.Lease = null;
             }
         }
-        // A rejected attempt is still a history entry (「已跳过」 + reason), so listeners must refresh too.
+        // A rejected attempt is still a history entry ("Skipped" + reason), so listeners must refresh too.
         Changed?.Invoke();
         return rejected && remoteRequestId == null ? null : runId;
     }

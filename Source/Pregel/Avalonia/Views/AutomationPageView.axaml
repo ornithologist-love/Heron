@@ -50,7 +50,7 @@
       <Setter Property="Fill" Value="{DynamicResource DividerBrush}" />
     </Style>
 
-    <!-- 参数设置页的分组标题（任务 / 触发器 / 参数） -->
+    <!-- Group headings on the parameter settings page (Task / Triggers / Parameters) -->
     <Style Selector="StackPanel.groupHeader">
       <Setter Property="Orientation" Value="Horizontal" />
       <Setter Property="Spacing" Value="6" />
@@ -83,7 +83,7 @@
       <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
     </Style>
 
-    <!-- 设置卡：展开 374 宽（含右侧间距），收起时宽度和透明度过渡到 0；内容固定 360 宽 + 裁剪，收起过程中表单不会折行闪动 -->
+    <!-- Settings card: expanded width is 374 including right spacing. Width and opacity transition to 0 when collapsed. Content stays 360 wide and is clipped to prevent form wrapping and flickering during collapse. -->
     <Style Selector="Border.settingsCard">
       <Setter Property="Grid.Column" Value="1" />
       <Setter Property="Width" Value="360" />
@@ -106,7 +106,7 @@
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
-    <!-- 窄窗口：展开的设置浮在图上方，不挤压图 -->
+    <!-- Narrow windows: expanded settings float over the graph without squeezing it. -->
     <Style Selector="Border.settingsCard.overlay">
       <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
       <Setter Property="Grid.Column" Value="2" />
@@ -115,7 +115,7 @@
       <Setter Property="BoxShadow" Value="0 8 24 0 #290F172A" />
     </Style>
 
-    <!-- 图标栏 -->
+    <!-- Icon bar -->
     <Style Selector="Border.settingsRail">
       <Setter Property="Width" Value="48" />
     </Style>
@@ -154,13 +154,13 @@
     <Style Selector="Ellipse.railDot.unsaved">
       <Setter Property="Fill" Value="{DynamicResource WarningIconBrush}" />
     </Style>
-    <!-- 错误点盖在未保存点之上（后声明的元素在上层） -->
+    <!-- The error dot covers the unsaved dot (elements declared later appear on top). -->
     <Style Selector="Ellipse.railDot.error">
       <Setter Property="Fill" Value="{DynamicResource DangerIconBrush}" />
       <Setter Property="ZIndex" Value="1" />
     </Style>
 
-    <!-- 首次收起提示 -->
+    <!-- Hint shown on first collapse -->
     <Style Selector="Border.settingsHint">
       <Setter Property="Background" Value="{DynamicResource InfoBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource InfoBorderBrush}" />
@@ -170,7 +170,7 @@
       <Setter Property="BoxShadow" Value="0 4 12 0 #1A0F172A" />
     </Style>
 
-    <!-- 从图标栏或错误定位进来时，目标分组短暂高亮 -->
+    <!-- Briefly highlight the target group when navigating from the icon bar or jumping to an error. -->
     <Style Selector="StackPanel.settingsGroup">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Transitions">
@@ -716,7 +716,7 @@
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
 <Grid RowDefinitions="Auto,*">
                   <StackPanel Orientation="Horizontal" Spacing="6" Margin="22,14,10,8"><TextBlock Classes="sectionLabel" Text="运行记录" /><TextBlock Classes="meta" Text="近 50 次" /></StackPanel>
-                  <!-- 固定第一项：查看当前任务的完整编排（含隐藏的预检节点）。 -->
+                  <!-- Fixed first item: view the current task's full workflow, including hidden preflight nodes. -->
 
                   <ListBox Grid.Row="1" Classes="flat" ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun, Mode=TwoWay}" IsVisible="{Binding HasRuns}" Margin="10,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
@@ -732,7 +732,7 @@
               </Border>
 
               <Grid x:Name="RunDetailArea" Grid.Column="1" RowDefinitions="Auto,Auto,*">
-                <!-- 顶栏：任务编排提供脚本重载与手动执行；选中运行时是运行概要 -->
+                <!-- Top bar: the task workflow view offers script reload and manual execution. Selecting a run shows its summary. -->
                 <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="20,14" IsVisible="{Binding !HasRun}">
                   <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -783,7 +783,7 @@
                                      MinHeight="18" ToolTip.Tip="{Binding SummaryPreview}" />
                           <TextBlock Text="{Binding Warning}" IsVisible="{Binding HasWarning}" TextWrapping="Wrap"
                                      Foreground="{DynamicResource TextWarningBrush}" />
-                          <!-- 派生运行：来源胶囊 + 跳回来源；被派生过的记录列出派生链接（样式见 AutomationGraph.axaml / Gallery 重试与从节点重新运行） -->
+                          <!-- Derived runs: show a source badge and a link back to the source. Source records list links to derived runs (see AutomationGraph.axaml / Gallery Retry and Rerun from Node for styles). -->
                           <StackPanel Orientation="Horizontal" Spacing="8"
                                       DataContext="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution}"
                                       x:DataType="vm:AutomationReexecutionViewModel" IsVisible="{Binding HasSource}">
@@ -825,7 +825,7 @@
                           <buttons:IconButton.Icon><fi:FluentIcon Icon="DocumentText" IconSize="Size16" /></buttons:IconButton.Icon>
                         </buttons:IconButton>
                         </StackPanel>
-                        <!-- 继续 / 重新运行确认：先只读预检，可运行才允许确认；不可用时写明原因，不产生记录 -->
+                        <!-- Resume / rerun confirmation: run a read-only preflight check first. Allow confirmation only if the run can proceed. Otherwise, explain why and create no record. -->
                         <Border Grid.Row="1" Grid.ColumnSpan="2" Classes="reexecutionConfirm" Margin="0,12,0,0" MaxWidth="760" HorizontalAlignment="Left"
                                 DataContext="{Binding $parent[UserControl].((vm:AutomationPageViewModel)DataContext).Reexecution}"
                                 x:DataType="vm:AutomationReexecutionViewModel"
@@ -902,7 +902,7 @@
   </ContentControl.DataTemplates>
 </ContentControl>
 
-                <!-- 主图（没跑过）：按当前设置画出流程，节点全部「等待」 -->
+                <!-- Main graph (no previous runs): draw the workflow using current settings, with all nodes marked "Waiting". -->
                 <ContentControl x:Name="PlanHost" Grid.Row="2" Content="{Binding PlanContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
@@ -924,7 +924,7 @@
   </ContentControl.DataTemplates>
 </ContentControl>
 
-                    <!-- 主图（选中运行） -->
+                    <!-- Main graph (selected run) -->
                     <ContentControl x:Name="WorkflowHost" Grid.Row="2" Content="{Binding WorkflowContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">
@@ -1016,7 +1016,7 @@
   </ContentControl.DataTemplates>
 </ContentControl>
 
-                    <!-- 子图：在右侧图区域内展开，返回回到上一级 -->
+                    <!-- Subgraph: expand within the graph area on the right. Back returns to the previous level. -->
                     <ContentControl x:Name="SubgraphHost" Grid.Row="2" Content="{Binding SubgraphContent}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <ContentControl.DataTemplates>
     <DataTemplate DataType="{x:Type vm:AutomationPageViewModel}" x:DataType="vm:AutomationPageViewModel">

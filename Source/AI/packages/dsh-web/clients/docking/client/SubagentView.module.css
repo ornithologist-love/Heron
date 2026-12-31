@@ -67,7 +67,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* The descendant count readout ("3 个子代理 · 1 运行中"): mono micro type with
+/* The descendant count readout ("3 subagents · 1 running"): mono micro type with
    tabular figures, so the ticking numbers never shift the row it closes. */
 .subagentCount {
   flex: none;

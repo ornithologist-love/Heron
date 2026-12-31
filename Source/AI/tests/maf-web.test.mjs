@@ -17,7 +17,7 @@ const dll = runtimeBinary({ override: process.env.HERON_TEST_RUNTIME_DLL })
 
 const webOptions = { timeout: 35000 }
 
-// Anchor: Docs/architecture/ARCHITECTURE.md#html-文档预览
+// Anchor: Docs/architecture/ARCHITECTURE.md#html-document-preview
 test('only the isolated HTML preview response permits document scripts', webOptions, async t => {
   const state = await mkdtemp(path.join(tmpdir(), 'maf-html-preview-'))
   const child = spawn('dotnet', [dll, '--web', '--state-dir', state], {
@@ -200,7 +200,7 @@ async function legacyChat(dir, id, { parentSession, interactive = true, version 
   await writeFile(path.join(folder, 'session.v' + version + '.jsonl.zstd'), zstdCompressSync(data))
 }
 
-// Anchor: Docs/architecture/dsh-customization.md#会话与消息反馈
+// Anchor: Docs/architecture/dsh-customization.md#session-and-message-feedback
 test('local feedback is durable and session-scoped, with versioned rating mutations', webOptions, async t => {
   const { call, chat, restart, until, seen } = await webFixture(t, () => 'feedback fixture')
   const turn = crypto.randomUUID()
@@ -254,7 +254,7 @@ test('local feedback is durable and session-scoped, with versioned rating mutati
   })
 })
 
-// Anchor: Docs/architecture/extensions.md#技能与工具
+// Anchor: Docs/architecture/extensions.md#skills-and-tools
 test('local skill inventory and loading use the same personal sources without exposing them to unattended turns', webOptions, async t => {
   const { call, chat, scheduled, until, seen, restart } = await webFixture(t, (request, step) => {
     if (step === 1) return ['load_skill', { skillName: 'pear' }]
@@ -468,7 +468,7 @@ test('DSH chats without a workspace index restore only interactive root history,
   assert.deepEqual(await catalog(), [])
 })
 
-// Anchor: Docs/architecture/extensions.md#托管-mcp-connector
+// Anchor: Docs/architecture/extensions.md#hosted-mcp-connector
 test('optional loopback MCP recovers in the background and reuses the connection across turns and checks', webOptions, async t => {
   let online = false
   let connects = 0
@@ -569,7 +569,7 @@ test('the desktop receives a live completion event only for successful interacti
   }), [{ event: 'turn-completed', sessionId, turnId }])
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md#无头-mcp
+// Anchor: Docs/architecture/ARCHITECTURE.md#headless-mcp
 test('local workspace stdio gets only the active project and never starts for a scheduled turn', webOptions, async t => {
   const { call, chat, until, scheduled, workspace, restart } = await webFixture(t, () => 'ripe',
     { mcp: 'http://127.0.0.1:1/apple', desktop: true, orchestrate: false })
@@ -774,7 +774,7 @@ test('directory watch invalidates on disk changes and rejects traversal', webOpt
   })
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md#工作区文件菜单
+// Anchor: Docs/architecture/ARCHITECTURE.md#workspace-file-menu
 test('workspace file download preserves binary bytes and desktop reveal rejects paths outside the workspace', webOptions, async t => {
   const { call, chat, workspace } = await webFixture(t, () => 'ok', { desktop: true })
   const name = 'package.bin'
@@ -1881,7 +1881,7 @@ test('fork preserves an exact turn prefix across restart and continues independe
   assert.equal((await until(() => true)).rounds.length, 2)
 })
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-多窗口与生命周期
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle
 test('fork carries the current local permission without exporting a full-access grant', webOptions, async t => {
   const fixture = await webFixture(t, () => 'ok')
   const { call, chat, restart, until } = fixture
@@ -1937,7 +1937,7 @@ test('session mode controls the actual delegation tools independently of permiss
   }
 })
 
-// Anchor: Docs/architecture/ARCHITECTURE.md#web-插话与排队
+// Anchor: Docs/architecture/ARCHITECTURE.md#web-interjection-and-queueing
 test('a local queued prompt uses the next mode and retains the registered executor catalog', webOptions, async t => {
   const paused = Promise.withResolvers()
   const { chat, call, until, seen } = await webFixture(t, (_, step) => step === 1 ? { pause: paused.promise } : 'done',

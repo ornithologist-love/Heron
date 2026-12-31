@@ -583,7 +583,7 @@ export function FileTree(props: {
   /**
    * The host's open-in-app handle (EditorHost builds it and injects it).
    * Absent, or reporting the host cannot hand paths to the desktop, hides the
-   * HOST half of the "打开方式" section (the plugin's own targets stay).
+   * HOST half of the "Open with" section (the plugin's own targets stay).
    */
   openInApp?: OpenInApp
   /**
@@ -631,7 +631,7 @@ export function FileTree(props: {
    */
   visible?: boolean
   /**
-   * Keep the plugin's own open-with targets in the "打开方式" submenu even when
+   * Keep the plugin's own open-with targets in the "Open with" submenu even when
    * the host reports local applications for the path. Default (false): the
    * host's own list wins, and the plugin's fixed targets (file manager /
    * VS Code / Cursor / Zed / custom editors) show only when the host cannot
@@ -1681,8 +1681,8 @@ export function FileTree(props: {
    * Manager" rows would be noise; without the host the target stays, so reveal
    * is never lost.
    *
-   * Visibility (the user's "有本机检测到的关联应用时就不显示固定的 openwith
-   * 项目"): when the host reports applications for THIS path, the plugin rows
+   * Visibility (the user's "Hide fixed openwith entries when associated apps
+   * are detected locally"): when the host reports applications for THIS path, the plugin rows
    * only appear if the caller turned `openWithShowPluginTargets` on (the
    * `openWithPluginTargets` setting). An unavailable host, or an empty/failed
    * listing, keeps them — that is what makes a remote (SSH) session usable.
@@ -1744,7 +1744,7 @@ export function FileTree(props: {
     apps !== null && apps.path === target.path ? apps.entries : undefined
 
   /**
-   * The submenu behind the "打开方式" row — this menu's ONE place for "open with
+   * The submenu behind the "Open with" row — this menu's ONE place for "open with
    * something else": the host's detected applications (the default handler is
    * hoisted to level 1 for files), then, per the visibility rule above, the
    * plugin's own fixed targets. A pending listing shows one disabled line; an
@@ -1753,7 +1753,7 @@ export function FileTree(props: {
    * Title: the frozen shape asked for a `t('openInApp')` label, but that key no
    * longer exists in the dictionaries (it was removed together with the
    * standalone section it used to head), and `openWithMenu` is the one
-   * available synonym ("在应用中打开" / "Open with") — of the two near-duplicate
+   * available synonym ("Open in app" / "Open with") — of the two near-duplicate
    * labels the task allowed keeping one, so this is it.
    */
   const openWithSubmenu = (target: { path: string; isDir: boolean }): MenuItem => {
@@ -1805,7 +1805,7 @@ export function FileTree(props: {
     return { id: 'open-in-app:default', label: t('openInAppDefault'), icon: <AppGlyph entry={fallback} /> }
   }
 
-  /** The "打开方式" group of the ONE row menu: the host default, the submenu and
+  /** The "Open with" group of the ONE row menu: the host default, the submenu and
    *  (host permitting) reveal. Empty when neither half can offer anything. */
   const openWithSection = (target: { path: string; isDir: boolean }): MenuEntry[] => {
     const fallback = defaultAppRow(target)
@@ -2454,7 +2454,7 @@ export function FileTree(props: {
         open={rowMenu !== null}
         onClose={() => { setRowMenu(null) }}
         items={[
-          // 1-3: the "打开方式" group heads the menu — the host's default
+          // 1-3: the "Open with" group heads the menu — the host's default
           // handler, the one submenu holding every application (host + the
           // plugin's own, per the visibility rule) and the host's reveal.
           ...(rowMenu === null ? [] : openWithSection(rowMenu)),

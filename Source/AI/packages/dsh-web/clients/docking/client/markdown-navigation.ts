@@ -1,54 +1,4 @@
-/**
- * Cross-file / anchor navigation for the markdown the PLUGIN draws (the editor
- * preview, the side-chat transcript, the changes reading pane, a task note).
- *
- * THE HOST CONTRACT this module works against (DSH 0.2.0-rc.1,
- * `@deepseek-ai/dsh-client-ui-primitives`): `MarkdownText` renders a local
- * destination as a clickable file link ONLY when a surrounding
- * `MarkdownDelegateProvider` supplies `openFile` — otherwise the link is plain
- * text, and there is no `a[href]` for a click listener to intercept. Worse for
- * us, its `parseFileLink` accepts a fragment ONLY in the line grammar
- * (`#L24` / `#L24-L30`); a heading fragment (`./other.md#标题`) makes the whole
- * destination invalid, so the link would render as inert prose. That is why
- * this module owns a SOURCE rewrite as well as a DOM pass. Markdown images
- * take the vocabulary route instead (the owning surface's `pathImages`, see
- * `markdown-images.ts`), which is why the source rewrite below skips a
- * reference definition an image uses:
- *
- * - {@link rewriteLocalMarkdownLinks} (source, before rendering): a claimed
- *   link's non-line fragment is carried past the host parser as `%23` (an
- *   encoded `#`, decoded back by the host into the path it hands `openFile`);
- *   a local destination the plugin does NOT claim gets a `?` appended, which
- *   `parseFileLink` refuses — the link keeps rendering as plain text instead of
- *   becoming a file-mention button that would do nothing.
- * - {@link markdownAnchorTarget} (pure judge): turns either shape back into
- *   "same document fragment" / "file to open" / "not ours".
- * - {@link assignHeadingIds} + {@link hideEmptyAnchors} (DOM, after rendering):
- *   GitHub-style heading slugs (the renderer ships bare `h1..h6`), and the
- *   explicit `<a id="x"></a>` anchors collapsed without losing their id.
- *
- * Relative targets resolve against the RENDERED DOCUMENT's own directory (a
- * link in `/ws/docs/README.md` is relative to `/ws/docs`), falling back to the
- * session cwd for prose surfaces that render no file at all.
- *
- * Cross-file fragments travel through {@link rememberMarkdownAnchor}: the click
- * happens on the SOURCE document's surface while the jump belongs to the TARGET
- * document, which does not exist yet — so the fragment is parked by session +
- * absolute path and taken by the target's own surface once it mounts. The
- * host's routing is untouched.
- *
- * KNOWN NARROW EDGES (deliberate, recorded rather than fixed — neither one
- * corrupts anything):
- * - A destination containing an ESCAPED parenthesis (`[x](./a\(1\).md)`) or a
- *   single-quoted title (`[x](./a.md 'title')`) does not match the link grammar
- *   below, so {@link rewriteLocalMarkdownLinks} never claims it. It keeps
- *   rendering as plain text — exactly what it did before this feature existed,
- *   i.e. no regression, but also no jump.
- * - A `#L24` line destination belongs to the host's own grammar: the renderer
- *   leaves the destination alone and hands the number over as `options.line`,
- *   so the surface forwards it as the open's landing line (see
- *   {@link lineOfHostFragment}) — it is NOT a heading anchor and never parks.
- */
+/* Related section (`./other.md) */
 import { maskCodeRegions } from './markdown-code.ts'
 import { normalizeLocalPath } from './markdown-images.ts'
 import { isAbsolutePath } from './paths.ts'
@@ -180,7 +130,7 @@ const DROPPED_EXTRA_RE = /[\p{Extended_Pictographic}\u{1F000}-\u{1FAFF}\u{FE00}-
  * The one deliberate difference from `github-slugger` is where the emoji are
  * removed: GitHub strips them while rendering the heading (to `<img>`), before
  * the slugger ever sees the text, so a slugger run on plain text would keep
- * `🚀` and produce `🚀-安装` instead of GitHub's real `-安装`. This function
+ * `🚀` and produce `🚀-install` instead of GitHub's real `-install`. This function
  * drops them here, in the same pass, which yields GitHub's actual ids.
  * @param text - the heading's rendered text.
  * @returns the slug (`''` for a heading with no letters or digits at all).
@@ -266,7 +216,7 @@ export function markdownAnchorTarget(
   const separator = separatorOf(raw)
   const pathPart = separator === null ? raw : raw.slice(0, separator.at)
   const fragment = separator === null ? '' : decodePercent(raw.slice(separator.at + separator.length))
-  // `#标题` / `#` — the document's own fragment.
+  // `#heading` / `#` — the document's own fragment.
   if (pathPart === '') return { kind: 'same-page', fragment }
   // `https://…`, `mailto:…`, `data:…` — never ours (a drive letter is a path).
   if (SCHEME_RE.test(pathPart) && !DRIVE_RE.test(pathPart)) return null
@@ -362,7 +312,7 @@ function rewriteDestination(
  *
  * Code regions are masked first (see `maskCodeRegions` — fenced blocks opened
  * by ``` ``` ``` OR `~~~`, and inline code spans), so documentation that
- * demonstrates `[x](./a.md#标题)` is not mutated. Image destinations are left
+ * demonstrates `[x](./a.md#heading)` is not mutated. Image destinations are left
  * to the renderer's local-image vocabulary (`pathImages`), so
  * a reference definition an IMAGE uses is skipped here as well — neutering it
  * would take the image away from that vocabulary. A definition used only by

@@ -28,7 +28,7 @@
         <Setter Property="ContentAlignment" Value="Center" />
     </Style>
 
-    <!-- ===== 共享无卡片工作台原语 ===== -->
+    <!-- ===== Shared workbench primitives without cards ===== -->
     <Style Selector="Border.workbenchVLine">
         <Setter Property="Width" Value="1" />
         <Setter Property="Background" Value="{DynamicResource DividerBrush}" />
@@ -50,7 +50,7 @@
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
 
-    <!-- ===== 无卡片折叠分组（左对齐零内缩，与页面标题同一左轴） ===== -->
+    <!-- ===== Collapsible groups without cards (no indent, aligned with the left edge of the page title) ===== -->
     <Style Selector="Expander.flatExpander">
         <Style.Resources>
             <Thickness x:Key="ExpanderHeaderPadding">0,8</Thickness>

@@ -37,6 +37,8 @@ covers: [Source/AutomationTenants/DotNet/**, Tests/Heron.AutomationTenants.Tests
 
 ## 分布式资源租约与故障恢复
 
+宿主通过 `SharesManualLock` 指定与手动操作互斥的资源键。手动入口通过 `EnterManualDomain` 只申请本机文件锁。自动化取得服务端租约后还须在同一目录登记这些键，等待期间取消或超时会释放服务端租约。服务端已授权的父子图可以共享同一资源，手动操作须等待持有该键的所有自动化租约释放。
+
 [RemotePregelResourceCoordinator](../Source/AutomationTenants/DotNet/RemotePregelResourceCoordinator.cs) 携租户 ID 和运行身份向 [Go 资源池](automation-tenants-server.md#tenant-resource-pools)申请 `Mutex`。独立 CLI 子进程可通过 `HERON_AUTOMATION_TENANT_ID` 继承租户。服务端按绝对时间 `QueueDeadlineUtc` 判定排队超时。
 
 释放租约或撤回申请时，先将记录写入本地 `resource-releases` 目录，再发请求。正常释放尝试一次，排队期间取消遇到暂时性错误时最多尝试三次。每次超时 4 秒，重试间隔 1 秒。未确认的记录留在本地，由 `FlushReleasesAsync` 继续重试。

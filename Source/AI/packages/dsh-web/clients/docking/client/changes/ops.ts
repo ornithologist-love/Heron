@@ -1,5 +1,5 @@
 /**
- * 将会话日志中的直接调用与 PTC 子调用整理为文件操作，供本轮文件视角使用。
+ * Group direct calls and PTC subcalls from the session log into file operations for this turn's file view.
  */
 import type { SidebarSessionEvent } from '../../context-types.ts'
 import { resolveSidebarPath } from '../paths.ts'
@@ -9,7 +9,7 @@ export type FileOpKind = 'read' | 'write' | 'edit'
 
 /** One extracted file operation. */
 export interface FileOp {
-  /** 直接调用使用 callId，PTC 子调用使用 subCallId。 */
+  /** Direct calls use callId, and PTC subcalls use subCallId. */
   readonly callId: string
   readonly kind: FileOpKind
   /** Path resolved against the session cwd when available. */

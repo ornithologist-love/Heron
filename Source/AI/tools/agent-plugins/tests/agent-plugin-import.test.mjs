@@ -7,7 +7,7 @@ import { zipSync } from 'fflate'
 import { prepareAgentPlugin } from '../import-manager.mjs'
 import { MCP_SCHEMA, PLUGIN_SCHEMA } from '../manifest.mjs'
 
-// Anchor: Docs/architecture/extensions.md#导入-agent-plugin
+// Anchor: Docs/architecture/extensions.md#import-agent-plugin
 
 const manifest = JSON.stringify({ $schema: PLUGIN_SCHEMA, name: 'fixture-import' })
 const config = JSON.stringify({ $schema: MCP_SCHEMA, mcpServers: { local: { type: 'stdio', command: 'node', args: ['--version'] } } })

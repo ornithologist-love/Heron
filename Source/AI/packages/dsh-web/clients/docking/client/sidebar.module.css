@@ -361,13 +361,14 @@
     visibility 0s linear var(--ds-transition-duration-slow);
 }
 
-/* 宿主右侧栏全屏时，面板不该浮在全屏面板前方：全屏面板铺满中心区，
-   面板凭自身 z-index 叠在上面，既破坏全屏整体感也挡住操作。宿主把全屏态
-   暴露在 panel 的 data-sidebar-right-panel="fullscreen"（普通态为 "push"）。
-   用一条 body:has(...) 规则据此视觉收起：只改视觉、不动 store 的 open，
-   退出全屏即自动失效，面板连同原展开状态一起恢复，无需记忆逻辑。
-   :has() 在此是安全的——匹配的是宿主的 panel 属性，流式聊天不会改它，浏览器
-   的失效集合只在该属性变化时才重算，不像 layout.css 盯 #root 子树的那种用法。 */
+/* When the host's right sidebar is fullscreen, this panel should stay out of the way.
+   The fullscreen panel fills the center area, but this panel's z-index puts it on top,
+   breaking the fullscreen view and blocking controls. The host sets the panel's
+   data-sidebar-right-panel="fullscreen" (normally "push"). A single body:has(...) rule
+   hides this panel without changing open in the store. Exiting fullscreen restores the
+   panel and its expanded state automatically. :has() is safe here because streaming chat
+   never changes that attribute. The browser only recalculates the invalidation set when
+   it changes, unlike the rule in layout.css that watches the #root subtree. */
 body:has([data-sidebar-right-panel="fullscreen"]) .panel {
   transform: var(--dsh-panel-slide);
   pointer-events: none;
@@ -2790,7 +2791,7 @@ body[data-dsh-sidebar-dragging] .panel {
   /* The zoom modal's FIXED viewport surface. The white card used to be painted
      on the diagram's own <svg> — the very element the modal transforms — so
      `scale()` grew the white area together with the diagram and the
-     content:viewport ratio never changed (issue #683: "跟没有缩放没区别").
+     content:viewport ratio never changed (issue #683: "It looks like I never zoomed in").
      The paint belongs to the viewport, the transform to the content. */
   background: var(--dsw-alias-bg-layer-1);
   padding: 16px;

@@ -11,7 +11,7 @@ namespace Heron.ClientControls.Tabs;
 
 public sealed class WorkspaceTabStrip : UserControl
 {
-    // 标签紧贴排列：编辑器式标签靠底色区分，不靠间隙。
+    // Place tabs side by side with no gaps. Use background colors to distinguish editor-style tabs.
     private readonly StackPanel tabPanel = new() { Orientation = Orientation.Horizontal, Spacing = 0 };
     private readonly ScrollViewer scroller;
     private readonly DispatcherTimer dragTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };

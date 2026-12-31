@@ -117,8 +117,8 @@ export function languageKeyForExt(ext: string): string | null {
     case 'vhd': return 'vhdl'
     case 'tex': return 'stex'
     case 'mm': return 'objectivecpp'
-    // '.v' (Verilog/Coq/V) 与 '.m' (Objective-C/MATLAB) 存在跨语言歧义，
-    // 故意不映射——错配高亮比纯文本更误导。
+    // '.v' (Verilog/Coq/V) and '.m' (Objective-C/MATLAB) each match multiple languages,
+    // so we deliberately leave them unmapped — wrong highlighting is more misleading than plain text.
     default: return null
   }
 }

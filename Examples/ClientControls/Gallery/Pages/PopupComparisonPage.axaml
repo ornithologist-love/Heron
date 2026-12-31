@@ -5,7 +5,7 @@
              mc:Ignorable="d" d:DesignWidth="980" d:DesignHeight="900"
              x:Class="Heron.ClientControls.Gallery.Pages.PopupComparisonPage">
 
-  <!-- 使用通用 Semi 弹出模板；不引用宿主或业务视图。 -->
+  <!-- Use the shared Semi popup template without referencing host or business views. -->
   <UserControl.Styles>
     <Style Selector="Border.ruleCard">
       <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
@@ -43,7 +43,7 @@
                    Text="四种弹出语义统一使用 Semi.Avalonia 原生控件，不做模板替换。每组给出规则、标准样例（可直接照抄）和常见误用。空数据态是唯一需要额外套用样式类的场景，用法见第 2 组。" />
       </StackPanel>
 
-      <!-- 1. 选择型 -->
+      <!-- 1. Selection -->
       <Border Classes="ruleCard">
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -69,7 +69,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 2. 空数据态 -->
+      <!-- 2. Empty state -->
       <Border Classes="ruleCard">
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -104,7 +104,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 3. 信息展示型 -->
+      <!-- 3. Information display -->
       <Border Classes="ruleCard">
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -141,7 +141,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 4. 输入建议型 -->
+      <!-- 4. Input suggestions -->
       <Border Classes="ruleCard">
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -165,7 +165,7 @@
         </StackPanel>
       </Border>
 
-      <!-- 5. 底部翻转行为 -->
+      <!-- 5. Flip behavior at the bottom -->
       <Border Classes="ruleCard">
         <StackPanel Spacing="12">
           <StackPanel Orientation="Horizontal" Spacing="8">

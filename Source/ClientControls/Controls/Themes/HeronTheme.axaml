@@ -8,8 +8,8 @@
       Window chrome and menu surfaces (Themes/Chrome.axaml) are included here; the menu entries,
       product areas and view templates a host puts on them stay in the consumer.
 
-      Text*/Button* 等颜色键已迁入 ColorTokens.axaml 的 ThemeDictionaries（Light/Dark 双份），
-      样式与页面继续用 {DynamicResource 键名} 引用，随 RequestedThemeVariant 自动切换。
+      Color keys such as Text*/Button* have moved to ThemeDictionaries in ColorTokens.axaml (one set each for Light/Dark).
+      Styles and pages still use {DynamicResource KeyName} to switch automatically with RequestedThemeVariant.
     -->
     <!-- Class selectors choose a shared theme. Keep resource expressions and template
          state selectors inside it so unrelated controls never instantiate them. -->
@@ -409,7 +409,7 @@
     </Style>
 
     <!-- ============================================================
-         Popup baseline rules (see Client.Controls.Gallery "Popup 弹出规范"
+         Popup baseline rules (see Client.Controls.Gallery "Popup Guidelines"
          page for the rendered reference and copy-paste snippets).
          Selection-type dropdowns (ComboBox: workspace/map/device pickers)
          stay on Semi's own ComboBox/ComboBoxItem/FlyoutPresenter/
@@ -634,7 +634,7 @@
         <Setter Property="FontWeight" Value="Medium" />
     </Style>
 
-    <!-- 暗色按钮无常态描边；键盘焦点继续由 focus-visible 样式标识。 -->
+    <!-- Dark buttons have no outline by default. The focus-visible style still indicates keyboard focus. -->
     <Style Selector="Button.contentButton /template/ ContentPresenter">
         <Setter Property="BorderThickness" Value="{DynamicResource ContentButtonBorderThickness}" />
     </Style>

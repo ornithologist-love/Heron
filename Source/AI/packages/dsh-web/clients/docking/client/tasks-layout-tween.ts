@@ -7,7 +7,7 @@
  * and replays `translate()` in unscaled units is off by k on every move — and
  * `@formkit/auto-animate` additionally pins a leaving card with absolute
  * `left/top` derived from those rects, a box the scaled layer cannot express at
- * all (the card jumps). Measured live, both read as "折叠展开的动效都特别怪".
+ * all (the card jumps). Measured live, both read as "The collapse and expand animations look really odd".
  *
  * Animating the layout coordinates has neither problem: `left`/`top` are the
  * canvas's own units, so the fit's scale applies to the tween exactly as it

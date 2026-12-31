@@ -1,4 +1,4 @@
-// Anchor: Docs/architecture/extensions.md#插件声明连接器
+// Anchor: Docs/architecture/extensions.md#plugin-connector-declaration
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { connectorOverview, deriveConnectorState, filterCustomServers } from '../client/state.ts'

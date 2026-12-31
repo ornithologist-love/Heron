@@ -3,8 +3,8 @@
  * the GitHub topic URL. The two catalogs live in sibling modules —
  * `plugins-tabs.ts` (tab registrations) and `plugins-viewers.ts` (file
  * previewer registrations) — and are shown in the two "add plugin" modals
- * (Side card settings → the dashed cards at the end of the 侧边栏内容 /
- * 文件预览 grids).
+ * (Side card settings → the dashed cards at the end of the Sidebar Content /
+ * File Preview grids).
  */
 
 /** The GitHub topic page listing every repo tagged `dsh-better-sidebar`. */

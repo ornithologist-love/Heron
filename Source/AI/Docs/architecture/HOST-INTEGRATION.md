@@ -136,11 +136,11 @@ type Candidate = {
 
 嵌入式宿主可用 `SharedDesktopFontDirectory` 提供随应用发布的桌面字体，并用 `ApplyDesktopFontStyleAsync` 同步本地视图的正文设置。MAF 仅对直连回环的桌面会话提供固定字体文件；无头模式不启用，也不会读取请求指定的任意文件。
 
-### 原生会话归档选择器
+### Native Session Archive Picker
 
 Windows 桌面 WebView 的 `/archived` 是本地命令，仅在原生宿主声明已提供归档选择器时注册。页面发出 `heron-ai-pick-archive`，原生宿主只受理自身受信来源的请求；用户确认后返回同一个请求 ID 与 Markdown 附件，取消不返回附件。页面只为发起请求时的同一会话绑定添加草稿附件，不能发送消息。普通浏览器、远端入口不注册此命令。
 
-### H5.4 ADE 原生 Browser Tab
+### H5.4 ADE Native Browser Tab
 
 Windows Facade 仅向自己的顶层应用文档注入 `dshDesktop.nativeBrowser`（版本 1）。[Browser Tab](../../packages/dsh-web/clients/browser/) 只在存在该桥接时注册。纯 Web 会话按浏览器规则打开链接。
 
@@ -150,7 +150,7 @@ Windows Facade 仅向自己的顶层应用文档注入 `dshDesktop.nativeBrowser
 
 Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点在隔离的预览 iframe 或原生浏览器内时。宿主只向受信顶层文档发送关闭请求，不向访客页面注入快捷键脚本。请求通过 `dshDesktop.nativeBrowser.subscribeCloseTab` 传送：`null` 表示按工作台焦点定位，访客 ID 只匹配仍可见且处于活动状态的对应页签，不回退关闭其他页签。关闭沿用工作台关闭服务与未保存草稿确认；前景弹窗不受此请求影响，长按不连续关闭页签。
 
-## H6 多窗口与生命周期
+## H6 Multi-Window and Lifecycle
 
 会话分叉保留源会话的仅可查看或工作区内修改权限。本机直接发起分叉时，兼容模型可沿用源会话当前已确认的完全权限；远程、转发或网关请求不能复制这项授权，完全权限的源会话在这些请求下分叉为仅可查看。临时远程授权和全局默认值均不参与分叉。
 
@@ -235,7 +235,7 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 用 `--acp --state-dir <数据目录> --workspace <工作区>` 启动 ACP v1 标准流服务。UTF-8 JSON-RPC 消息逐行传输。支持初始化、创建、列表、加载、恢复、关闭、首回合前切换模型、文本和图像输入、增量消息、工具活动、逐次审批与取消。客户端只能使用宿主已配置的 MCP 服务。ACP 只列出自己的会话，恢复时复核工作区、模型和授权范围。
 
-### Web 调用本机 Agent
+### Web Calling Local Agent
 
 非独占网关模式在模型选择器和「设置 → Agent 工具」列出已发现的 Codex、Cursor、Antigravity 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。Cursor 与 Codex 的选择器默认只列出推荐模型；搜索或关闭该过滤后才展开其余路由。
 
@@ -295,7 +295,7 @@ Codex 和 ACP 的网页搜索、网页访问复用 API 工具的展示。仅在�
 
 SSE 文本增量进入助手消息；`REASONING_MESSAGE_*` 和旧版 `THINKING_TEXT_MESSAGE_*` 的可见文本增量进入独立推理块，不并入正文或续接输入。开始／结束标记不产生内容，加密推理、`CUSTOM` 和 `HEARTBEAT` 不展示。工具事件只展示活动：宿主不执行远端工具、不转交本机工作区权限，也不把工具原始参数或结果写进会话。服务端须发送 `RUN_FINISHED` 或 `[DONE]` 确认成功。`RUN_ERROR` 和提前断流使回合失败。取消会断开请求，不会自动重发。运行中追加的输入可排队到下一轮，AG-UI 暂无实时插话。
 
-#### 随包 AG-UI 适配器
+#### Bundled AG-UI Adapter
 
 随包适配器显式开启 `LocalHarness` 后，主会话使用 MAF 本机工具和原有审批策略。模型通过独立的结构化回复请求本轮已声明的工具，宿主校验本次请求标识、工具名和参数结构，再把对应调用结果发回该远端会话。远端 `TOOL_CALL_*` 始终只显示活动，不触发本机执行。普通 HTTP 配置默认不开启本地工具。
 

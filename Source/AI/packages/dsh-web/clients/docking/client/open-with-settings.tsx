@@ -1,5 +1,5 @@
 /**
- * The editor tab's custom settings panel ("打开方式"): the file tree's
+ * The editor tab's custom settings panel ("Open With"): the file tree's
  * "open with" configuration — the optional SSH host marking the workspace as
  * remote, and the user-defined editors (name + URL template with `{path}` +
  * whether they speak the VSCode URL dialect). Persisted as the editor

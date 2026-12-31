@@ -8,7 +8,7 @@ import { unzipSync } from 'fflate'
 import { AGENT_PLUGIN_EXPORT_FORMATS, exportAgentPlugin } from '../export.mjs'
 import { MCP_SCHEMA, PLUGIN_SCHEMA, readAgentPlugin } from '../manifest.mjs'
 
-// Anchor: Docs/architecture/extensions.md#导出-agent-plugin
+// Anchor: Docs/architecture/extensions.md#export-agent-plugin
 
 const fake = {
   bearer: 'fixture-bearer-3a240f4171',

@@ -17,6 +17,44 @@ public sealed class ResourceRecoveryTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ManualAndServerGrantsExcludeEachOtherInBoundDirectory(bool manualFirst)
+    {
+        using var temporary = new TempDirectory();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var peer = new ResourcePeer((action, message) => action == "acquire"
+            ? (200, new("granted") { Context = new("mock", message.Request!.RequestId) })
+            : (200, new("released")));
+        var previous = RemoteAutomationEnvironment.CurrentOrNull;
+        try
+        {
+            ConfigureEnvironment(temporary.Path, peer.Address);
+            var directory = RemotePregelResourceCoordinator.ResourceDomainDirectory;
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, PregelLocalResourceCoordinator.ExternalBindingFileName), "{}");
+            IPregelResourceCoordinator manual = PregelLocalResourceCoordinator.ForManualRun(directory);
+            IPregelResourceCoordinator remote = RemotePregelResourceCoordinator.ForInstance(peer.Address)!;
+            var request = new PregelResourceRequest("first", "mock", [new("mock-exclusive")], null, null);
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var first = await (manualFirst ? manual : remote).AcquireAsync(request, _ => { }, timeout.Token);
+            if (manualFirst) peer.Messages.Should().BeEmpty();
+            var pending = (manualFirst ? remote : manual).AcquireAsync(request with { RequestId = "second" },
+                _ => waiting.TrySetResult(), timeout.Token).AsTask();
+            await waiting.Task.WaitAsync(timeout.Token);
+            pending.IsCompleted.Should().BeFalse();
+            if (!manualFirst)
+            {
+                await using var child = await remote.AcquireAsync(request with { RequestId = "child", ParentContext = first.Context },
+                    _ => { }, timeout.Token);
+            }
+            await first.DisposeAsync();
+            await using var second = await pending;
+        }
+        finally { RemoteAutomationEnvironment.Restore(previous); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ResourceReleaseRetainsTenantAndRunIdentityAcrossCancellationAndRetry(bool granted)
     {
         using var temporary = new TempDirectory();
@@ -153,6 +191,7 @@ public sealed class ResourceRecoveryTests
             DefaultServerUrl = () => address,
             ResourceServerUrl = () => address,
             ResourceDomainDirectory = () => Path.Combine(root, "resource-domain"),
+            SharesManualLock = key => key == "mock-exclusive",
             ResourceQueueTimeout = () => null,
             OfficialSourceUrl = address + "source/",
             StartProcess = (_, _, _) => throw new InvalidOperationException("Unexpected process launch"),

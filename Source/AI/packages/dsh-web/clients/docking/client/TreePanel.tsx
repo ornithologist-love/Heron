@@ -62,7 +62,7 @@ export function TreePanel(props: {
   /** File context-menu "open to the side" (passed through to FileTree). */
   onOpenFileSide?: (path: string) => void
   /** The host's open-in-app handle (passed through to FileTree; absent →
-   *  the HOST half of the "打开方式" section is hidden). */
+   *  the HOST half of the "Open with" section is hidden). */
   openInApp?: OpenInApp
   /** The plugin's own open-with targets (passed through to FileTree; coexists
    *  with `openInApp`; absent → no plugin half). */
