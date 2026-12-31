@@ -8,32 +8,60 @@ namespace Heron.ClientFramework.AI;
 /// <summary>Keep only the Dock slot across registration changes, never a stopped plugin's control.</summary>
 internal sealed class PluginDockTab(string owner, Action close) : Decorator, IDisposable
 {
-    private ClientPluginTab? _factory;
+    private object? _factory;
+    private string? _icon;
+    private int _generation;
     private ClientPluginTabView? _content;
     private bool _confirming;
 
     public string Owner => owner;
-    public string? Title => _factory?.Title;
-    public Icon Symbol => ParseIcon(_factory?.Icon);
+    public string? Title { get; private set; }
+    public bool IsDocument { get; private set; }
+    public Icon Symbol => ParseIcon(_icon);
 
     public static Icon ParseIcon(string? name) => Enum.TryParse<Icon>(name, out var icon) ? icon : Icon.Apps;
 
-    public void Refresh(ClientPluginTab? factory, bool throwOnError = false)
+    public void Refresh(ClientPluginTab? factory, bool throwOnError = false) =>
+        Bind(factory, factory?.Title, factory?.Icon, throwOnError, current =>
+            factory!.Create(() => { if (current()) close(); }));
+
+    public void RefreshDocument(ClientPluginDocuments? factory, ClientDocumentContext context, bool throwOnError)
+    {
+        IsDocument = true;
+        Bind(factory, factory?.Title, factory?.Icon, throwOnError, current =>
+            factory!.Create(new ClientDocumentContext(context.InitialPath,
+                path => { if (current()) context.Open(path); },
+                path => current() && context.IsOpenElsewhere(path),
+                (path, title, icon) =>
+                {
+                    if (!current()) return;
+                    Title = title;
+                    _icon = icon ?? factory.Icon;
+                    context.Update(path, title, icon);
+                },
+                () => { if (current()) context.Close(); })));
+    }
+
+    private void Bind(object? factory, string? title, string? icon, bool throwOnError,
+        Func<Func<bool>, ClientPluginTabView> create)
     {
         if (ReferenceEquals(_factory, factory) && Child != null) return;
         Dispose();
         _factory = factory;
+        Title = title;
+        _icon = icon;
         if (factory != null)
         {
             try
             {
-                _content = factory.Create(() => { if (ReferenceEquals(_factory, factory)) close(); });
+                var generation = _generation;
+                _content = create(() => generation == _generation);
                 Child = _content.View;
             }
             catch (Exception error)
             {
-                _factory = null;
-                Child = new TextBlock { Text = $"无法打开{factory.Title}。{error.Message}", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+                Dispose();
+                Child = new TextBlock { Text = $"无法打开{title}。{error.Message}", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
                 if (throwOnError) throw;
             }
         }
@@ -56,8 +84,11 @@ internal sealed class PluginDockTab(string owner, Action close) : Decorator, IDi
 
     public void Dispose()
     {
+        _generation++;
         Child = null;
         _factory = null;
+        Title = null;
+        _icon = null;
         if (_content?.View is IDisposable view) view.Dispose();
         _content = null;
     }

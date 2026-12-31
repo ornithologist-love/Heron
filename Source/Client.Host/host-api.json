@@ -1,5 +1,5 @@
 {
-  "host_api": "5.1",
+  "host_api": "5.2",
   "shared_assemblies": [
     "Heron.ClientFramework.Abstractions",
     "Heron.ClientFramework.Infrastructure",

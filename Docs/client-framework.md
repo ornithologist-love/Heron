@@ -137,7 +137,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 宿主 `host-api.json` 和插件 `plugin.json` 都须声明 `host_api`。版本格式为 `major.minor`，单整数按 `major.0` 解析，独立于 NuGet 与程序集版本。
 
-[PluginSDK.props](../Compatibility/PluginSDK.props) 指定当前插件编译目标为 `net11.0`。宿主 `5.1` 保留 `5.0` 契约，已交付的 `5.0` 插件包可继续加载。使用 Dock 工作区的插件依赖 `ClientPluginTab` 或 `IClientTabCatalog`，清单须声明最低版本 `5.1`。编译目标和接口版本分别管理。
+[PluginSDK.props](../Compatibility/PluginSDK.props) 指定当前插件编译目标为 `net11.0`。宿主 `5.2` 保留 `5.0` 和 `5.1` 契约。Dock 工作台 `ClientPluginTab` 从 `5.1` 开始提供，使用[独立文档页签](client-plugins.md#document-tabs)的插件须声明最低版本 `5.2`。编译目标和接口版本分别管理。
 
 - 激活要求主版本相同，宿主次版本不低于插件要求。格式错误或不匹配时拒绝激活并报告所需版本和当前版本。
 - 增加可选能力、共享程序集或带默认实现的接口成员时升次版本。删除、重命名、无类型转发的迁移、修改签名、增加抽象接口成员或改变契约语义时升主版本。参见[打包兼容基线](package-workflow.md#versions-and-source-paths)。

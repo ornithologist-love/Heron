@@ -85,7 +85,7 @@ internal sealed class AIDockPaneView : Grid
             var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
             if (e.Key != Key.W || e.KeyModifiers != modifier || _strip.SelectedTab?.Tag is not string id) return;
             // A plugin workspace owns the shortcuts for its inner documents.
-            if (e.Source is Visual source && source.FindAncestorOfType<PluginDockTab>() != null) return;
+            if (e.Source is Visual source && source.FindAncestorOfType<PluginDockTab>() is { IsDocument: false }) return;
             e.Handled = true;
             if (_closeKeyDown) return;
             _closeKeyDown = true;

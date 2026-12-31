@@ -18,12 +18,20 @@ covers: [Source/ClientFramework/PluginSupport/**, Source/ClientFramework/Packagi
 参照 [GalleryModule](../Examples/ClientControls/Gallery.Plugin/GalleryModule.cs) 实现 `IClientPluginModule`。
 
 1. `ConfigureServices` 注册插件私有服务。
-2. `StartAsync` 调用 `RegisterPage`、`RegisterCommand` 或 `RegisterStatus`，保存返回的 `IDisposable`。原生 WebView 页面可声明 `KeepMounted`。需要在 Dock 的 `+` 菜单提供工作台的插件可另行调用 `context.Export(new ClientPluginTab(title, icon, create))`。每个插件只注册一个工作台，打开时创建独立视图，重复选择定位到现有标签。插件内部管理文档切换。
+2. `StartAsync` 调用 `RegisterPage`、`RegisterCommand` 或 `RegisterStatus`，保存返回的 `IDisposable`。原生 WebView 页面可声明 `KeepMounted`。需要在 Dock 的 `+` 菜单提供单个工作台时导出 `ClientPluginTab`，重复选择定位到现有页签。多文档插件可导出[独立文档页签](#document-tabs)。
 3. `StopAsync` 停止并等待自有任务，关闭窗口，解除事件订阅，释放这些注册。启动失败时由[运行时](client-framework.md#plugin-host-core)回滚。
 
 支持[本地整包热替换](client-framework.md#local-plugin-import)的插件在清单声明 `hot_reload`，每次发包递增版本。Avalonia 按程序集名解析 `avares://`，包含样式或资源的私有程序集应使用带版本的名称，并从实际程序集名构造资源地址。
 
 [示例工程](../Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj) 开启 `EnableDynamicLoading`，构建后生成清单。核对 `schema_version`、`id`、`display_name`、`version`、`host_api`、`update_mode` 和 `modules` 中的程序集与入口类型。
+
+<a id="document-tabs"></a>
+
+## 独立文档页签
+
+插件通过 `context.Export(new ClientPluginDocuments(title, icon, create))` 注册入口。每次选择入口创建一个未命名页签。`create` 接收 `ClientDocumentContext`，根据 `InitialPath` 加载本地文件或创建空白文档，返回带关闭确认的 `ClientPluginTabView`。
+
+在 UI 线程调用 `Open(path)` 打开文件。同一插件下重复打开同一路径会激活原页签，传入 `null` 则新建页签。另存前用 `IsOpenElsewhere` 检查目标，路径、标题或图标变化时调用 `Update(path, title, icon)`。布局按页签保存文件路径，移动或另存不改变页签身份。`Close()` 经过正常关闭确认。插件卸载时宿主释放视图，旧视图回调随即失效，重新注册后按保留的路径重建视图。插件负责保存文档内容。
 
 <a id="application-plugin"></a>
 

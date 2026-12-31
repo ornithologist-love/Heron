@@ -481,13 +481,16 @@ public sealed partial class AINativeDock : UserControl, IDisposable
     private void RefreshPluginTabs(bool throwOnError)
     {
         var entries = _pluginTabs!.Tabs;
-        foreach (var tab in _tabs.Values)
+        var documents = _pluginTabs.Documents;
+        foreach (var tab in _tabs.Values.ToArray())
         {
             if (tab.View is not PluginDockTab plugin) continue;
             var entry = entries.FirstOrDefault(item => string.Equals(item.Owner, plugin.Owner, StringComparison.OrdinalIgnoreCase)).Tab;
-            plugin.Refresh(entry, throwOnError);
-            if (_tree.FindLeafWithTab(tab.Id) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) &&
-                TabFor(tab.Id) is { } header) pane.UpdateTabHeader(header);
+            var provider = documents.FirstOrDefault(item => item.Owner == plugin.Owner).Documents;
+            if (_saved[tab.Id].DocumentOwner != null || (entry == null && provider != null))
+                BindDocument(tab.Id, plugin, provider, throwOnError);
+            else plugin.Refresh(entry, throwOnError);
+            UpdatePluginHeader(tab.Id);
         }
     }
 
@@ -496,6 +499,8 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         if (_pluginTabs == null) yield break;
         foreach (var (owner, entry) in _pluginTabs.Tabs)
             yield return new MenuEntry(entry.Title, PluginDockTab.ParseIcon(entry.Icon), () => OpenPluginTab(owner, paneId));
+        foreach (var (owner, entry) in _pluginTabs.Documents)
+            yield return new MenuEntry(entry.Title, PluginDockTab.ParseIcon(entry.Icon), () => OpenPluginDocument(owner, paneId, null));
     }
 
     private void OpenPluginTab(string owner, string paneId)
@@ -892,9 +897,9 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             foreach (var tab in snapshot.Tabs ?? [])
             {
                 if (string.IsNullOrWhiteSpace(tab?.Id) || !referenced.Contains(tab.Id) || _tabs.ContainsKey(tab.Id)) continue;
-                if (tab.Type == "plugin" && tab.Id.StartsWith("plugin:", StringComparison.Ordinal))
+                if (tab.Type == "plugin" && (tab.DocumentOwner != null || tab.Id.StartsWith("plugin:", StringComparison.Ordinal)))
                 {
-                    var view = new PluginDockTab(tab.Id["plugin:".Length..], () => ForceCloseTab(tab.Id));
+                    var view = new PluginDockTab(tab.DocumentOwner ?? tab.Id["plugin:".Length..], () => ForceCloseTab(tab.Id));
                     view.Refresh(null); // The plugin catalog can connect after layout restoration.
                     _tabs[tab.Id] = AIDockTab.Native(tab.Id, tab.Title, tab.Type, view);
                     _saved[tab.Id] = tab;
@@ -988,7 +993,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
 
         if (!_tabs.TryGetValue(tabId, out var tab)) return null;
         if (tab.View is PluginDockTab plugin)
-            return new AIDockPaneTab(tab.Id, plugin.Title ?? tab.Title, plugin, tab.SetSurfaceVisible, plugin.Symbol);
+            return new AIDockPaneTab(tab.Id, plugin.Title ?? _saved[tab.Id].Title, plugin, tab.SetSurfaceVisible, plugin.Symbol, _saved[tab.Id].Path);
         var path = tab.Type == "editor" && _saved.TryGetValue(tabId, out var saved) ? saved.Path
             : _ephemeralPaths.GetValueOrDefault(tabId);
         if (tab.View is AILocalTerminal terminal)
@@ -1026,7 +1031,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
     };
 
     private sealed record SavedTab(string Id, string Title, string Type, string? Path, string? Url, string? SessionId, int? Line,
-        string? TerminalProfile = null, string? TerminalDirectory = null);
+        string? TerminalProfile = null, string? TerminalDirectory = null, string? DocumentOwner = null);
     private sealed record LayoutSnapshot(DockNode? Tree, DockFloat[]? Floats, SavedTab[]? Tabs, int Seq, string? SelectedConversation = null);
 }
 

@@ -10,6 +10,7 @@ namespace Heron.ClientFramework.Runtime;
 public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTabCatalog
 {
     IReadOnlyList<(string Owner, ClientPluginTab Tab)> IClientTabCatalog.Tabs => ImportVisible<ClientPluginTab>();
+    IReadOnlyList<(string Owner, ClientPluginDocuments Documents)> IClientTabCatalog.Documents => ImportVisible<ClientPluginDocuments>();
 
     private HashSet<string> _hiddenOwners = new(StringComparer.OrdinalIgnoreCase);
     public bool IsOwnerVisible(string owner) => Volatile.Read(ref _hiddenOwners).Contains(owner) == false;
