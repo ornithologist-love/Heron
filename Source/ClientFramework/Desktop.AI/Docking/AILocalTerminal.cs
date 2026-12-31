@@ -27,7 +27,11 @@ namespace Heron.ClientFramework.AI;
 
 internal sealed class AILocalTerminal : DockPanel, IDisposable
 {
-    internal sealed record Shell(string ID, string Name, string Path, string[] Args);
+    internal sealed record Shell(string ID, string Name, string Path, string[] Args)
+    {
+        private readonly Lazy<Avalonia.Media.Imaging.Bitmap?> _icon = new(() => TerminalShellIcon.Load(ID, Path));
+        public Control CreateIcon() => TerminalShellIcon.Create(_icon.Value, ID);
+    }
     private readonly Shell[] _profiles;
     private readonly ComboBox _shells;
     private readonly Button _directory;
@@ -71,7 +75,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                     VerticalAlignment = VerticalAlignment.Center,
                     Children =
                     {
-                        DockChrome.Glyph(DockChrome.ShellIcon(shell.ID), 16),
+                        shell.CreateIcon(),
                         new TextBlock { Text = shell.Name, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 },
                     },
                 };
@@ -199,7 +203,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         AutomationProperties.SetName(_surface, "本机终端输出");
     }
 
-    private Shell? Profile => _shells.SelectedIndex is var index && index >= 0 && index < _profiles.Length ? _profiles[index] : null;
+    internal Shell? Profile => _shells.SelectedIndex is var index && index >= 0 && index < _profiles.Length ? _profiles[index] : null;
     internal string? ProfileID => Profile?.ID;
     internal string WorkingDirectory => _cwd;
     internal string TabTitle => Profile?.Name ?? "终端";
@@ -218,7 +222,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             var item = new MenuItem
             {
                 Header = shell.Name,
-                Icon = DockChrome.Glyph(DockChrome.ShellIcon(id), 16),
+                Icon = shell.CreateIcon(),
             };
             item.Click += (_, _) => NewTerminalRequested?.Invoke(id, null);
             flyout.Items.Add(item);
@@ -395,6 +399,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
     private void Send(string text)
     {
         if (_run is not { Pty: not null } run || text.Length > 32768) return;
+        _surface.Screen.ClearSelection();
         _surface.Offset = 0;
         _surface.InvalidateVisual();
         if (!run.Input.Writer.TryWrite(text)) ShowStatus("终端输入队列已满，请稍后重试。", canStart: false);
@@ -402,14 +407,30 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
 
     private async void OnKey(object? sender, KeyEventArgs args)
     {
-        if (args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && args.Key is Key.C or Key.V)
+        var screen = _surface.Screen;
+        if (screen.HasSelection && args.Key == Key.Escape && args.KeyModifiers == KeyModifiers.None)
+        {
+            screen.ClearSelection();
+            _surface.InvalidateVisual();
+            args.Handled = true;
+            return;
+        }
+        var copySelection = screen.HasSelection && args.KeyModifiers == KeyModifiers.Control && args.Key is Key.C or Key.Insert;
+        if (copySelection || args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && args.Key is Key.C or Key.V)
         {
             args.Handled = true;
             var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
             if (clipboard == null) return;
             try
             {
-                if (args.Key == Key.C) await clipboard.SetTextAsync(_surface.Screen.CopyText());
+                if (args.Key != Key.V)
+                {
+                    var textToCopy = screen.CopyText(selectionOnly: screen.HasSelection);
+                    if (textToCopy.Length == 0) return;
+                    screen.ClearSelection();
+                    _surface.InvalidateVisual();
+                    await clipboard.SetTextAsync(textToCopy);
+                }
                 else if (_run is { } run && await clipboard.TryGetTextAsync() is { Length: > 0 and <= 32000 } text && _run == run)
                 {
                     if (text.Contains('\n') || text.Contains('\r'))
@@ -552,7 +573,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         internal IPtyConnection? Pty;
     }
 
-    private sealed class Surface : Control
+    internal sealed class Surface : Control
     {
         private const double FontSize = 13, CellHeight = 18, Padding = 8;
         private static readonly IBrush DarkPaper = new SolidColorBrush(Color.Parse("#1C1C1B"));
@@ -576,14 +597,84 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
         internal int Offset;
         internal (int Columns, int Rows) Dimensions => (Math.Clamp((int)((Bounds.Width - 2 * Padding) / CellWidth), 10, 300),
             Math.Clamp((int)((Bounds.Height - 2 * Padding) / CellHeight), 2, 140));
-        internal void Scroll(int lines) { Offset = Math.Clamp(Offset + lines, 0, Screen.Scrollback); InvalidateVisual(); }
-        public Surface() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        private IPointer? _drag;
+        private Point _pointer;
+        private readonly DispatcherTimer _scrollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+        private int FirstRow => Math.Max(0, Screen.Scrollback - Offset);
+
+        internal void Scroll(int lines)
+        {
+            Offset = Math.Clamp(Offset + lines, 0, Screen.Scrollback);
+            if (_drag != null) SelectAt(_pointer, extend: true);
+            InvalidateVisual();
+        }
+
+        public Surface()
+        {
+            Cursor = new Cursor(StandardCursorType.Ibeam);
+            ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+            _scrollTimer.Tick += (_, _) => Scroll(_pointer.Y < 0 ? 1 : -1);
+            DetachedFromVisualTree += (_, _) => StopDragging();
+        }
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
             InvalidateVisual();
         }
-        protected override void OnPointerPressed(PointerPressedEventArgs e) { base.OnPointerPressed(e); Focus(); }
+        private void SelectAt(Point point, int clicks = 1, bool extend = false)
+        {
+            var row = Math.Clamp((int)Math.Floor((point.Y - Padding) / CellHeight), 0, Screen.Rows - 1);
+            Screen.Select(FirstRow + row, (point.X - Padding) / CellWidth, clicks, extend);
+            InvalidateVisual();
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+            Focus();
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            _pointer = e.GetPosition(this);
+            SelectAt(_pointer, e.ClickCount, Screen.HasSelection && e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            if (e.ClickCount == 1)
+            {
+                _drag = e.Pointer;
+                e.Pointer.Capture(this);
+            }
+            e.Handled = true;
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+            if (_drag != e.Pointer) return;
+            _pointer = e.GetPosition(this);
+            SelectAt(_pointer, extend: true);
+            _scrollTimer.IsEnabled = _pointer.Y < 0 || _pointer.Y >= Bounds.Height;
+            e.Handled = true;
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            base.OnPointerReleased(e);
+            if (_drag != e.Pointer || e.InitialPressMouseButton != MouseButton.Left) return;
+            SelectAt(e.GetPosition(this), extend: true);
+            StopDragging();
+            e.Handled = true;
+        }
+
+        private void StopDragging()
+        {
+            _scrollTimer.Stop();
+            var pointer = _drag;
+            _drag = null;
+            if (pointer?.Captured == this) pointer.Capture(null);
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            StopDragging();
+        }
         protected override void OnPointerWheelChanged(PointerWheelEventArgs e) { Scroll((int)Math.Sign(e.Delta.Y) * 3); e.Handled = true; }
         protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
         private bool Light => ActualThemeVariant == ThemeVariant.Light;
@@ -598,6 +689,7 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
             var ink = Ink;
             context.FillRectangle(paper, new Rect(Bounds.Size));
             var lines = Screen.Visible(Offset);
+            var selection = Token("AccentBrush", Light ? LightColors[4] : DarkColors[4]);
             for (var y = 0; y < lines.Length; y++)
             {
                 var row = lines[y];
@@ -633,6 +725,13 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                             c.Bold ? Bold : Mono, FontSize, fg);
                         context.DrawText(run, new Point(Padding + atColumn * CellWidth, at.Y + Baseline - run.Baseline));
                     }
+                }
+                var (from, to) = Screen.SelectionAt(FirstRow + y, Math.Min(Screen.Columns, row.Length));
+                if (to > from)
+                {
+                    using var highlight = context.PushOpacity(.38);
+                    context.FillRectangle(selection, new Rect(Padding + from * CellWidth, Padding + y * CellHeight,
+                        (to - from) * CellWidth, CellHeight));
                 }
             }
             if (Offset == 0 && Screen.CursorVisible)

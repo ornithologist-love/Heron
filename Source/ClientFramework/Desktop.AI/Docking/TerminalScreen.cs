@@ -4,9 +4,9 @@ namespace Heron.ClientFramework.AI;
 
 // A bounded VT screen. OSC/DCS strings are ignored, including remote title,
 // hyperlink and clipboard requests. Only C# user input is written to the PTY.
-internal sealed class TerminalScreen
+internal sealed partial class TerminalScreen
 {
-    internal readonly record struct Cell(string? Text, int Ink, int Paper, bool Bold, bool Reverse);
+    internal readonly record struct Cell(string? Text, int Ink, int Paper, bool Bold, bool Reverse, bool Wrap = false);
     private enum State { Text, Escape, Parameters, String, StringEscape, Charset }
     private static readonly Cell Empty = new(null, -1, -1, false, false);
     private readonly Queue<Cell[]> _history = new();
@@ -35,6 +35,7 @@ internal sealed class TerminalScreen
         cols = Math.Clamp(cols, 10, 300);
         rows = Math.Clamp(rows, 2, 140);
         if (cols == Columns && rows == Rows) return;
+        ClearSelection();
         var skipped = Math.Max(0, Y - rows + 1);
         if (_normal == null)
             for (var i = 0; i < skipped; i++) Remember(_screen[i]);
@@ -62,15 +63,13 @@ internal sealed class TerminalScreen
 
     internal void Clear()
     {
+        ClearSelection();
         _history.Clear();
         for (var r = 0; r < _screen.Length; r++) _screen[r] = Blank(Columns);
         X = 0;
         Y = 0;
         _wrap = false;
     }
-
-    internal string CopyText() => string.Join(Environment.NewLine,
-        (_normal == null ? _history.Concat(_screen) : _screen).Select(line => string.Concat(line.Select(c => c.Text ?? " ")).TrimEnd())).TrimEnd();
 
     internal void Write(ReadOnlySpan<char> data)
     {
@@ -128,7 +127,12 @@ internal sealed class TerminalScreen
 
     private void Put(string text, int width)
     {
-        if (_wrap || X + width > Columns) { X = 0; LineFeed(); }
+        if (_wrap || X + width > Columns)
+        {
+            _screen[Y][^1] = _screen[Y][^1] with { Wrap = true };
+            X = 0;
+            LineFeed();
+        }
         _screen[Y][X] = new Cell(text, _ink, _paper, _bold, _reverse);
         if (width == 2) _screen[Y][X + 1] = new Cell("", _ink, _paper, _bold, _reverse);
         _wrap = X + width >= Columns;
@@ -137,10 +141,18 @@ internal sealed class TerminalScreen
 
     private void Move(int x, int y) { X = Math.Clamp(x, 0, Columns - 1); Y = Math.Clamp(y, 0, Rows - 1); _wrap = false; }
     private void LineFeed() { _wrap = false; if (Y == _bottom) ScrollUp(1); else Y = Math.Min(Y + 1, Rows - 1); }
-    private void Remember(Cell[] line) { _history.Enqueue(line); if (_history.Count > 500) _history.Dequeue(); }
+    private void Remember(Cell[] line)
+    {
+        _history.Enqueue(line);
+        if (_history.Count <= 500) return;
+        _history.Dequeue();
+        if (_anchor.Row == 0 || _active.Row == 0) ClearSelection();
+        else { _anchor.Row--; _active.Row--; }
+    }
     private static Cell[] Blank(int columns) { var line = new Cell[columns]; Array.Fill(line, Empty); return line; }
     private void ScrollUp(int n)
     {
+        if (_top != 0 || _bottom != Rows - 1 || _normal != null) ClearSelection();
         for (var i = 0; i < Math.Min(n, _bottom - _top + 1); i++)
         {
             if (_top == 0 && _bottom == Rows - 1 && _normal == null) Remember(_screen[0]);
@@ -150,6 +162,7 @@ internal sealed class TerminalScreen
     }
     private void ScrollDown(int n)
     {
+        ClearSelection();
         for (var i = 0; i < Math.Min(n, _bottom - _top + 1); i++)
         {
             Array.Copy(_screen, _top, _screen, _top + 1, _bottom - _top);
@@ -200,6 +213,7 @@ internal sealed class TerminalScreen
                 if (n - 1 < bottom) { _top = n - 1; _bottom = bottom; Move(0, 0); }
                 break;
             case 'J':
+                ClearSelection();
                 if (args[0] == 3) _history.Clear();
                 else if (args[0] == 2) foreach (var row in _screen) Array.Fill(row, Empty);
                 else if (args[0] == 0) { Array.Fill(_screen[Y], Empty, X, Columns - X); for (var y = Y + 1; y < Rows; y++) Array.Fill(_screen[y], Empty); }
@@ -260,6 +274,7 @@ internal sealed class TerminalScreen
 
     private void Alternate(bool enabled)
     {
+        ClearSelection();
         if (enabled && _normal == null) { _normal = _screen; (_normalX, _normalY) = (X, Y); _screen = Enumerable.Range(0, Rows).Select(_ => Blank(Columns)).ToArray(); Move(0, 0); }
         else if (!enabled && _normal != null) { _screen = _normal; _normal = null; Move(_normalX, _normalY); }
     }

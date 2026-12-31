@@ -75,17 +75,6 @@ internal static class DockChrome
         return icon;
     }
 
-    public static Icon ShellIcon(string? profile) => profile switch
-    {
-        "pwsh" => Icon.WindowConsole,
-        "windows-powershell" => Icon.WindowDevTools,
-        "git-bash" => Icon.BranchFork,
-        "cmd" => Icon.WindowText,
-        "bash" => Icon.Code,
-        "zsh" => Icon.CodeBlock,
-        _ => Icon.WindowConsole,
-    };
-
     public static Icon FileIcon(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".uproject" or ".uplugin" or ".csproj" or ".sln" or ".slnx" => Icon.Cube,

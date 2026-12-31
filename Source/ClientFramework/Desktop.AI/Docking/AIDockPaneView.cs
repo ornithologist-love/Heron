@@ -15,7 +15,11 @@ using FluentIcons.Common;
 namespace Heron.ClientFramework.AI;
 
 internal sealed record AIDockPaneTab(string Id, string Title, Control View, Action<bool> SetSurfaceVisible, Icon Icon,
-    string? FilePath = null, string? Provider = null);
+    string? FilePath = null, string? Provider = null)
+{
+    public Control? CreateIdentity() => View is AILocalTerminal terminal
+        ? terminal.Profile?.CreateIcon() : DockChrome.ProviderIcon(Provider);
+}
 
 internal sealed class AIDockPaneView : Grid
 {
@@ -191,7 +195,7 @@ internal sealed class AIDockPaneView : Grid
                 {
                     header = new WorkspaceHeaderTab(tab.Title, tab.Icon, tab.FilePath ?? tab.Title,
                         OperatingSystem.IsMacOS() ? "关闭标签 (⌘W)" : "关闭标签 (Ctrl+W)",
-                        identity: DockChrome.ProviderIcon(tab.Provider), adaptive: true) { Tag = tab.Id };
+                        identity: tab.CreateIdentity(), adaptive: true) { Tag = tab.Id };
                     if (header.CloseButton is { } close) close.Click += OnCloseClicked;
                     _headers[tab.Id] = header;
                     _strip.Add(header);
@@ -233,7 +237,7 @@ internal sealed class AIDockPaneView : Grid
         if (!_headers.TryGetValue(tab.Id, out var header)) return;
         header.Title = tab.Title;
         ToolTip.SetTip(header.SelectButton, tab.FilePath ?? tab.Title);
-        header.SetIcon(tab.Icon, DockChrome.ProviderIcon(tab.Provider));
+        header.SetIcon(tab.Icon, tab.CreateIdentity());
     }
 
     public void RemoveObsoleteViews(IReadOnlyList<AIDockPaneTab> tabs, Control? retained = null)

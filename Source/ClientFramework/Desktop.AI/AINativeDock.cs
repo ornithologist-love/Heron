@@ -522,24 +522,26 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             floating.Activate();
     }
 
-    private sealed record MenuEntry(string Title, Icon Symbol, Action Execute, MenuEntry[]? Quick = null, bool Selected = false,
-        string? Provider = null);
+    private sealed record MenuEntry(string Title, Icon Symbol, Action Execute, MenuEntry[]? Submenu = null, bool Selected = false,
+        Control? Identity = null);
 
     private void ShowChooser(AIDockPaneView pane, Control anchor)
     {
         var shells = AILocalTerminal.Discover();
         var choices = ChooserChoices().Select(choice =>
         {
-            var quickActions = choice.Type == "terminal-bottom" && shells.Length > 1
-                ? shells.Select(shell => new MenuEntry(shell.Name, DockChrome.ShellIcon(shell.ID), () =>
+            var submenu = choice.Type == "terminal-bottom" && shells.Length > 1
+                ? shells.Select(shell => new MenuEntry(shell.Name, default, () =>
                     _ = OpenAsync(new AIDockOpenRequest("terminal-bottom", shell.Name, null, null, null, null, null),
-                        pane.PaneId, shell.ID))).ToArray()
+                        pane.PaneId, shell.ID), Identity: shell.CreateIcon())).ToArray()
                 : null;
             return new MenuEntry(choice.Title, IconFor(choice.Type), () =>
             {
                 if (choice.Type == ConversationKind) _ = CreateConversationAsync(pane.PaneId);
                 else _ = OpenAsync(new AIDockOpenRequest(choice.Type, choice.Title, null, null, null, null, null), pane.PaneId);
-            }, quickActions);
+            }, submenu, Identity: choice.Type == "terminal-bottom"
+                ? (shells.FirstOrDefault(shell => shell.ID == _lastTerminalProfile) ?? shells.FirstOrDefault())?.CreateIcon()
+                : null);
         });
         var leaf = _tree.FindLeaf(pane.PaneId);
         // An icon-only tab still needs a way to identify it by its full title,
@@ -550,7 +552,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             {
                 ActivateTab(pane.PaneId, tab.Id);
                 pane.FocusSelectedHeader();
-            }, Selected: tab.Id == leaf.Active, Provider: tab.Provider)).ToArray() : [];
+            }, Selected: tab.Id == leaf.Active, Identity: tab.CreateIdentity())).ToArray() : [];
         ShowMenu(pane, anchor, choices.Concat(PluginChoices(pane.PaneId)), tabs);
     }
 
@@ -558,7 +560,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         IEnumerable<MenuEntry> items, IReadOnlyList<MenuEntry> tabs)
     {
         var list = new StackPanel { Spacing = 2 };
-        foreach (var item in items) AddItem(item);
+        foreach (var item in items) list.Children.Add(CreateItem(item));
         if (tabs.Count > 0)
         {
             list.Children.Add(new Border { Classes = { "menuCardDivider" }, Margin = new Thickness(6, 4) });
@@ -571,13 +573,13 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             };
             heading.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("FgMetaBrush"));
             list.Children.Add(heading);
-            foreach (var tab in tabs) AddItem(tab);
+            foreach (var tab in tabs) list.Children.Add(CreateItem(tab));
         }
 
-        void AddItem(MenuEntry item)
+        Control CreateItem(MenuEntry item)
         {
-            var (title, symbol, execute, quick, selected, provider) = item;
-            var icon = DockChrome.ProviderIcon(provider) ?? DockChrome.Glyph(symbol, 16);
+            var (title, symbol, execute, submenu, selected, identity) = item;
+            var icon = identity ?? DockChrome.Glyph(symbol, 16);
             icon.Classes.Add("menuCardIcon");
             var caption = new TextBlock
             {
@@ -607,7 +609,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(10, 0),
-                MinWidth = quick == null ? 168 : 92,
+                MinWidth = submenu == null ? 168 : 0,
             };
             AutomationProperties.SetName(button, title);
             if (title.Length > 24) ToolTip.SetTip(button, title);
@@ -616,35 +618,13 @@ public sealed partial class AINativeDock : UserControl, IDisposable
                 pane.CloseChooser();
                 execute();
             };
-            if (quick is not { Length: > 0 })
-            {
-                list.Children.Add(button);
-                return;
-            }
-            var quickPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 2,
-                Margin = new Thickness(4, 0, 2, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            foreach (var action in quick)
-            {
-                var quickBtn = WorkspaceHeaderTab.Tool(action.Symbol, "新建 " + action.Title);
-                var runQuick = action.Execute;
-                quickBtn.Click += (_, _) =>
-                {
-                    pane.CloseChooser();
-                    runQuick();
-                };
-                quickPanel.Children.Add(quickBtn);
-            }
-            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            line.Children.Add(button);
-            Grid.SetColumn(quickPanel, 1);
-            line.Children.Add(quickPanel);
-            list.Children.Add(line);
+            return submenu is { Length: > 0 } ? WithSubmenu(button, submenu.Select(CreateItem)) : button;
         }
+        pane.ShowChooser(anchor, MenuCard(list));
+    }
+
+    private static PopupCard MenuCard(StackPanel list)
+    {
         var card = new PopupCard
         {
             Margin = new Thickness(0),
@@ -655,7 +635,57 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         };
         card.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         card.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BorderDefaultBrush"));
-        pane.ShowChooser(anchor, card);
+        return card;
+    }
+
+    private static Grid WithSubmenu(Button primary, IEnumerable<Control> entries)
+    {
+        var expand = WorkspaceHeaderTab.Tool(Icon.ChevronRight, Tr("dock.chooseShell"), 12);
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { primary, expand } };
+        Grid.SetColumn(expand, 1);
+        var options = new StackPanel { Spacing = 2 };
+        var card = MenuCard(options);
+        var popup = new Popup
+        {
+            PlacementTarget = line, Placement = PlacementMode.RightEdgeAlignedTop,
+            ShouldUseOverlayLayer = false, WindowManagerAddShadowHint = false,
+            Child = card, HorizontalOffset = 6, VerticalOffset = -6,
+        };
+        line.Children.Add(popup);
+        foreach (var entry in entries) options.Children.Add(entry);
+
+        // Leave time to cross the gap between the two native popup windows.
+        var dismiss = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(240) };
+        dismiss.Tick += (_, _) =>
+        {
+            dismiss.Stop();
+            if (!line.IsPointerOver && !card.IsPointerOver && !card.IsKeyboardFocusWithin) popup.IsOpen = false;
+        };
+        line.PointerEntered += (_, _) => { dismiss.Stop(); popup.IsOpen = true; };
+        line.PointerExited += (_, _) => dismiss.Start();
+        card.PointerEntered += (_, _) => dismiss.Stop();
+        card.PointerExited += (_, _) => dismiss.Start();
+        line.DetachedFromVisualTree += (_, _) => { dismiss.Stop(); popup.IsOpen = false; };
+        void FocusOptions()
+        {
+            popup.IsOpen = true;
+            options.Children[0].Focus();
+        }
+        expand.Click += (_, _) => FocusOptions();
+        line.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Right) return;
+            e.Handled = true;
+            FocusOptions();
+        };
+        card.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Left or Key.Escape)) return;
+            e.Handled = true;
+            popup.IsOpen = false;
+            primary.Focus();
+        };
+        return line;
     }
 
     private void OnTabDragMoved(string tabId, WorkspaceHeaderTabStrip strip, Point point)
@@ -998,7 +1028,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             : _ephemeralPaths.GetValueOrDefault(tabId);
         if (tab.View is AILocalTerminal terminal)
         {
-            return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, DockChrome.ShellIcon(terminal.ProfileID));
+            return new AIDockPaneTab(tab.Id, terminal.TabTitle, tab.View, tab.SetSurfaceVisible, IconFor(tab.Type));
         }
         var icon = path == null ? IconFor(tab.Type) : DockChrome.FileIcon(path);
         return new AIDockPaneTab(tab.Id, tab.Title, tab.View, tab.SetSurfaceVisible, icon, path);

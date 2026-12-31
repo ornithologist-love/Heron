@@ -1,3 +1,10 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Heron.ClientFramework.AI;
 using Xunit;
 
@@ -6,6 +13,26 @@ namespace Heron.ClientFramework.Tests;
 [Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle")]
 public sealed class TerminalScreenTests
 {
+    [Fact]
+    public void SelectionFollowsScrollbackAndJoinsOnlySoftWraps()
+    {
+        var screen = new TerminalScreen(10, 2);
+        screen.Write("abc 果子 12345\r\nmore");
+        screen.Select(0, 5, clicks: 2);
+        Assert.Equal("果子", screen.CopyText(selectionOnly: true));
+        screen.Select(1, 1, clicks: 2);
+        Assert.Equal("12345", screen.CopyText(selectionOnly: true));
+        screen.Select(1, 1, clicks: 3);
+        Assert.Equal("abc 果子 12345", screen.CopyText(selectionOnly: true));
+        screen.Select(2, 2);
+        screen.Select(0, 4, extend: true);
+        Assert.Equal("果子 12345" + Environment.NewLine + "mo", screen.CopyText(selectionOnly: true));
+        screen.Write("\r\nnext");
+        Assert.Equal("果子 12345" + Environment.NewLine + "mo", screen.CopyText(selectionOnly: true));
+        screen.Write("\u001b[?1049h");
+        Assert.False(screen.HasSelection);
+    }
+
     [Fact]
     public void NativeShellStripsHostEnvironmentAndKeepsGitBashStartupDirectory()
     {
@@ -46,5 +73,39 @@ public sealed class TerminalScreenTests
         Assert.True(screen.BracketedPaste);
         Assert.False(other.BracketedPaste);
         Assert.Equal("other", other.CopyText());
+    }
+}
+
+[Collection(nameof(ShellWindowTests))]
+[Anchor("Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle")]
+public sealed class TerminalSelectionTests
+{
+    [Fact]
+    public async Task DragAndCopyUseOnlySelectedTextWithoutStartingAPty()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        using var terminal = new AILocalTerminal(autoStart: false);
+        var window = new Window { Content = terminal, Width = 700, Height = 350 };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var surface = terminal.GetVisualDescendants().OfType<AILocalTerminal.Surface>().Single();
+            surface.Screen.Write("pear\r\nplum");
+            var start = surface.TranslatePoint(new Point(2, 12), window)!.Value;
+            var end = start + new Vector(140, 0);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(surface.Screen.HasSelection);
+            window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(PhysicalKey.C, RawInputModifiers.Control);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(surface.Screen.HasSelection);
+            Assert.Equal("pear", await window.Clipboard!.TryGetTextAsync());
+        }
+        finally { window.Close(); }
     }
 }
