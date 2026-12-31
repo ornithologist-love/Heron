@@ -154,6 +154,43 @@ export async function apply(ctx) {
   const host = createHost(ctx, await bootstrap())
   await installWorkspaces(ctx, host)
   installFiles(ctx, host)
+  if (!remoteHost && host.info.codexHistory) {
+    const history = {
+      async list(signal) {
+        const saved = new Set(host.info.chats.filter(c => !c.archived && c.codexThread).map(c => c.codexThread))
+        const groups = await api('codex/threads', undefined, 'GET', signal)
+        for (const group of groups) for (const thread of group.threads) thread.imported = saved.has(thread.id)
+        return groups
+      },
+      async importThreads(selection, signal) {
+        const saved = {}
+        try {
+          for (let i = 0; i < selection.length; i += 8) {
+            Object.assign(saved, await api('codex/threads/import', selection.slice(i, i + 8), 'POST', signal))
+          }
+        } finally {
+          await host.refresh()
+        }
+        return saved
+      },
+      async open(id, signal) {
+        const result = await api('codex/threads/' + encodeURIComponent(id) + '/open', {}, 'POST', signal)
+        if (result.id) await host.refresh()
+        return result
+      },
+      pick: host.info.localPicker ? async () => {
+        const result = await host.remote.directoryPicker.pick()
+        if (!result.ok) throw result.error
+        if (!result.value) return false
+        await host.refresh()
+        return true
+      } : undefined,
+    }
+    globalThis.heronCodexHistory = history
+    ctx.effect(() => () => {
+      if (globalThis.heronCodexHistory === history) delete globalThis.heronCodexHistory
+    }, 'Local Codex history')
+  }
   installFleet(ctx, host)
   await installSessions(ctx, host)
   await installSettings(ctx, host)

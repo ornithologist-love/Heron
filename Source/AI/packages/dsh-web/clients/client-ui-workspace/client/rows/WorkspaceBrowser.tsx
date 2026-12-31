@@ -20,6 +20,7 @@ import { useFleet } from '../fleet/store.ts'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
+import { codexHistory } from './CodexHistory.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
@@ -117,6 +118,7 @@ function workspaceOptions({ groupBy, orderBy, archivedFilter, onGroupPick, onOrd
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   t: WorkspaceBrowserProps['t']
 }) {
+  const historyLabel = codexHistory()?.title?.()
   return {
     items: [
       { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
@@ -132,6 +134,10 @@ function workspaceOptions({ groupBy, orderBy, archivedFilter, onGroupPick, onOrd
       { id: 'hide-archived', label: t('viewOptions.hideArchived'), icon: <IconArchiveOffOutlineRegular /> },
       { id: 'show-archived', label: t('viewOptions.showArchived'), icon: <IconQueueOutlineRegular /> },
       { id: 'only-archived', label: t('viewOptions.onlyArchived'), icon: <IconArchiveCheckOutlineRegular /> },
+      ...(historyLabel ? [
+        { type: 'separator' as const, id: 'codex-separator' },
+        { id: 'codex-history', label: historyLabel, icon: <IconClockOutlineRegular /> },
+      ] : []),
     ],
     selectedIds: [
       groupBy,
@@ -144,6 +150,7 @@ function workspaceOptions({ groupBy, orderBy, archivedFilter, onGroupPick, onOrd
       else if (id === 'hide-archived') onArchivedFilterPick('default')
       else if (id === 'show-archived') onArchivedFilterPick('show')
       else if (id === 'only-archived') onArchivedFilterPick('only')
+      else if (id === 'codex-history') window.dispatchEvent(new Event('heron-codex-history'))
     }
   }
 }

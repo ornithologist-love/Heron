@@ -6,7 +6,7 @@ using Microsoft.Extensions.AI;
 
 // One native app-server connection per Web turn. Only the thread id crosses turns.
 // The stdio protocol has both client and server requests, with independent id spaces.
-internal static class CodexAgent
+internal static partial class CodexAgent
 {
     private static string? Value(JsonElement obj, string key) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value)
@@ -124,20 +124,27 @@ internal static class CodexAgent
         return skills.Values.ToArray();
     }
 
-    public static async Task<object[]> ListCommandsAsync(ProcessStartInfo start, CancellationToken token)
+    public static Task<object[]> ListCommandsAsync(ProcessStartInfo start, CancellationToken token) =>
+        QueryAsync<object[]>(start, async (rpc, ct) =>
+        {
+            var skills = await SkillsAsync(rpc, start.WorkingDirectory, ct);
+            return skills.Select(s => new { s.Name, s.Description }).ToArray();
+        }, token);
+
+    private static async Task<T> QueryAsync<T>(ProcessStartInfo start, Func<Connection, CancellationToken, Task<T>> query,
+        CancellationToken token, int seconds = 12)
     {
         using var peer = Process.Start(start) ?? throw new IOException("Codex did not start.");
         _ = peer.StandardError.BaseStream.CopyToAsync(Stream.Null);
         peer.StandardInput.NewLine = "\n";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
         var rpc = new Connection(peer);
         var pump = rpc.ReadAsync(timeout.Token);
         try
         {
             await InitializeAsync(rpc, timeout.Token);
-            var skills = await SkillsAsync(rpc, start.WorkingDirectory, timeout.Token);
-            return skills.Select(s => new { s.Name, s.Description }).ToArray();
+            return await query(rpc, timeout.Token);
         }
         finally
         {

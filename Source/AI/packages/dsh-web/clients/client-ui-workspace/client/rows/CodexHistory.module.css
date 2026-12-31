@@ -1,0 +1,24 @@
+.dialog.dialog { width: min(640px, 100%); max-height: 100%; }
+.body { display: flex; flex-direction: column; min-height: 0; gap: 10px; font-size: 14px; }
+.note, .scroll small, .scroll time, .scroll summary span { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: normal; }
+.body [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.scroll { max-height: min(54vh, 540px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.scroll details { padding: 6px 0; border-top: 1px solid var(--dsw-alias-border-l3); }
+.all, .row { display: flex; align-items: center; font-size: 13px; }
+.all { margin-inline-end: auto; cursor: pointer; }
+.row { padding-inline-start: 24px; }
+.all input, .scroll input { flex: none; margin: 0 8px 0 0; vertical-align: middle; accent-color: var(--dsw-alias-state-business-primary); }
+.scroll summary { cursor: pointer; font-weight: 600; padding: 8px; overflow-wrap: anywhere; }
+.scroll summary span { margin-inline-start: 8px; }
+.scroll small { display: block; margin: 3px 0 0 16px; }
+.scroll button {
+  display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 9px 8px;
+  background: transparent; border: 0; border-radius: var(--dsw-radius-md); color: inherit; font: inherit; cursor: pointer;
+}
+.scroll button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scroll time { flex-shrink: 0; margin-inline-start: auto; }
+.scroll button:hover, .scroll button:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }
+.scroll button:disabled { cursor: progress; }
+.path, .message { overflow-wrap: anywhere; }
+.message { white-space: pre-wrap; line-height: 1.6; padding: 10px 0; }
+.message strong { display: block; margin-bottom: 4px; }

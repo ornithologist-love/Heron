@@ -154,7 +154,7 @@ internal sealed class Workspaces(WebSettings settings)
         }
     }
 
-    // Only the desktop control endpoint may approve a new root from its native folder picker.
+    // Only the desktop control endpoints admit roots selected in the native folder or Codex picker.
     public object Select(string path)
     {
         if (!settings.HasDesktop || string.IsNullOrWhiteSpace(path) ||

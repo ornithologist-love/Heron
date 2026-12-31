@@ -247,6 +247,10 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
                 return await Icon(id, args);
             case "sidebar-limit": return await runtime.WorkspaceActionAsync("limit", input);
             case "sidebar-icon": return await Icon(id, args);
+            case "sidebar-view" when args.GetString() == "codex-history":
+                navigate();
+                if (page.OpenCodexDock()) return Result(true);
+                return await page.RequestPresentationAsync("codex-history", null);
             case "sidebar-view": return await runtime.WorkspaceActionAsync("view", new { id = args.GetString() });
             case "fleet-move": return await runtime.WorkspaceActionAsync("fleet", input);
             case "fleet-dialog":

@@ -102,7 +102,7 @@ async function peer() {
   }
 }
 
-async function launch(t, protocol, fixture, providerGroup) {
+async function launch(t, protocol, fixture, providerGroup, shellToken) {
   const root = await mkdtemp(path.join(tmpdir(), 'agent-external-'))
   const workspace = path.join(root, 'workspace'), config = path.join(root, 'settings.json')
   await mkdir(workspace)
@@ -111,7 +111,8 @@ async function launch(t, protocol, fixture, providerGroup) {
   const externalAgents = [{ id: protocol, protocol, providerGroup, model: 'fixture', ...transport }]
   await writeFile(config, JSON.stringify({ externalAgents, discoverLocalAgents: false }))
   const system = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(path|windir|systemroot|dotnet_root|temp|tmp)$/i.test(key)))
-  const host = spawn('dotnet', [dll, '--web', '--config', config, '--state-dir', root, '--workspace', workspace],
+  const host = spawn('dotnet', [dll, '--web', '--config', config, '--state-dir', root, '--workspace', workspace,
+    ...(shellToken ? ['--token', shellToken] : [])],
     { windowsHide: true, signal: t.signal, env: { ...system, HOME: root, USERPROFILE: root, LOCALAPPDATA: root, HERON_MAF_TEST_SECRET: 'mock' } })
   const exited = once(host, 'exit')
   t.after(async () => {
@@ -144,8 +145,84 @@ async function launch(t, protocol, fixture, providerGroup) {
     }
     assert.fail('event stream closed early')
   }
-  return { chat, call, until, workspace }
+  return { chat, call, until, workspace, root, origin: url.origin }
 }
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#local-codex-conversations
+test('Codex history checks membership and workspace before resuming without replay', { timeout: 30000 }, async t => {
+  const token = crypto.randomUUID().replaceAll('-', '')
+  const { call, until, workspace, root, origin } = await launch(t, 'codex', async function historyPeer() {
+    const { createInterface } = await import('node:readline')
+    const { default: check } = await import('node:assert/strict')
+    const send = frame => console.log(JSON.stringify(frame))
+    let resumed = false
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line)
+      const reply = result => send({ id, result })
+      if (method === 'initialize') reply({})
+      else if (method === 'initialized') continue
+      else if (method === 'skills/list') reply({ data: [] })
+      else if (method === 'thread/list') {
+        check.equal(params.archived, false)
+        const row = { id: 'pear', name: 'Pear', cwd: process.cwd(), updatedAt: 123 }
+        reply(params.cursor ? { data: [row, { ...row, id: 'seed', parentThreadId: 'pear' }] }
+          : { data: [{ ...row, id: 'plum', cwd: row.cwd + '/other' }], nextCursor: 'p2' })
+      } else if (method === 'thread/turns/list') {
+        check.equal(params.sortDirection, 'asc')
+        reply(params.cursor ? { data: [{ items: [{ type: 'agentMessage', text: 'green' }] }] }
+          : { data: [{ items: [{ type: 'userMessage', content: [{ type: 'text', text: 'color?' }] },
+            { type: 'commandExecution', text: 'ignore' }] }], nextCursor: 'more' })
+      } else if (method === 'thread/resume') {
+        check.equal(params.threadId, 'pear')
+        check.equal(params.sandbox, 'read-only')
+        resumed = true
+        reply({ thread: { id: 'pear' } })
+      } else if (method === 'turn/start') {
+        check.ok(resumed)
+        check.equal(params.threadId, 'pear')
+        check.deepEqual(params.input.map(i => i.text), ['size?'])
+        reply({ turn: { id: 'next' } })
+        const frame = { threadId: 'pear', turnId: 'next' }
+        send({ method: 'item/completed', params: { ...frame, item: { id: 'a', type: 'agentMessage', text: 'small' } } })
+        send({ method: 'turn/completed', params: { ...frame, turn: { id: 'next', status: 'completed' } } })
+      } else check.fail(method)
+    }
+  }, undefined, token)
+  const route = 'codex/threads'
+  const groups = await (await call(route)).json()
+  assert.deepEqual(groups.map(g => g.path), [path.join(workspace, 'other'), workspace])
+  assert.deepEqual(groups.flatMap(g => g.threads.map(t => t.id)), ['plum', 'pear'])
+  const open = id => call(route + '/' + id + '/open', {})
+  assert.equal((await open('archived')).status, 409)
+  const preview = await (await open('plum')).json()
+  assert.equal(preview.id, undefined)
+  assert.deepEqual(preview.rows.map(i => i.text), ['color?', 'green'])
+  await mkdir(path.join(workspace, 'other'))
+  assert.deepEqual(await (await call(route + '/import', [{ id: 'plum', path: groups[0].path }])).json(), {})
+  const batch = selected => fetch(origin + '/heron-ai-host/workspaces/codex', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify(selected), signal: t.signal
+  }).then(response => response.json())
+  assert.deepEqual(await batch([{ id: 'plum', path: workspace }, { id: 'archived', path: workspace }]), {})
+  const saved = await batch(groups.map(g => ({ id: g.threads[0].id, path: g.path })))
+  assert.deepEqual(Object.keys(saved).sort(), ['pear', 'plum'])
+  const catalog = await (await call('bootstrap')).json()
+  assert.equal(catalog.chats.filter(c => c.codexThread && !c.blank).length, 2)
+  for (const [thread, key] of Object.entries(saved)) {
+    const record = JSON.parse(await readFile(path.join(root, 'maf', 'web', 'chats', key + '.json')))
+    assert.equal(record.externalSession, thread)
+    assert.equal(record.updated, 123000)
+    assert.deepEqual(record.seed.map(m => m.text), ['color?', 'green'])
+    assert.ok(catalog.workspaces.some(w => w.path === record.workspace))
+  }
+  const { id } = await (await open('pear')).json()
+  assert.equal(id, saved.pear)
+  assert.equal((await (await open('pear')).json()).id, id)
+  const chat = 'chats/' + id
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'size?' })).status, 202)
+  const state = await until(s => s.rounds.at(-1)?.status === 'completed', false, chat)
+  assert.equal(state.rounds.at(-1).items.at(-1).text, 'small')
+})
 
 // The mock manager speaks real MCP to the product bridge. Workers have no orchestration server.
 async function managerPeer() {

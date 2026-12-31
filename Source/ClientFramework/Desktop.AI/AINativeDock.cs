@@ -34,6 +34,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         ("git", "更改"),
         ("terminal-bottom", "终端"),
         ("subagent", Tr("tasks.title")),
+        ("codex-history", Tr("sidebar.codexHistory")),
     ];
 
     private readonly AIRuntime _runtime;
@@ -138,7 +139,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (_disposed) return;
         var isFileTree = IsFileTree(request);
         var isTerminal = request.Type == "terminal-bottom";
-        var followsConversation = request.Type == "subagent";
+        var followsConversation = request.Type is "subagent" or "codex-history";
         var sessionId = isTerminal ? null : request.SessionId ?? _conversation.DockSessionID;
         if (string.IsNullOrEmpty(sessionId) && !isFileTree && !isTerminal && !followsConversation)
         {
@@ -176,10 +177,34 @@ public sealed class AINativeDock : UserControl, IDisposable
             }
         }
         else if (_tabs[id].View is AIWorkspaceDocument document) document.RevealLine(request.Line);
-        _tree.OpenTab(id, paneId ?? _activePaneId);
+        if (request.Type == "codex-history" && _tree.FindLeafWithTab(id) == null)
+        {
+            // The picker stays visible beside the conversation, including when opened from its '+' menu.
+            if (_tree.FindLeafWithTab(ConversationTabId) == null) _tree.OpenTab(ConversationTabId, paneId);
+            var conversation = _tree.FindLeafWithTab(ConversationTabId)!;
+            var root = _tree.FindFloatWithTab(ConversationTabId)?.Tree ?? _tree.Root;
+            var right = RightOfConversation(root);
+            _tree.OpenTab(id, right?.Id ?? conversation.Id);
+            if (right == null) _tree.MoveTab(id, conversation.Id, DockDropZone.Right);
+            _tree.Activate(conversation.Id, ConversationTabId);
+        }
+        else _tree.OpenTab(id, paneId ?? _activePaneId);
         _activePaneId = _tree.FindLeafWithTab(id)?.Id;
         Render();
         SaveLayout();
+    }
+
+    private static DockLeaf? RightOfConversation(DockNode node)
+    {
+        if (node is not DockSplit split) return null;
+        for (var i = 0; i < split.Children.Count; i++)
+        {
+            var child = split.Children[i];
+            if (!Leaves(child).Any(leaf => leaf.Tabs.Contains(ConversationTabId))) continue;
+            if (split.Horizontal && i + 1 < split.Children.Count) return Leaves(split.Children[^1]).FirstOrDefault();
+            return RightOfConversation(child);
+        }
+        return null;
     }
 
     private async Task<string?> ResolveWorkspaceDirectoryAsync()
@@ -313,6 +338,8 @@ public sealed class AINativeDock : UserControl, IDisposable
                 () => _createCommitDiff,
                 TryActivateExistingTab,
                 (diffId, diffTitle, filePath, view) => OpenCommitDiffTab(id, diffId, diffTitle, filePath, view)));
+        if (request.Type == "codex-history") return AIDockTab.Native(id, Tr("sidebar.codexHistory"), request.Type,
+            new CodexHistoryView(_runtime, _conversation));
         if (request.Type == "subagent") return AIDockTab.Native(id, Tr("tasks.title"), request.Type,
             new AIOrchestrationView(_runtime, _conversation, _conversation.DockSessionID ?? sessionID));
         if (request.Type == "editor" && request.Path is { Length: > 0 } path)
@@ -994,6 +1021,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         "git" => Icon.Branch,
         "terminal-bottom" => Icon.WindowNew,
         "subagent" => Icon.People,
+        "codex-history" => Icon.Clock,
         "browser" => Icon.Globe,
         _ when type.StartsWith("editor:", StringComparison.Ordinal) => Icon.Document,
         _ => Icon.Document,

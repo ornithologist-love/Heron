@@ -112,6 +112,8 @@ public sealed partial class SidebarCommands
             new("order-by-separator", null, "separator"), new("order-by", Tr("sidebar.sortBy"), "label"), Option("manual", Tr("sidebar.manualOrder")), Option("updated", Tr("sidebar.lastUpdated")),
             new("archived-filter-separator", null, "separator"), new("filter-by", Tr("sidebar.filter"), "label"), Option("hide-archived", Tr("sidebar.hideArchived")),
             Option("show-archived", Tr("sidebar.showArchived")), Option("only-archived", Tr("sidebar.onlyArchived"))];
+        if (data["codexHistory"]?.GetValue<bool>() == true)
+            options = [.. options, new("codex-separator", null, "separator"), Option("codex-history", Tr("sidebar.codexHistory"))];
         var toolbar = new AISidebarRow("heading", flat ? Tr("sidebar.sessions") : Tr("sidebar.workspace"), Searchable: true, ViewTitle: Tr("sidebar.viewOptions"),
             AddTitle: Tr("sidebar.addWorkspace"), Options: options, ConnectorsTitle: Tr("sidebar.connectors"));
         var fleets = data["fleets"]?.Deserialize<SidebarFleet[]>(Json);

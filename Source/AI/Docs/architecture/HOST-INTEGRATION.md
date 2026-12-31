@@ -239,7 +239,13 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 ### Web Calling Local Agent
 
-非独占网关模式在模型选择器和「设置 → Agent 工具」列出已发现的 Codex、Cursor、Antigravity 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受导入的历史。Cursor 与 Codex 的选择器默认只列出推荐模型；搜索或关闭该过滤后才展开其余路由。
+非独占网关模式在模型选择器和「设置 → Agent 工具」列出已发现的 Codex、Cursor、Antigravity 和显式登记的外部 Agent。浏览器通过 `externalProtocol` 区分 `codex`、`acp` 和 `ag-ui`。外部 Agent 不接受 DSH 或自动化历史。Cursor 与 Codex 的选择器默认只列出推荐模型；搜索或关闭该过滤后才展开其余路由。
+
+#### Local Codex conversations
+
+The local Codex panel groups unarchived interactive threads by working directory. The desktop dock lists imported conversations from the saved Heron catalog and lets the user import all visible threads, a workspace or individual rows. The runtime checks selected IDs and paths against a fresh `thread/list` and loads user and assistant text with `thread/turns/list`. Only the native picker may register selected local directories through the host-authenticated endpoint. Web imports require registered workspaces. An unregistered folder in the Web picker allows text preview only.
+
+Import persists the transcript and original timestamp before the first turn, reuses an existing active association and reveals the selected workspaces in the sidebar. New chats start read-only. Listing and importing never resume, fork, archive or delete a source thread. The saved text is for display only. Codex receives new input through `thread/resume` and `turn/start` on the original ID with Heron's current permissions. A failed resume never falls back to starting a new thread.
 
 #### 远程交互权限
 

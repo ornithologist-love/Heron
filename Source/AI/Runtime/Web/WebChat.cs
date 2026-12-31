@@ -36,7 +36,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         .SelectMany(r => r.Items).Where(i => i.Role == "tool" ||
             i.Role is "user" or "assistant" && i.Parent is null or "main" && i.Phase != "commentary"));
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool Blank => DSHSource == null && !Transcript.HasSeed && Transcript.RoundCount == 0;
+    public bool Blank => !CodexImported && DSHSource == null && !Transcript.HasSeed && Transcript.RoundCount == 0;
     public WebPrompt Replay(WebItem item, string state)
     {
         if (item.Role == "compaction") return new("", ContextCompactor.FormatSummary(item.Text));
@@ -79,6 +79,8 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
         return Rounds.Take(count).ToDictionary(r => r.ID, r => ForkSessions.GetValueOrDefault(r.ID, session));
     }
     public string? ExternalSession { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CodexImported { get; set; }
     public bool LocalExternal { get; init; }
     public Dictionary<string, JsonElement>? AgentOptions { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -101,6 +103,18 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
 {
     public ChatDocument Document => document;
     public bool Deleted => document.Deleted;
+
+    // Import preserves the source timestamp. Only sending or editing should move a session to the top.
+    internal void PersistCodexImport()
+    {
+        lock (Sync)
+        {
+            if (document.CodexImported) return;
+            document.CodexImported = true;
+            try { document.Transcript.Save(FileName, document); }
+            catch { document.CodexImported = false; throw; }
+        }
+    }
     public bool Active { get { lock (Sync) return _active != null; } }
     internal BrowserRun? Running { get { lock (Sync) return _active; } }
     public object Sync { get; } = new();
@@ -323,6 +337,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     public object Summary(bool remote = false)
     {
         lock (Sync) return new { document.ID, Title = SingleLine(document.Title), Model = SelectedModel(remote), document.Workspace,
+            codexThread = !remote && document.CodexImported ? document.ExternalSession : null,
             dshHistory = document.DSHSource != null, compactingHistory = document.DSHSource != null && _compacting,
             hasContinuation = Continuation is { Deleted: false },
             queued = document.Queue.Select(p => new { p.ID, p.Text, p.Origin, p.FleetTargets, p.FleetRefs, files = p.Files?.Select(f => f.Reference()).ToArray() }).ToArray(),

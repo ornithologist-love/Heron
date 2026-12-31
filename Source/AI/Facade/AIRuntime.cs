@@ -375,14 +375,14 @@ public sealed partial class AIRuntime : IAsyncDisposable
     public Task ChangeWorkspaceFoldersAsync(string id, string[] add, string? remove = null) =>
         PostWorkspaceAsync("folders", new { id, add, remove });
 
-    private async Task<JsonElement> PostWorkspaceAsync(string route, object body)
+    private async Task<JsonElement> PostWorkspaceAsync(string route, object body, CancellationToken token = default)
     {
         var ready = await StartAsync();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{ready.Port}/heron-ai-host/workspaces/{route}")
         { Content = JsonContent.Create(body) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _hostToken);
-        using var response = await HostClient.SendAsync(request);
-        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        using var response = await (route == "codex" ? SettingsClient : HostClient).SendAsync(request, token);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(token);
         if (!response.IsSuccessStatusCode && result.TryGetProperty("error", out var error))
             throw new InvalidOperationException(error.GetString());
         response.EnsureSuccessStatusCode();

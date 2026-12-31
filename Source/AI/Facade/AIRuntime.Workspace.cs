@@ -6,6 +6,18 @@ namespace HeronAI.Facade;
 public sealed partial class AIRuntime
 {
     private readonly SemaphoreSlim _sidebarWrite = new(1);
+
+    public Task<JsonNode> ReadCodexThreadsAsync(CancellationToken token) => SettingsAsync("codex/threads", token);
+
+    public async Task<Dictionary<string, string>> ImportCodexThreadsAsync(Dictionary<string, string> selection, CancellationToken token)
+    {
+        var response = await PostWorkspaceAsync("codex", selection.Select(pair => new { id = pair.Key, path = pair.Value }), token);
+        var saved = response.Deserialize<Dictionary<string, string>>()!;
+        if (saved.Count > 0)
+            await WorkspaceActionAsync("reveal-imports", new { ids = saved.Values }, token);
+        return saved;
+    }
+
     public async Task<JsonNode> ReadWorkspaceAsync(CancellationToken token = default)
     {
         var data = await SettingsAsync("bootstrap", token);
@@ -53,6 +65,7 @@ public sealed partial class AIRuntime
                 case "view":
                 case "toggle":
                 case "reveal":
+                case "reveal-imports":
                 case "drop":
                 {
                     var layout = await Get("workspace-layout");
@@ -120,12 +133,15 @@ public sealed partial class AIRuntime
                         else
                         {
                             var snapshot = await Get("bootstrap");
-                            var path = Rows(snapshot, "chats").First(c => c["id"]?.ToString() == id)["workspace"]!.ToString();
+                            var ids = action == "reveal" ? new HashSet<string> { id } : args!["ids"]!.Deserialize<HashSet<string>>()!;
+                            var paths = Rows(snapshot, "chats").Where(c => ids.Contains(c["id"]!.ToString()))
+                                .Select(c => c["workspace"]!.ToString()).Distinct().ToArray();
+                            if (action == "reveal-imports" && view["filter"]?.ToString() == "only-archived") view["filter"] = "hide-archived";
                             foreach (var w in Rows(snapshot, "workspaces"))
                             {
                                 var root = w["path"]!.ToString();
-                                if (path == root || (view["group"]?.ToString() == "workspace-tree" &&
-                                    path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                                if (paths.Any(path => path == root || (view["group"]?.ToString() == "workspace-tree" &&
+                                    path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))))
                                     expanded[w["id"]!.ToString()] = true;
                             }
                         }

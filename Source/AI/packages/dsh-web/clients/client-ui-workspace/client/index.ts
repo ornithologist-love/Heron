@@ -58,6 +58,7 @@ import { Config, parseSessionNavigation, SESSION_NAVIGATION_GLOBAL, WORKSPACE_OP
 import { createWorkspaceViewStore } from './stores.ts'
 import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
 import { mountFleet } from './fleet/FleetDialog.tsx'
+import { mountCodexHistory, codexLabels } from './rows/CodexHistory.tsx'
 import { FleetTarget } from './fleet/FleetTarget.tsx'
 import { registerFleetCommands } from './fleet/commands.ts'
 import { en as fleetEn, zh as fleetZh } from './fleet/labels.ts'
@@ -129,6 +130,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** The workspace browsing region and pick/create flow copy. */
     workspace: WorkspaceKey
     'heron.fleet': keyof typeof fleetZh
+    'heron.codexHistory': keyof typeof codexLabels.zh
   }
 }
 
@@ -193,6 +195,11 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-workspace: dictionaries')
+  ctx.effect(() => ctx.locale.register('heron.codexHistory', codexLabels), 'Codex history dictionaries')
+  ctx.effect(() => mountCodexHistory(ctx.locale.bind('heron.codexHistory'), async id => {
+    await sessions.refresh()
+    uiWorkspace.openSession(id)
+  }), 'Codex history')
 
   ctx.effect(() => ctx.locale.register('heron.fleet', { zh: fleetZh, en: fleetEn }), 'Fleet dictionaries')
   ctx.effect(() => mountFleet(ctx.locale.bind('heron.fleet'), async options => {

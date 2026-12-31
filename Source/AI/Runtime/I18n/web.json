@@ -327,6 +327,14 @@
     "zh-Hans": "工作区文件不存在、正在使用或无法访问。",
     "en": "The workspace file is missing, in use, or inaccessible."
   },
+  "web.codexHistoryFailed": {
+    "zh-Hans": "读取 Codex 历史失败，请检查本机 Codex CLI 和会话状态。",
+    "en": "Could not read Codex history. Check the local Codex CLI and thread status."
+  },
+  "web.codexThreadMissing": {
+    "zh-Hans": "这条 Codex 对话已归档或不可用，请重新打开列表。",
+    "en": "This Codex conversation is archived or unavailable. Reopen the list."
+  },
   "web.codexMissing": {
     "zh-Hans": "未检测到本机 Codex CLI。",
     "en": "Codex CLI was not found on this computer."

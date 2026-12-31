@@ -194,6 +194,13 @@ public sealed partial class AIView : UserControl
         finally { _pending.Remove(id); }
     }
 
+    public bool OpenCodexDock()
+    {
+        if (_view != "dock" || DockOpenRequested == null) return false;
+        DockOpenRequested.Invoke(new AIDockOpenRequest("codex-history", null, null, null, null, null, null));
+        return true;
+    }
+
     public async Task OpenSessionAsync(string sessionId, CancellationToken token = default)
     {
         await RequestPresentationAsync("open", new { sessionId }, token);

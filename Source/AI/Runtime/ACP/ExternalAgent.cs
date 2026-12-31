@@ -203,7 +203,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             .DistinctBy(c => c.name).Take(512).ToArray();
     }
 
-    private ProcessStartInfo StartInfo(string cwd, string permission, string[]? additionalRoots = null)
+    internal ProcessStartInfo StartInfo(string cwd, string permission, string[]? additionalRoots = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Command);
         var start = new ProcessStartInfo(Command)
