@@ -68,7 +68,9 @@ internal static partial class DockingGit
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
     }
 
-    private sealed record Entry(string Path, string XY);
+    private sealed record Entry(string Path, string XY,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OriginalPath = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsSubmodule = false);
     private sealed record Patch(string Diff);
     // GitLens distinguishes an absent tracking field from a measured zero.
     private sealed record Status(bool IsRepo, string? Root,
@@ -79,10 +81,11 @@ internal static partial class DockingGit
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Behind,
         List<Entry> Entries, bool Truncated);
 
-    private static async Task<Status> ReadStatus(string root, CancellationToken token)
+    private static async Task<Status> ReadStatus(string root, CancellationToken token, bool listFiles = false)
     {
         var records = (await Git(root, token, "status", "--porcelain=v2", "-z", "--branch",
-            "--ignore-submodules=all", "--untracked-files=normal")).Split('\0');
+            listFiles ? "--ignore-submodules=dirty" : "--ignore-submodules=all",
+            listFiles ? "--untracked-files=all" : "--untracked-files=normal")).Split('\0');
         string? branch = null, upstream = null;
         int? ahead = null, behind = null;
         var detached = false;
@@ -107,8 +110,8 @@ internal static partial class DockingGit
             else if (line[0] is '1' or '2' or 'u')
             {
                 var fields = line.Split(' ', line[0] switch { '1' => 9, '2' => 10, _ => 11 });
-                entries.Add(new(fields[^1], fields[1].Replace('.', ' ')));
-                if (line[0] == '2') i++;
+                var original = line[0] == '2' ? records[++i] : null;
+                entries.Add(new(fields[^1], fields[1].Replace('.', ' '), original, fields[2].StartsWith('S')));
             }
             if (entries.Count > 2000) break;
         }
@@ -232,10 +235,15 @@ internal static partial class DockingGit
 
     public static async Task<object> Handle(string workspace, string method, Docking.Request input, CancellationToken token, Action? authorize = null)
     {
-        var root = WorkspaceFiles.Resolve(workspace, input.Worktree ?? input.RepoRoot ?? ".");
+        var root = WorkspaceFiles.Resolve(workspace, method == "git.repositories" ? "." : input.Worktree ?? input.RepoRoot ?? ".");
         DockingFiles.CheckDestination(workspace, root);
-        if (!Directory.Exists(Path.Combine(root, ".git")))
+        var marker = Path.Combine(root, ".git");
+        var selected = input.Worktree == null && input.RepoRoot != null;
+        var module = File.Exists(marker) && authorize == null && selected &&
+            method is "git.status" or "git.graph" or "git.commit-files" or "git.commit-diff" or "git.show" or "git.diff";
+        if (!module && !Directory.Exists(marker))
         {
+            if (method == "git.repositories") return new { repositories = Array.Empty<object>() };
             if (method == "git.blame") return new { lines = Array.Empty<object>() };
             if (method is "git.graph" or "git.history")
                 return new { isRepo = false, entries = Array.Empty<object>(), branches = Array.Empty<object>(), hasMore = false, snapshot = "" };
@@ -244,21 +252,26 @@ internal static partial class DockingGit
             if (method == "git.branch") return new { current = "", names = Array.Empty<string>() };
             throw new InvalidOperationException("当前工作区没有可用的 Git 仓库。");
         }
-        VerifyRepository(root, writable: authorize != null);
-        var local = await Git(root, token, "config", "--local", "--no-includes", "--name-only", "--list");
-        if (Regex.IsMatch(local, @"^(?:include(?:if)?\.|core\.(?:worktree|alternaterefscommand)|filter\.|extensions\.worktreeconfig)",
-            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant))
-            throw new UnauthorizedAccessException();
-        if (authorize != null) return await Edit(root, method, input, local, authorize, token);
+        if (module)
+        {
+            await ResolveSubmodule(workspace, root, token);
+        }
+        else
+        {
+            var local = await VerifyRoot(root, authorize != null, token);
+            if (authorize != null) return await Edit(root, method, input, local, authorize, token);
+        }
         switch (method)
         {
+            case "git.repositories":
+                return await Repositories(root, token);
             case "git.blame":
                 return await Blame(root, input, token);
             case "git.graph":
             case "git.history":
                 return await Graph(root, method == "git.graph", input, token);
             case "git.status":
-                return await ReadStatus(root, token);
+                return await ReadStatus(root, token, selected);
             case "git.worktrees":
                 var status = await ReadStatus(root, token);
                 return new[] { new { path = root, branch = status.Branch ?? "", current = true, changes = status.Entries.Count } };
@@ -276,7 +289,8 @@ internal static partial class DockingGit
             case "git.diff-head":
             case "git.commit-diff":
                 var args = new List<string> { method == "git.commit-diff" ? "show" : "diff",
-                    "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-color" };
+                    "--no-ext-diff", "--no-textconv", selected ? "--ignore-submodules=dirty" : "--ignore-submodules=all",
+                    "--submodule=short", "--no-color" };
                 if (method == "git.commit-diff") { args.Add("--format="); args.Add("--first-parent"); args.Add("-m"); args.Add(Revision(input.Hash)); }
                 else if (method == "git.diff-head") args.Add("HEAD");
                 else if (input.Staged) args.Add("--cached");

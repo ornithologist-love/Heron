@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -6,134 +5,68 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using FluentIcons.Common;
 using Heron.ClientControls.Files;
 using Heron.ClientControls.Tabs;
 using Heron.ClientControls.Text;
-using HeronAI.Facade;
 
 namespace Heron.ClientFramework.AI;
 
-internal sealed class AIGitHistory : DockPanel, IDisposable
+internal sealed partial class AIGitView
 {
     private sealed record Commit(string Hash, string Subject, string Author, string Date, string Message, string[] Parents, string[] Refs);
     private sealed record Row(Commit Value, GitGraphRow Graph) { public override string ToString() => Value.Subject; }
-    private readonly AIRuntime _runtime;
-    private readonly AIView _conversation;
-    private readonly Func<Func<AICommitDiffInput, Control>?>? _diffFactory;
-    private readonly Func<string, bool>? _activateTab;
-    private readonly Action<string, string, string, Control>? _openDiffTab;
-    private readonly AIFileActivityView _activity;
-    private readonly WorkspaceHeaderTabStrip _strip = new();
     private readonly ListBox _list = new() { Classes = { "workspaceFileTree" }, ClipToBounds = true };
-    private readonly TextBox _search = new() { PlaceholderText = "文本或哈希", MinWidth = 0, MinHeight = 28, FontSize = 12, Padding = new Thickness(8, 4) };
+    private readonly TextBox _search = new() { PlaceholderText = Tr("git.search"), MinWidth = 0, MinHeight = 28, FontSize = 12, Padding = new Thickness(8, 4) };
     private readonly ComboBox _branches = new() { Classes = { "workspaceDropDown" }, MaxWidth = 175, MinHeight = 28, FontSize = 12 };
     private readonly Border _details = new();
     private readonly TextBlock _state = GitHistoryLayout.Label("", "FgSecondaryBrush", 13);
-    private readonly Button _more = DockChrome.ActionButton("加载更多");
-    private readonly Grid _surface = new();
-    private readonly DockPanel _historyColumn = new();
-    private readonly WorkspaceHeaderTab _git = new("Git", Icon.History), _round = new("本轮文件", Icon.Document);
-    private readonly GitHistoryPanel _history;
+    private readonly Button _more = DockChrome.ActionButton(Tr("git.more"));
     private readonly List<Commit> _commits = [];
     private Row[] _rows = [];
-    private string? _sessionID, _cursor;
+    private string? _cursor;
     private CancellationTokenSource? _read, _selection;
-    private bool _updatingBranches, _loaded, _disposed;
-    private bool _isRepo;
+    private bool _updatingBranches, _loaded;
 
-    public AIGitHistory(AIRuntime runtime, AIView conversation, string? sessionID,
-        Func<Func<AICommitDiffInput, Control>?>? diffFactory = null,
-        Func<string, bool>? activateTab = null,
-        Action<string, string, string, Control>? openDiffTab = null)
+    private GitHistoryPanel CreateHistory()
     {
-        _runtime = runtime;
-        _conversation = conversation;
-        _diffFactory = diffFactory;
-        _activateTab = activateTab;
-        _openDiffTab = openDiffTab;
-        _sessionID = conversation.DockSessionID ?? sessionID;
-        _activity = new AIFileActivityView(runtime, _sessionID);
-        this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _details.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _more.IsVisible = false;
         _more.HorizontalAlignment = HorizontalAlignment.Center;
         _more.Margin = new Thickness(0, 6);
-        _strip.Add(_git);
-        _strip.Add(_round);
-        _strip.SelectedTab = _git;
-        var subBar = DockChrome.SubTabBar(_strip);
-        SetDock(subBar, Dock.Top);
-        Children.Add(subBar);
-        Children.Add(_surface);
-        _history = new GitHistoryPanel(_historyColumn, GitHistoryLayout.Splitter(true), _details);
-        _surface.Children.Add(_history);
-        _surface.Children.Add(_activity);
-        ApplyHistoryLayout();
-        _history.SizeChanged += (_, _) => ApplyHistoryLayout();
-
-        var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新提交历史");
-        refresh.Click += async (_, _) => await LoadAsync();
-        var toolbarGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 6 };
+        var column = new DockPanel();
+        var panel = new GitHistoryPanel(column, GitHistoryLayout.Splitter(true), _details);
+        panel.SizeChanged += (_, _) => ApplyHistoryLayout();
+        var toolbarGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
         toolbarGrid.Children.Add(_search);
         Grid.SetColumn(_branches, 1);
-        Grid.SetColumn(refresh, 2);
         toolbarGrid.Children.Add(_branches);
-        toolbarGrid.Children.Add(refresh);
         var toolbar = DockChrome.Toolbar(toolbarGrid, new Thickness(8, 5));
         toolbar.MinHeight = 39;
         SetDock(toolbar, Dock.Top);
         SetDock(_more, Dock.Bottom);
-        _historyColumn.Children.Add(toolbar);
-        _historyColumn.Children.Add(_more);
-        _historyColumn.Children.Add(new Grid { Children = { _list, _state } });
+        column.Children.Add(toolbar);
+        column.Children.Add(_more);
+        column.Children.Add(new Grid { Children = { _list, _state } });
         _state.HorizontalAlignment = HorizontalAlignment.Center;
         _state.VerticalAlignment = VerticalAlignment.Top;
         _state.Margin = new Thickness(8, 18);
         _state.TextWrapping = TextWrapping.Wrap;
         _state.IsHitTestVisible = false;
-        AutomationProperties.SetName(_list, "提交历史");
-        AutomationProperties.SetName(_branches, "历史分支");
+        AutomationProperties.SetName(_list, Tr("git.commits"));
+        AutomationProperties.SetName(_branches, Tr("git.branchFilter"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         _list.ItemTemplate = new FuncDataTemplate(x => x is Row, (x, _) => x is Row row ? Render(row) : null);
         _list.SelectionChanged += async (_, _) => await LoadDetailsAsync();
         _search.TextChanged += (_, _) => RenderRows();
         _branches.SelectionChanged += async (_, _) => { if (!_updatingBranches) await LoadAsync(); };
         _more.Click += async (_, _) => await LoadAsync(append: true);
-        _strip.SelectionChanged += _ => ShowLens();
-        conversation.DockSessionChanged += OnSessionChanged;
-        AttachedToVisualTree += (_, _) => { if (!_loaded && _read == null) _ = LoadAsync(); };
+        return panel;
     }
 
-    private void ApplyHistoryLayout()
-    {
-        _search.IsVisible = _branches.IsVisible = _isRepo;
-        _history.ShowDetails(_isRepo, stacked: _history.Bounds.Width < GitHistoryPanel.WideWidth);
-    }
-
-    private void OnSessionChanged(string? sessionID)
-    {
-        if (_sessionID == sessionID) return;
-        _sessionID = sessionID;
-        _activity.SetSession(sessionID);
-        _selection?.Cancel();
-        _updatingBranches = true;
-        _branches.ItemsSource = null;
-        _isRepo = false;
-        ApplyHistoryLayout();
-        _search.Text = null;
-        _updatingBranches = false;
-        _ = LoadAsync();
-    }
-
-    private void ShowLens()
-    {
-        var round = ReferenceEquals(_strip.SelectedTab, _round);
-        _history.IsVisible = !round;
-        _activity.IsVisible = round;
-    }
+    private void ApplyHistoryLayout() =>
+        _history.ShowDetails(_list.SelectedItem != null, stacked: _history.Bounds.Width < GitHistoryPanel.WideWidth);
 
     private Control Render(Row row)
     {
@@ -145,8 +78,6 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
     }
 
     private static string DateText(string date) => DateTimeOffset.TryParse(date, out var parsed) ? parsed.ToLocalTime().ToString("g") : date;
-    private static IEnumerable<JsonNode> Items(JsonNode? value) => value is JsonArray array ? array.OfType<JsonNode>() : [];
-    private static string Text(JsonNode? value) => value?.GetValue<string>() ?? "";
     private sealed record Branch(string? Ref, string Name) { public override string ToString() => Name; }
 
     private async Task LoadAsync(bool append = false)
@@ -166,24 +97,21 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
             _rows = [];
             _list.ItemsSource = null;
             _details.Child = null;
-            _state.Text = "正在读取提交…";
+            _state.Text = Tr("git.loadingHistory");
         }
         _more.IsVisible = false;
         try
         {
-            if (_sessionID is not { Length: > 0 } id)
-            { _state.Text = "请选择一个工作区会话。"; return; }
-            var data = await _runtime.DockGitAsync("git.graph", new { sessionId = id, count = 150, branch, cursor = _cursor }, read.Token);
+            if (_sessionID is not { } id || _repository is not { } repo) return;
+            var data = await _runtime.DockGitAsync("git.graph", new { sessionId = id, repoRoot = repo.Path, count = 150, branch, cursor = _cursor }, read.Token);
             read.Token.ThrowIfCancellationRequested();
             _loaded = true;
-            _isRepo = data["isRepo"]?.GetValue<bool>() == true;
-            ApplyHistoryLayout();
-            if (!_isRepo)
-            { _state.Text = "当前工作区不是 Git 仓库。"; return; }
+            if (data["isRepo"]?.GetValue<bool>() != true)
+            { _state.Text = Tr("git.noRepo"); return; }
             if (!append)
             {
                 _updatingBranches = true;
-                var options = new[] { new Branch(null, "所有分支") }.Concat(Items(data["branches"])
+                var options = new[] { new Branch(null, Tr("git.allBranches")) }.Concat(Items(data["branches"])
                     .Select(node => new Branch(Text(node["ref"]), Text(node["name"])))).ToArray();
                 _branches.ItemsSource = options;
                 _branches.SelectedItem = options.FirstOrDefault(option => option.Ref == branch) ?? options[0];
@@ -199,13 +127,13 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         }
         catch (OperationCanceledException) when (read.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
-        { if (!read.IsCancellationRequested) _state.Text = error.Message == "graph-stale" ? "提交历史已变化，请刷新。" : error.Message; }
+        { if (!read.IsCancellationRequested) _state.Text = error.Message == "graph-stale" ? Tr("git.stale") : error.Message; }
         finally { if (ReferenceEquals(_read, read)) _read = null; }
     }
 
     private void RenderRows(string? selected = null)
     {
-        if (!_isRepo) return;
+        if (!_loaded) return;
         selected ??= (_list.SelectedItem as Row)?.Value.Hash;
         var query = _search.Text?.Trim();
         var rows = string.IsNullOrEmpty(query) ? _rows : _rows.Where(row => row.Value.Hash.StartsWith(query, StringComparison.OrdinalIgnoreCase) ||
@@ -214,14 +142,15 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         if (rows.Length != _rows.Length) rows = rows.Select(row => row with { Graph = new(0, row.Graph.Color, [], 1) }).ToArray();
         _list.ItemsSource = rows;
         _list.SelectedItem = rows.FirstOrDefault(row => row.Value.Hash == selected) ?? rows.FirstOrDefault();
-        _state.Text = rows.Length == 0 ? "没有匹配的提交。" : "";
+        _state.Text = rows.Length == 0 ? Tr("git.noCommits") : "";
     }
 
     private async Task LoadDetailsAsync()
     {
         _selection?.Cancel();
         if (_disposed) return;
-        if (_list.SelectedItem is not Row row || _sessionID is not { } id)
+        ApplyHistoryLayout();
+        if (_list.SelectedItem is not Row row || _sessionID is not { } id || _repository is not { } repo)
         {
             _details.Child = null;
             return;
@@ -272,14 +201,12 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
             }
             info.Children.Add(parents);
         }
-        var descendants = new Dictionary<string, IReadOnlyList<WorkspaceFileEntry>>(StringComparer.Ordinal);
-        var files = new WorkspaceFileTree { ListChildren = (entry, _) => Task.FromResult(descendants.GetValueOrDefault(entry.FullPath, [])),
-            OpenFile = file => OpenFileDiffAsync(id, commit, file) };
-        var copy = WorkspaceHeaderTab.Tool(Icon.Copy, "复制完整提交哈希");
+        var files = new Border();
+        var copy = WorkspaceHeaderTab.Tool(Icon.Copy, Tr("git.copy"));
         copy.Click += async (_, _) => { if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(commit.Hash); };
-        var patch = WorkspaceHeaderTab.Tool(Icon.Document, "查看补丁");
-        patch.Click += async (_, _) => await ShowPatchAsync(id, commit, null);
-        var count = GitHistoryLayout.Label("正在读取文件…", "FgPrimaryBrush", 12, true);
+        var patch = WorkspaceHeaderTab.Tool(Icon.Document, Tr("git.patch"));
+        patch.Click += async (_, _) => await ShowPatchAsync(commit, null);
+        var count = GitHistoryLayout.Label(Tr("git.loadingFiles"), "FgPrimaryBrush", 12, true);
         var detailActions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -294,122 +221,16 @@ internal sealed class AIGitHistory : DockPanel, IDisposable
         _details.Child = GitHistoryLayout.Details(tools, files, GitHistoryLayout.Splitter(false), new ScrollViewer { Content = info });
         try
         {
-            var data = await _runtime.DockGitAsync("git.commit-files", new { sessionId = id, hash = commit.Hash }, read.Token);
+            var data = await _runtime.DockGitAsync("git.commit-files", new { sessionId = id, repoRoot = repo.Path, hash = commit.Hash }, read.Token);
             read.Token.ThrowIfCancellationRequested();
-            var entries = Items(data["entries"]).Select(n => (Path: Text(n["path"]), Status: Text(n["status"])))
-                .Where(item => !string.IsNullOrEmpty(item.Path)).ToArray();
-            count.Text = $"{entries.Length} 个文件";
-            IReadOnlyList<WorkspaceFileEntry> Build(string prefix, IEnumerable<(string Path, string Status)> paths)
-            {
-                var nodes = new List<WorkspaceFileEntry>();
-                foreach (var group in paths.GroupBy(item => item.Path[prefix.Length..].Split('/')[0], StringComparer.Ordinal))
-                {
-                    var full = prefix + group.Key;
-                    var nestedPrefix = full + "/";
-                    var nested = new List<(string Path, string Status)>();
-                    foreach (var item in group)
-                    {
-                        if (item.Path.Length == full.Length) nodes.Add(new(full, group.Key, false, item.Status));
-                        else if (item.Path.StartsWith(nestedPrefix, StringComparison.Ordinal)) nested.Add(item);
-                    }
-                    if (nested.Count > 0)
-                    {
-                        nodes.Add(new(full, group.Key, true));
-                        descendants[full] = Build(nestedPrefix, nested);
-                    }
-                }
-                return nodes.OrderByDescending(node => node.IsDirectory).ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-            }
-            files.SetRoots(Build("", entries), expandDescendants: descendants.Keys);
-            await files.RefreshAsync();
+            var entries = Items(data["entries"]).Select(n => new GitFile(Text(n["path"]), Text(n["status"])))
+                .Where(item => item.Path.Length != 0).ToArray();
+            count.Text = Tr("git.files", entries.Length);
+            files.Child = CreateFileTree(entries, file => OpenDiffAsync(file, commit));
         }
         catch (OperationCanceledException) when (read.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
         { if (!read.IsCancellationRequested) count.Text = error.Message; }
         finally { if (ReferenceEquals(_selection, read)) _selection = null; }
-    }
-
-    private async Task OpenFileDiffAsync(string id, Commit commit, WorkspaceFileEntry file)
-    {
-        if (_sessionID != id) return;
-        var factory = _diffFactory?.Invoke();
-        if (factory == null || _openDiffTab == null)
-        {
-            await ShowPatchAsync(id, commit, file.FullPath);
-            return;
-        }
-        var tabId = $"git-diff:{id}:{commit.Hash}:{file.FullPath}";
-        if (_activateTab?.Invoke(tabId) == true) return;
-
-        var parent = commit.Parents.FirstOrDefault();
-        var shortHash = commit.Hash[..Math.Min(8, commit.Hash.Length)];
-        var oldTitle = parent == null ? "空" : parent[..Math.Min(8, parent.Length)];
-        var title = $"{Path.GetFileName(file.FullPath)} · {shortHash}";
-        try
-        {
-            var beforeTask = parent == null || string.Equals(file.Status, "A", StringComparison.OrdinalIgnoreCase)
-                ? Task.FromResult("")
-                : ReadRevisionTextAsync(id, parent, file.FullPath);
-            var afterTask = string.Equals(file.Status, "D", StringComparison.OrdinalIgnoreCase)
-                ? Task.FromResult("")
-                : ReadRevisionTextAsync(id, commit.Hash, file.FullPath);
-            await Task.WhenAll(beforeTask, afterTask);
-            if (_disposed || _sessionID != id) return;
-            var before = beforeTask.Result;
-            var after = afterTask.Result;
-            if (before.Contains('\0') || after.Contains('\0'))
-            {
-                var binary = new TextBlock
-                {
-                    Text = "二进制文件，无法显示文本差异。",
-                    Margin = new Thickness(16, 14),
-                    TextWrapping = TextWrapping.Wrap,
-                };
-                binary.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("FgSecondaryBrush"));
-                _openDiffTab(tabId, title, file.FullPath, binary);
-                return;
-            }
-            var view = factory(new AICommitDiffInput(file.FullPath, oldTitle, shortHash, before, after));
-            _openDiffTab(tabId, title, file.FullPath, view);
-        }
-        catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException)
-        {
-            _state.Text = error.Message;
-        }
-    }
-
-    private async Task<string> ReadRevisionTextAsync(string sessionId, string rev, string path)
-    {
-        var result = await _runtime.DockGitAsync("git.show", new { sessionId, rev, path });
-        return result["content"]?.GetValue<string>() ?? "";
-    }
-
-    private async Task ShowPatchAsync(string id, Commit commit, string? path)
-    {
-        if (_sessionID != id) return;
-        try
-        {
-            var result = await _runtime.DockGitAsync("git.commit-diff", new { sessionId = id, hash = commit.Hash, path });
-            if (_disposed || _sessionID != id || TopLevel.GetTopLevel(this) is not Window owner) return;
-            var patch = Text(result["diff"]);
-            var window = new Window
-            {
-                Title = path ?? commit.Subject, Width = 880, Height = 570,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Content = new TextCanvas { Text = string.IsNullOrEmpty(patch) ? "此提交没有文本差异。" : patch, SyntaxFileName = "commit.diff", ShowLineNumbers = true },
-            };
-            window.Bind(Window.BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
-            window.Show(owner);
-        }
-        catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException) { _state.Text = error.Message; }
-    }
-
-    public void Dispose()
-    {
-        _disposed = true;
-        _conversation.DockSessionChanged -= OnSessionChanged;
-        _read?.Cancel();
-        _selection?.Cancel();
-        _activity.Dispose();
     }
 }

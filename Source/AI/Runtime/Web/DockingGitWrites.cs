@@ -5,11 +5,10 @@ internal static partial class DockingGit
     public static bool IsMutation(string method) => method is "git.stage" or "git.unstage" or "git.commit" or
         "git.checkout" or "git.discard" or "git.revert" or "git.cherry-pick" or "git.pull" or "git.push";
 
-    // Only ordinary, self-contained repositories. No gitdir indirection,
-    // shared object directories, or reparse points in writable metadata.
-    private static void VerifyRepository(string root, bool writable)
+    // Writable repositories always use their own .git directory. The reader
+    // can also supply a verified submodule metadata directory.
+    private static void VerifyRepository(string metadata, bool writable)
     {
-        var metadata = WorkspaceFiles.Resolve(root, ".git");
         foreach (var name in new[] { "HEAD", "config" })
             using (WorkspaceFiles.OpenRegularFile(WorkspaceFiles.Resolve(metadata, name))) { }
         foreach (var name in new[] { "objects", "refs" })

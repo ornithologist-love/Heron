@@ -321,7 +321,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
             return AIDockTab.Native(id, title, request.Type, terminal);
         }
         if (request.Type == "git") return AIDockTab.Native(id, title, request.Type,
-            new AIGitHistory(_runtime, _conversation, sessionID,
+            new AIGitView(_runtime, _conversation, sessionID,
                 () => _createCommitDiff,
                 TryActivateExistingTab,
                 (diffId, diffTitle, filePath, view) => OpenCommitDiffTab(id, diffId, diffTitle, filePath, view)));
@@ -465,9 +465,11 @@ public sealed partial class AINativeDock : UserControl, IDisposable
     private void OpenCommitDiffTab(string sourceTabId, string tabId, string title, string filePath, Control view)
     {
         if (_disposed) { (view as IDisposable)?.Dispose(); return; }
-        if (TryActivateExistingTab(tabId)) { (view as IDisposable)?.Dispose(); return; }
+        // A working tree or index preview can change while its tab is open.
+        if (_tabs.Remove(tabId, out var previous)) previous.Dispose();
         _tabs[tabId] = AIDockTab.Native(tabId, title, "git-diff", view);
         _ephemeralPaths[tabId] = filePath;
+        if (previous != null && TryActivateExistingTab(tabId)) return;
         var source = _tree.FindLeafWithTab(sourceTabId);
         var target = _tree.FindLeafWithTab(ConversationTabId);
         _tree.OpenTab(tabId, target?.Id ?? source?.Id ?? _activePaneId);
