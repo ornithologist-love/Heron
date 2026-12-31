@@ -1,6 +1,6 @@
 ---
 type: architecture
-covers: [packages, Facade, Runtime]
+covers: [packages, Facade, Runtime, ComputerUse]
 ---
 
 # 客户端模块地图
@@ -18,6 +18,7 @@ covers: [packages, Facade, Runtime]
 | archived-sessions、quota | 归档列表、额度面板 | `Web/WebChat.cs`、`Web/WebHost.cs`、`Web/Quota.cs` |
 | docking、markdown-editor、browser | 工作台、编辑器与浏览器 Tab | `Web/Docking*.cs`、`Web/WebTerminals.cs`，原生浏览器由桌面 Facade 提供 |
 | capabilities、mcp-manager、skill-manager | 连接器、技能与导入面板 | `Web/WebCapabilities.cs`、`Plugins/` 和 `MCPHost.cs` 处理来源、启停、凭据和调用 |
+| [桌面控制](computer-use.md) | 无 | 可选的 `ComputerUse/` 桌面插件通过宿主工具目录提供 Windows 窗口、UI Automation、游戏输入和截图能力 |
 | project-workspaces、页面桥接 | [多目录工作区](../guides/multi-folder-workspaces.md)、`dsh-web/bridge/` | `Web/Workspaces.cs`、`Web/WebModels.cs`、`Providers/` |
 | 编排与委派 | 会话页显示步骤与子任务 | `Workflow/` 定义[编排工具](../../../../Docs/pregel.md#agent-编排工具)，调度和检查点由 Heron.Pregel 维护 |
 

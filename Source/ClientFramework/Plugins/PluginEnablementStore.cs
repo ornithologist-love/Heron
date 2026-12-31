@@ -7,15 +7,21 @@ public sealed class PluginEnablementStore(string path)
 {
     private readonly string _path = Path.GetFullPath(path);
     private string ChoicesPath => Path.Combine(Path.GetDirectoryName(_path)!, "preferences.json");
+    public IReadOnlyDictionary<string, string>? RenamedPluginIds { get; init; }
 
     private Dictionary<string, bool> ReadChoices()
     {
-        if (!File.Exists(ChoicesPath))
-            return Read().ToDictionary(id => id, _ => false, StringComparer.OrdinalIgnoreCase);
-        var choices = JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(ChoicesPath));
-        if (choices == null || choices.Keys.Any(string.IsNullOrWhiteSpace))
+        var saved = File.Exists(ChoicesPath)
+            ? JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(ChoicesPath))
+            : Read().ToDictionary(id => id, _ => false, StringComparer.OrdinalIgnoreCase);
+        if (saved == null || saved.Keys.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("Invalid plugin enablement preferences.");
-        return new(choices, StringComparer.OrdinalIgnoreCase);
+        var choices = new Dictionary<string, bool>(saved, StringComparer.OrdinalIgnoreCase);
+        if (RenamedPluginIds != null)
+            foreach (var (previous, current) in RenamedPluginIds)
+                if (choices.Remove(previous, out var enabled))
+                    choices.TryAdd(current, enabled);
+        return choices;
     }
 
     public HashSet<string> Read(IEnumerable<string> disabledByDefault) => ApplyChoices(disabledByDefault, ReadChoices());

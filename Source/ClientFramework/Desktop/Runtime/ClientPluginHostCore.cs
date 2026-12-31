@@ -26,6 +26,9 @@ public sealed record ClientPluginHostOptions
     /// <summary>Per-user root for installed versions and enablement choices, one subdirectory per edition.</summary>
     public required string PluginsRoot { get; init; }
 
+    /// <summary>Carry explicit user choices from previous plugin IDs to their replacements.</summary>
+    public IReadOnlyDictionary<string, string>? RenamedPluginIds { get; init; }
+
     /// <summary>Host assembly whose shared contracts plugins bind to.</summary>
     public string? HostAssemblyPath { get; init; }
     public IReadOnlySet<string>? DeferredSharedAssemblies { get; init; }
@@ -163,7 +166,10 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
         _resolution = resolution;
         _disabledByDefault = edition.PluginMetadata.Where(pair => !pair.Value.EnabledByDefault)
             .Select(pair => pair.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        _preferences = new PluginEnablementStore(Path.Combine(_options.PluginsRoot, edition.Name, "disabled.json"));
+        _preferences = new PluginEnablementStore(Path.Combine(_options.PluginsRoot, edition.Name, "disabled.json"))
+        {
+            RenamedPluginIds = _options.RenamedPluginIds
+        };
         _disabled = PluginEnablementStore.Blocked(resolution, _preferences.Read(_disabledByDefault));
         _registry.SetHiddenOwners(_disabled);
         Log($"startup edition={edition.Name} disabled=[{string.Join(",", _disabled)}] base={_options.BaseDirectory}");

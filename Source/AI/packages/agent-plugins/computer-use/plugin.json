@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "computer-use",
+  "version": "0.2.4",
+  "description": "Usage guidance for the optional Windows computer_use tool.",
+  "extensions": {
+    "io.heron-ai": {
+      "title": "Computer Use"
+    }
+  }
+}

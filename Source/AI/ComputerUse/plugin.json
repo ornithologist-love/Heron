@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "heron.computer-use",
+  "version": "0.2.4",
+  "host_api": "5.0",
+  "update_mode": "hot_reload",
+  "modules": [
+    {
+      "name": "ComputerUse",
+      "assembly": "Heron.AI.ComputerUse.dll",
+      "entry_type": "Heron.AI.ComputerUse.ComputerUseModule",
+      "load": "startup"
+    }
+  ],
+  "dependencies": [],
+  "display_name": "Computer Use"
+}
