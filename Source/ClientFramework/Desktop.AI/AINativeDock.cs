@@ -35,7 +35,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         ("git", "更改"),
         ("terminal-bottom", "终端"),
         ("subagent", Tr("tasks.title")),
-        ("codex-history", Tr("sidebar.codexHistory")),
+        ("codex-history", Tr("sidebar.history")),
     ];
 
     private readonly AIRuntime _runtime;
@@ -325,8 +325,8 @@ public sealed partial class AINativeDock : UserControl, IDisposable
                 () => _createCommitDiff,
                 TryActivateExistingTab,
                 (diffId, diffTitle, filePath, view) => OpenCommitDiffTab(id, diffId, diffTitle, filePath, view)));
-        if (request.Type == "codex-history") return AIDockTab.Native(id, Tr("sidebar.codexHistory"), request.Type,
-            new CodexHistoryView(_runtime, _conversation));
+        if (request.Type == "codex-history") return AIDockTab.Native(id, Tr("sidebar.history"), request.Type,
+            new AgentHistoryView(_runtime, _conversation));
         if (request.Type == "subagent") return AIDockTab.Native(id, Tr("tasks.title"), request.Type,
             new AIOrchestrationView(_runtime, _conversation, _conversation.DockSessionID ?? sessionID));
         if (request.Type == "editor" && request.Path is { Length: > 0 } path)

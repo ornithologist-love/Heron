@@ -1,4 +1,6 @@
 .dialog.dialog { width: min(640px, 100%); max-height: 100%; }
+.dialog .sources { margin-bottom: 10px; grid-auto-columns: minmax(0, 1fr); }
+.sources button { min-width: 0; padding-inline: 4px; overflow: hidden; text-overflow: ellipsis; }
 .body { display: flex; flex-direction: column; min-height: 0; gap: 10px; font-size: 14px; }
 .note, .scroll small, .scroll time, .scroll summary span { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: normal; }
 .body [role="alert"] { color: var(--dsw-alias-state-error-primary); }

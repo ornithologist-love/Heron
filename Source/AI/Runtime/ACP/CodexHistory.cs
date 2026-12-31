@@ -3,8 +3,6 @@ using System.Text.Json;
 
 internal static partial class CodexAgent
 {
-    internal sealed record HistoryThread(string ID, string Title, string Workspace, long Updated, string? Model);
-
     // Ask the same launcher that will resume the conversation. Never accept a rollout path from the Web page.
     internal static Task<List<HistoryThread>> HistoryAsync(ProcessStartInfo start, CancellationToken token) =>
         HistoryQueryAsync(start, ListThreadsAsync, token);

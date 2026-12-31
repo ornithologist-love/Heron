@@ -331,9 +331,21 @@
     "zh-Hans": "读取 Codex 历史失败，请检查本机 Codex CLI 和会话状态。",
     "en": "Could not read Codex history. Check the local Codex CLI and thread status."
   },
-  "web.codexThreadMissing": {
-    "zh-Hans": "这条 Codex 对话已归档或不可用，请重新打开列表。",
-    "en": "This Codex conversation is archived or unavailable. Reopen the list."
+  "web.historyReadFailed": {
+    "zh-Hans": "读取历史对话失败，请检查本机 Agent 的登录和会话状态。",
+    "en": "Could not read conversation history. Check your local agent's sign-in and session status."
+  },
+  "web.historyUnsupported": {
+    "zh-Hans": "当前 Agent 版本不支持列出和加载历史对话。",
+    "en": "This agent version does not support listing and loading conversations."
+  },
+  "web.historyThreadMissing": {
+    "zh-Hans": "这条对话已归档或不可用，请刷新列表。",
+    "en": "This conversation is archived or unavailable. Refresh the list."
+  },
+  "web.historySourceMissing": {
+    "zh-Hans": "未找到对应的本机 Agent，请检查安装状态。",
+    "en": "The selected local agent is unavailable. Check its installation."
   },
   "web.codexMissing": {
     "zh-Hans": "未检测到本机 Codex CLI。",

@@ -154,27 +154,31 @@ export async function apply(ctx) {
   const host = createHost(ctx, await bootstrap())
   await installWorkspaces(ctx, host)
   installFiles(ctx, host)
-  if (!remoteHost && host.info.codexHistory) {
+  if (!remoteHost && host.info.historySources?.length) {
+    const threads = source => 'history/' + encodeURIComponent(source) + '/threads'
     const history = {
-      async list(signal) {
-        const saved = new Set(host.info.chats.filter(c => !c.archived && c.codexThread).map(c => c.codexThread))
-        const groups = await api('codex/threads', undefined, 'GET', signal)
+      get sources() { return host.info.historySources },
+      async list(source, signal) {
+        const groups = await api(threads(source), undefined, 'GET', signal)
+        const saved = new Set(host.info.chats.filter(c => !c.archived && c.historySource === source && c.historyThread)
+          .map(c => c.historyThread))
         for (const group of groups) for (const thread of group.threads) thread.imported = saved.has(thread.id)
         return groups
       },
-      async importThreads(selection, signal) {
-        const saved = {}
+      async importThreads(source, selection, signal) {
+        const saved = Object.create(null)
         try {
           for (let i = 0; i < selection.length; i += 8) {
-            Object.assign(saved, await api('codex/threads/import', selection.slice(i, i + 8), 'POST', signal))
+            signal.throwIfAborted()
+            Object.assign(saved, await api(threads(source) + '/import', selection.slice(i, i + 8), 'POST', signal))
           }
         } finally {
           await host.refresh()
         }
         return saved
       },
-      async open(id, signal) {
-        const result = await api('codex/threads/' + encodeURIComponent(id) + '/open', {}, 'POST', signal)
+      async open(source, id, signal) {
+        const result = await api(threads(source) + '/' + encodeURIComponent(id) + '/open', {}, 'POST', signal)
         if (result.id) await host.refresh()
         return result
       },
@@ -186,10 +190,10 @@ export async function apply(ctx) {
         return true
       } : undefined,
     }
-    globalThis.heronCodexHistory = history
+    globalThis.heronAgentHistory = history
     ctx.effect(() => () => {
-      if (globalThis.heronCodexHistory === history) delete globalThis.heronCodexHistory
-    }, 'Local Codex history')
+      if (globalThis.heronAgentHistory === history) delete globalThis.heronAgentHistory
+    }, 'Local agent history')
   }
   installFleet(ctx, host)
   await installSessions(ctx, host)

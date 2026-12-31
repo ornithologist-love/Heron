@@ -329,13 +329,15 @@ internal static class WebHost
             return Results.NoContent();
         });
         app.MapGet("/api/models/pending", (HttpContext ctx) => settings.Access(ctx).CanDiscover ? models.Pending : 0);
-        var localCodex = settings.DiscoverLocalAgents && !settings.GatewayOnly && LocalAgents.FindCodex() != null;
+        var installedHistory = LocalAgents.Sources(settings).Select(s => s.Name).ToArray();
         app.MapGet("/api/bootstrap", (HttpContext ctx) =>
         {
             var access = settings.Access(ctx);
             var remote = access.Remote;
             var catalog = models;
             var pending = access.CanDiscover ? catalog.Discover() : 0;
+            var historySources = access.Local && !access.WorkspaceRelay && !access.ModelGrant
+                ? AgentConversations.Sources(installedHistory, catalog.Options) : [];
             var available = remote ? catalog.Options.Where(m => m.RemoteAvailable(access))
                 .OrderByDescending(m => m.RemoteMachine(access)).ThenByDescending(m => m.ID == catalog.MachineDefault)
                 .ThenBy(m => m.Agent != null).ToArray() : [];
@@ -344,8 +346,7 @@ internal static class WebHost
             return new
             {
                 deepSeekAccount = access.Local,
-                codexHistory = access.Local && !access.WorkspaceRelay && !access.ModelGrant &&
-                    (localCodex || catalog.Options.Any(m => m.Agent?.Protocol == "codex")),
+                historySources,
                 pendingLocalModels = pending,
                 pendingHistory = access.Host && !historyImport.IsCompleted,
                 runtime = "maf", hmr = !remote && hmr?.Active == true,
@@ -437,7 +438,7 @@ internal static class WebHost
             return chat.Summary();
         });
         var hasBalance = Quota.Register(app, settings, () => models, product);
-        CodexConversations.Register(app, routes.Local, settings, () => models, workspaces, chats);
+        AgentConversations.Register(app, routes.Local, settings, () => models, workspaces, chats);
         CodexHost.Register(routes.Host, () => models, async token =>
         {
             await pluginGate.WaitAsync(token);

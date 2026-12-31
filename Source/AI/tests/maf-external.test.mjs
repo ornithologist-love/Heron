@@ -148,7 +148,7 @@ async function launch(t, protocol, fixture, providerGroup, shellToken) {
   return { chat, call, until, workspace, root, origin: url.origin, model: model.id }
 }
 
-// Anchor: Docs/architecture/HOST-INTEGRATION.md#local-codex-conversations
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#local-agent-conversations
 test('Codex history checks membership and workspace before resuming without replay', { timeout: 30000 }, async t => {
   const token = crypto.randomUUID().replaceAll('-', '')
   const { call, until, workspace, root, origin } = await launch(t, 'codex', async function historyPeer() {
@@ -188,7 +188,7 @@ test('Codex history checks membership and workspace before resuming without repl
       } else check.fail(method)
     }
   }, undefined, token)
-  const route = 'codex/threads'
+  const route = 'history/codex/threads'
   const groups = await (await call(route)).json()
   assert.deepEqual(groups.map(g => g.path), [path.join(workspace, 'other'), workspace])
   assert.deepEqual(groups.flatMap(g => g.threads.map(t => t.id)), ['plum', 'pear'])
@@ -199,7 +199,7 @@ test('Codex history checks membership and workspace before resuming without repl
   assert.deepEqual(preview.rows.map(i => i.text), ['color?', 'green'])
   await mkdir(path.join(workspace, 'other'))
   assert.deepEqual(await (await call(route + '/import', [{ id: 'plum', path: groups[0].path }])).json(), {})
-  const batch = selected => fetch(origin + '/heron-ai-host/workspaces/codex', {
+  const batch = selected => fetch(origin + '/heron-ai-host/workspaces/history/codex', {
     method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify(selected), signal: t.signal
   }).then(response => response.json())
@@ -207,7 +207,7 @@ test('Codex history checks membership and workspace before resuming without repl
   const saved = await batch(groups.map(g => ({ id: g.threads[0].id, path: g.path })))
   assert.deepEqual(Object.keys(saved).sort(), ['pear', 'plum'])
   const catalog = await (await call('bootstrap')).json()
-  assert.equal(catalog.chats.filter(c => c.codexThread && !c.blank).length, 2)
+  assert.equal(catalog.chats.filter(c => c.historySource === 'codex' && c.historyThread && !c.blank).length, 2)
   for (const [thread, key] of Object.entries(saved)) {
     const record = JSON.parse(await readFile(path.join(root, 'maf', 'web', 'chats', key + '.json')))
     assert.equal(record.externalSession, thread)
@@ -222,6 +222,70 @@ test('Codex history checks membership and workspace before resuming without repl
   assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'size?' })).status, 202)
   const state = await until(s => s.rounds.at(-1)?.status === 'completed', false, chat)
   assert.equal(state.rounds.at(-1).items.at(-1).text, 'small')
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#local-agent-conversations
+for (const source of ['cursor', 'agy']) test('ACP history resumes ' + source + ' with only the new prompt', { timeout: 30000 }, async t => {
+  const { call, until, workspace, root } = await launch(t, 'acp', async function historyPeer() {
+    const { createInterface } = await import('node:readline')
+    const { default: check } = await import('node:assert/strict')
+    const sessionId = 'orchard'
+    const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+    const say = (role, text) => send({ method: 'session/update', params: { sessionId,
+      update: { sessionUpdate: role + '_message_chunk', content: { type: 'text', text } } } })
+    let listed = false, loaded = false
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { method, params, id } = JSON.parse(line)
+      const reply = result => send({ id, result })
+      if (method === 'initialize') reply({ protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } })
+      else if (method === 'session/list') {
+        listed = true
+        reply({ sessions: [{ sessionId, cwd: process.cwd(), title: 'Orchard', updatedAt: '2025-01-01T00:00:00Z' }] })
+      } else if (method === 'session/load') {
+        check.equal(params.sessionId, sessionId)
+        check.equal(params.cwd, process.cwd())
+        loaded = true
+        say('user', 'color?')
+        say('agent', 'green')
+        reply({ models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture', name: 'Fixture' }] } })
+      } else if (method === 'session/prompt') {
+        check.ok(loaded && !listed)
+        check.equal(params.sessionId, sessionId)
+        check.deepEqual(params.prompt.map(i => i.text), ['size?'])
+        say('agent', 'small')
+        reply({ stopReason: 'end_turn' })
+      } else check.fail(method)
+    }
+  }, source)
+  const route = 'history/' + source + '/threads'
+  assert.deepEqual((await (await call('bootstrap')).json()).historySources.map(s => s.id), [source])
+  assert.equal((await call('history/' + (source === 'cursor' ? 'agy' : 'cursor') + '/threads')).status, 409)
+  for (const header of ['x-heron-workspace', 'x-dsh-model-grant']) {
+    const headers = { [header]: 'fixture' }
+    assert.deepEqual((await (await call('bootstrap', undefined, headers)).json()).historySources, [])
+    assert.equal((await call(route, undefined, headers)).status, 403)
+  }
+  const [group] = await (await call(route)).json()
+  assert.equal(group.path, workspace)
+  assert.deepEqual(group.threads.map(row => row.id), ['orchard'])
+  const save = directory => call(route + '/import', [{ id: 'orchard', path: directory }]).then(r => r.json())
+  assert.deepEqual(await save(workspace + '-other'), {})
+  const { orchard } = await save(workspace)
+  assert.ok(orchard)
+  assert.deepEqual(await save(workspace), { orchard })
+  const chat = 'chats/' + orchard
+  const saved = JSON.parse(await readFile(path.join(root, 'maf', 'web', chat + '.json')))
+  assert.equal(saved.historySource, source)
+  assert.equal(saved.readOnly, true)
+  assert.equal(saved.externalSession, 'orchard')
+  assert.deepEqual(saved.seed.map(item => item.text), ['color?', 'green'])
+  const summary = (await (await call('bootstrap')).json()).chats.find(c => c.id === orchard)
+  assert.equal(summary.historyThread, 'orchard')
+  assert.equal(summary.historySource, source)
+  assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text: 'size?' })).status, 202)
+  const state = await until(s => s.rounds.at(-1)?.status === 'completed', false, chat)
+  assert.deepEqual(state.rounds.at(-1).items.filter(i => i.role === 'assistant').map(i => i.text), ['small'])
 })
 
 // The mock manager speaks real MCP to the product bridge. Workers have no orchestration server.

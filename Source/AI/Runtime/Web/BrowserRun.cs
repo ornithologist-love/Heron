@@ -734,7 +734,7 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         using var foregroundStop = workflow == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
         _foregroundStop = foregroundStop;
         if (chat.Document.ForkRounds == null && chat.Document.Seed.Count != 0 &&
-            !(connection.Agent?.Protocol == "codex" && chat.Document.ExternalSession != null))
+            !chat.Document.CanResumeHistory(connection.Agent))
             throw new InvalidOperationException("External agents require a plain text conversation.");
         var text = prompt.InputText;
         var baseContext = string.IsNullOrWhiteSpace(instructions) ? null : instructions;

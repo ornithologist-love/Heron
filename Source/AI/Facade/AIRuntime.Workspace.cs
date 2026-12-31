@@ -7,11 +7,14 @@ public sealed partial class AIRuntime
 {
     private readonly SemaphoreSlim _sidebarWrite = new(1);
 
-    public Task<JsonNode> ReadCodexThreadsAsync(CancellationToken token) => SettingsAsync("codex/threads", token);
+    public Task<JsonNode> ReadHistoryThreadsAsync(string source, CancellationToken token) =>
+        SettingsAsync($"history/{Uri.EscapeDataString(source)}/threads", token);
 
-    public async Task<Dictionary<string, string>> ImportCodexThreadsAsync(Dictionary<string, string> selection, CancellationToken token)
+    public async Task<Dictionary<string, string>> ImportHistoryThreadsAsync(string source,
+        Dictionary<string, string> selection, CancellationToken token)
     {
-        var response = await PostWorkspaceAsync("codex", selection.Select(pair => new { id = pair.Key, path = pair.Value }), token);
+        var response = await PostWorkspaceAsync($"history/{Uri.EscapeDataString(source)}",
+            selection.Select(pair => new { id = pair.Key, path = pair.Value }), token);
         var saved = response.Deserialize<Dictionary<string, string>>()!;
         if (saved.Count > 0)
             await WorkspaceActionAsync("reveal-imports", new { ids = saved.Values }, token);

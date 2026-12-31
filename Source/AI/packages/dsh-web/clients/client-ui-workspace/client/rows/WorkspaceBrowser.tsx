@@ -20,7 +20,7 @@ import { useFleet } from '../fleet/store.ts'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
-import { codexHistory } from './CodexHistory.tsx'
+import { agentHistory } from './AgentHistory.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
@@ -118,7 +118,7 @@ function workspaceOptions({ groupBy, orderBy, archivedFilter, onGroupPick, onOrd
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   t: WorkspaceBrowserProps['t']
 }) {
-  const historyLabel = codexHistory()?.title?.()
+  const historyLabel = agentHistory()?.title?.()
   return {
     items: [
       { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },

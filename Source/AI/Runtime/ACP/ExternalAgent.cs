@@ -733,7 +733,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         }
     }
 
-    private static JsonElement ModelOption(JsonElement session) =>
+    internal static JsonElement ModelOption(JsonElement session) =>
         session.ValueKind == JsonValueKind.Object && session.TryGetProperty("configOptions", out var options) &&
         options.ValueKind == JsonValueKind.Array
             ? options.EnumerateArray().FirstOrDefault(option => StringField(option, "category") == "model" ||
@@ -794,7 +794,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         return null;
     }
 
-    private static string? StringField(JsonElement data, string name) =>
+    internal static string? StringField(JsonElement data, string name) =>
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 

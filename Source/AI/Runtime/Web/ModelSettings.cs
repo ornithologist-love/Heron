@@ -150,7 +150,7 @@ internal static class ModelSettings
                         throw new InvalidOperationException("当前会话不支持切换编排模式。");
                 }
                 if (model.Agent != null && (doc.DSHSource != null || doc.Transcript.HasSeed && doc.Transcript.RoundCount == 0 &&
-                    !(model.Agent.Protocol == "codex" && doc.ExternalSession != null)))
+                    !doc.CanResumeHistory(model.Agent)))
                     throw new ArgumentException("外部 Agent 暂不支持导入历史。");
                 var permission = chat.Permissions.Change(input, model, access, chat.Active);
                 var scope = doc.MigratedScope ?? doc.Scope;
