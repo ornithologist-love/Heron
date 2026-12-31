@@ -1,4 +1,10 @@
-# Heron 开发指南
+﻿# Heron 开发指南
+
+## 源码语言规范
+
+- 源码注释、文档注释、TODO 和技术日志使用英文。修改注释时逐项核对对应符号、单位、条件和限制，禁止无关套话。协议、标识符、用户数据、测试输入和模型指令不机械翻译。
+- C# 用户可见文案使用所属模块的 `Tr("feature.key", args)`，资源放 `I18n/*.json`，用 `HeronText` 和 `Localization.targets` 编译，复用 `TextCatalog`。`en`、`zh-Hans` 均须存在，占位符索引一致。禁止 `Pick` 内联双语、私有 `PluginText.Get` 和独立语言设置。控件原生 `ControlText`、AXAML `Localized`、Web 现有 locale registry 遵循各自契约。
+- 手动检查见 [SourceLanguageCheck](Tools/SourceLanguageCheck/README.md)。不得将扫描结果代替语义审查。
 
 ## 框架边界
 

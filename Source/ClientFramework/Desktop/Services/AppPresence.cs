@@ -1,102 +1,102 @@
-using Avalonia.Controls;
+﻿using Avalonia.Controls;
 
 namespace Heron.ClientFramework.Infrastructure;
 
 /// <summary>
-///    应用在用户侧的在场形态：用户能感知的"应用现在是什么样子"。
+/// The application's current user-visible state.
 /// </summary>
 public enum AppPresence
 {
-    /// <summary>还没有应用。</summary>
+    /// <summary>The application has not started.</summary>
     NotStarted,
 
-    /// <summary>只有工作台。</summary>
+    /// <summary>Only the workbench is visible.</summary>
     WorkBenchOnly,
 
-    /// <summary>工作台与 AI 对话并列。</summary>
+    /// <summary>The workbench and AI chat are visible side by side.</summary>
     AIChatAlongside,
 
-    /// <summary>让出前台。</summary>
+    /// <summary>The application has yielded the foreground.</summary>
     Minimized = 4,
 
-    /// <summary>后台驻留，只剩托盘图标。</summary>
+    /// <summary>The application is running in the background with only its tray icon visible.</summary>
     InBackground,
 
-    /// <summary>正在退出。</summary>
+    /// <summary>The application is shutting down.</summary>
     Exiting
 }
 
-/// <summary>业务事件：用户或应用生命周期"想做什么"。措辞不涉及任何窗口。</summary>
+/// <summary>Intent from a user action or lifecycle event, independent of individual windows.</summary>
 public enum AppSignal
 {
-    /// <summary>启动完成，已注册的 AI 对话面随工作台展开。</summary>
+    /// <summary>Startup is complete; the registered AI chat can open alongside the workbench.</summary>
     AppReady,
 
-    /// <summary>切换 AI 对话。</summary>
+    /// <summary>Toggle AI chat.</summary>
     ToggleAIChat,
 
-    /// <summary>关闭 AI 对话面板。</summary>
+    /// <summary>Close the AI chat panel.</summary>
     CloseAIChat,
 
-    /// <summary>收起应用到后台。</summary>
+    /// <summary>Send the application to the background.</summary>
     CollapseToBackground = 4,
 
-    /// <summary>从后台唤起应用。</summary>
+    /// <summary>Restore the application from the background.</summary>
     ActivateApp,
 
-    /// <summary>让出前台。</summary>
+    /// <summary>The application lost foreground activation.</summary>
     AppDeactivated,
 
-    /// <summary>回到前台。</summary>
+    /// <summary>The application regained foreground activation.</summary>
     AppActivated,
 
-    /// <summary>退出应用。</summary>
+    /// <summary>Exit the application.</summary>
     ExitApp
 }
 
-/// <summary>业务事件及其随行事实。</summary>
+/// <summary>A lifecycle or user signal with its associated context.</summary>
 public readonly record struct AppSignalArgs(AppSignal Signal, bool AIChatPreferredAtBoot = false);
 
-/// <summary>业务结果：应用应当呈现成什么样。仍然不含任何窗口操作。</summary>
+/// <summary>The requested presentation changes, independent of how windows implement them.</summary>
 [Flags]
 public enum AppPresentation
 {
     None = 0,
 
-    /// <summary>AI 对话应当呈现。</summary>
+    /// <summary>Show AI chat.</summary>
     PresentAIChat = 1 << 0,
 
-    /// <summary>AI 对话应当隐去。</summary>
+    /// <summary>Hide AI chat.</summary>
     ConcealAIChat = 1 << 1,
 
-    /// <summary>应用应当退到后台驻留。</summary>
+    /// <summary>Keep the application running in the background.</summary>
     SendToBackground = 1 << 5,
 
-    /// <summary>应用应当回到前台。</summary>
+    /// <summary>Bring the application back to the foreground.</summary>
     BringToForeground = 1 << 6,
 
-    /// <summary>应用应当拆解全部面。</summary>
+    /// <summary>Tear down all application surfaces.</summary>
     TearDown = 1 << 7
 }
 
 /// <summary>
-///    宿主提供的应用实体服务：应用是一个实体，工作台与 AI 对话是它的两个并列的面。
-///     插件只通过它投递业务事件、登记自己的面，不裁决跨窗口行为。
+/// The host's application-presence service treats the workbench and AI chat as peer surfaces of one application.
+/// Plugins post signals and register their surfaces; the host decides cross-window behavior.
 /// </summary>
 public interface IClientAppPresence
 {
-    /// <summary>当前在场形态。</summary>
+    /// <summary>The current application presence.</summary>
     AppPresence Presence { get; }
 
-    /// <summary>AI 对话是否打开。业务事实由形态派生，取代自行维护的可见性布尔。</summary>
+    /// <summary>Whether AI chat is open, derived from application presence rather than a separate visibility flag.</summary>
     bool IsAIChatOpen { get; }
 
-    /// <summary>投递业务事件。可从任意线程调用，实现负责切回 UI 线程。</summary>
+    /// <summary>Post a signal from any thread. The implementation dispatches it to the UI thread.</summary>
     void Signal(AppSignal signal);
 
     /// <summary>
-    ///     登记 AI 面。工厂在 UI 线程上首次需要呈现该面时调用一次；返回的句柄撤销登记，
-    ///     插件停止时用它摘掉自己的面。
+    /// Register the AI chat surface. The factory runs once on the UI thread when the surface is first needed.
+    /// Dispose the returned registration when the plugin stops to remove the surface.
     /// </summary>
     IDisposable RegisterAIChatFace(Func<Control> factory);
 }

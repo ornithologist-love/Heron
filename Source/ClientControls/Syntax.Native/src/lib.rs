@@ -14,7 +14,7 @@ use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter}
 pub enum TokenKind {
     Keyword = 1,
     String = 2,
-    /// 正则、符号、链接等特殊字符串。
+    /// Special strings such as regular expressions, symbols, and links.
     StringSpecial = 3,
     Escape = 4,
     Comment = 5,
@@ -36,25 +36,25 @@ pub enum TokenKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct HighlightSpan {
-    /// UTF-16 偏移（含）。
+    /// Inclusive UTF-16 offset.
     pub start: u32,
-    /// UTF-16 偏移（不含）。
+    /// Exclusive UTF-16 offset.
     pub end: u32,
     pub kind: TokenKind,
 }
 
-/// 超过该大小的文件不做高亮（IDEA 对大文件同样会关闭代码分析）。
+/// Skip highlighting above this size, as IDEA does for large files.
 pub const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 
-/// tree-sitter 捕获名 → 类别。未列出的捕获（例如普通 `variable`）不着色，与 IDEA 默认配色一致。
-/// 匹配时取最长前缀，例如 `function.method.call` 会匹配 `function.method`。
+/// Map tree-sitter captures to token categories. Leave unlisted captures such as `variable` unstyled.
+/// The longest prefix wins: `function.method.call` matches `function.method`.
 const CAPTURES: &[(&str, TokenKind)] = &[
     ("attribute", TokenKind::Attribute),
     ("boolean", TokenKind::Constant),
     ("character", TokenKind::String),
     ("comment", TokenKind::Comment),
     ("constant", TokenKind::Constant),
-    // 数字字面量与 true / null 等共用该捕获，按内容细分，见 `refine_builtin`。
+    // Numeric literals share this capture with true and null. See `refine_builtin`.
     ("constant.builtin", TokenKind::Constant),
     ("constructor", TokenKind::Type),
     ("escape", TokenKind::Escape),
@@ -83,12 +83,12 @@ const CAPTURES: &[(&str, TokenKind)] = &[
     ("text.uri", TokenKind::StringSpecial),
     ("type", TokenKind::Type),
     ("type.builtin", TokenKind::Type),
-    // self / this 等按关键字着色。
+    // Highlight self and this as keywords.
     ("variable.builtin", TokenKind::Keyword),
     ("variable.parameter", TokenKind::Parameter),
 ];
 
-/// 按文件路径推断语言标识；不支持的文件返回 `None`。
+/// Infer a language ID from the path, or return `None` for unsupported files.
 pub fn language_for_path(path: &str) -> Option<&'static str> {
     let name = path
         .rsplit(['/', '\\'])
@@ -184,7 +184,7 @@ pub fn highlight(language: &str, text: &str) -> Option<Vec<HighlightSpan>> {
                 };
                 let start = offsets.at(start);
                 let end = offsets.at(end);
-                // 合并相邻的同类区间，减少 UI 需要设置的属性段。
+                // Merge adjacent spans of the same kind to reduce UI styling operations.
                 match spans.last_mut() {
                     Some(last) if last.kind == kind && last.end == start => last.end = end,
                     _ => spans.push(HighlightSpan { start, end, kind }),
@@ -196,7 +196,7 @@ pub fn highlight(language: &str, text: &str) -> Option<Vec<HighlightSpan>> {
     Some(spans)
 }
 
-/// `constant.builtin` 细分：数字字面量按数字着色，`true` / `null` / `None` 等按关键字着色（与 IDEA 一致）。
+/// Split `constant.builtin` into numeric literals and keywords such as `true`, `null`, and `None`.
 fn refine_builtin(token: &str) -> TokenKind {
     let mut chars = token.chars();
     match (chars.next(), chars.next()) {
@@ -206,7 +206,7 @@ fn refine_builtin(token: &str) -> TokenKind {
     }
 }
 
-/// 编译好的高亮配置按语言缓存；查询编译较慢，只做一次。
+/// Cache each language's highlighting configuration to compile expensive queries only once.
 static CONFIGS: LazyLock<Mutex<HashMap<&'static str, Option<Arc<HighlightConfiguration>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -220,7 +220,7 @@ fn configuration(language: &'static str) -> Option<Arc<HighlightConfiguration>> 
 
 fn build_configuration(language: &str) -> Option<HighlightConfiguration> {
     use tree_sitter_javascript as js;
-    // 部分语法的查询是在基础语言上扩展的，需要拼接：更具体的查询放在前面优先匹配。
+    // Put more specific extension queries before the base grammar's queries.
     let (lang, highlights): (tree_sitter::Language, String) = match language {
         "rust" => (
             tree_sitter_rust::LANGUAGE.into(),
@@ -316,7 +316,7 @@ fn build_configuration(language: &str) -> Option<HighlightConfiguration> {
     Some(config)
 }
 
-/// 把单调递增的 UTF-8 字节偏移换算为 UTF-16 偏移。
+/// Convert monotonically increasing UTF-8 byte offsets to UTF-16 offsets.
 struct Utf16Offsets<'a> {
     text: &'a str,
     byte: usize,
@@ -334,7 +334,7 @@ impl<'a> Utf16Offsets<'a> {
 
     fn at(&mut self, byte: usize) -> u32 {
         if byte < self.byte {
-            // 理论上事件按偏移递增；万一回退则从头计算。
+            // Events normally advance. Restart the conversion if an offset moves backwards.
             self.byte = 0;
             self.utf16 = 0;
         }
@@ -351,7 +351,7 @@ impl<'a> Utf16Offsets<'a> {
 mod tests {
     use super::*;
 
-    /// 支持的语言标识。
+    /// Supported language IDs.
     const LANGUAGES: &[&str] = &[
         "bash",
         "c",
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn offsets_are_utf16_with_cjk_and_emoji() {
-        // “中文”各占 1 个 UTF-16 单元，emoji 占 2 个；字符串起点应为 UTF-16 下标。
+        // Each Han character uses one UTF-16 unit and the emoji uses two. Check the string's start index.
         let text = "// 中文😀\nlet s = \"x\";";
         let spans = kinds_of("typescript", text);
         assert!(

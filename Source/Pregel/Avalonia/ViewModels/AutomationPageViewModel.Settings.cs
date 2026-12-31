@@ -1,9 +1,9 @@
-using Heron.Pregel.Automation;
+﻿using Heron.Pregel.Automation;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 namespace Heron.Pregel.Avalonia.ViewModels;
 
-/// <summary>参数页导航与校验定位。</summary>
+/// <summary>Parameter page navigation and validation error targeting.</summary>
 public sealed partial class AutomationPageViewModel
 {
     public const string GroupTask = "task";
@@ -11,19 +11,19 @@ public sealed partial class AutomationPageViewModel
     public const string GroupOptions = "options";
 
 
-    /// <summary>需要滚动定位到的分组；视图处理后清空。</summary>
+    /// <summary>Group to scroll to. Cleared after the view handles the request.</summary>
     [ObservableProperty] private string? _settingsFocusGroup;
 
-    /// <summary>审核视图下，设置只在用户点“查看任务设置”时出现（沿用原规则）。</summary>
+    /// <summary>In review mode, show settings only when the user requests them.</summary>
     private bool SettingsAllowed => HasEditor && (!HasSelectedReview || ShowReviewSettings);
 
-    /// <summary>参数标签是否显示任务编辑器。</summary>
+    /// <summary>Whether the parameters tab hosts the task editor.</summary>
     public bool ShowSettingsDocked => HasEditor && IsParametersTab;
 
-    /// <summary>任务编辑器是否可见。</summary>
+    /// <summary>Whether the task editor is visible.</summary>
     public bool ShowSettingsCard => SettingsAllowed;
 
-    /// <summary>规则 ID → 分组。未知的模板规则归到“参数”，那里是模板自己的字段。</summary>
+    /// <summary>Map rule IDs to groups. Unknown template rules belong with the template's parameter fields.</summary>
     internal static string GroupOf(AutomationRuleViolation violation) => violation.RuleId switch
     {
         AutomationRules.NameRequired or AutomationRules.NameDuplicate
@@ -32,21 +32,21 @@ public sealed partial class AutomationPageViewModel
         _ => GroupOptions
     };
 
-    /// <summary>选中任务或更换编辑器时，重置定位并选择初始标签。</summary>
+    /// <summary>Reset navigation and select the initial tab when the task or editor changes.</summary>
     private void ApplySettingsRuleOnSelect()
     {
         SettingsFocusGroup = null;
         SelectInitialPage();
     }
 
-    /// <summary>保存失败时打开参数页并定位到首个错误。</summary>
+    /// <summary>On save failure, open the parameters page at the first error.</summary>
     private void FocusSettingsAfterFailedSave()
     {
         PageTabIndex = 0;
         if (Editor?.Violations.Any(v => v.IsError) == true) ExpandToFirstError();
     }
 
-    /// <summary>手动执行后切换到运行标签。</summary>
+    /// <summary>Switch to the run tab after a manual launch.</summary>
     private void ApplySettingsRuleOnRun()
     {
         PageTabIndex = 2;
