@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
@@ -6,12 +6,26 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 
+#if HERON_INTERNAL_TEXT_CATALOG
+namespace Heron.ClientControls.Localization.Embedded;
+#else
 namespace Heron.ClientControls.Localization;
+#endif
 
-public readonly record struct TextEntry(string Key, string? English, string? ChineseSimplified);
+#if HERON_INTERNAL_TEXT_CATALOG
+internal
+#else
+public
+#endif
+readonly record struct TextEntry(string Key, string? English, string? ChineseSimplified);
 
 /// <summary>Immutable, scoped to one application or feature. Never changes thread culture.</summary>
-public sealed class TextCatalog
+#if HERON_INTERNAL_TEXT_CATALOG
+internal
+#else
+public
+#endif
+sealed class TextCatalog
 {
     public const string SystemLanguage = "system";
     public const string English = "en";
