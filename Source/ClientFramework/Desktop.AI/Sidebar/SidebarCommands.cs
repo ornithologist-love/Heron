@@ -30,7 +30,7 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
         }
         else if (row.Id != null)
         {
-            if (row.Archived) throw new InvalidOperationException("请先恢复已归档的会话。");
+            if (row.Archived) throw new InvalidOperationException(Tr("sidebar.restoreArchivedFirst"));
             if (row.SearchResult) await runtime.WorkspaceActionAsync("reveal", new { id = row.Id });
             await Open(row.Id);
         }
@@ -74,20 +74,20 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
             var source = row["source"]?.ToString();
             bool pinned = snapshot["decorations"]?["decorations"]?["local:" + id]?["pinned"]?.GetValue<bool>() == true;
             if (source is null or "$local")
-                Add("pin", pinned ? "取消置顶工作区" : "置顶工作区", pinned ? "unpin" : "pin");
-            Add("workspace.decoration/icon", "工作区设置", "icon");
-            if (source == "$local") Add("workspace.delete/delete", "删除工作区", "delete", true, true);
+                Add("pin", pinned ? Tr("sidebar.unpinWorkspace") : Tr("sidebar.pinWorkspace"), pinned ? "unpin" : "pin");
+            Add("workspace.decoration/icon", Tr("sidebar.workspaceSettings"), "icon");
+            if (source == "$local") Add("workspace.delete/delete", Tr("sidebar.deleteWorkspace"), "delete", true, true);
         }
         else
         {
             bool pinned = snapshot["layout"]?["pins"]?.AsArray().Any(x => x?.ToString() == id) == true;
             bool archived = row["archived"]?.GetValue<bool>() == true;
-            if (!archived) Add("pin", pinned ? "取消置顶会话" : "置顶会话", pinned ? "unpin" : "pin");
-            Add("session.rename/rename", "重命名", "rename");
-            Add("fork", "分叉会话", "fork");
-            Add("session.id/copy", "复制 Session ID", "copy", true);
-            Add("session.archive/archive", archived ? "取消归档" : "归档会话", archived ? "unarchive" : "archive", true);
-            if (archived) Add("delete-archived", "删除本地会话", "delete", false, true);
+            if (!archived) Add("pin", pinned ? Tr("sidebar.unpinSession") : Tr("sidebar.pinSession"), pinned ? "unpin" : "pin");
+            Add("session.rename/rename", Tr("sidebar.rename"), "rename");
+            Add("fork", Tr("sidebar.forkSession"), "fork");
+            Add("session.id/copy", Tr("sidebar.copySessionId"), "copy", true);
+            Add("session.archive/archive", archived ? Tr("sidebar.unarchive") : Tr("sidebar.archiveSession"), archived ? "unarchive" : "archive", true);
+            if (archived) Add("delete-archived", Tr("sidebar.deleteLocalSession"), "delete", false, true);
         }
         return Result(items);
     }
@@ -165,10 +165,10 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
         var id = Arg("id");
         async Task PickFolders(string? target)
         {
-            var owner = TopLevel.GetTopLevel(page) ?? throw new InvalidOperationException("工作区窗口不可用。");
+            var owner = TopLevel.GetTopLevel(page) ?? throw new InvalidOperationException(Tr("sidebar.workspaceWindowUnavailable"));
             var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = target == null ? "选择工作区（首个目录为主目录）" : "添加目录", AllowMultiple = true
+                Title = target == null ? Tr("sidebar.pickWorkspace") : Tr("sidebar.addFolder"), AllowMultiple = true
             });
             try
             {
@@ -176,7 +176,8 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
                 if (paths.Length == 0) return;
                 if (target == null)
                 {
-                    if (paths.Length > 8) throw new InvalidOperationException("一个工作区最多包含 8 个目录。");
+                    const int maxFolders = 8;
+                    if (paths.Length > maxFolders) throw new InvalidOperationException(Tr("sidebar.folderLimit", maxFolders));
                     target = await runtime.RegisterPickedWorkspaceAsync(paths[0]);
                     paths = paths[1..];
                 }
@@ -233,15 +234,15 @@ public sealed partial class SidebarCommands(AIRuntime runtime, AIView page, Acti
                 if (op == "delete-archived")
                 {
                     _pending[key] = (op, new { id, kind = "session" });
-                    return Result(new { title = "删除本地会话", message = $"删除“{Arg("title")}”的本地会话记录？此操作无法撤销。原 DSH 历史和运行检查点会保留。", confirm = "删除", cancel = "取消" });
+                    return Result(new { title = Tr("sidebar.deleteLocalSession"), message = Tr("sidebar.confirmDeleteLocalSession", Arg("title")), confirm = Tr("sidebar.delete"), cancel = Tr("sidebar.cancel") });
                 }
                 if (op == "delete")
                 {
                     _pending[key] = (op, new { id, kind = "workspace" });
-                    return Result(new { title = "删除工作区", message = $"确定删除工作区“{Arg("title")}”？磁盘文件不会被删除。", confirm = "删除工作区", cancel = "取消" });
+                    return Result(new { title = Tr("sidebar.deleteWorkspace"), message = Tr("sidebar.confirmDeleteWorkspace", Arg("title")), confirm = Tr("sidebar.deleteWorkspace"), cancel = Tr("sidebar.cancel") });
                 }
                 break;
-            default: throw new InvalidOperationException("未知的侧栏操作。");
+            default: throw new InvalidOperationException(Tr("sidebar.unknownAction"));
         }
         return Result();
     }

@@ -22,7 +22,7 @@ public sealed class WorkspaceSidebarView : SidebarTree
     }
 
     protected override void Report(Exception error) =>
-        DesktopNotificationService.Instance.Show("工作区", error.Message, DesktopNotificationKind.Warning);
+        DesktopNotificationService.Instance.Show(Tr("sidebar.workspace"), error.Message, DesktopNotificationKind.Warning);
 
     protected override bool CanMove(ISidebarItem source, ISidebarItem destination) =>
         source is AISidebarRow row && destination is AISidebarRow target && target.Kind == row.Kind &&
@@ -179,11 +179,11 @@ public sealed class WorkspaceSidebarView : SidebarTree
             if (id == "session.id/copy" && row.Kind == "session" && row.Id is { } sessionId)
             {
                 var clipboard = TopLevel.GetTopLevel(this)?.Clipboard
-                    ?? throw new InvalidOperationException("复制失败，请重试");
+                    ?? throw new InvalidOperationException(Tr("sidebar.copyFailed"));
                 try
                 {
                     await clipboard.SetTextAsync(sessionId);
-                    DesktopNotificationService.Instance.Show("工作区", "Session ID 已复制", DesktopNotificationKind.Success);
+                    DesktopNotificationService.Instance.Show(Tr("sidebar.workspace"), Tr("sidebar.sessionIdCopied"), DesktopNotificationKind.Success);
                 }
                 finally { await sidebar.RequestAsync("sidebar-dismiss", new { key }); }
             }

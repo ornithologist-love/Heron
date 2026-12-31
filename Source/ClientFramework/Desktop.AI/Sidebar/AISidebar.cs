@@ -30,7 +30,7 @@ public record AISidebarRow(string Kind, string Title, string? Id = null, string?
     public bool IsWorkspace => Kind == "workspace";
     public int AgentCount { get; init; }
     public bool HasAgents => AgentCount > 0;
-    public string AgentToggleTitle => $"{(Expanded ? "收起" : "展开")} {AgentCount} 个子会话";
+    public string AgentToggleTitle => Expanded ? Tr("sidebar.collapseSubsessions", AgentCount) : Tr("sidebar.expandSubsessions", AgentCount);
     int ISidebarItem.ChildCount => AgentCount;
     string ISidebarItem.ToggleTitle => AgentToggleTitle;
     string? ISidebarItem.ActionTitle => ConnectorsTitle;

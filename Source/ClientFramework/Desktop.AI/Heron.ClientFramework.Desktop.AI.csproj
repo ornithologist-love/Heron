@@ -9,6 +9,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <HeronText Include="I18n/*.json" />
     <InternalsVisibleTo Include="Heron.ClientFramework.Tests" />
     <ProjectReference Include="../Desktop/Heron.ClientFramework.Desktop.csproj" />
     <ProjectReference Include="../../Pregel/Automation/Heron.Pregel.Automation.csproj" />
@@ -28,4 +29,5 @@
       <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'HeronAI.Facade.dll'" />
     </ItemGroup>
   </Target>
+  <Import Project="../../ClientControls/Localization.targets" />
 </Project>

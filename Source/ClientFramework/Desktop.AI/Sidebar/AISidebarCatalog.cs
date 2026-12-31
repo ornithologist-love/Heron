@@ -183,13 +183,13 @@ public sealed partial class AISidebar
                 var agent = agents[i];
                 var (state, hint) = agent.Status switch
                 {
-                    "failed" => ("failed", "失败"),
-                    "interrupted" => ("scheduled", "已中断"),
-                    "waiting" => ("warning", "等待中"),
-                    _ when agent.Running => ("ongoing", "运行中"),
-                    _ => ("done", "已完成")
+                    "failed" => ("failed", Tr("sidebar.failed")),
+                    "interrupted" => ("scheduled", Tr("sidebar.interrupted")),
+                    "waiting" => ("warning", Tr("sidebar.waiting")),
+                    _ when agent.Running => ("ongoing", Tr("sidebar.running")),
+                    _ => ("done", Tr("sidebar.completed"))
                 };
-                var mode = agent.Operation == "GroupChat" ? $"Group Chat · {agent.Round}/{agent.Rounds}" : agent.Operation;
+                var mode = agent.Operation == "GroupChat" ? Tr("sidebar.groupChatRound", agent.Round, agent.Rounds) : agent.Operation;
                 var label = string.IsNullOrEmpty(agent.Task) ? agent.Label : $"{agent.Label} · {agent.Task}";
                 tree.Add(new AISidebarAgentRow(label, agent.Id, row.Id, i + 1 < agents.Length)
                 {
