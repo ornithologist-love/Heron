@@ -1,6 +1,75 @@
 import { isNativeDock } from './view-mode.js'
 import { insertWorkspaceReference } from '../clients/docking/client/conversation-draft.ts'
 
+// The native strip owns tab membership. Only visited tabs need a live input shell.
+function bindDockTabs(ctx, host, post, waitFor) {
+  const tabs = new Map()
+  const { sessions, workspaces, uiWorkspace } = ctx
+  const ready = () => sessions.list.getSnapshot().phase === 'ready' && workspaces.list.getSnapshot().phase === 'ready'
+  let queued = false
+  function sync() {
+    queued = false
+    if (!tabs.size || !ready()) return
+    const { byId } = sessions.list.getSnapshot()
+    const archived = new Set(workspaces.list.getSnapshot().archivedSessionIds)
+    const current = uiWorkspace.selection.getSnapshot().sessionId
+    const changes = []
+    for (const [sessionId, tab] of tabs) {
+      const summary = byId[sessionId]
+      if (summary?.origin === 'subagent') tab.parent = summary.parentId
+      const isArchived = archived.has(sessionId) || archived.has(tab.parent)
+      if (!summary && !isArchived) {
+        // Child rows can arrive after the parent catalog and are not top-level list members.
+        if (tab.parent || sessions.subagentAddress(sessionId) ||
+          host.info.chats.some(chat => chat.id === sessionId || chat.subagentCatalog?.some(child => child.id === sessionId))) continue
+      }
+      const removed = isArchived || !summary
+      if (!removed && current === sessionId && !tab.reference) {
+        tab.reference = sessions.retain(sessionId, { source: 'sidebarView' })
+      }
+      const title = summary?.blank ? null : summary?.displayTitle ?? null
+      const provider = summary?.projectionValues?.modelSelection?.next?.provider ?? null
+      const key = JSON.stringify([title, provider, removed])
+      if (tab.key === key) continue
+      tab.key = key
+      changes.push({ sessionId, title, provider, removed })
+    }
+    if (changes.length) post({ event: 'heron-ai-dock-tabs', tabs: changes })
+  }
+  // Retaining or releasing a reference publishes the session catalog synchronously.
+  function schedule() {
+    if (queued) return
+    queued = true
+    queueMicrotask(sync)
+  }
+  const stops = [sessions.list, workspaces.list, uiWorkspace.selection].map(source => source.subscribe(schedule))
+  function register(ids) {
+    const open = new Set(ids)
+    for (const [id, tab] of tabs) {
+      if (open.has(id)) continue
+      tabs.delete(id)
+      tab.reference?.release()
+    }
+    for (const id of open) if (!tabs.has(id)) tabs.set(id, {})
+    schedule()
+    return true
+  }
+  async function select(id) {
+    await waitFor(ready, [sessions.list, workspaces.list])
+    const address = sessions.subagentAddress(id)
+    const archived = workspaces.list.getSnapshot().archivedSessionIds
+    if (archived.includes(id) || archived.includes(address?.parentSessionId)) return false
+    if (!address && !sessions.list.getSnapshot().byId[id]) return false
+    uiWorkspace.openSession(address ?? id)
+    return true
+  }
+  return { register, select, dispose() {
+    for (const stop of stops) stop()
+    for (const tab of tabs.values()) tab.reference?.release()
+    tabs.clear()
+  } }
+}
+
 // Desktop presentation contract, using DSH's existing selection and editor services.
 export function installFacade(ctx, host) {
   const post = value => window.chrome?.webview?.postMessage(JSON.stringify(value))
@@ -35,6 +104,7 @@ export function installFacade(ctx, host) {
     await waitFor(() => ctx.sessions.list.getSnapshot().phase === 'ready', [ctx.sessions.list], signal)
     if (target === sessionId && !ctx.sessions.list.getSnapshot().byId[sessionId]) throw Error('目标会话不存在或已删除。')
     ctx.uiWorkspace.openSession(target)
+    if (isNativeDock()) post({ event: 'heron-ai-dock-reveal', sessionId })
     const reference = ctx.sessions.retain(target, { source: 'gateway' })
     try {
       const binding = await reference.ready
@@ -82,6 +152,7 @@ export function installFacade(ctx, host) {
       throw Error('该会话中未找到对应的子任务。')
     }
     ctx.uiWorkspace.openSession(address)
+    if (isNativeDock()) post({ event: 'heron-ai-dock-reveal', sessionId: childSessionId })
     return true
   }
   function isSessionVisible(value) {
@@ -166,9 +237,12 @@ export function installFacade(ctx, host) {
       if (window.dispatchEvent(event)) throw Error('当前工作区操作不可用')
       return (await value.result) ?? true
     }
+    const dock = isNativeDock() ? bindDockTabs(ctx, host, post, waitFor) : null
     const bridge = { request: async request => {
       try {
         const value = request.action === 'selection' ? await selection()
+          : request.action === 'dock-tabs' && dock ? dock.register(request.value)
+          : request.action === 'dock-select' && dock ? await dock.select(request.value)
           : request.action === 'dock-file-reference' && isNativeDock() ? (await inputFor(request.value.sessionId),
               insertWorkspaceReference(ctx, request.value.sessionId, request.value.path, request.value.isDir === true))
           : request.action === 'codex-history' ? window.dispatchEvent(new Event('heron-codex-history'))
@@ -222,6 +296,7 @@ export function installFacade(ctx, host) {
       menu?.dispose()
       stopDockSelection?.()
       stopDockSummary?.()
+      dock?.dispose()
       lifetime.abort(); transfers.clear()
       if (window.heronAIPresentation === bridge) delete window.heronAIPresentation
       if (window.heronAIOpenAutomationSession === transfer) delete window.heronAIOpenAutomationSession

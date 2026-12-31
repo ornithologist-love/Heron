@@ -24,9 +24,10 @@ namespace Heron.ClientFramework.AI;
 public sealed record AICommitDiffInput(string Path, string OldTitle, string NewTitle, string Before, string After);
 
 /// <summary>Desktop dock shell: conversation and tool tabs share Heron workspace tabs.</summary>
-public sealed class AINativeDock : UserControl, IDisposable
+public sealed partial class AINativeDock : UserControl, IDisposable
 {
-    private const string ConversationTabId = "conversation";
+    private const string ConversationKind = DockConversationTabs.Empty;
+    private string ConversationTabId => _conversations.Current;
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly (string Type, string Title)[] ToolChoices =
     [
@@ -42,7 +43,7 @@ public sealed class AINativeDock : UserControl, IDisposable
     private readonly AIView _conversation;
     private readonly Control _conversationContent;
     private readonly AIDockTabFactory _factory;
-    private readonly DockTree _tree = new() { Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId) };
+    private readonly DockTree _tree = new() { Root = new DockLeaf(ConversationKind, [ConversationKind], ConversationKind) };
     private readonly Dictionary<string, AIDockTab> _tabs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedTab> _saved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _ephemeralPaths = new(StringComparer.Ordinal);
@@ -63,12 +64,15 @@ public sealed class AINativeDock : UserControl, IDisposable
         _runtime = runtime;
         _logger = logger ?? NullLogger.Instance;
         _conversation = conversation;
+        _conversations = new DockConversationTabs(_tree);
         _conversationContent = conversationLoading == null ? conversation : new Grid { Children = { conversation, conversationLoading } };
         _factory = new AIDockTabFactory(runtime);
         _conversation.DockOpenRequested += OnDockOpen;
         _conversation.DockCloseRequested += OnConversationClose;
         _conversation.DockConversationRequested += OnConversationRequested;
         _conversation.DockSessionChanged += OnDockSessionChanged;
+        _conversation.DockTabsChanged += OnDockTabsChanged;
+        _conversation.PresentationReady += OnConversationReady;
         _conversation.DockSessionPresentationChanged += OnConversationHeaderChanged;
         _conversation.LoadStateChanged += OnConversationLoadStateChanged;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceSubtleBrush"));
@@ -90,12 +94,14 @@ public sealed class AINativeDock : UserControl, IDisposable
     public async Task ReloadAsync(CancellationToken token = default)
     {
         await _conversation.ReloadRuntimeAsync(token);
+        foreach (var view in _splitViews.Values.ToArray()) await view.Page.ReloadRuntimeAsync(token);
         foreach (var tab in _tabs.Values) await tab.ReloadAsync(token);
     }
 
     public async Task RecreateAsync(CancellationToken token = default)
     {
         await _conversation.RecreateBrowserAsync(token);
+        foreach (var view in _splitViews.Values.ToArray()) await view.Page.RecreateBrowserAsync(token);
         foreach (var tab in _tabs.Values) await tab.ReloadAsync(token);
     }
 
@@ -106,26 +112,6 @@ public sealed class AINativeDock : UserControl, IDisposable
     {
         try { await OpenAsync(request); }
         catch (Exception error) { _logger.LogWarning(error, "Dock tab open failed for {Type}", request.Type); }
-    }
-
-    private void OnConversationRequested()
-    {
-        if (_disposed) return;
-        if (_tree.FindLeafWithTab(ConversationTabId)?.Active != ConversationTabId)
-            OpenConversation(_activePaneId);
-        if (_tree.FindFloatWithTab(ConversationTabId) is { } window && _floats.TryGetValue(window.Id, out var floating))
-            floating.Activate();
-    }
-
-    private void OnConversationHeaderChanged()
-    {
-        if (_tree.FindLeafWithTab(ConversationTabId) is { } leaf && _panes.TryGetValue(leaf.Id, out var pane) &&
-            TabFor(ConversationTabId) is { } tab) pane.UpdateTabHeader(tab);
-    }
-
-    private void OnDockSessionChanged(string? sessionID)
-    {
-        _ = SyncTerminalsToWorkspaceAsync();
     }
 
     private void OnConversationLoadStateChanged()
@@ -154,6 +140,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         if (_disposed) return;
 
         var id = isTerminal ? "terminal-bottom:" + Guid.NewGuid().ToString("N") : AIDockTabFactory.ResolveId(request);
+        if (DockConversationTabs.IsConversation(id)) return;
         var title = isTerminal ? "终端" : AIDockTabFactory.ResolveTitle(request);
         string? terminalDirectory = null;
         if (isTerminal)
@@ -194,7 +181,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         SaveLayout();
     }
 
-    private static DockLeaf? RightOfConversation(DockNode node)
+    private DockLeaf? RightOfConversation(DockNode node)
     {
         if (node is not DockSplit split) return null;
         for (var i = 0; i < split.Children.Count; i++)
@@ -361,6 +348,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private void Render()
     {
+        SyncConversationViews();
         var layouts = _tree.Floats.ToArray();
         var activePanes = _tree.AllLeaves().ToDictionary(leaf => leaf.Id, StringComparer.Ordinal);
         var previousParents = _panes.ToDictionary(entry => entry.Key, entry => entry.Value.Parent, StringComparer.Ordinal);
@@ -390,12 +378,15 @@ public sealed class AINativeDock : UserControl, IDisposable
         _root.SetLayout(_tree.Root, RenderLeaf);
         SyncFloats(layouts);
         foreach (var leaf in activePanes.Values)
-            _panes[leaf.Id].SyncTabs(TabsFor(leaf), leaf.Active, Retained(leaf.Id));
+            if (_panes.TryGetValue(leaf.Id, out var pane))
+                pane.SyncTabs(TabsFor(leaf), leaf.Active, Retained(leaf.Id));
         _conversationMounted = true;
         if (previousParents.TryGetValue(conversationTarget, out var previousParent) &&
-            previousParent != null && !ReferenceEquals(previousParent, _panes[conversationTarget].Parent))
+            previousParent != null && _panes.TryGetValue(conversationTarget, out var targetPane) &&
+            !ReferenceEquals(previousParent, targetPane.Parent))
             conversationNeedsRefresh = true;
         ApplyTabVisibility();
+        if (!conversationNeedsRefresh) SyncConversationSelection();
         if (conversationNeedsRefresh)
             Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
             {
@@ -420,13 +411,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         {
             pane = new AIDockPaneView(leaf.Id);
             pane.AddRequested += OnAddRequested;
-            pane.TabActivated += id =>
-            {
-                _tree.Activate(pane.PaneId, id);
-                _activePaneId = pane.PaneId;
-                ApplyTabVisibility();
-                SaveLayout();
-            };
+            pane.TabActivated += id => ActivateTab(pane.PaneId, id);
             pane.TabClosed += CloseTab;
             pane.TabDragMoved += OnTabDragMoved;
             pane.TabDragCompleted += OnTabDragCompleted;
@@ -547,7 +532,7 @@ public sealed class AINativeDock : UserControl, IDisposable
                 : null;
             return new MenuEntry(choice.Title, IconFor(choice.Type), () =>
             {
-                if (choice.Type == ConversationTabId) OpenConversation(pane.PaneId);
+                if (choice.Type == ConversationKind) _ = CreateConversationAsync(pane.PaneId);
                 else _ = OpenAsync(new AIDockOpenRequest(choice.Type, choice.Title, null, null, null, null, null), pane.PaneId);
             }, quickActions);
         });
@@ -558,10 +543,7 @@ public sealed class AINativeDock : UserControl, IDisposable
         var tabs = leaf != null && (pane.Strip.HasCompressedTabs || pane.Strip.HasTabOverflow) ? TabsFor(leaf).Select(tab =>
             new MenuEntry(tab.Title, tab.Icon, () =>
             {
-                _tree.Activate(pane.PaneId, tab.Id);
-                _activePaneId = pane.PaneId;
-                Render();
-                SaveLayout();
+                ActivateTab(pane.PaneId, tab.Id);
                 pane.FocusSelectedHeader();
             }, Selected: tab.Id == leaf.Active, Provider: tab.Provider)).ToArray() : [];
         ShowMenu(pane, anchor, choices.Concat(PluginChoices(pane.PaneId)), tabs);
@@ -706,6 +688,7 @@ public sealed class AINativeDock : UserControl, IDisposable
             if (ResolveDrop(tabId, hit, screen) is { } zone)
             {
                 _tree.MoveTab(tabId, hit.PaneId, zone);
+                _conversations.Select(tabId);
                 Render();
                 SaveLayout();
             }
@@ -748,13 +731,15 @@ public sealed class AINativeDock : UserControl, IDisposable
     {
         if (_tree.FindLeafWithTab(tabId) == null) return;
         _tree.TearOff(tabId, x, y);
+        _conversations.Select(tabId);
         Render();
         SaveLayout();
     }
 
     private void OpenConversation(string? paneId)
     {
-        _tree.OpenTab(ConversationTabId, paneId);
+        if (_conversation.DockSessionID is { } sessionID) _conversations.Open(sessionID, paneId);
+        else _tree.OpenTab(ConversationTabId, paneId);
         _activePaneId = _tree.FindLeafWithTab(ConversationTabId)?.Id;
         Render();
         SaveLayout();
@@ -775,8 +760,8 @@ public sealed class AINativeDock : UserControl, IDisposable
                 if (existing.View is PluginDockTab plugin && !await plugin.ConfirmCloseAsync()) return;
             }
             if (_disposed) return;
-            _tree.CloseTab(tabId);
-            if (tabId != ConversationTabId && _tabs.Remove(tabId, out var tab)) tab.Dispose();
+            _conversations.Close(tabId);
+            if (_tabs.Remove(tabId, out var tab)) tab.Dispose();
             _saved.Remove(tabId);
             _ephemeralPaths.Remove(tabId);
             Render();
@@ -862,7 +847,10 @@ public sealed class AINativeDock : UserControl, IDisposable
         _floats.Remove(floatId);
         if (_floatLayouts.Remove(floatId, out var layout)) layout.RemoveObsoletePanes(new HashSet<string>());
         foreach (var tabId in tabIds)
+        {
             _tree.OpenTab(tabId);
+            _conversations.Select(tabId);
+        }
         Render();
         SaveLayout();
     }
@@ -926,8 +914,9 @@ public sealed class AINativeDock : UserControl, IDisposable
                     _saved[tab.Id] = tab.Type == "subagent" ? tab with { SessionId = null } : tab;
                 }
             }
-            foreach (var missing in referenced.Where(id => id != ConversationTabId && !_tabs.ContainsKey(id)).ToArray())
+            foreach (var missing in referenced.Where(id => !DockConversationTabs.IsConversation(id) && !_tabs.ContainsKey(id)).ToArray())
                 _tree.CloseTab(missing);
+            _conversations.Restore(snapshot.SelectedConversation);
             if (!Leaves(_tree.Root).Any())
                 _tree.Root = new DockLeaf(ConversationTabId, [ConversationTabId], ConversationTabId);
         }
@@ -963,7 +952,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private void SaveLayout()
     {
-        var payload = JsonSerializer.SerializeToElement(new LayoutSnapshot(_tree.Root, _tree.Floats.ToArray(), _saved.Values.ToArray(), _tree.Seq), Json);
+        var payload = JsonSerializer.SerializeToElement(new LayoutSnapshot(_tree.Root, _tree.Floats.ToArray(), _saved.Values.ToArray(), _tree.Seq, ConversationTabId), Json);
         _runtime.SaveNativeDockLayout(payload);
     }
 
@@ -977,10 +966,14 @@ public sealed class AINativeDock : UserControl, IDisposable
         _conversation.DockCloseRequested -= OnConversationClose;
         _conversation.DockConversationRequested -= OnConversationRequested;
         _conversation.DockSessionChanged -= OnDockSessionChanged;
+        _conversation.DockTabsChanged -= OnDockTabsChanged;
+        _conversation.PresentationReady -= OnConversationReady;
         _conversation.DockSessionPresentationChanged -= OnConversationHeaderChanged;
         _conversation.LoadStateChanged -= OnConversationLoadStateChanged;
         foreach (var window in _floats.Values) window.Close();
         _floats.Clear();
+        foreach (var view in _splitViews.Values) view.Dispose();
+        _splitViews.Clear();
         foreach (var tab in _tabs.Values) tab.Dispose();
         _tabs.Clear();
         _factory.Dispose();
@@ -991,15 +984,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private AIDockPaneTab? TabFor(string tabId)
     {
-        if (tabId == ConversationTabId)
-        {
-            return new AIDockPaneTab(
-                ConversationTabId,
-                _conversation.DockSessionTitle ?? "对话",
-                _conversationContent,
-                visible => _conversation.Browser.IsVisible = visible && _conversation.IsReady,
-                Icon.Chat, Provider: _conversation.DockSessionProvider);
-        }
+        if (DockConversationTabs.IsConversation(tabId)) return ConversationHeader(tabId);
 
         if (!_tabs.TryGetValue(tabId, out var tab)) return null;
         if (tab.View is PluginDockTab plugin)
@@ -1016,7 +1001,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private static Icon IconFor(string type) => type switch
     {
-        ConversationTabId => Icon.Chat,
+        ConversationKind => Icon.Chat,
         "editor" => Icon.Folder,
         "git" => Icon.Branch,
         "terminal-bottom" => Icon.WindowNew,
@@ -1029,8 +1014,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private IEnumerable<(string Type, string Title)> ChooserChoices()
     {
-        if (_tree.FindLeafWithTab(ConversationTabId) == null)
-            yield return (ConversationTabId, "对话");
+        yield return (ConversationKind, Tr("sidebar.newSession"));
         foreach (var choice in ToolChoices) yield return choice;
     }
 
@@ -1043,7 +1027,7 @@ public sealed class AINativeDock : UserControl, IDisposable
 
     private sealed record SavedTab(string Id, string Title, string Type, string? Path, string? Url, string? SessionId, int? Line,
         string? TerminalProfile = null, string? TerminalDirectory = null);
-    private sealed record LayoutSnapshot(DockNode? Tree, DockFloat[]? Floats, SavedTab[]? Tabs, int Seq);
+    private sealed record LayoutSnapshot(DockNode? Tree, DockFloat[]? Floats, SavedTab[]? Tabs, int Seq, string? SelectedConversation = null);
 }
 
 internal static class PanelExtensions

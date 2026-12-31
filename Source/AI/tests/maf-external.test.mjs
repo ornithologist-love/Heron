@@ -145,7 +145,7 @@ async function launch(t, protocol, fixture, providerGroup, shellToken) {
     }
     assert.fail('event stream closed early')
   }
-  return { chat, call, until, workspace, root, origin: url.origin }
+  return { chat, call, until, workspace, root, origin: url.origin, model: model.id }
 }
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#local-codex-conversations
@@ -847,11 +847,7 @@ async function orchestrationContextPeer() {
     if (method !== 'turn/start' && method !== 'session/prompt') continue
     const blocks = params.input ?? params.prompt
     const joined = blocks.map(b => b.text ?? '').join('\n')
-    const answer = JSON.stringify({
-      hasServer: Boolean(server),
-      hasGuide: joined.includes('[Heron orchestration skill]'),
-      text: joined.trim().split('\n').at(-1),
-    })
+    const answer = JSON.stringify({ hasServer: Boolean(server), input: joined })
     if (params.input) {
       reply({ turn: { id: 't' } })
       send({ method: 'item/agentMessage/delta', params: { threadId: thread, turnId: 't', itemId: 'm', delta: answer } })
@@ -873,13 +869,34 @@ for (const protocol of ['codex', 'acp']) test(protocol + ' injects orchestration
     assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
     const round = (await until(s => !s.chat.active)).rounds.at(-1)
     assert.equal(round.status, 'completed', JSON.stringify(round.items))
-    return JSON.parse(round.items.find(i => i.role === 'assistant').text)
+    const { hasServer, input } = JSON.parse(round.items.find(i => i.role === 'assistant').text)
+    return { hasServer, hasGuide: input.includes('[Heron orchestration skill]'), text: input.trim().split('\n').at(-1) }
   }
   assert.deepEqual(await runTurn(true, 'first'), { hasServer: true, hasGuide: true, text: 'first' })
   assert.deepEqual(await runTurn(true, 'second'), { hasServer: true, hasGuide: false, text: 'second' })
   assert.deepEqual(await runTurn(false, 'solo'), { hasServer: false, hasGuide: false, text: 'solo' })
   assert.deepEqual(await runTurn(true, 'back'), { hasServer: true, hasGuide: true, text: 'back' })
   assert.deepEqual(await runTurn(true, 'steady'), { hasServer: true, hasGuide: false, text: 'steady' })
+})
+
+// Anchor: Docs/architecture/ARCHITECTURE.md#会话连续性和恢复
+test('Fleet membership changes keep the external thread instructions cached', { timeout: 30000 }, async t => {
+  const { chat, model, call, until } = await launch(t, 'codex', orchestrationContextPeer)
+  const member = async () => (await (await call('chats', { model, workspace: 'default' })).json()).id
+  const first = await member()
+  const fleet = await (await call('fleets', {
+    action: 'create', name: 'Orchard', sessionId: chat.split('/')[1], members: [first],
+  })).json()
+  assert.ok(fleet.id)
+  const send = async text => {
+    assert.equal((await call(chat + '/turns', { id: crypto.randomUUID(), text })).status, 202)
+    const round = (await until(s => !s.chat.active)).rounds.at(-1)
+    return JSON.parse(round.items.find(i => i.role === 'assistant').text)
+  }
+  const { input } = await send('begin')
+  assert.ok(input.includes('ListSessions') && !input.includes(first))
+  assert.ok((await call('fleets', { action: 'add', id: fleet.id, members: [await member()] })).ok)
+  assert.deepEqual(await send('continue'), { hasServer: true, input: 'continue' })
 })
 
 test('AG-UI resumes only its assigned thread, keeps credentials local and rejects incomplete SSE runs', {

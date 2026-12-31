@@ -19,12 +19,8 @@
   flex: none;
 }
 
-.label select {
-  font: inherit;
+.mode {
+  gap: 4px;
   color: var(--dsw-alias-label-secondary);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
+  white-space: nowrap;
 }
-.label select:disabled { cursor: default; }
-.label option { color: CanvasText; background: Canvas; }

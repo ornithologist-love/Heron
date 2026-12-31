@@ -62,9 +62,12 @@ public sealed class FleetContextTests
             var fleet = new Fleet(Guid.NewGuid().ToString("D"), "Alpha Fleet", leader, [member]);
             TurnStore.Write(Path.Combine(settings.WebState, "fleets.json"), new[] { fleet });
             var plan = new FleetPlan(fleet.ID, fleet.Name, leader, "turn", false,
-                [new(member, "Member", "model", "/ws", "read-only", false, fleet.ID)], default, directory);
+                [new(member, "Member", "model", "/ws", "read-only", fleet.ID)], default, directory);
             var scope = new FleetReadScope(leader, directory.ResolveRefs(leader, [other]), plan);
-            Assert.Equal<string>([other, member], directory.ListSessions(scope).Select(s => s.ID));
+            var sessions = directory.ListSessions(scope);
+            Assert.Equal<string>([other, member], sessions.Select(s => s.ID));
+            Assert.Null(sessions[0].Permission);
+            Assert.Equal(chats[member].Permission, sessions[1].Permission);
             Assert.Equal(member, Assert.Single(directory.ListSessions(scope, "Member")).ID);
             Assert.Empty(directory.ListSessions(new(member, [])));
             foreach (var id in new[] { leader, archived, blank, deleted, child })

@@ -158,7 +158,9 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 桌面 `AIChatWorkspace` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
 
-关闭「对话」标签后，原生 Dock 保留隐藏的会话页面供工作区侧栏使用。新建、打开会话或查看子任务对话时，Dock 会重新显示并选中「对话」。宿主在当前 WebView 导航完成且页面报告就绪后才发送会话命令。
+原生 Dock 按会话 ID 打开标签。不同会话可同时打开，重复打开同一会话会选中已有标签，保留所在分栏和顺序。关闭当前会话标签时优先选中同栏剩余会话，关闭标签不归档会话。布局保存各栏的标签顺序、选中项和主会话。宿主在 WebView 导航完成且页面报告就绪后才同步会话，已归档或删除的会话从标签栏移除。
+
+同栏会话复用主 WebView，已访问的会话在标签关闭前保留输入状态。其他分栏同时可见的会话各用独立 WebView。关闭最后一个会话标签后，主页面仍在后台为工作区侧栏提供服务，重新打开同一会话也会恢复标签。
 
 桌面「文件」根 Tab 使用共享 `WorkspaceFileTree`。原生文件树只读取当前会话已授权的根目录，枚举和写操作继续使用本机会话鉴权的 `/api/sidebar` 文件接口；删除仍需确认。对话通过桌面桥报告会话选择和接收文件引用。Remote 的 Web 文件树、上传和下载不受此替换影响。
 

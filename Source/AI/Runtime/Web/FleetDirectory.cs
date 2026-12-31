@@ -215,8 +215,7 @@ internal sealed partial class FleetDirectory(WebSettings settings, Workspaces wo
             var doc = target.Document;
             var owner = Owner(id);
             return new FleetMember(id, owner?.Leader == id ? owner.Name : doc.Title, doc.Model,
-                doc.Workspace, target.Permission, target.Active || doc.Queue.Length > 0, owner?.ID,
-                doc.Transcript.RoundCount, doc.Updated);
+                doc.Workspace, target.Permission, owner?.ID);
         }).ToArray();
         return new FleetPlan(group?.ID, group?.Leader == chat.ID ? group.Name : chat.Title,
             chat.ID, turn, manual, members, access, this);
@@ -290,7 +289,8 @@ internal sealed partial class FleetDirectory(WebSettings settings, Workspaces wo
                 var role = group == null ? null : group.Leader == id ? "leader" : "member";
                 rows.Add(new(id, name, group?.Name, role, doc.Workspace, doc.Model,
                     chat.Active || doc.Queue.Length > 0, doc.Archived, doc.Transcript.RoundCount,
-                    DateTimeOffset.FromUnixTimeMilliseconds(doc.Updated).ToString("O")));
+                    DateTimeOffset.FromUnixTimeMilliseconds(doc.Updated).ToString("O"),
+                    scope.Plan?.Members.Any(m => m.ID == id) == true ? chat.Permission : null));
                 if (rows.Count >= Math.Clamp(limit, 1, 50)) break;
             }
             return [..rows];
@@ -423,13 +423,12 @@ internal sealed record FleetOrigin(string SessionID, string TurnID, string Name,
     internal bool ReturnsReply => Manual || Async;
 }
 internal sealed record FleetRef(string SessionID, string Name);
-internal sealed record FleetMember(string ID, string Name, string Model, string Workspace, string Permission, bool Busy,
-    string? Group, int Rounds = 0, long Updated = 0);
+internal sealed record FleetMember(string ID, string Name, string Model, string Workspace, string Permission, string? Group);
 internal sealed record FleetPlan(string? Group, string Name, string Source, string Turn, bool Manual,
     FleetMember[] Members, WebAccess Access, FleetDirectory Directory);
 internal sealed record FleetReadScope(string Self, FleetRef[] Refs, FleetPlan? Plan = null);
 internal sealed record FleetSessionSummary(string ID, string Name, string? Fleet, string? Role, string Workspace,
-    string Model, bool Busy, bool Archived, int Rounds, string Updated);
+    string Model, bool Busy, bool Archived, int Rounds, string Updated, string? Permission);
 internal sealed record FleetTranscriptEntry(string Role, string Text,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? Status = null);

@@ -55,6 +55,11 @@ public sealed class AIChatWorkspace : UserControl
         _logger = logger;
         Page = new AIView(runtime, "dock", manageBrowserVisibility: false);
         _dock = new AINativeDock(runtime, Page, _loadingPanel, logger);
+        _dock.SplitPageReady += page =>
+        {
+            _ = page.ApplyDesktopFontStyleAsync(_webStyle());
+            if (_theme != null) _ = page.ApplyThemeAsync(_theme);
+        };
         _ = Page.ApplyDesktopFontStyleAsync(_webStyle());
         Page.PresentationReady += OnPageReady;
         _runtime.EventReceived += OnRuntimeEvent;
@@ -271,7 +276,8 @@ public sealed class AIChatWorkspace : UserControl
     {
         if (_stopping) return true;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        var main = IsShowingAsync(Page, sessionId, timeout.Token);
+        var main = IsShowingAsync(_dock.SplitPages.FirstOrDefault(page => page.DockSessionID == sessionId) ?? Page,
+            sessionId, timeout.Token);
         var side = _presence.IsAIChatOpen && _sessionPage is { } panel
             ? IsShowingAsync(panel, sessionId, timeout.Token) : Task.FromResult(false);
         var first = await Task.WhenAny(main, side);
@@ -305,12 +311,16 @@ public sealed class AIChatWorkspace : UserControl
     public Task ApplyDesktopFontsAsync()
     {
         var style = _webStyle();
-        return Task.WhenAll(Page.ApplyDesktopFontStyleAsync(style),
-            _sessionPage?.ApplyDesktopFontStyleAsync(style) ?? Task.CompletedTask);
+        return Task.WhenAll(_dock.SplitPages.Append(Page).Append(_sessionPage).OfType<AIView>()
+            .Select(page => page.ApplyDesktopFontStyleAsync(style)));
     }
+
+    private string? _theme;
 
     public async Task ApplyThemeAsync(string mode)
     {
+        _theme = mode;
+        await Task.WhenAll(_dock.SplitPages.Select(page => page.ApplyThemeAsync(mode)));
         if (_sessionPage != null) await _sessionPage.ApplyThemeAsync(mode);
     }
 

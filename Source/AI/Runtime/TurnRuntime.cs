@@ -110,7 +110,7 @@ internal sealed partial class TurnRuntime(Headless? direct, WebTurn? web, Bridge
             if (fleet != null)
             {
                 if (roster.Count > 0 && orchestrate && _catalog.IsBuiltIn(owner))
-                    functions = BindFleet(tools, fleet, ref instructions);
+                    functions = BindFleet(tools, ref instructions);
                 else instructions += " No Fleet members are available for delegation. Respond directly.";
             }
             else if (orchestrate && roster.Count > 0 && (_catalog.IsBuiltIn(owner) || leader.Delegates != null))

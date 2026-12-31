@@ -143,6 +143,7 @@ public sealed partial class AIView : UserControl
     public event Action? DockCloseRequested;
     public event Action? DockConversationRequested;
     public event Action<string?>? DockSessionChanged;
+    public event Action<JsonElement>? DockTabsChanged;
     public event Action? DockSessionPresentationChanged;
     public string? DockSessionID { get; private set; }
     public string? DockSessionTitle { get; private set; }
@@ -170,7 +171,6 @@ public sealed partial class AIView : UserControl
 
     public async Task<JsonElement> RequestPresentationAsync(string action, object? value = null, CancellationToken token = default)
     {
-        if (action is "open" or "select-subagent") DockConversationRequested?.Invoke();
         if (_recreateBrowserTask != null) await _recreateBrowserTask.WaitAsync(token);
         return await RequestPresentationCoreAsync(action, value, token);
     }
@@ -266,7 +266,6 @@ public sealed partial class AIView : UserControl
 
     public async Task OpenAutomationSessionAsync(AIChatTransferSession session, string draft, CancellationToken token)
     {
-        DockConversationRequested?.Invoke();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         lifetime.CancelAfter(TimeSpan.FromSeconds(60));
         var cancellationToken = lifetime.Token;
@@ -639,6 +638,14 @@ public sealed partial class AIView : UserControl
                     break;
                 case "heron-ai-dock-open" when _view == "dock":
                     if (TryReadDockOpen(root, out var dockOpen)) DockOpenRequested?.Invoke(dockOpen);
+                    break;
+                case "heron-ai-dock-reveal" when _view == "dock":
+                    if (DockSessionID != null && ReadString(root, "sessionId") == DockSessionID)
+                        DockConversationRequested?.Invoke();
+                    break;
+                case "heron-ai-dock-tabs" when _view == "dock":
+                    if (root.TryGetProperty("tabs", out var tabs) && tabs.ValueKind == JsonValueKind.Array)
+                        DockTabsChanged?.Invoke(tabs.Clone());
                     break;
                 case "heron-ai-dock-session" when _view == "dock":
                     if (!root.TryGetProperty("sessionId", out var dockID)) break;
