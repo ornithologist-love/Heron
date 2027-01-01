@@ -369,7 +369,7 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         var permissionDenied = false;
         var tools = new Dictionary<string, (string Kind, string Title, string? Path, string? Detail, string Status, AppliedPatch? Patch, TerminalActivity? Terminal)>();
         string? sessionId = null;
-        var permissions = new Dictionary<string, Task>();
+        var interactions = new Dictionary<string, (CancellationTokenSource Stop, Task Reply)>();
         var write = new SemaphoreSlim(1, 1);
         var steerReplies = new System.Collections.Concurrent.ConcurrentDictionary<int, TaskCompletionSource<bool>>();
         using var promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -421,23 +421,28 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             finally { steerReplies.TryRemove(id, out _); }
         }
 
-        // Keep reading JSON-RPC frames while the user decides. A CLI can request
-        // multiple approvals or reply to a steer before an earlier decision arrives.
-        async Task RespondAsync(JsonElement id, JsonElement data, bool current)
+        // Questions and permissions share the pipe and cancellation, never the approval policy.
+        async Task RespondAsync(string method, JsonElement id, JsonElement data, bool current, CancellationToken stop)
         {
-            string? decision = null;
+            object? result = null;
             var denied = false;
             try
             {
-                if (current)
-                    (decision, denied) = await Permission(data, permission, trustedMCP, (call, stop) => channel.ApproveAsync(call, null, stop), promptLifetime.Token);
+                if (current && method == "session/request_permission" && !ACPQuestions.IsChoice(data))
+                {
+                    var decision = await Permission(data, permission, trustedMCP, (call, ct) => channel.ApproveAsync(call, null, ct), stop);
+                    denied = decision.Denied;
+                    if (decision.OptionId != null) result = new { outcome = new { outcome = "selected", optionId = decision.OptionId } };
+                }
+                else if (current && channel.CanAskUser)
+                    result = await ACPQuestions.AnswerAsync(method, data, channel, stop);
             }
-            catch (Exception) { /* Cancel an invalid, withdrawn or interrupted permission. */ }
-            if (denied && !promptLifetime.IsCancellationRequested) Volatile.Write(ref permissionDenied, true);
-            object outcome = decision == null || promptLifetime.IsCancellationRequested ? new { outcome = "cancelled" } :
-                new { outcome = "selected", optionId = decision };
+            catch (Exception) { /* Cancel an invalid, withdrawn or interrupted request. */ }
+            if (denied && !stop.IsCancellationRequested) Volatile.Write(ref permissionDenied, true);
+            if (result == null || stop.IsCancellationRequested)
+                result = method == "elicitation/create" ? new { action = "cancel" } : new { outcome = new { outcome = "cancelled" } };
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try { await Send(new { jsonrpc = "2.0", id, result = new { outcome } }, deadline.Token); }
+            try { await Send(new { jsonrpc = "2.0", id, result }, deadline.Token); }
             catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException or ObjectDisposedException)
             {
                 promptLifetime.Cancel();
@@ -531,11 +536,18 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 var current = method == "session/prompt" && sessionId != null && StringField(data, "sessionId") == sessionId;
                 if (!hasID)
                 {
+                    if (incoming == "$/cancel_request" && data.ValueKind == JsonValueKind.Object &&
+                        data.TryGetProperty("requestId", out var requestId) && interactions.TryGetValue(requestId.GetRawText(), out var pending))
+                        pending.Stop.Cancel();
                     if (AgyCatalog != null && incoming == "session/update" && data.TryGetProperty("update", out var catalogUpdate)
                         && StringField(catalogUpdate, "sessionUpdate") == "available_commands_update"
                         && catalogUpdate.TryGetProperty("availableCommands", out var commands))
                         AgyCatalog.UpdateCommands(cwd, commands);
-                    if (current && incoming == "session/update" && data.TryGetProperty("update", out var update)
+                    if (current && channel is BrowserRun browser && incoming == "session/update" &&
+                        data.TryGetProperty("update", out var compact) &&
+                        StringField(compact, "sessionUpdate") is "compaction_update" or "compaction_summary_chunk")
+                        ACPCompaction(browser, compact);
+                    else if (current && incoming == "session/update" && data.TryGetProperty("update", out var update)
                         && StringField(update, "sessionUpdate") == "agent_message_chunk"
                         && update.TryGetProperty("content", out var content) && StringField(content, "type") == "text"
                         && StringField(content, "text") is { Length: > 0 } chunk)
@@ -586,12 +598,21 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                     continue;
                 }
 
-                if (incoming == "session/request_permission")
+                if (incoming == "elicitation/create" && (!channel.CanAskUser || StringField(data, "mode") != "form"))
+                    await Send(new { jsonrpc = "2.0", id = replyID, error = new { code = -32602, message = "Unsupported elicitation mode" } }, ct);
+                else if (incoming is "session/request_permission" or "cursor/ask_question" or "elicitation/create")
                 {
+                    // Cursor sends no sessionId on its extension. There is exactly one active prompt on this connection.
+                    if (incoming == "cursor/ask_question" && method == "session/prompt" && sessionId != null &&
+                        data.ValueKind == JsonValueKind.Object && !data.TryGetProperty("sessionId", out _)) current = true;
                     var key = replyID.GetRawText();
-                    if (permissions.TryGetValue(key, out var previous) && !previous.IsCompleted)
-                        throw new InvalidDataException("Duplicate ACP permission request.");
-                    permissions[key] = RespondAsync(replyID.Clone(), data.Clone(), current);
+                    if (interactions.TryGetValue(key, out var previous))
+                    {
+                        if (!previous.Reply.IsCompleted) throw new InvalidDataException("Duplicate ACP interaction request.");
+                        previous.Stop.Dispose();
+                    }
+                    var stop = CancellationTokenSource.CreateLinkedTokenSource(promptLifetime.Token);
+                    interactions[key] = (stop, RespondAsync(incoming, replyID.Clone(), data.Clone(), current, stop.Token));
                 }
                 else
                 {
@@ -607,7 +628,10 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
         {
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
             startup.CancelAfter(TimeSpan.FromSeconds(30));
-            var init = await Request("initialize", new { protocolVersion = 1, clientCapabilities = new { },
+            var clientCapabilities = new Dictionary<string, object>();
+            if (channel.CanAskUser) clientCapabilities["elicitation"] = new { form = new { } };
+            if (channel is BrowserRun) clientCapabilities["session"] = new { compaction = new { } };
+            var init = await Request("initialize", new { protocolVersion = 1, clientCapabilities,
                 clientInfo = new { name = "Heron.AI", version = "1.0" } }, startup.Token);
             if (init.GetProperty("protocolVersion").GetInt32() != 1)
                 throw new InvalidDataException("ACP protocol version 1 is required.");
@@ -728,8 +752,9 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
                 using var killWait = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 try { await peer.WaitForExitAsync(killWait.Token); } catch (OperationCanceledException) { }
             }
-            try { await Task.WhenAll(permissions.Values).WaitAsync(TimeSpan.FromSeconds(2)); }
+            try { await Task.WhenAll(interactions.Values.Select(request => request.Reply)).WaitAsync(TimeSpan.FromSeconds(2)); }
             catch (Exception) { }
+            foreach (var request in interactions.Values) request.Stop.Dispose();
         }
     }
 
@@ -792,6 +817,35 @@ internal sealed record ExternalAgent(string ID, string? Command = null, string[]
             output.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var exit))
             return $"退出码 {exit}";
         return null;
+    }
+
+    private static void ACPCompaction(BrowserRun browser, JsonElement update)
+    {
+        if (StringField(update, "compactionId") is not { Length: > 0 } id) return;
+        static string Text(JsonElement block) =>
+            StringField(block, "type") == "text" ? StringField(block, "text") ?? "" : "";
+        if (StringField(update, "sessionUpdate") == "compaction_summary_chunk")
+        {
+            if (update.TryGetProperty("content", out var content))
+                browser.NativeCompaction(id, null, Text(content), append: true);
+            return;
+        }
+        var status = StringField(update, "status") switch
+        {
+            "in_progress" => "running",
+            "completed" => "completed",
+            "cancelled" => "interrupted",
+            "failed" => "failed",
+            _ => null
+        };
+        if (status == null) return;
+        // Omitted fields retain their values. Explicit null clears the field.
+        string? summary = null, error = null;
+        if (update.TryGetProperty("summary", out var blocks))
+            summary = blocks.ValueKind == JsonValueKind.Array ? string.Concat(blocks.EnumerateArray().Select(Text)) : "";
+        if (update.TryGetProperty("error", out _))
+            error = ToolActivity.RedactPreview(StringField(update, "error") ?? "", 512);
+        browser.NativeCompaction(id, status, summary, error: error);
     }
 
     internal static string? StringField(JsonElement data, string name) =>

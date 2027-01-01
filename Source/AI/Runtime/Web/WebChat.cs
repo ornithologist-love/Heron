@@ -104,7 +104,7 @@ internal sealed record ChatDocument(string ID, string Model, string Workspace, b
     public long Updated { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 }
 
-internal sealed class WebChat(ChatDocument document, WebSettings settings, bool preview = false)
+internal sealed partial class WebChat(ChatDocument document, WebSettings settings, bool preview = false)
 {
     public ChatDocument Document => document;
     public bool Deleted => document.Deleted;
@@ -417,6 +417,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         _historySuggestion = null;
         if (Permissions.Confirmed && !permission.Confirmed) RevokeFullAccess();
         Permissions = permission;
+        _questions.RemoveAll(q => q.Waiter == null && (q.Model != model || q.Permission != Permission));
         Changed();
     }
 
@@ -532,7 +533,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
     private static void ClosePendingTools(WebRound round)
     {
         for (int i = 0; i < round.Items.Count; i++)
-            if (round.Items[i] is { Role: "tool", Status: "waiting" or "running" } item)
+            if (round.Items[i] is { Role: "tool" or "native-compaction", Status: "waiting" or "running" } item)
                 round.Items[i] = item with { Status = "interrupted", Ended = round.Ended };
             else if (round.Items[i] is { Role: "assistant", Status: "streaming" } partial)
                 round.Items[i] = partial with { Status = "interrupted" };
@@ -572,6 +573,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
         var round = document.Rounds[^1];
         ClosePendingTools(round);
         var advance = round.Status == "completed" && !_active!.Lifetime.IsCancellationRequested;
+        if (!advance) _questions.Clear();
         _active = null;
         try
         {
@@ -782,7 +784,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (incoming != null) incoming = access.Admit(incoming);
             // A new message can resume a paused queue. If it cannot join the first batch, admit
             // it as a queued message now and retain its own authorization for the later turn.
-            var deferred = incoming != null && previous.Length > 0 && (incoming.SeparateTurn || previous.Any(p => p.SeparateTurn));
+            var deferred = incoming != null && previous.Length > 0 && (!incoming.CanBatch || previous.Any(p => !p.CanBatch));
             if (incoming != null && (queueOnly || deferred))
             {
                 incoming = incoming with { Permission = permission };
@@ -814,8 +816,8 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
             if (previous.Any(p => p.Permission != Permission && Permission != "read-only"))
                 throw new InvalidOperationException(Tr("web.queuePermissions"));
             WebPrompt[] waiting = incoming == null ? previous : [..previous, incoming];
-            // Never combine prompts with different recipients or references. Keep ordinary queued typing batched.
-            var count = waiting[0].SeparateTurn ? 1 : waiting.TakeWhile(p => !p.SeparateTurn).Count();
+            // A native question reply must remain a standalone input, like a message with its own recipients.
+            var count = waiting[0].CanBatch ? waiting.TakeWhile(p => p.CanBatch).Count() : 1;
             var batch = waiting[..count];
             var remaining = waiting[count..];
             if (deferred) ValidateQueue(remaining);
@@ -928,6 +930,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                 Desktop = turn.Desktop && item.LocalHarness && settings.Desktop is { } desktop
                     ? new DesktopAutomation(desktop, workspaces, this, prompt.Schedule) : null
             };
+            _questions.Clear();
             WebHost.Activity(true);
             // Acquire before scheduling. The last view can close before the worker starts.
             var running = document.Transcript.Open();
@@ -1095,7 +1098,7 @@ internal sealed class WebChat(ChatDocument document, WebSettings settings, bool 
                     receiptUpdates = from > 0 && deliveryRevision != _deliveryRevision
                         ? document.Rounds.Take(from).Where(r => r.DeliveryRevision > deliveryRevision)
                             .Select(r => new { r.ID, r.Deliveries }) : null,
-                    seed = first ? document.Seed : null, pending = _active?.Pending, targets = _active?.Targets,
+                    seed = first ? document.Seed : null, pending = _active?.Pending, question = PendingQuestion, targets = _active?.Targets,
                     manualCompaction = _manualCompaction is { } operation ? new { operation.CommandId, operation.Started } : null
                 }, Bridge.Json);
                 _opens.Clear();

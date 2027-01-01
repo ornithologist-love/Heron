@@ -48,6 +48,10 @@ async function peer() {
       check.equal(params.approvalPolicy, 'on-request')
       reply({ turn: { id: turnId } })
       event('item/agentMessage/delta', { turnId: 'old', itemId: 'x', delta: 'stale' })
+      const compact = { type: 'contextCompaction', id: 'compact' }
+      event('item/started', { turnId: 'old', item: { ...compact, id: 'stale' } })
+      event('item/started', { item: compact })
+      if (!resume) event('item/completed', { item: compact })
       event('item/started', { item: { id: 'pick', type: 'commandExecution', command: 'echo fruit' } })
       event('item/commandExecution/outputDelta', { itemId: 'pick', delta: '\x1b[32mfruit\x1b[0m\napi_key=' })
       event('item/commandExecution/outputDelta', { itemId: 'pick', delta: 'fixture-only\n' })
@@ -147,6 +151,141 @@ async function launch(t, protocol, fixture, providerGroup, shellToken) {
   }
   return { chat, call, until, workspace, root, origin: url.origin, model: model.id }
 }
+
+async function questionPeer() {
+  const { createInterface } = await import('node:readline')
+  const { default: check } = await import('node:assert/strict')
+  const send = frame => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }))
+  const threadId = 'orchard', turnId = 'harvest', sessionId = 'basket'
+  let promptID
+  const event = (method, item) => send({ method, params: { threadId, turnId, item } })
+  function finish(text) {
+    if (text) event('item/completed', { type: 'agentMessage', id: 'done', text })
+    send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+  }
+  function ask(id) {
+    const item = { id, type: 'agentMessage', delivery: 'async', phase: 'commentary', text: 'Fruit?\n- Pear\n- Plum',
+      questions: [{ title: 'Fruit?', options: ['Pear', 'Plum'] }] }
+    event('item/started', item)
+    event('item/completed', item)
+    event('item/completed', item)
+  }
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { method, params, id, result } = JSON.parse(line)
+    const reply = result => send({ id, result })
+    if (method === 'initialize') {
+      if (params.protocolVersion) check.ok(params.clientCapabilities.elicitation.form)
+      reply({ protocolVersion: 1 })
+    } else if (method === 'thread/start' || method === 'thread/resume') {
+      check.equal(params.config['features.default_mode_request_user_input'], true)
+      reply({ thread: { id: threadId } })
+    } else if (method === 'turn/start' || method === 'turn/steer') {
+      const text = params.input[0].text
+      reply(method === 'turn/start' ? { turn: { id: turnId } } : { turnId })
+      if (text === 'cancel') {
+        for (const id of ['secret', 'withdrawn', 'skip']) {
+          send({ id, method: 'item/tool/requestUserInput', params: { threadId, turnId, itemId: id,
+            questions: [{ id, question: id, isSecret: id === 'secret' }] } })
+          if (id === 'withdrawn') send({ method: 'serverRequest/resolved', params: { threadId, requestId: id } })
+        }
+      } else if (text === 'begin') {
+        send({ id: 'season', method: 'item/tool/requestUserInput', params: { threadId, turnId, itemId: 'time',
+          questions: [{ id: 'when', header: 'Season', question: 'When?', options: null }] } })
+      } else {
+        const [answer] = JSON.parse(text.split('\n')[1])
+        const live = method === 'turn/steer'
+        check.deepEqual(JSON.parse(answer.questionItemId), ['request_user_input_async', live ? 'first' : 'second', 0])
+        check.equal(answer.answer, live ? 'Pear' : 'Plum')
+        if (live) ask('second')
+        finish(live ? null : 'complete')
+      }
+    } else if (id === 'secret' || id === 'skip') {
+      check.deepEqual(result, { answers: {} })
+      if (id === 'skip') finish('cancelled')
+    } else if (id === 'season') {
+      check.deepEqual(result, { answers: { when: { answers: ['Spring'] } } })
+      ask('first')
+    } else if (method === 'session/new') {
+      reply({ sessionId, models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
+    } else if (method === 'session/prompt') {
+      const opts = [{ id: 'a', label: 'Pear' }, { id: 'b', label: 'Plum' }]
+      send({ id: 'basket', method: 'cursor/ask_question', params: { toolCallId: 'pick',
+        questions: [{ id: 'fruit', prompt: 'Pick', allowMultiple: true, options: opts }] } })
+      send({ id: 'legacy', method: 'session/request_permission', params: { sessionId,
+        toolCall: { toolCallId: 'interaction_pick', title: 'Pick', kind: 'other' },
+        options: opts.map(o => ({ optionId: o.id, name: o.label, kind: 'allow_once' })) } })
+      send({ id: 'form', method: 'elicitation/create', params: { sessionId, mode: 'form', message: 'Pick',
+        requestedSchema: { type: 'object', required: ['fruit'], properties: { fruit: { type: 'array',
+          items: { anyOf: opts.map(o => ({ const: o.id, title: o.label })) } } } } } })
+      promptID = id
+    } else if (id === 'basket') {
+      check.deepEqual(result.outcome, { outcome: 'answered', answers: [{ questionId: 'fruit', selectedOptionIds: ['b', 'a'] }] })
+    } else if (id === 'legacy') {
+      check.deepEqual(result.outcome, { outcome: 'selected', optionId: 'b' })
+    } else if (id === 'form') {
+      check.deepEqual(result, { action: 'accept', content: { fruit: ['b', 'a'] } })
+      send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'complete' } } } })
+      send({ id: promptID, result: { stopReason: 'end_turn' } })
+    }
+  }
+}
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#external-agent-questions
+test('Codex questions use the request id, then steer or resume the original thread for asynchronous choices', { timeout: 25000 }, async t => {
+  const { chat, call, until } = await launch(t, 'codex', questionPeer)
+  const id = crypto.randomUUID(), route = chat + '/turns/' + id + '/answer'
+  assert.equal((await call(chat + '/turns', { id, text: 'begin' })).status, 202)
+  const first = (await until(s => s.question)).question
+  const answers = [{ id: 'when', selected: [], custom: 'Spring' }]
+  assert.equal((await call(route, { challenge: 'stale', answers })).status, 409)
+  assert.equal((await call(route, { challenge: first.id, answers })).status, 204)
+  for (const [choice, live] of [['Pear', true], ['Plum', false]]) {
+    const { question } = await until(s => s.question?.questions[0].question === 'Fruit?' && !!s.chat.active === live)
+    assert.equal(question.turn, id)
+    assert.deepEqual(question.questions[0].options, [{ label: 'Pear' }, { label: 'Plum' }])
+    assert.equal((await call(route, { challenge: question.id, answers: [{ id: '0', selected: [choice] }] })).status, 204)
+  }
+  const final = await until(s => !s.chat.active && s.rounds.at(-1)?.items.at(-1)?.text === 'complete')
+  assert.equal(final.question, null)
+  assert.equal(final.rounds.at(-1).items[0].text, 'Plum')
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#external-agent-questions
+test('Codex questions skip protected input and expire on withdrawal or cancellation', { timeout: 15000 }, async t => {
+  const { chat, call, until } = await launch(t, 'codex', questionPeer)
+  const id = crypto.randomUUID()
+  await call(chat + '/turns', { id, text: 'cancel' })
+  const { question } = await until(s => s.question?.questions[0].id === 'skip')
+  const cancel = () => call(chat + '/turns/' + id + '/answer', { challenge: question.id, answers: null })
+  assert.equal((await cancel()).status, 204)
+  const final = await until(s => !s.chat.active)
+  assert.equal(final.question, null)
+  assert.equal(final.rounds.at(-1).items.at(-1).text, 'cancelled')
+  assert.equal((await cancel()).status, 409)
+})
+
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#external-agent-questions
+test('ACP questions preserve option IDs, wait under full access and reject invalid or duplicate answers', { timeout: 20000 }, async t => {
+  const { chat, call, until } = await launch(t, 'acp', questionPeer, 'cursor')
+  const id = crypto.randomUUID(), route = chat + '/turns/' + id + '/answer', permission = 'danger-full-access'
+  assert.ok((await call(chat + '/configuration', { permission, confirmFullAccess: true })).ok)
+  assert.equal((await call(chat + '/turns', { id, text: 'begin', permission })).status, 202)
+  let previous
+  for (const key of ['fruit', 'interaction_pick', 'fruit']) {
+    const { question, pending } = await until(s => s.question && s.question.id !== previous)
+    assert.equal(pending, null)
+    assert.equal(question.questions[0].allowCustom, false)
+    assert.equal(question.questions[0].id, key)
+    const answer = selected => call(route, { challenge: question.id, answers: [{ id: key, selected }] })
+    assert.equal((await answer(['Unknown'])).status, 400)
+    const selected = key === 'fruit' ? ['Plum', 'Pear'] : ['Plum']
+    assert.equal((await answer(selected)).status, 204)
+    assert.equal((await answer(selected)).status, 409)
+    previous = question.id
+  }
+  assert.equal((await until(s => !s.chat.active)).rounds.at(-1).items.at(-1).text, 'complete')
+})
 
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#local-agent-conversations
 test('Codex history checks membership and workspace before resuming without replay', { timeout: 30000 }, async t => {
@@ -303,7 +442,7 @@ async function managerPeer() {
       { name: 'disabled', description: 'Disabled skill', enabled: false, path: 'inactive-skill' },
     ] }] })
     if (method === 'thread/start' || method === 'session/new') {
-      server = params.config?.mcp_servers.heron ?? params.mcpServers?.find(server => server.name === 'heron')
+      server = params.config?.mcp_servers?.heron ?? params.mcpServers?.find(server => server.name === 'heron')
       reply({ thread: { id: 'a' }, sessionId: 'a', models: { currentModelId: 'fixture', availableModels: [{ modelId: 'fixture' }] } })
       if (method === 'session/new') send({ method: 'session/update', params: { sessionId: 'a', update: {
         sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'pear', description: 'Native command' }],
@@ -396,7 +535,7 @@ async function nativeHandoffPeer() {
     if (['thread/start', 'thread/resume', 'session/new', 'session/load'].includes(method)) {
       isCodex = method.startsWith('thread/')
       resume = method.endsWith('/resume') || method.endsWith('/load')
-      server = params.config?.mcp_servers.heron ?? params.mcpServers?.find(server => server.name === 'heron')
+      server = params.config?.mcp_servers?.heron ?? params.mcpServers?.find(server => server.name === 'heron')
       if (resume && isCodex && server) throw Error('solo follow-up unexpectedly retained manager tools')
       if (resume && !isCodex && !params.mcpServers?.some(server => server.name === 'heron_workspace'))
         throw Error('read-only receiver lost workspace tools')
@@ -408,8 +547,13 @@ async function nativeHandoffPeer() {
       relay?.stdin.end()
       if (id != null) reply({})
     }
-    if (id === 'untrusted-approval') {
-      if (result?.action !== 'decline') throw Error('untrusted MCP approval was not denied')
+    if (id === 'stale-approval') {
+      if (result?.action !== 'decline') throw Error('stale approval was not denied')
+      send({ id: 'external-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'turn',
+        serverName: 'orchard', mode: 'form', message: 'List fruit?', requestedSchema: { type: 'object', properties: {} } } })
+    }
+    if (id === 'external-approval') {
+      if (result?.action !== 'accept') throw Error('external MCP approval did not reach the peer')
       send({ id: 'handoff-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'turn',
         serverName: 'heron', mode: 'form', message: 'Allow Handoff?', requestedSchema: { type: 'object', properties: {} } } })
     }
@@ -448,7 +592,7 @@ async function nativeHandoffPeer() {
       if (isCodex) {
         const rules = params.approvalPolicy?.granular
         if (!rules?.mcp_elicitations || rules.sandbox_approval || rules.request_permissions) throw Error('incorrect read-only approval policy')
-        send({ id: 'untrusted-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'turn',
+        send({ id: 'stale-approval', method: 'mcpServer/elicitation/request', params: { threadId: thread, turnId: 'expired',
           serverName: 'untrusted', mode: 'form', message: 'Allow another server?', requestedSchema: { type: 'object', properties: {} } } })
       } else begin()
     }
@@ -470,6 +614,14 @@ test(protocol + ' native Handoff stops the old turn and resumes the receiving th
     assert.equal((await call(chat + '/turns', { id, text, permission })).status, 202)
     const settle = s => s.rounds.some(round => round.id === id && round.status !== 'running')
     let state = await until(s => s.pending || settle(s), true)
+    if (protocol === 'codex' && permission === 'read-only' && text === 'transfer now') {
+      assert.equal(state.pending?.tool, 'codex__mcp')
+      assert.match(state.pending.arguments, /\[orchard\] List fruit/)
+      const challenge = state.pending.id
+      assert.equal((await call(chat + '/turns/' + id + '/approve', { challenge, allow: true })).status, 204)
+      state = await until(s => (s.pending && s.pending.id !== challenge) || settle(s), true)
+      assert.equal(state.pending?.tool, 'codex__heron')
+    }
     if (state.pending) {
       assert.equal(protocol, 'codex')
       assert.equal(permission, 'read-only')
@@ -557,10 +709,14 @@ test('Codex scopes child approvals, acknowledges concurrent steering and resumes
   assert.equal((await call(route + '/approve', { challenge: pending.id, allow: true })).status, 204)
   const next = await until(s => s.chat.active === second && s.pending)
   assert.notEqual(next.pending.id, pending.id)
+  assert.equal(next.rounds.at(-1).items.find(i => i.role === 'native-compaction').status, 'running')
   assert.equal((await call(turns + '/' + second + '/cancel', {})).status, 204)
   await until(s => !s.chat.active)
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'cancelled'])
+  const compacted = rounds.flatMap(r => r.items.filter(i => i.role === 'native-compaction'))
+  assert.deepEqual(compacted.map(i => i.status), ['completed', 'interrupted'])
+  assert.ok(compacted.every(i => i.started > 0 && i.ended >= i.started && i.text === ''))
   const command = rounds[0].items.find(m => m.id?.endsWith('/pick'))
   assert.equal(command.status, 'completed')
   assert.equal(command.toolInput, null)
@@ -600,9 +756,13 @@ async function acpPeer() {
   let ready = false, loaded = false, pending, injected = false
   const say = text => send({ method: 'session/update', params: { sessionId,
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+  const compact = (update, sid = sessionId) => send({ method: 'session/update', params: { sessionId: sid,
+    update: { sessionUpdate: 'compaction_update', compactionId: 'tree', ...update } } })
+  let canCompact = false
   for await (const line of createInterface({ input: process.stdin })) {
     const { method, id, params, result } = JSON.parse(line)
     const respond = result => send({ id, result })
+    if (method === 'initialize') canCompact = !!params.clientCapabilities.session?.compaction
     if (method === 'initialize') respond({ protocolVersion: 1, agentCapabilities: { loadSession: true },
       _meta: { steering: { supported: true, idleBehavior: 'promptRequired' } } })
     if (method === 'session/new') {
@@ -616,6 +776,7 @@ async function acpPeer() {
       check.equal(params.sessionId, sessionId)
       loaded = true
       say('old-replay')
+      compact({ status: 'completed', compactionId: 'old' })
       respond(config('unrelated'))
     }
     if (method === 'session/set_config_option') {
@@ -627,6 +788,14 @@ async function acpPeer() {
       check.ok(ready)
       check.equal(params.prompt[0].text, loaded ? 'next' : 'begin')
       if (loaded) { say('plum'); respond({ stopReason: 'end_turn' }); continue }
+      check.ok(canCompact)
+      compact({ status: 'in_progress', compactionId: 'other' }, 'foreign')
+      compact({ sessionUpdate: 'compaction_summary_chunk', content: { type: 'text', text: 'seed' } })
+      compact({ status: 'in_progress', summary: [{ type: 'text', text: 'apple' }] })
+      compact({ sessionUpdate: 'compaction_summary_chunk', content: { type: 'text', text: ' tree' } })
+      compact({ status: 'completed' })
+      compact({ compactionId: 'leaf', status: 'failed', error: 'sample failure' })
+      compact({ compactionId: 'bud', status: 'cancelled' })
       pending = id
       for (const update of [
         { sessionUpdate: 'tool_call', kind: 'read', title: 'Reading fruit', rawInput: { secret: 'fixture-only' } },
@@ -751,6 +920,10 @@ test('ACP negotiates a model on new and load, processes steering during approval
   const { rounds } = await until(() => true)
   assert.deepEqual(rounds.map(r => r.status), ['completed', 'completed'])
   assert.deepEqual(rounds.flatMap(r => r.items.filter(m => m.role === 'assistant').map(m => m.text)), ['apple', 'plum'])
+  const markers = rounds.flatMap(r => r.items.filter(i => i.role === 'native-compaction'))
+  assert.deepEqual(markers.map(i => [i.status, i.text]), [['completed', 'apple tree'], ['failed', ''], ['interrupted', '']])
+  assert.ok(markers[0].started > 0 && markers[0].ended >= markers[0].started)
+  assert.equal(markers[1].started, null)
   const edited = rounds[0].items.find(i => i.text === 'ACP · edit · fruit.txt')
   assert.equal(edited.status, 'completed')
   assert.equal(edited.patch.added, 2)

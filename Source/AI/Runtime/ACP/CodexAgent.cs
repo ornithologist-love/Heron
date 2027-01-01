@@ -157,6 +157,8 @@ internal static partial class CodexAgent
     private static async Task<object[]> TurnInputAsync(Connection rpc, string cwd, string text, Upload[]? files,
         CancellationToken token, string? context = null)
     {
+        if (!string.IsNullOrEmpty(context) && text.StartsWith(QuestionReplyStart, StringComparison.Ordinal))
+            return [.. ExternalAgent.Input(context, null, true), .. ExternalAgent.Input(text, files, true)];
         var combined = ExternalAgent.PromptWithContext(text, context);
         if (text.StartsWith('/') && text.Split((char[]?)null, 2)[0][1..] is { Length: > 0 } name && !name.Contains('/'))
         {
@@ -198,7 +200,8 @@ internal static partial class CodexAgent
         var activities = new Dictionary<string, string>();
         var terminals = new Dictionary<string, TerminalActivity>();
         var commandOutput = new Dictionary<string, System.Text.StringBuilder>();
-        var approvals = new Dictionary<string, (string Thread, CancellationTokenSource Stop, Task Reply)>();
+        var requests = new Dictionary<string, (string Thread, CancellationTokenSource Stop, Task Reply)>();
+        var offered = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -209,7 +212,10 @@ internal static partial class CodexAgent
                 ["cwd"] = cwd, ["model"] = model, ["sandbox"] = permission,
                 ["approvalPolicy"] = approvalPolicy, ["approvalsReviewer"] = "user"
             };
-            if (workflow != null) options["config"] = workflow.Codex;
+            var config = new Dictionary<string, object>();
+            if (workflow != null) config["mcp_servers"] = workflow.CodexServers;
+            if (channel.CanAskUser) config["features.default_mode_request_user_input"] = true;
+            if (config.Count > 0) options["config"] = config;
             if (resumeID != null)
             {
                 options["threadId"] = resumeID;
@@ -265,28 +271,33 @@ internal static partial class CodexAgent
                 {
                     if (method == "mcpServer/elicitation/request")
                     {
-                        if (!current || owner != threadId || workflow == null || Value(data, "serverName") != "heron" ||
-                            Value(data, "mode") is not (null or "form") || !IsApprovalForm(data))
+                        // Only the private orchestration bridge depends on a workflow.
+                        var server = Value(data, "serverName");
+                        if (!current || owner != threadId || string.IsNullOrWhiteSpace(server) ||
+                            (server == "heron" && workflow == null) ||
+                            (data.TryGetProperty("mode", out _) && Value(data, "mode") != "form") ||
+                            string.IsNullOrWhiteSpace(Value(data, "message")) || !IsApprovalForm(data))
                         {
                             await rpc.SendAsync(new { id, result = new { action = "decline" } }, token);
                             continue;
                         }
-                        var requestKey = id.GetRawText();
-                        if (approvals.ContainsKey(requestKey)) throw new InvalidDataException("Duplicate Codex approval.");
-                        var approval = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                        approvals.Add(requestKey, (owner!, approval, ApproveOrchestrationAsync(rpc, id, data, channel, approval.Token)));
-                        continue;
                     }
-                    if (!current || method is not ("item/commandExecution/requestApproval" or
+                    else if (!current || method is not ("item/tool/requestUserInput" or "item/commandExecution/requestApproval" or
                         "item/fileChange/requestApproval" or "item/permissions/requestApproval"))
                     {
                         await rpc.SendAsync(new { id, error = new { code = -32601, message = "Unsupported server request" } }, token);
                         continue;
                     }
                     var key = id.GetRawText();
-                    if (approvals.ContainsKey(key)) throw new InvalidDataException("Duplicate Codex approval.");
+                    if (requests.ContainsKey(key)) throw new InvalidDataException("Duplicate Codex request.");
                     var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    approvals.Add(key, (owner!, stop, ApproveAsync(rpc, id, method, data, writable, active.Child, channel.ApproveAsync, stop.Token)));
+                    var reply = method switch
+                    {
+                        "item/tool/requestUserInput" => RequestInputAsync(rpc, id, data, channel, stop.Token),
+                        "mcpServer/elicitation/request" => ApproveMCPAsync(rpc, id, data, channel, stop.Token),
+                        _ => ApproveAsync(rpc, id, method, data, writable, active.Child, channel.ApproveAsync, stop.Token)
+                    };
+                    requests.Add(key, (owner!, stop, reply));
                     continue;
                 }
                 if (method == "thread/started")
@@ -305,7 +316,7 @@ internal static partial class CodexAgent
                 }
                 if (owner == null || !turns.ContainsKey(owner)) continue;
                 if (method == "serverRequest/resolved" && data.TryGetProperty("requestId", out var resolved)
-                    && approvals.TryGetValue(resolved.GetRawText(), out var challenge) && challenge.Thread == owner)
+                    && requests.TryGetValue(resolved.GetRawText(), out var challenge) && challenge.Thread == owner)
                     challenge.Stop.Cancel();
                 if (current && method == "item/commandExecution/outputDelta" &&
                     Value(data, "itemId") is { } commandId && Value(data, "delta") is { Length: > 0 } outputDelta)
@@ -354,7 +365,7 @@ internal static partial class CodexAgent
                     if (method == "turn/completed" && Value(data.GetProperty("turn"), "id") == active.Turn)
                     {
                         turns[owner] = (null, active.Child);
-                        foreach (var item in approvals.Values.Where(a => a.Thread == owner)) item.Stop.Cancel();
+                        foreach (var item in requests.Values.Where(a => a.Thread == owner)) item.Stop.Cancel();
                     }
                     continue;
                 }
@@ -379,7 +390,7 @@ internal static partial class CodexAgent
                             ? "Codex 本轮执行失败，请检查登录状态和模型。"
                             : "Codex 本轮执行失败：" + ToolActivity.RedactPreview(errMsg, 200));
                     }
-                    if (messages.OnlyProgress) throw new ExternalAgentException("Codex 只返回了进度，未收到最终答复。");
+                    if (messages.OnlyProgress && offered.Count == 0) throw new ExternalAgentException("Codex 只返回了进度，未收到最终答复。");
                     messages.Finish();
                     await steering.WaitAsync(token);
                     finished = true;
@@ -387,13 +398,26 @@ internal static partial class CodexAgent
                     return threadId;
                 }
                 if (!current) continue;
+                if (method is "item/started" or "item/completed" && channel is BrowserRun browser &&
+                    data.TryGetProperty("item", out var compact) && Value(compact, "type") == "contextCompaction" &&
+                    Value(compact, "id") is { Length: > 0 } compactID)
+                {
+                    browser.NativeCompaction(compactID, method == "item/started" ? "running" : "completed");
+                    continue;
+                }
                 if (method is "item/reasoning/summaryTextDelta" or "item/reasoning/textDelta" && Value(data, "delta") is { Length: > 0 } thought)
                     channel.Reasoning(thought);
                 if (method == "item/agentMessage/delta" && Value(data, "itemId") is { Length: > 0 } itemId && Value(data, "delta") is { Length: > 0 } chunk)
                     messages.Update(itemId, null, chunk, false);
                 if (method is "item/started" or "item/completed" && data.TryGetProperty("item", out var messageItem) &&
                     Value(messageItem, "type") == "agentMessage" && Value(messageItem, "id") is { Length: > 0 } messageId)
+                {
                     messages.Update(messageId, Value(messageItem, "phase"), method == "item/completed" ? Value(messageItem, "text") : null, method == "item/completed");
+                    if (method == "item/completed" && channel is BrowserRun { CanAskUser: true } run && Value(messageItem, "delivery") == "async" &&
+                        ReadQuestions(messageItem, asynchronous: true) is { Length: > 0 } questions &&
+                        QuestionRequest.Supported(questions) && offered.Add(messageId))
+                        run.OfferQuestion(messageId, questions);
+                }
             }
             throw new EndOfStreamException("Codex ended without a turn receipt.");
         }
@@ -424,7 +448,7 @@ internal static partial class CodexAgent
                     channel.Terminal(key, title, "interrupted", TerminalPreview.Codex(default, terminal, commandOutput.GetValueOrDefault(key)?.ToString())!);
                 else channel.Activity(key, title, "interrupted");
             }
-            foreach (var item in approvals.Values)
+            foreach (var item in requests.Values)
             {
                 try { await item.Reply; }
                 catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
@@ -433,17 +457,22 @@ internal static partial class CodexAgent
         }
     }
 
-    private static async Task ApproveOrchestrationAsync(Connection rpc, JsonElement id, JsonElement data, ITurnChannel channel,
+    private static async Task ApproveMCPAsync(Connection rpc, JsonElement id, JsonElement data, ITurnChannel channel,
         CancellationToken token)
     {
-        var call = new FunctionCallContent(Guid.NewGuid().ToString("N"), "codex__heron",
-            new Dictionary<string, object?> { ["title"] = Value(data, "message") ?? "Heron orchestration request" });
-        var approved = await channel.ApproveAsync(call, null, token).WaitAsync(token);
+        var server = Value(data, "serverName")!;
+        var message = Value(data, "message")!;
+        var call = new FunctionCallContent(Guid.NewGuid().ToString("N"), server == "heron" ? "codex__heron" : "codex__mcp",
+            new Dictionary<string, object?> { ["title"] = server == "heron" ? message : $"[{server}] {message}" });
+        var approved = false;
+        try { approved = await channel.ApproveAsync(call, null, token).WaitAsync(token); }
+        catch (Exception) when (!token.IsCancellationRequested) { }
         await rpc.SendAsync(new { id, result = new { action = approved ? "accept" : "decline", content = approved ? new { } : null } }, token);
     }
 
     private static bool IsApprovalForm(JsonElement data) => data.TryGetProperty("requestedSchema", out var schema) &&
-        schema.ValueKind == JsonValueKind.Object &&
+        schema.ValueKind == JsonValueKind.Object && Value(schema, "type") == "object" &&
+        (!schema.TryGetProperty("required", out var required) || required.ValueKind == JsonValueKind.Array && required.GetArrayLength() == 0) &&
         (!schema.TryGetProperty("properties", out var fields) || fields.ValueKind == JsonValueKind.Object && !fields.EnumerateObject().Any());
 
     // Keep display metadata only. Never persist shell arguments, patches or raw tool results.

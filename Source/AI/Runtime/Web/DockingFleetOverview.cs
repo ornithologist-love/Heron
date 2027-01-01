@@ -51,7 +51,8 @@ internal static class DockingFleetOverview
                     if (doc.Deleted || doc.Archived || doc.ParentSessionId != null || doc.DSHSource != null ||
                         !visible.Contains(doc.Workspace)) continue;
                     var recent = doc.Transcript.Overview(chat.Active, doc.ForkRounds ?? 0);
-                    var status = chat.Running is { } run ? run.Pending == null ? "running" : "waiting" :
+                    var status = chat.PendingQuestion != null ? "waiting" :
+                        chat.Running is { } run ? run.Pending == null ? "running" : "waiting" :
                         doc.Queue.Length > 0 ? "queued" : recent.Status;
                     var tasks = recent.Tasks;
                     if (doc.Queue.Length > 0)

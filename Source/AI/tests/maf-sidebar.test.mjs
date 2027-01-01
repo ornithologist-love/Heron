@@ -406,6 +406,61 @@ test('live and replayed manual compaction settle the same native command node', 
   assert.ok(records.every(({ event }) => compactionDefinition.match(event) === null))
 })
 
+// Anchor: Docs/architecture/HOST-INTEGRATION.md#external-agent-questions
+test('external questions survive replays and answer only their original live challenge', async t => {
+  const { installSessions, createWaterfallRequest } = await sidebarModule(`
+    export { installSessions } from '../../../bridge/session.js'
+    export { createWaterfallRequest } from '../../client-ui-user-questions/client/contract/slots.ts'
+  `)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const chat = { id: 'orchard', updated: 100 }
+  const questions = [{ id: 'fruit', question: 'Pick fruit', multiSelect: true, options: [{ label: 'Pear' }, { label: 'Plum' }] }]
+  const cards = [], posts = []
+  let send, ready = false
+  const host = {
+    info: { models: [], chats: [chat] }, remote: {}, subscribe() {}, emit() {},
+    modelSelection() {}, permissionSelection() {},
+    follow(_, accept) { send = accept; return () => {} },
+    emitScoped(id, event, request, next) {
+      if (!ready) return next()
+      const card = createWaterfallRequest(undefined, request.signal, () => {})
+      cards.push({ id, event, ...request, ...card.channel })
+      return card.result
+    },
+    api(path, data) {
+      if (posts.push([path, data]) === 1) throw Error('connection lost')
+    },
+  }
+  installSessions({ provide() {} }, host)
+  const reader = host.remote.session.follow({ address: { sessionId: chat.id } }, new AbortController().signal).getReader()
+  t.after(() => reader.cancel())
+  const update = id => send({ chat, from: 0, rounds: [], question: { id, turn: 'harvest', questions } })
+  update('early')
+  await flush()
+  ready = true
+  t.mock.timers.runAll()
+  update('early')
+  assert.equal(cards.length, 1)
+  assert.deepEqual([cards[0].id, cards[0].event, cards[0].questions], [chat.id, 'user-questions/request', questions])
+  const answers = [{ id: 'fruit', selected: ['Pear', 'Plum'], custom: 'Apple' }]
+  cards[0].resolve({ answers })
+  await flush()
+  t.mock.timers.runAll()
+  assert.equal(posts.length, 1)
+  cards[1].resolve({ answers })
+  await flush()
+  update('late')
+  cards[2].reject('ASK_CANCELLED')
+  await flush()
+  update('detached')
+  await reader.cancel()
+  assert.equal(cards[3].signal.aborted, true)
+  const path = 'chats/orchard/turns/harvest/answer'
+  const first = [path, { challenge: 'early', answers }]
+  assert.deepEqual(posts, [first, first, [path, { challenge: 'late', answers: null }]])
+})
+
 // Anchor: Docs/architecture/HOST-INTEGRATION.md#web-calling-local-agent
 test('native web activity replays with API search semantics and its own clock', async () => {
   const { installSessions, toolDefinition, webCardModel } = await sidebarModule(`

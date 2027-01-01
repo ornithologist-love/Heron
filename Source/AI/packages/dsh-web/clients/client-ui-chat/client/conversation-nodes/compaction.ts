@@ -9,17 +9,20 @@ import { compactSource, compactSummary, updateCompactionState } from './command.
 declare module '../contract/chat-nodes.ts' {
   interface ChatNodeDataMap {
     /** Automatic compaction checkpoint marker. */
-    compaction: CompactionSummaryNode
+    compaction: CompactionSummaryNode & {
+      native?: { status: 'running' | 'completed' | 'interrupted' | 'failed', duration?: number }
+    }
   }
 }
 
 interface CompactionState {
+  readonly end?: ConversationMatch
   readonly summary?: ConversationMatch
   readonly checkpoint?: ConversationMatch
 }
 
 function fallbackState(context: ConversationNodeContext<CompactionState>): CompactionState {
-  const summary = context.matches.find(match => match.event.type === 'compaction/summary')
+  const summary = context.matches.findLast(match => match.event.type === 'compaction/summary')
   const checkpoint = context.matches.find(match => compactSource(match.event) !== undefined)
   return {
     ...summary === undefined ? {} : { summary },
@@ -47,9 +50,25 @@ export const compactionDefinition: ConversationNodeDefinition<CompactionState> =
     return null
   },
   start: () => ({}),
-  update: (context, match) => updateCompactionState(context.state, match),
+  update: (context, match) => match.event.type === 'compaction/end'
+    ? { ...context.state, end: match }
+    : updateCompactionState(context.state, match),
   buildViewNode: (context) => {
     const state = context.state ?? fallbackState(context)
+    const start = context.start ?? context.matches.find(match => match.event.type === 'compaction/start')
+    if (start?.event.type === 'compaction/start' && 'native' in start.event.data && start.event.data.native === true) {
+      const end = (state.end ?? context.matches.findLast(match => match.event.type === 'compaction/end'))?.event
+      const running = end?.type !== 'compaction/end'
+      const timed = 'timed' in start.event.data && start.event.data.timed === true
+      return chatNode(context, 'compaction', start.event.seq, {
+        ...compactSummary(state.summary, start),
+        native: {
+          status: running ? 'running' : 'status' in end.data && end.data.status === 'failed'
+            ? 'failed' : end.data.error ? 'interrupted' : 'completed',
+          ...!running && timed ? { duration: Math.max(0, end.time - start.event.time) } : {},
+        },
+      }, { visibility: running ? 'hidden' : 'visible' })
+    }
     // MAF commits the summary directly without replacing any visible user messages.
     const event = state.summary?.event
     const checkpoint = state.checkpoint ?? (event?.type === 'compaction/summary' &&

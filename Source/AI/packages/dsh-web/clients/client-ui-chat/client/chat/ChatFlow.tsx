@@ -1,5 +1,5 @@
 /** Ordered Chat rows, local echoes, and running status share the flow slot's parent. */
-import { memo, type ReactElement } from 'react'
+import { memo, useSyncExternalStore, type ReactElement } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
@@ -39,11 +39,17 @@ export const ChatFlow = memo(function ChatFlow({
       ? location.turn.status === 'open' ? location.turn.start?.time : undefined
       : undefined
   })
-  const latestTurnOpen = useChatNode(latestTurnAnchor ?? '', (node) => {
+  const openTurn = useChatNode(latestTurnAnchor ?? '', (node) => {
     const location = node?.location
     return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'open'
+      ? location.turn.turn : undefined
   })
-  const holding = !running && latestTurnOpen
+  const compactions = nodeStore.turnDataSource(openTurn ?? -1, 'compaction')
+  const markers = useSyncExternalStore(compactions.subscribe, compactions.getSnapshot, compactions.getSnapshot)
+  const active = markers.findLast(marker => marker.native?.status === 'running')
+  const compactedMs = markers.reduce((total, marker) => total + (marker.native?.duration ?? 0), 0)
+  const workStart = runningStartTime === undefined ? undefined : runningStartTime + compactedMs
+  const holding = !running && openTurn !== undefined
   const seatProps = {
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
@@ -93,7 +99,8 @@ export const ChatFlow = memo(function ChatFlow({
   // the status slot (hidden) until its actions row takes the slot in the same commit.
   return [
     ...rows, ...leadingRows, ...openingRows,
-    ...running || holding ? [<RunningStatus key="running" startTime={runningStartTime} paused={disconnected}
+    ...running || holding ? [<RunningStatus key="running" compacting={active !== undefined}
+      startTime={active?.time ?? workStart} paused={disconnected}
       holding={holding} t={t} />] : [],
     ...pendingRows,
   ]

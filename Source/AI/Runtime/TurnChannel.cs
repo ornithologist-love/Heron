@@ -20,5 +20,8 @@ internal interface ITurnChannel
     void Terminal(string id, string title, string status, TerminalActivity terminal) => Activity(id, title, status, detail: terminal.Output);
     void Register(string id, string name, LiveInput input) { }
     void Unregister(string id) { }
+    bool CanAskUser => false;
+    Task<UserAnswer[]?> AskUserAsync(UserQuestion[] questions, CancellationToken token) =>
+        Task.FromResult<UserAnswer[]?>(null);
     Task<bool> ApproveAsync(FunctionCallContent call, TargetAgent? child, CancellationToken token);
 }

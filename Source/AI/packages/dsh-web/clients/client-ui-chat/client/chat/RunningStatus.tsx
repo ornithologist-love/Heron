@@ -7,6 +7,7 @@ import a11yCss from './accessibility.module.css'
 import css from './ChatView.module.css'
 
 interface RunningStatusProps {
+  readonly compacting: boolean
   readonly startTime: number | undefined
   /** Freeze the shown duration while the Client cannot observe the Session. */
   readonly paused: boolean
@@ -21,7 +22,7 @@ interface RunningStatusProps {
  * @returns the running indicator; mount while the Session is running, or holding its slot hidden until the
  * Turn's actions row replaces it.
  */
-export const RunningStatus = memo(function RunningStatus({ startTime, paused, holding = false, t }: RunningStatusProps) {
+export const RunningStatus = memo(function RunningStatus({ startTime, paused, holding = false, compacting, t }: RunningStatusProps) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (startTime === undefined || paused || holding) return
@@ -29,13 +30,15 @@ export const RunningStatus = memo(function RunningStatus({ startTime, paused, ho
     const timer = setInterval(() => { setNow(Date.now()) }, LIVE_RUN_CLOCK_INTERVAL_MS)
     return () => { clearInterval(timer) }
   }, [startTime, paused, holding])
-  const label = startTime === undefined ? t('chat.running') : t('chat.runningFor', {
-    duration: formatRunDuration(Math.max(1000, now - startTime), t).map(part => part.text).join(''),
-  })
+  const status = compacting ? t('message.compaction.running') : t('chat.running')
+  const duration = startTime === undefined ? undefined
+    : formatRunDuration(Math.max(1000, now - startTime), t).map(part => part.text).join('')
+  const label = duration === undefined ? status
+    : compacting ? status + ' · ' + duration : t('chat.runningFor', { duration })
   return (
     <div className={css.running} data-chat-running data-holding={holding ? '' : undefined} aria-hidden={holding || undefined}>
       {holding ? null : (
-        <span className={a11yCss.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{t('chat.running')}</span>
+        <span className={a11yCss.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{status}</span>
       )}
       <span className={css.runningDivider} aria-hidden="true" />
       <span className={css.runningContent}>

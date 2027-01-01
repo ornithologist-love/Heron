@@ -62,12 +62,15 @@ internal sealed record WebPrompt(string ID, string Text, Upload[]? Files = null,
     public string? HistoryModel { get; init; }
     // Transport-only barrier. A peer may stream the next answer immediately after accepting a follow-up.
     internal Task Recorded { get; init; } = Task.CompletedTask;
+    // Keep native reply framing out of the user's transcript.
+    internal string? AnswerPreview { get; init; }
+    internal bool CanBatch => !SeparateTurn && AnswerPreview == null;
     [System.Text.Json.Serialization.JsonIgnore]
     public ScheduledTurn? Schedule { get; init; }
 
     public WebItem Item(string? target = null, FleetRef[]? refs = null)
     {
-        var text = Text.Trim();
+        var text = (AnswerPreview ?? Text).Trim();
         if (Files is { Length: > 0 }) text += "\n" + string.Join("\n", Files.Select(f => "📎 " + f.Name));
         return new("user", text.Trim(), ID, target) { Refs = refs is { Length: > 0 } ? refs : null };
     }
@@ -202,6 +205,10 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
         name: "sidebar_open", description: "Open an existing workspace file or folder in the user's workbench. Use a workspace-relative path.") : null;
     // Each worker owns its own waiter. The original composer presents the oldest live request.
     public Approval? Pending => _requests.FirstOrDefault()?.Request;
+    public bool CanAskUser => round.Schedule == null && round.Origin?.Manual != false;
+    public Task<UserAnswer[]?> AskUserAsync(UserQuestion[] questions, CancellationToken token) =>
+        chat.AskUserAsync(this, questions, token);
+    internal void OfferQuestion(string itemID, UserQuestion[] questions) => chat.OfferQuestion(this, itemID, questions);
     public CancellationTokenSource Lifetime { get; } = new();
     private readonly Dictionary<string, CancellationTokenSource> _calls = [];
     public void TrackCall(string id, CancellationTokenSource? source)
@@ -351,6 +358,30 @@ internal sealed class BrowserRun(WebChat chat, WebRound round, WebPrompt prompt,
             if (round.Items.LastOrDefault() is { Role: "reasoning" } last)
                 round.Items[^1] = last with { Text = last.Text + delta };
             else round.Items.Add(new("reasoning", delta));
+            chat.Changed();
+        }
+    }
+
+    // Provider summaries are display-only. They never replace Heron's model history.
+    public void NativeCompaction(string id, string? status, string? summary = null, bool append = false,
+        string? error = null)
+    {
+        lock (chat.Sync)
+        {
+            var index = round.Items.FindIndex(item => item.Role == "native-compaction" && item.ID == id);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var previous = index < 0 ? null : round.Items[index];
+            status ??= previous?.Status ?? "running";
+            if (previous?.Ended != null && status == "running") return;
+            var text = append ? previous?.Text + summary : summary ?? previous?.Text ?? "";
+            var detail = error ?? previous?.Detail;
+            var item = new WebItem("native-compaction", text, id, Status: status,
+                Detail: string.IsNullOrEmpty(detail) ? null : detail,
+                Started: previous?.Started ?? (status == "running" ? now : null),
+                Ended: status == "running" ? null : previous?.Ended ?? now);
+            if (previous == item) return;
+            if (index < 0) round.Items.Add(item);
+            else round.Items[index] = item;
             chat.Changed();
         }
     }

@@ -285,6 +285,14 @@ Web 会话保存外部线程标识。续接失败时保留历史并报告错误�
 - Cursor 使用 ACP，未取得模型目录时使用本机发现模板的备用模型。每次新建或加载会话都从服务端选项目录解析模型值。无法唯一匹配时停止发送。审批只允许本次操作，外部进程自行执行权限策略。Cursor 路由 ID 带方括号参数，宿主可能把它改写成受限本地 ID。推荐匹配按显示名中的模型家族进行，不依赖改写后的路由 ID。
 - ACP 优先使用初始化明确声明且空闲行为为 `promptRequired` 的 `_session/steering` 扩展。Antigravity ACP Server 还支持用同一会话的 `session/prompt` 追加消息。收到前一个请求的 `end_turn` 后切换到新请求的回复 ID，保持当前回合和模型。其余 Agent 在回合结束后用 `session/load` 处理队列。运行期间选中的新模型在下次加载会话时协商。只读 ACP 不借用父会话的 shell 或写权限；只读子 Agent 通过独立的工作区 MCP 读文件、列目录，不获得父 Agent 的编排工具。权限拒绝导致无正文时，向编排调用方透出拒绝原因。
 
+#### External agent questions
+
+Interactive local agents use the DSH question composer. The parent chat stream publishes the pending questions with a turn ID and a single-use challenge. A reply must match that chat, turn, challenge, question IDs and offered choices. Questions are separate from approvals even under full access. Cancellation, stop and server withdrawal close the live request. Replaying a transcript never reopens it.
+
+Codex `item/tool/requestUserInput` replies use the original RPC ID. An asynchronous `agentMessage` with structured questions uses the message ID and question index. Its reply steers the current turn or continues the same native thread after completion. Plain Markdown lists and async notifications without questions remain ordinary messages.
+
+Cursor `cursor/ask_question` maps labels back to option IDs. Antigravity uses ACP `elicitation/create` form fields. Recognized legacy choice prompts carried by `session/request_permission` also require an explicit answer. Scheduled runs and delegated external workers do not open a question composer.
+
 #### 活动与差异展示
 
 外部命令只保留有界、经过控制序列过滤和脱敏的命令与输出预览，以及协议明确报告的退出码，复用 `TerminalBlock`，不保存原始工具参数。审批显示在对应调用内。仅在宿主能取消对应调用时提供工具级中断；原生 CLI 整轮中断仍由会话停止执行。编排活动状态以运行时记录为准，不随父 Agent 消息生成的步骤边界提前关闭。派生子线程从父会话目录投影，不创建独立会话。

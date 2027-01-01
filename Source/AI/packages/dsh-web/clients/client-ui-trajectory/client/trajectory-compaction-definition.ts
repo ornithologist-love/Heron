@@ -54,7 +54,7 @@ function requestFromState(
     completedAt: end?.type === 'compaction/end' ? end.time : null,
     status: end?.type !== 'compaction/end'
       ? 'running'
-      : end.data.error === undefined ? 'complete' : 'error',
+      : end.data.error !== undefined || ('status' in end.data && end.data.status === 'failed') ? 'error' : 'complete',
     ...(end?.type === 'compaction/end' && end.data.error !== undefined
       ? { error: end.data.error }
       : {}),

@@ -16,7 +16,7 @@ internal sealed class WorkflowMCP : IAsyncDisposable
     public string ServerName => _serverName;
     public string[] ToolNames { get; }
     public object ACP => new { name = _serverName, command = Command, args = Args, env = Array.Empty<object>() };
-    public object Codex => new { mcp_servers = new { heron = new { command = Command, args = Args, required = true, tool_timeout_sec = 1800 } } };
+    public object CodexServers => new { heron = new { command = Command, args = Args, required = true, tool_timeout_sec = 1800 } };
 
     public WorkflowMCP(AIFunction[] functions, CancellationToken token, string name = "heron")
     {

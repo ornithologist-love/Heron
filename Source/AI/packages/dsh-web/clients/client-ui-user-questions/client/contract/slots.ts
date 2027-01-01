@@ -26,7 +26,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export type QuestionAnswer = AskUserQuestionAnswer
 
 /** One question of the request. */
-type QuestionItem = AskUserQuestionItem
+type QuestionItem = AskUserQuestionItem & {
+  /** External agents may accept only option IDs or require an answer. */
+  readonly allowCustom?: boolean
+  readonly required?: boolean
+}
 
 /** One option the asker offered on a question. */
 type QuestionOption = NonNullable<QuestionItem['options']>[number]
@@ -231,7 +235,7 @@ export class PendingQuestion {
   /** Agent/Session identity owning the request. */
   readonly sessionId: SessionId
   /** The request's question list. */
-  readonly questions: readonly AskUserQuestionItem[]
+  readonly questions: readonly QuestionItem[]
   /** Tool call identity; absent for a blocking request that carried no `wait`. */
   readonly callId: ToolCallId | undefined
   /**

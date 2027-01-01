@@ -632,7 +632,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                 {/* A review card keeps the free-text field only when the
                     recorded answer used it; an empty disabled box with a
                     placeholder would read as somewhere to type. */}
-                {(review === undefined || draft.custom !== '') && (hasOptions
+                {(review === undefined ? !hasOptions || question.allowCustom !== false : draft.custom !== '') && (hasOptions
                   ? (
                     <div
                       className={clsx(
@@ -706,9 +706,11 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
               {/* A review card has nothing to send: the pager alone walks the record. */}
               {review === undefined && (
                 <div className={css.footerActions}>
-                  <Button variant="outline" disabled={busy !== null} onClick={skipQuestion}>
-                    {t('action.skip')}
-                  </Button>
+                  {question.required !== true && (
+                    <Button variant="outline" disabled={busy !== null} onClick={skipQuestion}>
+                      {t('action.skip')}
+                    </Button>
+                  )}
                   <Button
                     variant="primary"
                     disabled={busy !== null || !answered(draft) || (index === questions.length - 1 && !canSubmit)}

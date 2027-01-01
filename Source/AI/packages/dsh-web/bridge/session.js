@@ -83,6 +83,48 @@ function endReason(round) {
   return { kind: round.status }
 }
 
+// A question belongs to the parent stream, even if its originating turn has already finished.
+// Only the current snapshot can open a card. Replaying transcript items cannot revive one.
+function questionPresenter(host, sessionId) {
+  let current, retry
+  return pending => {
+    if (current && current.id === pending?.id && current.turn === pending.turn) return
+    current?.controller.abort()
+    clearTimeout(retry)
+    current = undefined
+    if (!pending?.questions?.length) return
+    const { id, turn, questions } = pending
+    const controller = new AbortController()
+    const { signal } = controller
+    current = { id, turn, controller }
+
+    async function present() {
+      if (signal.aborted) return
+      try {
+        // The unnamed DSH waterfall closes on submit or explicit cancellation.
+        // A delegated request or an unloaded listener has made no decision.
+        const reply = await Promise.resolve(host.emitScoped(sessionId, 'user-questions/request',
+          { questions, signal }, () => undefined)).catch(error => {
+          if (error?.code === 'ASK_CANCELLED') return { answers: null }
+          throw error
+        })
+        if (signal.aborted) return
+        if (reply !== undefined) {
+          await host.api('chats/' + sessionId + '/turns/' + turn + '/answer', { challenge: id, answers: reply.answers })
+          return
+        }
+      } catch (error) {
+        if (signal.aborted) return
+        host.emit('api-session/error', sessionId, error.message)
+      }
+      // The session can start following before the composer plugin is mounted.
+      // A failed POST also needs a fresh card, never an automatic resubmission.
+      retry = setTimeout(present, 500)
+    }
+    void present()
+  }
+}
+
 const orchestrationTools = new Set(['Spawn', 'ContinueAgent', 'Fanout', 'GroupChat', 'Wait', 'Handoff'])
 
 function externalActivity(tool, callId, kind, status, started) {
@@ -184,7 +226,10 @@ class Journal {
       }
       const images = tool.status === 'completed' ? this.images.get(tool.image) ?? [] : []
       const meta = tool.patch ? { appliedPatch: tool.patch } : images.length ? { path: tool.detail } : tool.presentation
+      const questionError = tool.text === 'ask_user_question' && tool.status === 'interrupted'
+        && (tool.toolOutput === 'ASK_CANCELLED' || tool.toolOutput === 'ASK_ABORTED')
       this.event('tool/result', { turn: call.turn, step: call.step,
+        ...(questionError ? { error: { name: 'UserQuestionError', code: tool.toolOutput } } : {}),
         ...(tool.status === 'completed' && meta ? { meta } : {}), message: {
         id: this.id + '/' + i, role: 'tool', source: { kind: 'tool', callId: call.callId },
         toolCallId: call.callId, isError: update ? !accepted : ['failed', 'interrupted', 'denied'].includes(tool.status),
@@ -201,6 +246,29 @@ class Journal {
   }
 
   checkpoints = new Set()
+  nativeCompactions = new Map()
+
+  nativeCompaction(round, index) {
+    const item = round.items[index]
+    const compactionId = 'native/' + round.id + '/' + item.id
+    const turn = this.turn
+    const previous = this.nativeCompactions.get(index)
+    if (!previous) {
+      this.event('compaction/start', { compactionId, turn, native: true, timed: item.started != null }, item.started ?? item.ended)
+    }
+    const status = item.status === 'running' && round.status !== 'running' ? 'interrupted' : item.status
+    this.nativeCompactions.set(index, { status, text: item.text, detail: item.detail })
+    if (status === 'running') return
+    const ended = item.ended ?? round.ended
+    if ((previous?.status === 'running' ? '' : previous?.text ?? '') !== item.text) {
+      const summary = item.text ? [{ type: 'text', text: item.text }] : []
+      this.event('compaction/summary', { compactionId, turn, summary }, ended)
+    }
+    if (previous?.status === status && previous.detail === item.detail) return
+    const error = status === 'failed' ? item.detail || undefined
+      : status === 'interrupted' ? 'trajectory.compaction-interrupted' : undefined
+    this.event('compaction/end', { compactionId, turn, status, error }, ended)
+  }
   manualCompaction = null
 
   startManualCompaction({ commandId, started }) {
@@ -241,10 +309,15 @@ class Journal {
       this.event('turn/start', { turn: ++this.turn })
     }
     const running = round.status === 'running'
+    for (const index of this.nativeCompactions.keys()) this.nativeCompaction(round, index)
     for (; this.index < round.items.length; this.index++) {
       const item = round.items[this.index]
       if (item.role === 'error') continue
       if (item.role !== 'tool' || item.text === 'update_plan') this.results(round, running)
+      if (item.role === 'native-compaction') {
+        this.nativeCompaction(round, this.index)
+        continue
+      }
       if (item.role === 'compaction') {
         if (item.status !== 'manual') this.checkpoint(item)
         continue
@@ -358,6 +431,7 @@ class Journal {
     }
     this.results(round, running)
     if (running) return
+    this.nativeCompactions.clear()
     for (const job of this.processes.jobs.values()) {
       // Historical turns must not keep a live spinner or claim an unobserved exit.
       job.status = round.status === 'cancelled' ? 'interrupted' : 'waiting'
@@ -580,6 +654,7 @@ export function installSessions(ctx, host) {
     }
     return stream(signal, send => {
       const receipts = !child && host.fleet ? host.fleet.follow(id) : null
+      const presentQuestion = child ? null : questionPresenter(host, id)
       const stop = host.follow(id, data => {
         if (data.receiptUpdates) receipts?.observe(data.receiptUpdates)
         receipts?.observe(data.rounds)
@@ -607,9 +682,11 @@ export function installSessions(ctx, host) {
             changes: [{ key: 'todos', val: log.todos }] })
         }
         host.approval?.(data.chat, data.pending ?? null)
+        presentQuestion(data.question)
       }, () => emit('api-session/error', id, '连接中断，正在重新连接…'))
       return () => {
         stop()
+        presentQuestion?.(null)
         receipts?.release()
         if (activity.get(key) === log) activity.delete(key)
         for (const notify of log.listeners) notify()

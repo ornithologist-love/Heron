@@ -619,6 +619,8 @@ internal static class WebHost
         });
         app.MapPost("/api/chats/{id}/turns/{turn}/approve", (string id, string turn, WebDecision decision, HttpRequest request) =>
             chats[id].Current(turn, request).Decide(decision.Challenge, decision.Allow) ? Results.NoContent() : Results.Conflict());
+        app.MapPost("/api/chats/{id}/turns/{turn}/answer", (string id, string turn, QuestionReply reply, HttpRequest request) =>
+            OpenChat(id).AnswerAsync(turn, reply, request, workspaces, models));
         app.MapPost("/api/chats/{id}/queue/{item}", async (string id, string item, QueueEdit edit, HttpRequest request) =>
         {
             var chat = OpenChat(id);

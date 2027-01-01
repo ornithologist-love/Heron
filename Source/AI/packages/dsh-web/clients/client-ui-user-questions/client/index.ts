@@ -398,7 +398,7 @@ export function apply(ctx: ClientContext): void {
     key: 'question-reply',
     locale: NS,
   }, QuestionReplyView))
-  ctx.remote.$on('user-questions/request', function (request, next) {
+  ctx.effect(() => ctx.remote.$on('user-questions/request', function (request, next) {
     return answerQuestion(ctx, this, request, next, cards)
-  })
+  }), 'ui-user-questions: request listener')
 }

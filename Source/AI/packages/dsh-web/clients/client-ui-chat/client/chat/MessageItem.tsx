@@ -9,6 +9,7 @@ import type {
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
 import { CompactionItem } from './CompactionItem.tsx'
+import { formatRunDuration } from './message-chrome.ts'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'
@@ -381,7 +382,13 @@ export const ContextMessageNodeView = memo(function ContextMessageNodeView({ nod
 
 /** Automatic compaction keyed Chat renderer. */
 export const CompactionNodeView = memo(function CompactionNodeView({ node, t }: ChatNodeViewProps<'compaction'>) {
-  return <CompactionItem node={node.data} t={t} />
+  const native = node.data.native
+  if (!native) return <CompactionItem node={node.data} t={t} />
+  const duration = native.duration === undefined ? ''
+    : formatRunDuration(native.duration, t).map(part => part.text).join('')
+  const title = native.status === 'failed' ? t('message.compaction.failed')
+    : native.status === 'interrupted' ? t('message.compaction.interrupted') : t('message.compaction')
+  return <CompactionItem node={node.data} title={title} fallbackSummary={duration} t={t} />
 })
 
 /** Correlated retry-chain keyed Chat renderer. */
