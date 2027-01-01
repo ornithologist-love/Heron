@@ -13,20 +13,23 @@ namespace Heron.ClientFramework.Shell;
 /// <summary>Continuous settings with separate viewports for self-scrolling pages.</summary>
 public sealed partial class ShellSettingsNavigator : Grid
 {
-    private readonly StackPanel _menu = new() { Spacing = 4, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly StackPanel _menu = new() { Spacing = 4 };
     private readonly StackPanel _sections = new() { Spacing = 24, Margin = new Thickness(0, 0, 16, 0) };
     private readonly ScrollViewer _scroll = new();
     private readonly Grid _pages = new();
+    private readonly Border _menuHost = new() { BorderThickness = new Thickness(0, 0, 1, 0), Padding = new Thickness(0, 2, 12, 0) };
     private readonly Dictionary<string, (Button Button, Control Body, bool Separate)> _items = new();
     public string? Selected { get; private set; }
     public event Action<string>? SelectedChanged;
 
     public ShellSettingsNavigator()
     {
-        ColumnDefinitions = new ColumnDefinitions("164,*");
-        ColumnSpacing = 12;
+        ColumnDefinitions = new ColumnDefinitions("168,*");
+        ColumnSpacing = 16;
+        _menuHost.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BorderSubtleBrush"));
         _menuScroll.Content = _menu;
-        Children.Add(_menuScroll);
+        _menuHost.Child = _menuScroll;
+        Children.Add(_menuHost);
         _scroll.Content = _sections;
         SetColumn(_scroll, 1);
         SetColumn(_pages, 1);
@@ -36,9 +39,28 @@ public sealed partial class ShellSettingsNavigator : Grid
         _scroll.SizeChanged += (_, _) => PadLast();
     }
 
+    private Button CreateNavButton(string id, string title)
+    {
+        var button = new Button
+        {
+            Content = title,
+            FontSize = 14,
+            FontWeight = FontWeight.Normal,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(14, 10),
+            CornerRadius = new CornerRadius(8),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0)
+        };
+        button.Bind(Button.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush"));
+        button.Click += (_, _) => Select(id);
+        return button;
+    }
+
     public TextBlock Group(string text)
     {
-        var label = new TextBlock { Text = text, FontSize = 12, Margin = new Thickness(12, 14, 0, 4) };
+        var label = new TextBlock { Text = text, FontSize = 12, Margin = new Thickness(14, 14, 0, 4) };
         label.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextSecondaryBrush"));
         _menu.Children.Add(label);
         _currentGroup = label;
@@ -50,11 +72,7 @@ public sealed partial class ShellSettingsNavigator : Grid
 
     public void Add(string id, string title, Control content, bool separate, Control? headerActions)
     {
-        var button = new Button { Content = title, HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 9),
-            CornerRadius = new CornerRadius(8), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
-        button.Bind(Button.ForegroundProperty, new DynamicResourceExtension("TextPrimaryBrush"));
-        button.Click += (_, _) => Select(id);
+        var button = CreateNavButton(id, title);
         _menu.Children.Add(button);
         var section = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
         var heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold,
@@ -103,6 +121,12 @@ public sealed partial class ShellSettingsNavigator : Grid
 
     public void Select(string id)
     {
+        if (_pageToSection.TryGetValue(id, out var sectionId))
+        {
+            Select(sectionId);
+            ScrollToSectionPage(sectionId, id);
+            return;
+        }
         if (!_items.TryGetValue(id, out var item) || _unavailable.Contains(id)) return;
         if (!item.Button.IsVisible && _search != null) _search.Text = "";
         _scroll.IsVisible = !item.Separate;
@@ -133,10 +157,15 @@ public sealed partial class ShellSettingsNavigator : Grid
     {
         if (Selected == id) return;
         _selection?.Dispose();
-        if (Selected != null) _items[Selected].Button.Background = Brushes.Transparent;
+        if (Selected != null)
+        {
+            _items[Selected].Button.Background = Brushes.Transparent;
+            _items[Selected].Button.FontWeight = FontWeight.Normal;
+        }
         Selected = id;
         LoadSelectedPage();
         var selected = _items[id].Button;
+        selected.FontWeight = FontWeight.SemiBold;
         _selection = selected.Bind(Button.BackgroundProperty, new DynamicResourceExtension("BgPressedBrush"));
         selected.BringIntoView();
         SelectedChanged?.Invoke(id);

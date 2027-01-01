@@ -62,4 +62,44 @@ public sealed class SettingsPageTests
         nav.RefreshPages();
         Assert.Null(nav.Selected);
     }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#settings-pages")]
+    public void SectionTabsHostMappedPluginGroupsAndSupportDeepLinkSelection()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var registry = new ClientPluginRegistry();
+        var nav = new ShellSettingsNavigator();
+        var created = 0;
+        var released = 0;
+        ClientSettingsContent Create()
+        {
+            created++;
+            return new(new TextBlock(), Release: () => { released++; return ValueTask.CompletedTask; });
+        }
+
+        nav.AddSection("general", "通用");
+        nav.AddSection("ai", "AI");
+        nav.AddPageToSection("general", "font", "字体", () => new(new TextBlock()));
+        nav.Select("general");
+        Assert.Equal("general", nav.Selected);
+
+        void Refresh() => nav.SetPluginGroups(registry.ImportVisible<ClientSettingsGroup>(),
+            (owner, group) => group.Title == "AI" ? "ai" : null);
+        registry.Changed += Refresh;
+
+        using var ai = registry.Export("ksf.ai", "1.0.0", new ClientSettingsGroup("AI", [
+            new("general", "AI 设置", Create),
+            new("plugins", "连接器", Create)
+        ]));
+        Assert.Equal(0, created);
+
+        nav.Select("ksf.ai/plugins");
+        Assert.Equal("ai", nav.Selected);
+        Assert.Equal(2, created);
+
+        registry.SetHiddenOwners(["ksf.ai"]);
+        Assert.Equal("general", nav.Selected);
+        Assert.Equal(2, released);
+    }
 }

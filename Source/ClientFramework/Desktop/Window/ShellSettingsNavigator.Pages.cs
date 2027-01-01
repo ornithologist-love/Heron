@@ -1,6 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Heron.ClientFramework.Abstractions;
 
 namespace Heron.ClientFramework.Shell;
@@ -11,6 +14,8 @@ public sealed partial class ShellSettingsNavigator
     private readonly Dictionary<string, TextBlock?> _groups = new();
     private readonly HashSet<string> _unavailable = new();
     private readonly Dictionary<string, Page> _registered = new();
+    private readonly Dictionary<string, SectionTab> _sectionTabs = new();
+    private readonly Dictionary<string, string> _pageToSection = new();
     private readonly List<Task> _closing = new();
     private TextBlock? _currentGroup;
     private TextBox? _search;
@@ -28,15 +33,91 @@ public sealed partial class ShellSettingsNavigator
         public Task Closing = Task.CompletedTask;
     }
 
+    private sealed class SectionEntry(string pageId, string title, Page page, bool selfScrolling)
+    {
+        public readonly string PageId = pageId;
+        public readonly string Title = title;
+        public readonly Page Page = page;
+        public readonly bool SelfScrolling = selfScrolling;
+        public readonly Border Divider = CreateDivider();
+        public readonly Grid Container = CreateContainer(title, page, selfScrolling);
+
+        private static Border CreateDivider()
+        {
+            var border = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4) };
+            border.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BorderSubtleBrush"));
+            return border;
+        }
+
+        private static Grid CreateContainer(string title, Page page, bool selfScrolling)
+        {
+            var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
+            var heading = new TextBlock
+            {
+                Text = title,
+                FontSize = 16,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+            Grid.SetColumn(page.Header, 1);
+            header.Children.Add(heading);
+            header.Children.Add(page.Header);
+            grid.Children.Add(header);
+            Grid.SetRow(page.Body, 1);
+            grid.Children.Add(page.Body);
+            if (selfScrolling) page.Body.MinHeight = 360;
+            return grid;
+        }
+    }
+
+    private sealed class SectionTab(string id, string title)
+    {
+        public readonly string Id = id;
+        public readonly string Title = title;
+        public readonly Grid Host = new();
+        public readonly ScrollViewer Scroller = new() { Padding = new Thickness(0, 2, 12, 0) };
+        public readonly StackPanel Stack = new() { Spacing = 16, Margin = new Thickness(0, 0, 0, 24) };
+        public readonly List<SectionEntry> Entries = new();
+
+        public SectionTab Initialize()
+        {
+            Scroller.Content = Stack;
+            return this;
+        }
+
+        public void Rebuild(HashSet<string> unavailable)
+        {
+            var visible = Entries.Where(e => !unavailable.Contains(e.PageId)).ToList();
+            Stack.Children.Clear();
+            Host.Children.Clear();
+            if (visible.Count == 1 && visible[0].SelfScrolling)
+            {
+                visible[0].Page.Body.Height = double.NaN;
+                visible[0].Page.Body.MinHeight = 0;
+                Host.Children.Add(visible[0].Container);
+                return;
+            }
+            for (var i = 0; i < visible.Count; i++)
+            {
+                var entry = visible[i];
+                entry.Page.Body.Height = entry.SelfScrolling ? 520 : double.NaN;
+                if (i > 0) Stack.Children.Add(entry.Divider);
+                Stack.Children.Add(entry.Container);
+            }
+            Host.Children.Add(Scroller);
+        }
+    }
+
     public void EnableSearch(string placeholder)
     {
         if (_search != null) return;
-        _search = new TextBox { PlaceholderText = placeholder, Margin = new(0, 0, 12, 8) };
+        _search = new TextBox { PlaceholderText = placeholder, Margin = new(0, 0, 0, 8) };
         Avalonia.Automation.AutomationProperties.SetName(_search, placeholder);
         _search.TextChanged += (_, _) => FilterMenu();
-        Children.Remove(_menuScroll);
+        _menuHost.Child = null;
         DockPanel.SetDock(_search, Dock.Top);
-        Children.Add(new DockPanel { Children = { _search, _menuScroll } });
+        _menuHost.Child = new DockPanel { Children = { _search, _menuScroll } };
     }
 
     private void FilterMenu()
@@ -46,7 +127,11 @@ public sealed partial class ShellSettingsNavigator
             item.Button.IsVisible = !_unavailable.Contains(id) &&
                 (id.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                  item.Button.Content?.ToString()?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
-                 _groups[id]?.Text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+                 _groups[id]?.Text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+                 (_sectionTabs.TryGetValue(id, out var tab) &&
+                  tab.Entries.Any(e => !_unavailable.Contains(e.PageId) &&
+                      (e.PageId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                       e.Title.Contains(query, StringComparison.OrdinalIgnoreCase)))));
         foreach (var group in _groups.GroupBy(pair => pair.Value))
             if (group.Key != null) group.Key.IsVisible = group.Any(pair => _items[pair.Key].Button.IsVisible);
     }
@@ -57,8 +142,57 @@ public sealed partial class ShellSettingsNavigator
         if (next != null) { Select(next); return; }
         _selection?.Dispose();
         _selection = null;
-        if (Selected != null) _items[Selected].Button.Background = Brushes.Transparent;
+        if (Selected != null)
+        {
+            _items[Selected].Button.Background = Brushes.Transparent;
+            _items[Selected].Button.FontWeight = FontWeight.Normal;
+        }
         Selected = null;
+    }
+
+    public void AddSection(string id, string title)
+    {
+        var button = CreateNavButton(id, title);
+        _menu.Children.Add(button);
+        var tab = new SectionTab(id, title).Initialize();
+        tab.Host.IsVisible = false;
+        _pages.Children.Add(tab.Host);
+        _items.Add(id, (button, tab.Host, true));
+        _groups.Add(id, null);
+        _sectionTabs.Add(id, tab);
+    }
+
+    public void AddPageToSection(string sectionId, string id, string title, Func<ClientSettingsContent> create,
+        Func<object?>? source = null, bool selfScrolling = false)
+    {
+        if (!_sectionTabs.TryGetValue(sectionId, out var tab))
+            throw new InvalidOperationException($"Unknown settings section '{sectionId}'.");
+        var page = new Page(create, source);
+        var entry = new SectionEntry(id, title, page, selfScrolling);
+        tab.Entries.Add(entry);
+        _registered.Add(id, page);
+        _pageToSection.Add(id, sectionId);
+        tab.Rebuild(_unavailable);
+    }
+
+    public void AddDiagnosticsToSection(string sectionId, string id, string title, Func<IClientDiagnosticsWindow?> source) =>
+        AddPageToSection(sectionId, id, title, () =>
+        {
+            var owner = (IClientDiagnosticsWindow)_registered[id].Owner!;
+            var panel = owner.OpenPanel();
+            return new(panel.View, Release: () => owner.ClosePanelAsync(panel, CancellationToken.None));
+        }, source, selfScrolling: true);
+
+    private void ScrollToSectionPage(string sectionId, string pageId)
+    {
+        if (!_sectionTabs.TryGetValue(sectionId, out var tab)) return;
+        var entry = tab.Entries.FirstOrDefault(e => e.PageId == pageId);
+        if (entry == null) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (Selected == sectionId && entry.Container.IsEffectivelyVisible)
+                tab.Scroller.Offset = new Vector(0, Math.Max(0, entry.Container.Bounds.Y));
+        }, DispatcherPriority.Loaded);
     }
 
     public void AddPage(string id, string title, Func<ClientSettingsContent> create,
@@ -89,21 +223,42 @@ public sealed partial class ShellSettingsNavigator
             page.Owner = owner;
             if (owner == null) _unavailable.Add(id);
             else _unavailable.Remove(id);
-            _items[id].Body.IsVisible = owner != null && Selected == id;
+            if (_items.TryGetValue(id, out var item))
+                item.Body.IsVisible = owner != null && Selected == id;
+        }
+        foreach (var (sectionId, tab) in _sectionTabs)
+        {
+            var hasVisible = tab.Entries.Any(e => !_unavailable.Contains(e.PageId));
+            if (hasVisible) _unavailable.Remove(sectionId);
+            else _unavailable.Add(sectionId);
+            tab.Rebuild(_unavailable);
+            _items[sectionId].Body.IsVisible = hasVisible && Selected == sectionId;
         }
         FilterMenu();
         if (Selected == null || _unavailable.Contains(Selected)) SelectFallback();
         else LoadSelectedPage();
     }
 
-    private void LoadSelectedPage()
+    private void LoadPage(Page page)
     {
-        if (_suspended || Selected == null || !_registered.TryGetValue(Selected, out var page) ||
-            page.Content != null || !page.Closing.IsCompleted || (page.Source != null && page.Owner == null)) return;
+        if (_suspended || page.Content != null || !page.Closing.IsCompleted ||
+            (page.Source != null && page.Owner == null)) return;
         var content = page.Create();
         page.Content = content;
         page.Header.Content = content.Actions;
         page.Body.Content = content.Body;
+    }
+
+    private void LoadSelectedPage()
+    {
+        if (_suspended || Selected == null) return;
+        if (_sectionTabs.TryGetValue(Selected, out var tab))
+        {
+            foreach (var entry in tab.Entries)
+                if (!_unavailable.Contains(entry.PageId)) LoadPage(entry.Page);
+            return;
+        }
+        if (_registered.TryGetValue(Selected, out var page)) LoadPage(page);
     }
 
     public void ResumePages()
