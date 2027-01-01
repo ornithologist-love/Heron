@@ -81,7 +81,21 @@ internal static class AgentQuota
         return $"{(int)m}m";
     }
 
-    public static async Task<object> ReadAgyAsync(bool manual, CancellationToken token)
+    internal sealed record AgyMetric(string Label, double UsedPercent, string? ResetsAt);
+    internal sealed record AgySnapshot(AgyMetric[] Metrics, long UpdatedAt, string? Error = null);
+
+    internal static AgySnapshot RestoreAgy(string path)
+    {
+        try
+        {
+            if (TurnStore.Read<AgySnapshot>(path) is { Metrics.Length: > 0, UpdatedAt: > 0 and <= 253402300799999 } saved &&
+                saved.Metrics.All(m => m is { Label.Length: > 0, UsedPercent: >= 0 and <= 100 })) return saved;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
+        return new([], 0);
+    }
+
+    internal static object DisplayAgy(AgySnapshot snapshot)
     {
         var config = new
         {
@@ -89,16 +103,29 @@ internal static class AgentQuota
             description = "额度来自本机 agy 当前登录的账号。在本机终端运行 agy acp --login，完成登录或切换账号后刷新额度。",
             fields = Array.Empty<object>()
         };
-        object Unavailable(string note) => new
+        if (snapshot.Metrics.Length == 0) return new
         {
             id = "agy", name = "Antigravity", order = 30, iconAsset = AgyIcon,
-            state = "unavailable", note, hasConfig = true, config,
-            updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            state = "unavailable", hasConfig = true, config,
+            note = snapshot.Error ?? (LocalAgents.FindAgy() == null ? "未检测到本机安装 Antigravity CLI（agy）"
+                : "点击 Antigravity 的刷新按钮查询额度，未登录时可能打开 Google 登录页。")
         };
+        return new
+        {
+            id = "agy", name = "Antigravity", order = 30, iconAsset = AgyIcon,
+            state = "ready", configured = true, hasConfig = true, config,
+            resetsAt = EarliestReset(snapshot.Metrics.Select(m => m.ResetsAt)),
+            updatedAt = snapshot.UpdatedAt,
+            warning = snapshot.Error == null ? null : "刷新失败，显示上次成功查询的额度。",
+            metrics = snapshot.Metrics.Select(m => new { kind = "percent", label = m.Label, usedPercent = m.UsedPercent, resetsAt = m.ResetsAt })
+        };
+    }
 
+    internal static async Task<AgySnapshot> ReadAgyAsync(CancellationToken token)
+    {
+        static AgySnapshot Unavailable(string note) => new([], 0, note);
         var exe = LocalAgents.FindAgy();
         if (exe == null) return Unavailable("未检测到本机安装 Antigravity CLI（agy）");
-        if (!manual) return Unavailable("点击 Antigravity 的刷新按钮查询额度，未登录时可能打开 Google 登录页。");
 
         try
         {
@@ -145,8 +172,7 @@ internal static class AgentQuota
                     if (!cmd.TryGetProperty("name", out var cmdName) || cmdName.GetString() != "usage") continue;
                     if (!cmd.TryGetProperty("data", out var data) || !data.TryGetProperty("groups", out var groups) || groups.ValueKind != JsonValueKind.Array) continue;
 
-                    var metrics = new List<object>();
-                    var resets = new List<string?>();
+                    var metrics = new List<AgyMetric>();
                     foreach (var group in groups.EnumerateArray())
                     {
                         if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array) continue;
@@ -163,25 +189,11 @@ internal static class AgentQuota
                             var label = string.Join(" · ", new[] { groupName, window }.Where(s => !string.IsNullOrWhiteSpace(s)));
                             if (string.IsNullOrWhiteSpace(label)) label = "额度";
                             var resetAt = ToIsoDate(bucket, "reset_time");
-                            resets.Add(resetAt);
-                            metrics.Add(new
-                            {
-                                kind = "percent",
-                                label,
-                                usedPercent = Math.Round(100 - remaining.Value),
-                                resetsAt = resetAt
-                            });
+                            metrics.Add(new(label, Math.Round(100 - remaining.Value), resetAt));
                         }
                     }
 
-                    return new
-                    {
-                        id = "agy", name = "Antigravity", order = 30, iconAsset = AgyIcon,
-                        state = "ready", configured = true, hasConfig = true, config,
-                        resetsAt = EarliestReset(resets),
-                        updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        metrics
-                    };
+                    if (metrics.Count > 0) return new(metrics.ToArray(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
                 }
             }
             return Unavailable("AGY 未返回额度，请先确认本机已登录 AGY");

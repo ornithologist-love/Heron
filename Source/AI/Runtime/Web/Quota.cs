@@ -14,7 +14,12 @@ internal static class Quota
     private sealed record Board(string Id, string Name, Uri Endpoint, Uri HelpUrl, Uri AuthorizationUrl);
     private sealed record CachedEntry(object Snapshot, DateTimeOffset ExpiresAt);
     private sealed record HostedBalance(object Snapshot, bool Available);
-    private static object Display(object value) => value is HostedBalance balance ? balance.Snapshot : value;
+    private static object Display(object value) => value switch
+    {
+        HostedBalance balance => balance.Snapshot,
+        AgentQuota.AgySnapshot agy => AgentQuota.DisplayAgy(agy),
+        _ => value
+    };
     internal sealed record Edit(string Provider, string Action, Dictionary<string, string>? Values);
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
@@ -37,6 +42,26 @@ internal static class Quota
     {
         var cache = new ConcurrentDictionary<string, CachedEntry>(StringComparer.Ordinal);
         var pending = new ConcurrentDictionary<string, Lazy<Task<object>>>(StringComparer.Ordinal);
+        var agyFile = Path.Combine(settings.WebState, "quota-agy.json");
+        var agy = new Lazy<AgentQuota.AgySnapshot>(() => AgentQuota.RestoreAgy(agyFile));
+
+        async Task<object> RefreshAgy(CancellationToken token)
+        {
+            var next = await AgentQuota.ReadAgyAsync(token);
+            if (next.Error != null)
+            {
+                var previous = cache.TryGetValue("agy", out var entry) && entry.Snapshot is AgentQuota.AgySnapshot saved
+                    ? saved : agy.Value;
+                return previous with { Error = next.Error };
+            }
+            try
+            {
+                Directory.CreateDirectory(settings.WebState);
+                TurnStore.Write(agyFile, next);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return next;
+        }
 
         // Fast requests return immediately. The next foreground read joins the same provider query.
         Task<object> Refresh(string id, Func<CancellationToken, Task<object>> read) =>
@@ -88,9 +113,7 @@ internal static class Quota
             if (settings.DiscoverLocalAgents)
             {
                 sources.Add(("codex", AgentQuota.ReadCodexAsync));
-                // Even /usage can open interactive Google OAuth. Only a targeted click may run AGY.
-                var manualAgy = forceRefresh && provider == "agy";
-                sources.Add(("agy", ct => AgentQuota.ReadAgyAsync(manualAgy, ct)));
+                sources.Add(("agy", RefreshAgy));
                 sources.Add(("cursor", AgentQuota.ReadCursorAsync));
             }
 
@@ -100,14 +123,23 @@ internal static class Quota
                 if (sources.Count == 0) return Results.NotFound();
             }
 
+            // AGY /usage can open Google OAuth. Never query it on timers or a board-wide refresh.
+            object? Cached(string id)
+            {
+                cache.TryGetValue(id, out var entry);
+                if (id == "agy" && settings.DiscoverLocalAgents)
+                    return forceRefresh && provider == "agy" ? null : Display(entry?.Snapshot ?? agy.Value);
+                return !forceRefresh && entry != null && entry.ExpiresAt > now ? Display(entry.Snapshot) : null;
+            }
+
             if (fastMode)
             {
                 var cached = new List<object>();
                 var missing = false;
                 foreach (var source in sources)
                 {
-                    if (cache.TryGetValue(source.Id, out var entry) && entry.ExpiresAt > now)
-                        cached.Add(Display(entry.Snapshot));
+                    if (Cached(source.Id) is { } value)
+                        cached.Add(value);
                     else
                     {
                         _ = Refresh(source.Id, source.Read);
@@ -120,8 +152,7 @@ internal static class Quota
 
             async Task<object> LoadAsync(string id, Func<CancellationToken, Task<object>> read)
             {
-                if (!forceRefresh && cache.TryGetValue(id, out var entry) && entry.ExpiresAt > now)
-                    return Display(entry.Snapshot);
+                if (Cached(id) is { } value) return value;
                 return Display(await Refresh(id, read).WaitAsync(token));
             }
 

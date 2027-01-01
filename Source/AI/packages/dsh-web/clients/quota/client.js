@@ -302,6 +302,13 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
       return `${Math.max(1, mins)}分钟${suffix}`
     }
 
+    function agyUpdated(item) {
+      if (item.id !== 'agy' || item.state !== 'ready' || !item.updatedAt) return null
+      return '更新于 ' + new Date(item.updatedAt).toLocaleString('zh-CN', {
+        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+      })
+    }
+
     function updatedLabel(at) {
       if (!Number.isFinite(at)) return ''
       const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000))
@@ -411,7 +418,7 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
     }
 
     function ProviderRow({ item, density, mode, onOpen, action, icon }) {
-      const countdown = formatCountdown(item.resetsAt)
+      const countdown = agyUpdated(item) ?? formatCountdown(item.resetsAt)
       const metrics = item.metrics || []
       const primary = metrics[0] ? metricBarInfo(metrics[0], mode) : null
 
@@ -550,7 +557,7 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
           h('div', { className: onBack ? 'heron-quota-detail' : undefined },
             onBack
               ? h(ProviderHeading, { name: item.name, icon: h(ProviderIcon, { asset: resolveIconAsset(item), size: 19 }), plan: item.plan, badge: item.badge },
-                item.updatedAt && h('span', { className: 'heron-quota-reset heron-quota-updated' }, updatedLabel(item.updatedAt)))
+                item.updatedAt && h('span', { className: 'heron-quota-reset heron-quota-updated' }, agyUpdated(item) ?? updatedLabel(item.updatedAt)))
               : h(ProviderRow, { item, density, mode, action: refresh, icon }),
 
             children,
@@ -709,7 +716,7 @@ button.heron-quota-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,
         }
       }
 
-      const countdown = formatCountdown(item.resetsAt)
+      const countdown = agyUpdated(item) ?? formatCountdown(item.resetsAt)
       const metrics = item.metrics || []
       const expires = credits ? formatCountdown(credits.nextExpiresAt, '后到期') : ''
 

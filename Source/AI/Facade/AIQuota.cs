@@ -9,6 +9,8 @@ internal sealed record QuotaProvider(string Id, string Name, string State, bool 
     bool Configured, QuotaConfig? Config, QuotaMetric[]? Metrics)
 {
     public bool Active => State is "ready" or "error";
+    public string? AgyUpdated => Id == "agy" && State == "ready" && UpdatedAt is long time
+        ? $"更新于 {DateTimeOffset.FromUnixTimeMilliseconds(time).LocalDateTime:MM-dd HH:mm}" : null;
     public QuotaMetric? Peak => State == "ready" ? Metrics?.Where(m => m.Percent != null).MaxBy(m => m.Percent) : null;
 }
 internal sealed record QuotaConfig(string Title, string Description, bool CanClear, QuotaLink[]? Links, QuotaField[] Fields);

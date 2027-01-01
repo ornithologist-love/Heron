@@ -355,8 +355,8 @@ public sealed partial class AIQuotaFooter
         title.Children.Add(Icon(item, 17));
         title.Children.Add(Label(item.Name, 13, true));
         if (item.Plan is { Length: > 0 }) title.Children.Add(Label("· " + item.Plan, 11, secondary: true));
-        var info = detail && item.UpdatedAt is long time
-            ? $"更新于 {DateTimeOffset.FromUnixTimeMilliseconds(time).LocalDateTime:HH:mm}" : Reset(item.ResetsAt);
+        var info = item.AgyUpdated ?? (detail && item.UpdatedAt is long time
+            ? $"更新于 {DateTimeOffset.FromUnixTimeMilliseconds(time).LocalDateTime:HH:mm}" : Reset(item.ResetsAt));
         var badge = Label(info, 11, secondary: true);
         return Line("*,Auto", title, badge);
     }

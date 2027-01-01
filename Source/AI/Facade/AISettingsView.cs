@@ -388,6 +388,7 @@ public partial class AISettingsView : Grid
             var first = group.First();
             var info = quota.Providers?.FirstOrDefault(p => p.Id == group.Key);
             var summary = string.Join(" · ", (info?.Metrics ?? []).Where(m => m.Percent != null).Select(m => $"{m.Label} {m.Percent:0}%"));
+            if (info?.AgyUpdated is { } updated) summary += "\n" + updated;
             var tools = Bar(RefreshButton(async () =>
             {
                 await _runtime.ReadQuotaAsync(Token, refresh: true, provider: group.Key);
