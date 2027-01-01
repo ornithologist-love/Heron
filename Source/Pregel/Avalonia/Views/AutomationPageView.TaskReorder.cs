@@ -40,7 +40,6 @@ public partial class AutomationPageView
                 e.Pointer.Captured?.GetType().Name, e.Source?.GetType().Name);
             ResetTaskDrag("capture-lost");
         };
-        DetachedFromVisualTree += (_, _) => ResetTaskDrag("view-detached");
         TaskDragLogger.Information("[TaskDrag] handlers_attached list={List}", list.Name);
     }
 

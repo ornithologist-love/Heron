@@ -6,8 +6,6 @@ namespace Heron.ClientFramework.Shell;
 public partial class ShellWindow
 {
     private double _panelWidth = 660;
-    private (int Original, int Shifted)? _panelShift;
-    private double _normalPanelSpace;
 
     internal double PanelWidth
     {
@@ -15,103 +13,48 @@ public partial class ShellWindow
         set => _panelWidth = value;
     }
 
-    internal double WorkspaceWidth => Math.Max(MinWidth, ClientSize.Width - _normalPanelSpace);
+    public bool IsSidePanelOpen(Control content) =>
+        _layout.IsPanelOpen && ReferenceEquals(_layout.Panel, content);
 
-    internal void TrackPanelSpace(double width)
+    /// <summary>Share the current client area with a panel. Window placement belongs to Avalonia.</summary>
+    public void ShowSidePanel(Control content)
     {
-        if (WindowState == WindowState.Normal && _layout.IsPanelOpen && _normalPanelSpace > 0)
-            _normalPanelSpace = width + _layout.DividerWidth;
+        ArgumentNullException.ThrowIfNull(content);
+        if (_layout.Panel != null && !ReferenceEquals(_layout.Panel, content))
+            throw new InvalidOperationException("The side panel is already occupied.");
+        _layout.Panel = content;
+        if (!_layout.IsPanelOpen) _layout.ShowPanel(_panelWidth);
     }
 
-    internal void OpenSidePanel(Func<Control> create)
+    /// <summary>Keep a hidden view mounted until its owner releases it.</summary>
+    public void HideSidePanel(Control content, bool release = false)
     {
-        if (_layout.IsPanelOpen) return;
-        _layout.MountPanel(create);
-        _layout.ShowPanel(_panelWidth);
-        PropertyChanged -= OnPanelWindowStateChanged;
-        PropertyChanged += OnPanelWindowStateChanged;
-        ExpandForPanel();
-    }
-
-    private void ExpandForPanel()
-    {
-        if (_normalPanelSpace > 0 || WindowState != WindowState.Normal || ClientSize.Width <= 0) return;
-        var body = ClientSize.Width;
-        var width = body + _panelWidth + _layout.DividerWidth;
-        if (Screens.ScreenFromWindow(this) is { } screen)
+        if (!ReferenceEquals(_layout.Panel, content)) return;
+        if (_layout.IsPanelOpen)
         {
-            var area = screen.WorkingArea;
-            var frame = Math.Max(0, (FrameSize ?? ClientSize).Width - ClientSize.Width);
-            var rightmost = area.Right - (int)Math.Ceiling((width + frame) * RenderScaling);
-            var x = Math.Max(area.X, Math.Min(Position.X, rightmost));
-            if (x != Position.X)
-            {
-                _panelShift = (Position.X, x);
-                Position = new PixelPoint(x, Position.Y);
-            }
+            _panelWidth = _layout.PanelWidth;
+            _layout.HidePanel();
         }
-        _normalPanelSpace = width - body;
-        Width = width;
+        if (release) _layout.Panel = null;
     }
-
-    internal void CloseSidePanel()
-    {
-        if (!_layout.IsPanelOpen) return;
-        _panelWidth = _layout.PanelWidth;
-        _layout.HidePanel();
-        if (WindowState == WindowState.Normal || _normalPanelSpace == 0) RestoreWorkspace();
-    }
-
-    private void OnPanelWindowStateChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
-    {
-        if (args.Property != WindowStateProperty || WindowState != WindowState.Normal) return;
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (WindowState != WindowState.Normal) return;
-            if (_layout.IsPanelOpen) ExpandForPanel();
-            else RestoreWorkspace();
-        });
-    }
-
-    private void RestoreWorkspace()
-    {
-        PropertyChanged -= OnPanelWindowStateChanged;
-        if (_normalPanelSpace > 0) Width = WorkspaceWidth;
-        _normalPanelSpace = 0;
-        if (_panelShift is { } shift && Position.X == shift.Shifted)
-            Position = new PixelPoint(shift.Original, Position.Y);
-        _panelShift = null;
-    }
-
-    internal void ReleaseSidePanel()
-    {
-        CloseSidePanel();
-        _layout.UnmountPanel();
-    }
-
 }
 
 public sealed partial class ShellLayout
 {
     internal bool IsPanelOpen => SideHost.IsVisible;
-    internal double DividerWidth => Math.Round(SideDivider.Width * _window.RenderScaling) / _window.RenderScaling;
+    private double DividerWidth => Math.Round(SideDivider.Width * _window.RenderScaling) / _window.RenderScaling;
     internal double PanelWidth => PanelColumn.ActualWidth > 0 ? PanelColumn.ActualWidth : PanelColumn.Width.Value;
     private ColumnDefinition PanelColumn => WorkspaceColumns.ColumnDefinitions[2];
 
-    internal void MountPanel(Func<Control> create) => SideHost.Child ??= create();
-    internal void UnmountPanel() => SideHost.Child = null;
+    internal Control? Panel { get => SideHost.Child; set => SideHost.Child = value; }
 
     internal void ShowPanel(double width)
     {
         PanelColumn.Width = new GridLength(width);
-        SideHost.SizeChanged += OnPanelResized;
         WorkspaceColumns.SizeChanged += OnWorkspaceResized;
         LimitPanelWidth(WorkspaceColumns.Bounds.Width);
         SideHost.IsVisible = SideDivider.IsVisible = true;
     }
-
-    private void OnPanelResized(object? sender, SizeChangedEventArgs args) =>
-        _window.TrackPanelSpace(args.NewSize.Width);
 
     private void OnWorkspaceResized(object? sender, SizeChangedEventArgs args) =>
         LimitPanelWidth(args.NewSize.Width);
@@ -128,7 +71,6 @@ public sealed partial class ShellLayout
 
     internal void HidePanel()
     {
-        SideHost.SizeChanged -= OnPanelResized;
         WorkspaceColumns.SizeChanged -= OnWorkspaceResized;
         SideHost.IsVisible = SideDivider.IsVisible = false;
         PanelColumn.MinWidth = 0;

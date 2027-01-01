@@ -160,7 +160,7 @@ public sealed class WindowPlacement
         _normalPosition = _window.Position;
         var clientSize = _window.ClientSize;
         if (clientSize.Width > 0 && clientSize.Height > 0)
-            _normalSize = new Size((_window as ShellWindow)?.WorkspaceWidth ?? clientSize.Width, clientSize.Height);
+            _normalSize = clientSize;
     }
 
     private SavedPlacement? Load()

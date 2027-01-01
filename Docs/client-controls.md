@@ -63,7 +63,7 @@ AXAML 引入 `xmlns:i="using:Heron.ClientControls.Localization"`，将产品公�
 [RenderAsEdit](../Source/ClientControls/Controls/Text/RenderAsEdit.cs) 基于 AvaloniaEdit 和 Markdig。`Text` 支持双向绑定，渲染与源码模式共用文档、光标和撤销历史。切换 `ShowSource` 保留原文和换行符。`IsReadOnly` 同时限制文本与表格编辑。
 
 - `ShowSourceLineNumbers` 控制源码行号，`ShowYamlFrontMatter` 显示文档顶部的 YAML 区块，`Compact` 减少窄栏留白。未渲染的语法可切到源码查看。
-- 列数一致的表格由原生网格编辑，首尾竖线可省略。列对齐取自分隔行，单元格编辑保留分隔符和留白，空间不足时只有表格横向滚动。
+- 列数一致的表格由原生网格编辑，首尾竖线可省略。列对齐取自分隔行，单元格编辑保留分隔符和留白，空间不足时只有表格横向滚动。Debug 下 `HasPendingEdit` 表示有单元格仍在编辑，切换到源码模式提交后清除，宿主据此推迟插件热替换。
 - 保存、查找和外部链接由宿主管理。保存前调用 `CommitPendingEdit()` 提交当前单元格。用 [Gallery](#gallery-边界) 的 Markdown 页验证渲染、源码和只读切换。
 
 会话等长只读内容可通过 `SetReadOnlyDocument(text, sectionOffsets)` 装入一个编辑器。各段在换行处独立解析，未闭合的代码围栏不会影响后续段；选择和复制仍使用同一个原文坐标系，可以跨段。替换文档时重置选择和滚动。只读表格随可见行创建，不保留已经滚出视口的网格。
@@ -174,6 +174,26 @@ C# 持有文档和撤销历史，AvaloniaEdit 负责布局、输入与绘制。�
 在 Heron 仓根运行 `dotnet run --project Examples/ClientControls/Gallery --configuration Debug`。独立 Gallery 按需创建当前页，离开 Toast 页时清理通知。自动化示例只用内存数据，不加载脚本、插件或执行引擎。Debug 引入 HotAvalonia 与 XAML Loader，Release 不带这两项依赖。
 
 同一套页面也可构建为 [Gallery 插件](client-plugins.md#装配与独立运行)，主题跟随宿主。Gallery 不随 NuGet 库发布。
+
+<a id="view-hot-reload"></a>
+
+### ViewHotReload：C# 局部刷新
+
+在 UI 线程上为每个自行管理、未绑定 Content 的 ContentControl 或 Window 调用一次 `ViewHotReload.Bind(slot, create, transfer, typeof(MyFactory))`。`create` 创建全新控件；可选的 `transfer` 将旧控件的状态迁入新控件，不要修改旧控件。Release 不注册更新处理器，Bind 为空操作。使用 Debug 源码构建的 ClientControls 才能收到通知。
+
+Debug 下，`ViewHotReload.Observe(owner, refresh, ...)` 原地刷新已有控件，可列出依赖类型。`ObserveAssembly(owner, refresh, assembly)` 还接收指定程序集的变化。所有注册都只在控件挂载期间生效，重新挂载后恢复。同一批次命中当前类型、依赖或嵌套类型时，每个注册只调用一次。共享 ClientControls 程序集更新或缺少类型信息时刷新全部活动区域。静态登记表只持弱引用。
+
+编辑器可在 Debug 下实现 `IViewHotReloadGuard`。通过 `ObserveWhenIdle` 注册的区域会等待自身及子控件的 `CanRefreshView` 全部为真后再刷新。等待期间的多次修改合并为一次刷新，区域卸载时取消等待。
+
+`Bind` 按当前内容类型匹配。构建或迁移失败保留原视图，迁移失败释放候选视图，其他区域继续刷新。成功替换后释放实现 IDisposable 的旧视图。正常导航与关窗仍由调用方清理当前内容。
+
+### Gallery C# Hot Reload (Debug)
+
+在 Heron 仓根运行 `pwsh -File Watch-Heron.ps1 -Gallery` 打开独立 Gallery。插件形式使用[桌面宿主监听入口](client-framework.md#desktop-hot-reload)。
+
+编辑当前页面的 C# 构造函数并保存。对于支持的更新，日志应显示 `View HMR`、原 PID、视图类型。插件自定义控件显示 `collectible=True`，以框架控件为根的场景（如 Markdown）显示 `collectible=False`。主预览与独立预览分别刷新各自的场景，不重建导航和窗口。输入与表格页迁移示例输入和下拉索引，其他页内状态可能重置。默认未启用自动换包。Debug 的 EditorState.Read/Apply 可显式迁移非敏感文本框的文本、选区和光标。
+
+Gallery 在插件 L2 模式下关闭独立预览，按场景 ID 恢复主页面，输入与表格页恢复草稿和下拉索引。
 
 ## 包交付与源码引用
 

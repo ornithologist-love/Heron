@@ -53,7 +53,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `PluginPageHost` 保留 `KeepMounted` 页面，只有活动页可见且接受命中测试。`NativePageDeck` 首次访问时创建视图，切页只切换可见性，`NativePageActivity` 通知页面暂停或恢复刷新。`TryReleaseView` 成功后移除缓存，下次进入重新创建。拒绝释放时保留原视图。插件移除或窗口关闭时由宿主清理。
 
-桌面 AI 主面板由 `AINativeDock` 承载。对话 WebView 使用 `dock` 视图，与工具页共用[工作区标签条](client-controls.md#workspace-tabs)，支持同栏重排、分栏和拖出独立窗口。单会话侧窗仍使用 `session` 视图。视图协议与布局恢复见[宿主接入契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle)。
+桌面 AI 主面板由 `AINativeDock` 承载。对话 WebView 使用 `dock` 视图，与工具页共用[工作区标签条](client-controls.md#workspace-tabs)，支持同栏重排、分栏和拖出独立窗口。单会话侧栏使用 `session` 视图。视图协议与布局恢复见[宿主接入契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md#h6-multi-window-and-lifecycle)。
 
 <a id="shell-window"></a>
 
@@ -71,7 +71,7 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 
 `SidebarContent` 可放入 `SidebarTree`。数据源实现 `ISidebarSource`，通过 `ISidebarItem` 与 `ISidebarChild` 提供分组、卡片和子项。每行只构建匹配的模板。快捷操作在悬停或菜单打开时创建，离开且菜单关闭后移出控件树。展开按钮仅在有子项时创建。控件统一处理搜索框、悬停、定位、拖放、菜单与快捷操作。派生视图通过 `CanMove`、`ExecuteAsync` 和 `GetMenuAsync` 绑定业务规则。AI 接入见[宿主契约](../Source/AI/Docs/architecture/HOST-INTEGRATION.md)。
 
-- **右侧面板**：通过 `RegisterAIChatFace` 注册的控件首次展开时挂载到主窗口内。收起保留控件和会话，注销或退出时释放插槽。普通窗口按屏幕工作区扩宽并在收起时恢复，最大化时在内部划分宽度。
+- **右侧面板**由 `ShellWindow.ShowSidePanel` 挂载。分隔条只调整窗口内的列宽，开合面板保持主窗口的位置、尺寸和窗口状态。`HideSidePanel` 默认保留控件和会话，插件停用时传入 `release: true` 释放插槽。
 - **插槽与业务归属**：宿主通过插槽填入产品标题、横幅公告、用户菜单项、底栏扩展与登录/更新遮罩；插件只能通过 `ClientPluginStatus` 向底栏贡献状态项，不得向标题栏或用户菜单直接塞入入口。未调用 `ShellBranding.Configure` 覆盖前，`ShellBranding` 默认为任务栏图标、顶栏图标、系统托盘（`ClientTrayHost`）及默认用户头像提供 Heron 内置徽标。
 - **自绘标题栏**　`ShellWindow` 通过 `:has-titlebar` 隐藏 Semi.Avalonia 模板内受绑定控制的 `PART_TitleTextPanel`，保留自定义标题和系统窗口按钮。
 - **诊断窗口与系统托盘**：`ShellDiagnosticsManager` 按唯一 ID 管理插件导出的非模态诊断窗口（`IClientDiagnosticsWindow`），重复点击直接前置已有窗口而不重建面板，关闭时隐藏、仅在应用退出时销毁并归还插件。`ClientTrayHost` 托管系统托盘生命周期，自动从 `ClientPluginRegistry` 同步插件命令。
@@ -174,3 +174,33 @@ Windows 宿主在中断已识别的进程前，可以先检查安装目录中是
 `PluginEditionAssembler` 在目标目录旁暂存插件、`edition.json` 和 `plugins.lock.json`，校验成功再切换。切换失败时恢复已移走的旧内容，成功后清理临时目录。
 
 Windows 下，`ClientProductAssembler` 切换整包目录或回滚时遇到访问拒绝、共享冲突或锁冲突，仅在源目录仍存在且目标路径不存在时重试改名，累计等待最多 2 秒。重试期间复用已校验的暂存内容，持续失败则保留原有回滚及错误处理。
+
+<a id="desktop-hot-reload"></a>
+
+## 桌面热重载（Debug）
+
+在 Heron 仓根使用 .NET 11 SDK 和 PowerShell 7 启动，Ctrl+C 结束监听。
+
+```powershell
+pwsh -File Watch-Heron.ps1
+pwsh -File Watch-Heron.ps1 -Gallery
+pwsh -File Watch-Heron.ps1 -PluginProject Examples/ClientControls/Gallery.Plugin/Heron.Plugin.Gallery.csproj -L2 -CheckUnload
+```
+
+默认打开独立宿主和[自动化页面](pregel-avalonia.md#执行与页面生命周期)。`-Gallery` 单独打开控件示例。`-PluginProject` 将指定项目加入 SDK 监听图，宿主不静态引用插件 DLL。项目须在输出根目录生成声明该 DLL 的 plugin.json。开发版组装与启用记录在宿主的 `obj/plugin-hmr` 下，与普通 Debug 版型分开。
+
+L1 由 SDK 应用支持的 C# 修改。[ViewHotReload](client-controls.md#view-hot-reload) 刷新挂载的视图。外壳原地更新窗口装饰、主题绑定、侧栏已显示的图标和宿主用户菜单。设置和诊断窗口只替换标题栏，正文保持挂载。Desktop.AI 被宿主引用时可更新停靠标签、编排图、工作区文件树、文档标题、Git 和会话历史行以及终端绘制，沿用现有会话和编辑缓冲区。替换 AI 模块前检查所有标签，包括隐藏的未保存文档、表格编辑、正在执行的文件操作、会话导入和终端进程。窗口初始化及启动服务的构造逻辑需重新创建对应实例。普通宿主监听使用 HotAvalonia 处理 AXAML。侧栏与底栏样式分别在 `ShellSidecar.axaml` 和 `ShellLayout.axaml` 中声明，宿主窗口重载时清空自身样式不会移除导航选中指示、图标或底栏按钮的样式。
+
+### 插件热替换（L2）
+
+独立宿主的 `-L2` 一次监听一个项目，要求清单声明一个 `hot_reload` 启动模块。该模块可注册多个页面。此模式关闭独立宿主的全域 HotAvalonia，保存项目中的 AXAML 或模块注册代码会触发插件编译。Gallery 只在此模式下允许整模块替换。当前页面可通过 `IDevelopmentViewState` 传递字符串状态。
+
+集成宿主可向 `ClientPluginHostCore.WatchDevelopmentBuildsAsync` 传入多个明确选中的项目输出，并为宿主自身的非可卸载程序集单独启用 AXAML 监听。每个项目输出一个启动模块。构建完成时 `PluginWatch.targets` 在输出目录旁写入同名 `.ready` 标记。宿主校验清单、程序集标识和私有依赖，只加载带新 MVID 的入口副本。注册 Avalonia 属性的控件应由共享程序集持有属性定义，避免全局注册表长期引用已卸载类型。
+
+`TryApplyDevelopmentBuildAsync` 只替换运行中的同清单模块。清单允许热更新或模块通过 `CanReloadForDevelopment` 同意后，宿主还会检查使用方、工具调用、页面和窗口。繁忙时只保留最新构建。明确指定的预编译单页包可走页面释放协议，要求页面允许释放、没有常驻页面或服务等其他注册，且包文件及托管程序集标识保持一致。普通版本选择与发布版重启策略不变。
+
+替换顺序为停止、注册、恢复页面、确认版本。注册或页面恢复失败时尝试重新激活上个版本。停止失败时保留资源等待关闭。清单、依赖、项目结构变化或回退失败需重启监听。
+
+同一页面在 `NativePageDeck` 中重建后，名称唯一的滚动容器恢复偏移量，原先获得焦点的普通文本框恢复焦点和选区。只有未绑定的文本框恢复输入内容。密码框、模板部件和重复名称不参与状态迁移。宿主只保留标量值，页面切换后不再套用之前的状态。
+
+`Plugin L2 applied` 表示新模块已经启用，`previous ALC collected` 表示旧程序集上下文已经回收。UI 空闲时清理属性及序列化缓存。默认先等待自然 GC，连续替换结束一分钟后如仍有旧上下文，后台每分钟尝试一次回收，最多三次。Windows 尚未释放暂存文件时，后台最多重试清理八次。`-CheckUnload` 在最后一次切换后五分钟内触发诊断 GC。单个插件有八代存活时暂停替换并定期触发回收，释放后继续处理最新构建。

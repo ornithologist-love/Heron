@@ -11,6 +11,7 @@ public partial class WebViewLoadingPanel : UserControl
     private IDisposable? _revealTimer;
     private double _progress;
     private bool _completed;
+    private bool _failed;
 
     public event Action? RevealRequested;
 
@@ -22,6 +23,7 @@ public partial class WebViewLoadingPanel : UserControl
 
     public void Start()
     {
+        _failed = false;
         _revealTimer?.Dispose();
         _revealTimer = null;
         _completed = false;
@@ -39,6 +41,7 @@ public partial class WebViewLoadingPanel : UserControl
 
     public void Fail()
     {
+        _failed = true;
         Stop();
         IsVisible = true;
         LoadingPercent.Text = "加载失败";
@@ -64,6 +67,12 @@ public partial class WebViewLoadingPanel : UserControl
             IsVisible = false;
             RevealRequested?.Invoke();
         }, TimeSpan.FromMilliseconds(200));
+    }
+
+    private void InitializeComponentState()
+    {
+        UpdateProgress();
+        if (_failed) LoadingPercent.Text = "加载失败";
     }
 
     private void UpdateProgress()

@@ -6,6 +6,10 @@ public enum PluginState { Discovered, Starting, Running, Stopping, Disabled, Res
 public interface IPluginInstance : IAsyncDisposable
 {
     bool CanReload => false;
+#if DEBUG
+    bool CanReloadForDevelopment => CanReload;
+    bool TryPrepareDevelopmentReload() => CanReloadForDevelopment;
+#endif
     Task StartAsync(CancellationToken cancellationToken);
     /// <summary>Must await all owned work. On failure retain resources for a later stop attempt.</summary>
     Task StopAsync(CancellationToken cancellationToken);
@@ -174,14 +178,44 @@ public sealed class PluginLifecycle : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    private async Task<bool> TryReplaceAsync(PluginManifest manifest, Func<PluginManifest, IPluginInstance> factory,
+#if DEBUG
+    /// <summary>Replace one running module with a build of the same manifest. Never change the activation graph.</summary>
+    public async Task<bool> TryApplyDevelopmentBuildAsync(string id, Func<IPluginInstance> create,
+        Action commit, Action? onStarted = null)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_failedReplacement != null || !_entries.TryGetValue(id, out var entry) ||
+                entry.State != PluginState.Running || entry.Instance == null ||
+                HasConsumer(id) || _entries.Values.Any(consumer =>
+                    consumer.Instance != null && consumer.Manifest.Dependencies.Any(dependency =>
+                        dependency.Optional && dependency.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) &&
+                    !consumer.Instance.CanReloadForDevelopment)) return false;
+            // A host-selected precompiled package has no Debug module contract. Its single page's
+            // release callback is destructive, so call it only after all other checks have passed.
+            if (!entry.Instance.TryPrepareDevelopmentReload()) return false;
+            return await ReplaceAsync(entry.Manifest, _ => create(), enabled: true, commit, onStarted);
+        }
+        finally { _gate.Release(); }
+    }
+#endif
+
+    private Task<bool> TryReplaceAsync(PluginManifest manifest, Func<PluginManifest, IPluginInstance> factory,
+        bool enabled, Action? commit, Action? onStarted)
+    {
+        var old = _entries.GetValueOrDefault(manifest.Id);
+        if (old?.State is PluginState.Failed or PluginState.RestartRequired ||
+            old?.Instance != null && !CanRestart(old)) return Task.FromResult(false);
+        return ReplaceAsync(manifest, factory, enabled, commit, onStarted);
+    }
+
+    private async Task<bool> ReplaceAsync(PluginManifest manifest, Func<PluginManifest, IPluginInstance> factory,
         bool enabled, Action? commit, Action? onStarted)
     {
         var id = manifest.Id;
         var old = _entries.GetValueOrDefault(id);
-        if (old?.State is PluginState.Failed or PluginState.RestartRequired ||
-            old?.Instance != null && !CanRestart(old)) return false;
-
         var wasRunning = old?.State == PluginState.Running;
         var start = enabled && (wasRunning || manifest.Modules.Any(m => m.Load == "startup"));
         if (start && manifest.Dependencies.Any(d => !d.Optional &&

@@ -13,7 +13,13 @@ using Heron.ClientControls.Dialogs;
 namespace Heron.ClientFramework.Shell;
 
 public class SidebarDialog : ModalDialog
+#if DEBUG
+    , Heron.ClientControls.IViewHotReloadGuard
+#endif
 {
+#if DEBUG
+    bool Heron.ClientControls.IViewHotReloadGuard.CanRefreshView => !IsOpen;
+#endif
     protected override Type StyleKeyOverride => typeof(ModalDialog);
 
     public async Task ShowAsync(ShellWindow owner)
@@ -46,7 +52,6 @@ public sealed class SidebarRenameDialog : SidebarDialog
     public SidebarRenameDialog(JsonElement form, Func<string, Task> save)
     {
         Title = form.GetProperty("caption").GetString();
-        DialogMaxWidth = 420;
         var input = new TextBox { Text = form.GetProperty("initial").GetString() };
         AutomationProperties.SetName(input, form.GetProperty("field").GetString());
         var stored = form.TryGetProperty("stored", out var original) ? original.GetString() : null;
@@ -57,11 +62,15 @@ public sealed class SidebarRenameDialog : SidebarDialog
         var confirm = new Button { Content = form.GetProperty("confirm").GetString(), IsDefault = true };
         cancel.Classes.AddRange(["contentButton", "buttonMedium"]);
         confirm.Classes.AddRange(["contentButton", "buttonPrimary", "buttonMedium"]);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Children = { cancel, confirm } };
-        Content = new StackPanel { Spacing = 12, Children = { input, error } };
+        var buttons = new StackPanel { Children = { cancel, confirm } };
+        var fields = new StackPanel { Children = { input, error } };
+        ConfigureLayout(fields, buttons);
+        Content = fields;
         Footer = buttons;
         InitialFocus = input;
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () => ConfigureLayout(fields, buttons));
+#endif
         var busy = false;
         void Validate(string? failure = null)
         {
@@ -94,5 +103,14 @@ public sealed class SidebarRenameDialog : SidebarDialog
             }
         };
         Validate();
+    }
+
+    private void ConfigureLayout(StackPanel fields, StackPanel buttons)
+    {
+        DialogMaxWidth = 420;
+        fields.Spacing = 12;
+        buttons.Orientation = Orientation.Horizontal;
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Spacing = 8;
     }
 }

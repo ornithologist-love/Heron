@@ -89,6 +89,10 @@ public sealed partial class AutomationHost : IAutomationRegistry, IAsyncDisposab
     }
 
     public bool IsActive { get; }
+#if DEBUG
+    /// <summary>Plugin templates and script references may still be in use until execution drains.</summary>
+    public bool HasActiveRuns { get { lock (_gate) return _active.Count != 0 || _executions != 0; } }
+#endif
     public bool IsSchedulingEnabled { get; }
     public AutomationScriptCatalog Scripts { get; }
     public Func<AutomationRunContext, IPregelMutationRunner?>? MutationRunnerFactory { get; set; }

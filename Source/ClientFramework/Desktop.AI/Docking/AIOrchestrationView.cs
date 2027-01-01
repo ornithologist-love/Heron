@@ -169,6 +169,16 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         DetachedFromVisualTree += (_, _) => StopPolling();
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdatePolling(); };
         LayoutUpdated += (_, _) => { if (CanPoll != _timer.IsEnabled) UpdatePolling(); };
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (_disposed) return;
+            // Recreate visual templates from the current snapshot without restarting polling or requesting details.
+            RenderProjection(resetView: false, rebuild: true);
+            if (SelectedNode is { } node) SetDetailHeading(node);
+        }, typeof(AIOrchestrationProjection), typeof(AIOrchestrationNode), typeof(AIOrchestrationCard),
+            typeof(AIOrchestrationStages), typeof(AIFleetOverview));
+#endif
     }
 
     private async Task OpenSessionAsync(string target)
@@ -293,7 +303,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         RenderProjection(resetView: true);
     }
 
-    private void RenderProjection(bool resetView)
+    private void RenderProjection(bool resetView, bool rebuild = false)
     {
         if (Global)
         {
@@ -307,7 +317,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         var members = _nodes.Where(n => n.Kind == "agent").ToLookup(n => n.ParentID, StringComparer.Ordinal);
         var nodes = projection.Graph.Select(node => node.Kind == "phase"
             ? node with { Status = AIOrchestrationStages.PhaseStatus(members[node.ID]) } : node).ToArray();
-        var geometryChanged = !SameTopology(_graphNodes, nodes);
+        var geometryChanged = rebuild || !SameTopology(_graphNodes, nodes);
         if (_selectedID != null && !nodes.Any(node => node.ID == _selectedID)) Select(null);
         _graphNodes = nodes;
         _stagesDirty |= geometryChanged;
@@ -316,6 +326,7 @@ internal sealed class AIOrchestrationView : DockPanel, IDisposable
         _syncing = true;
         try
         {
+            if (rebuild) _list.ItemTemplate = TreeTemplate(ToggleBranch);
             if (geometryChanged)
             {
                 _cards.Clear();

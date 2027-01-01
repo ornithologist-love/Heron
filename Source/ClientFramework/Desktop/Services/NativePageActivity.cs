@@ -9,6 +9,15 @@ namespace Heron.ClientFramework.Infrastructure;
 public static class NativePageActivity
 {
     public static IDisposable Bind(Control view) => new Binding(view);
+#if DEBUG
+    internal static IDisposable Transfer(IDisposable? current, Control next, Action moveBindings)
+    {
+        if (current is Binding binding) return binding.Transfer(next, moveBindings);
+        current?.Dispose();
+        moveBindings();
+        return Bind(next);
+    }
+#endif
 
     private sealed class Binding : IDisposable
     {
@@ -83,5 +92,18 @@ public static class NativePageActivity
             _view.DetachedFromVisualTree -= Detached;
             _view.DataContextChanged -= ContextChanged;
         }
+
+#if DEBUG
+        public IDisposable Transfer(Control next, Action moveBindings)
+        {
+            // A presentation-only edit must not cause the same model to stop and restart its work.
+            var active = _active && _target != null &&
+                ReferenceEquals(_target, next as IClientPageActivity ?? next.DataContext as IClientPageActivity);
+            if (active) _active = false;
+            Dispose();
+            moveBindings();
+            return new Binding(next) { _active = active };
+        }
+#endif
     }
 }

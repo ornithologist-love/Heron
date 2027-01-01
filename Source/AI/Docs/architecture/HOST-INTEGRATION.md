@@ -117,7 +117,7 @@ type Candidate = {
 
 每次最多提交 200 个候选，超过上限时整批拒绝。跳过 `ready: false`，其余逐项检查 ID、名称、根目录和项目文件归属，失败项返回 `errors`。移除候选保留文件和历史，会话再次执行前须通过工作区准入。[多目录工作区](../guides/multi-folder-workspaces.md)说明登记、追加目录和移除规则。
 
-### H5.2 呈现桥接（单会话侧窗）
+### H5.2 呈现桥接（单会话侧栏）
 
 页面就绪后通过 WebView2 发送 `heron-ai-presentation-ready`。宿主调用 `window.heronAIPresentation.request({ id, action, value })`，页面通过 `heron-ai-presentation-result` 返回原请求 `id`、`ok` 以及 `value` 或 `error`。
 
@@ -156,7 +156,7 @@ Windows 的 `Ctrl+W` 由获得焦点的 WebView2 控制器接收，包括焦点�
 
 宿主主视图（`#heron-ai-view=hosted`）隐藏 Web 侧栏，保留工作区控制器。呈现桥发送有序会话目录、工作区归属、显示偏好和可用操作，宿主在本地投影列表与搜索结果。命令和偏好写回仍由工作区控制器处理。独立 Web 保留侧栏。工作区拖动只在同层生效，会话拖动限于同一列表和同一置顶分区，排序保留被过滤的成员。
 
-桌面 `AIChatWorkspace` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧窗继续使用原来的 hosted / session 视图和 DSH 工作台。
+桌面 `AIChatWorkspace` 使用 `#heron-ai-view=dock`：同样隐藏 Web 侧栏并保留工作区控制器，但不挂载 DSH Docking，也不注册会话头上的抽屉开关。对话留在该 WebView；页面把 `openTab` / `openFile` 以 `heron-ai-dock-open` 交给宿主。`ClientFramework.Desktop.AI` 的 `AINativeDock` 用底边选中线 Tab 承载对话和工具 Tab。对话与其他 Tab 一样可在 Pane 内重排、与其他 Tab 同栏、拖到边缘分栏、拖出成独立窗口；关闭后可用 Pane 上的新建入口加回。新建菜单使用原生弹窗覆盖 WebView，保留当前标签的内容和可见性。关闭浮动窗后 Tab 回到主停靠树。尚未原生化的 Tab 以 `#heron-ai-view=tab` 的单 Tab WebView 打开。原生布局写在宿主本地 `native-dock-layout.v1.json`。独立浏览器、Remote 与单会话侧栏继续使用原来的 hosted / session 视图和 DSH 工作台。
 
 原生 Dock 按会话 ID 打开标签。不同会话可同时打开，重复打开同一会话会选中已有标签，保留所在分栏和顺序。关闭当前会话标签时优先选中同栏剩余会话，关闭标签不归档会话。布局保存各栏的标签顺序、选中项和主会话。宿主在 WebView 导航完成且页面报告就绪后才同步会话，已归档或删除的会话从标签栏移除。
 
@@ -200,11 +200,19 @@ ClientFramework.Desktop.AI 提供 `WorkspaceSidebarView`、`AISidebar` 和 `Side
 
 [本地预览](../../DEVELOPMENT.md)默认使用已构建的静态页面。桌面 [Facade](../../Facade/AIRuntime.Development.cs) 在 Debug 宿主中自动请求 HMR，其他构建读取 `<stateDir>/development.json` 的 `pluginHmr`，修改后重启 AI 生效。
 
-`--development-hmr true` 只请求启动监听。[DevelopmentHmr](../../Runtime/Web/DevelopmentHmr.cs) 还要求 `HERON_AI_HMR_ROOT` 为包含 `scripts/watch-web.mjs` 的绝对源码目录，并能启动 Node。`ready.hmr` 表示就绪时监听器是否运行。它只更新 Web 模块，修改 .NET 服务后仍须构建并重启。
+`--development-hmr true` 只请求启动监听。[DevelopmentHmr](../../Runtime/Web/DevelopmentHmr.cs) 还要求 `HERON_AI_HMR_ROOT` 为包含 `scripts/watch-web.mjs` 的绝对源码目录，并能启动 Node。`ready.hmr` 表示就绪时监听器是否运行。
+
+监听器启动时对照静态包检查源码，随后根据编译依赖重建受影响的 Web 模块，包括跨模块引用的组件、样式及延迟脚本。设置 `HERON_AI_HMR_PRODUCT` 后也监听产品清单中声明的 Web 模块和已打包的 `assets/` 文件。每个模块的 `client.js`、延迟脚本和资源共用一个修订号。GET 与 HEAD 返回同一份内容的 ETag。预加载模块和 `heron-maf-bridge` 的宿主适配逻辑都支持替换。页面保存已尝试的修订号，桥接模块重启后继续监听。
+
+本机开发页先按启动清单加载随包脚本，再应用已保存的源码改动。开发服务器为每个模块保留最近两版带 `hmr-` 前缀的修订，已淘汰的修订返回 HTTP 410。替换已启用模块时，若新版加载或启动失败，页面会尝试恢复上一版，等源码修订号改变后再试。
+
+本机开发页还监听 [共享控件](../../packages/dsh-web/shell-src/ui-primitives)、[停靠视图](../../packages/dsh-web/shell-src/ui-dockkit/components)、品牌字体和基础样式。更新后重新挂载界面，沿用页面的 React、会话数据、输入监听器和停靠控制器。
+
+远程页面不读取本地改动。模块加载器自身、引导脚本、清单、共享接口、停靠引擎和 .NET 服务的改动需要重新构建并重启 AI。
 
 ## H6.2 Windows 网页交互诊断
 
-在宿主日志搜索 `AI WebView input diagnostic`，按 `ViewId` 和 `View=workspace/session` 区分主视图和侧窗。Windows Facade 在页面加载前安装被动探针。所有构建都可通过日志级别控制采样。
+在宿主日志搜索 `AI WebView input diagnostic`，按 `ViewId` 和 `View=workspace/session` 区分主视图和侧栏。Windows Facade 在页面加载前安装被动探针。所有构建都可通过日志级别控制采样。
 
 | 现象 | 查看内容 |
 | --- | --- |

@@ -12,6 +12,11 @@
     <PluginHostApi>5.0</PluginHostApi>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>$(MSBuildThisFileDirectory)../../../../Binaries/Heron/Plugins/$(PluginId)/$(Version)/</OutputPath>
+    <GalleryUpdate>restart_required</GalleryUpdate>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(HeronWatchPlugin)' == 'true' and '$(HeronPluginL2)' == 'true'">
+    <GalleryUpdate>hot_reload</GalleryUpdate>
+    <OutputPath>$(MSBuildThisFileDirectory)bin/Debug/watch/</OutputPath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Source/ClientFramework/Abstractions/Heron.ClientFramework.Abstractions.csproj" Private="false" />
@@ -30,7 +35,7 @@
     <DefineConstants>$(DefineConstants);GALLERY_PLUGIN</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(GallerySource)GalleryCatalog.cs;$(GallerySource)GalleryView.axaml.cs;$(GallerySource)Pages/**/*.cs" LinkBase="Gallery" />
+    <Compile Include="$(GallerySource)GalleryReload.cs;$(GallerySource)GalleryCatalog.cs;$(GallerySource)GalleryView.axaml.cs;$(GallerySource)Pages/**/*.cs" LinkBase="Gallery" />
     <AvaloniaXaml Include="$(GallerySource)GalleryView.axaml;$(GallerySource)Pages/**/*.axaml" LinkBase="Gallery" />
   </ItemGroup>
   <!-- The manifest carries the same version as the package folder. -->
@@ -41,7 +46,7 @@
   &quot;display_name&quot;: &quot;控件 Gallery&quot;,
   &quot;version&quot;: &quot;$(Version)&quot;,
   &quot;host_api&quot;: &quot;$(PluginHostApi)&quot;,
-  &quot;update_mode&quot;: &quot;restart_required&quot;,
+  &quot;update_mode&quot;: &quot;$(GalleryUpdate)&quot;,
   &quot;modules&quot;: [
     {
       &quot;name&quot;: &quot;Gallery&quot;,

@@ -22,4 +22,14 @@
     <AvaloniaResource Include="Assets/heron-avatar.png" />
     <None Update="host-api.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(HeronWatchHost)' == 'true' and '$(HeronPluginL2)' != 'true'">
+    <HotAvaloniaInitialPatching>false</HotAvaloniaInitialPatching>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' and '$(HeronWatchHost)' == 'true' and '$(HeronPluginL2)' != 'true'">
+    <PackageReference Include="HotAvalonia" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Markup.Xaml.Loader" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' and '$(HeronWatchPlugin)' == 'true'">
+    <ProjectReference Include="$(HeronPluginProject)" ReferenceOutputAssembly="false" />
+  </ItemGroup>
 </Project>

@@ -29,8 +29,7 @@ function chunkUrl(): string {
 }
 
 function injectChunkScript(): Promise<void> {
-  const registry = globalThis as Record<string, unknown>
-  if (typeof registry[CREPE_GLOBAL] === 'function') return Promise.resolve()
+  // loadedCrepe and inflight deduplicate this revision. A global factory may belong to an older one.
   return new Promise<void>((resolve, reject) => {
     const script = document.createElement('script')
     script.src = chunkUrl()

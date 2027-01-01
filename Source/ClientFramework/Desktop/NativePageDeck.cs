@@ -9,7 +9,7 @@ namespace Heron.ClientFramework.Shell;
 ///     Keeps a bounded working set of rebuildable native views; pinned views do not consume the cache budget.
 ///     The selected page is never evicted. KeepMounted plugins are hosted separately by PluginPageHost.
 /// </summary>
-public sealed class NativePageDeck : Grid
+public sealed partial class NativePageDeck : Grid
 {
     public static readonly StyledProperty<object?> ActivePageProperty =
         AvaloniaProperty.Register<NativePageDeck, object?>(nameof(ActivePage));
@@ -81,6 +81,9 @@ public sealed class NativePageDeck : Grid
     public void RemovePage(object page)
     {
         if (!_views.Remove(page, out var view)) return;
+#if DEBUG
+        _pendingRefresh.Remove(page);
+#endif
         if (page is PluginPageViewModel plugin) plugin.ViewReleased -= RemovePage;
         Children.Remove(view.View);
         if (page is not Control and not PluginPageViewModel) view.View.ClearValue(DataContextProperty);
@@ -112,6 +115,9 @@ public sealed class NativePageDeck : Grid
                 if (active is PluginPageViewModel plugin) plugin.ViewReleased += RemovePage;
                 if (active is EmptyWorkspacePageViewModel) _emptyWorkspaceKey = active;
                 Children.Add(view);
+#if DEBUG
+                WatchPage(active, view);
+#endif
                 Serilog.Log.ForContext<NativePageDeck>().Debug("Native page {PageType} built in {ElapsedMs:F1} ms",
                     view.GetType().Name, System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             }

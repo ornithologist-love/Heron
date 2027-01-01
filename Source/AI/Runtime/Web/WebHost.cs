@@ -262,7 +262,7 @@ internal static class WebHost
                     ? error.Message : "请求无效或无法完成。" });
             }
         });
-        hmr?.Map(app);
+        hmr?.Map(app, settings);
         app.UseDefaultFiles();
         app.UseStaticFiles();
         if (product?.RemoteModelGateway != null)

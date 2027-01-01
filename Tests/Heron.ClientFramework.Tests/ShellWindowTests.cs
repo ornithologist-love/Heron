@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FluentAssertions;
 using Heron.ClientFramework.Abstractions;
 using Heron.ClientFramework.Infrastructure;
@@ -40,6 +41,77 @@ internal static class HeadlessAppSupport
 [Collection(nameof(ShellWindowTests))]
 public sealed class ShellWindowTests
 {
+#if DEBUG
+    private sealed class ReloadableWindow : ShellWindow
+    {
+        public void ReloadHost()
+        {
+            Styles.Clear();
+            RestoreShellLayout();
+        }
+    }
+
+    [Fact]
+    [Anchor("Docs/client-framework.md#desktop-hot-reload")]
+    public void ReloadingHostKeepsNavigationAndFooterStyles()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var first = new NavigationItemViewModel { PageKey = "one", Title = "One" };
+        var second = new NavigationItemViewModel { PageKey = "two", Title = "Two" };
+        var window = new ReloadableWindow
+        {
+            NavigationItems = new[] { first, second },
+            SelectedNavigationItem = first,
+            Statuses = new[] { new ClientPluginStatus("sample", () => Task.CompletedTask) { IconContent = new Border() } }
+        };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Button Capsule() => window.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Classes.Contains("statusCapsule"));
+            var height = Capsule().Height;
+            double.IsFinite(height).Should().BeTrue();
+            window.ReloadHost();
+            window.SelectedNavigationItem = second;
+            Dispatcher.UIThread.RunJobs();
+            var indicators = window.GetVisualDescendants().OfType<Border>()
+                .Where(border => border.Classes.Contains("nav-indicator")).ToArray();
+            indicators.Should().HaveCount(2);
+            indicators.Single(border => border.Opacity > 0).DataContext.Should().BeSameAs(second);
+            Capsule().Height.Should().Be(height);
+        }
+        finally { window.Close(); }
+    }
+#endif
+
+    [Fact]
+    [Anchor("Docs/client-framework.md")]
+    public void SidePanelSharesWindowBoundsAndKeepsItsViewUntilReleased()
+    {
+        HeadlessAppSupport.EnsureInitialized();
+        var window = new ShellWindow { Width = 1100, Height = 700 };
+        var panel = new Border();
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var bounds = (window.Position, window.Width, window.Height, window.WindowState);
+            window.ShowSidePanel(panel);
+            Dispatcher.UIThread.RunJobs();
+            (window.Position, window.Width, window.Height, window.WindowState).Should().Be(bounds);
+            TopLevel.GetTopLevel(panel).Should().BeSameAs(window);
+            window.HideSidePanel(panel);
+            window.IsSidePanelOpen(panel).Should().BeFalse();
+            TopLevel.GetTopLevel(panel).Should().BeSameAs(window);
+            window.ShowSidePanel(panel);
+            window.IsSidePanelOpen(panel).Should().BeTrue();
+            window.HideSidePanel(panel, release: true);
+            panel.Parent.Should().BeNull();
+            (window.Position, window.Width, window.Height, window.WindowState).Should().Be(bounds);
+        }
+        finally { window.Close(); }
+    }
 
     [Fact]
     [Anchor("Docs/client-framework.md")]

@@ -1,0 +1,34 @@
+<Project>
+  <!-- Imported for selected plugin projects only. A rebuilt module must never
+       reuse an MVID whose IL was already patched by the SDK. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' and $([System.String]::Copy(';$(HeronHMRProjects);').Contains(';$(MSBuildProjectFullPath);'))">
+    <Deterministic>false</Deterministic>
+    <_HeronSignalBuild>true</_HeronSignalBuild>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_HeronSignalBuild)' == 'true' and '$(HeronHMRSession)' == ''">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../PluginMarkupGenerator/Heron.PluginMarkupGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <Target Name="CheckHeronWatchSession" BeforeTargets="PrepareForBuild"
+          Condition="'$(_HeronSignalBuild)' == 'true' and '$(HeronHMRSession)' != ''">
+    <ReadLinesFromFile File="$(IntermediateOutputPath)heron.session">
+      <Output TaskParameter="Lines" PropertyName="_HeronPreviousSession" />
+    </ReadLinesFromFile>
+    <PropertyGroup Condition="'$(_HeronPreviousSession)' == '$(HeronHMRSession)'">
+      <HeronPluginRebuild>true</HeronPluginRebuild>
+    </PropertyGroup>
+  </Target>
+  <Target Name="SignalHeronPluginBuild" AfterTargets="Build" Condition="'$(_HeronSignalBuild)' == 'true'">
+    <Error Condition="!Exists('$(TargetDir)plugin.json')" Text="A watched plugin must produce plugin.json in its target directory." />
+    <WriteLinesToFile File="$(IntermediateOutputPath)heron.session" Overwrite="true" Lines="$(HeronHMRSession)"
+                      Condition="'$(HeronHMRSession)' != '' and '$(HeronPluginRebuild)' != 'true'" />
+    <!-- Keep the receipt outside the package. Builds with identical content must not invalidate assembly. -->
+    <WriteLinesToFile File="$([System.IO.Path]::TrimEndingDirectorySeparator('$(TargetDir)')).ready"
+                      Overwrite="true" Lines="$([System.Guid]::NewGuid())" />
+  </Target>
+  <!-- A project may already have compiled when the editor finishes the last write in a batch. -->
+  <Target Name="RecheckHeronPluginInputs" Condition="'$(_HeronSignalBuild)' == 'true'"
+          Inputs="@(Compile);@(AvaloniaXaml);@(AvaloniaResource)" Outputs="$(TargetPath)">
+    <CallTarget Targets="Build" />
+  </Target>
+</Project>

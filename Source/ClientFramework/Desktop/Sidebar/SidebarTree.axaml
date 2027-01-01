@@ -363,7 +363,7 @@
                                                 <TextBlock Text="{Binding Title}" Classes="sessionTitle" TextTrimming="CharacterEllipsis" />
                                                 <Grid IsVisible="{Binding HasDetail}" ColumnDefinitions="Auto,*">
                                                     <Viewbox Width="12" Height="12" Margin="0,0,4,0" IsVisible="{Binding IsCard}">
-                                                        <ContentControl Width="16" Height="16" DataContextChanged="WorkspaceIconChanged" />
+                                                        <ContentControl Classes="workspaceIcon" Width="16" Height="16" DataContextChanged="WorkspaceIconChanged" />
                                                     </Viewbox>
                                                     <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="sessionDetail"
                                                                Foreground="{DynamicResource FgSecondaryBrush}" TextTrimming="CharacterEllipsis" />

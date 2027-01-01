@@ -17,6 +17,10 @@ internal sealed class PluginDockTab(string owner, Action close) : Decorator, IDi
     public string Owner => owner;
     public string? Title { get; private set; }
     public bool IsDocument { get; private set; }
+#if DEBUG
+    // Only explicit closes may ask the user to discard a plugin document.
+    internal bool CanReloadForDevelopment => !_confirming && _content?.ConfirmCloseAsync == null;
+#endif
     public Icon Symbol => ParseIcon(_icon);
 
     public static Icon ParseIcon(string? name) => Enum.TryParse<Icon>(name, out var icon) ? icon : Icon.Apps;

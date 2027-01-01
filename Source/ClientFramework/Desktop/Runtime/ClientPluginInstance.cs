@@ -25,6 +25,15 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
     private int _started;
     private bool _accepting;
     public bool CanReload => _package.Manifest.UpdateMode == "hot_reload";
+#if DEBUG
+    public bool CanReloadForDevelopment => _modules.All(module =>
+        (CanReload || module.CanReloadForDevelopment) && Shell.NativePageDeck.CanReplace(module.GetType().Assembly));
+    internal Func<bool>? IsDevelopmentPagePackage { get; init; }
+    bool IPluginInstance.TryPrepareDevelopmentReload() => IsDevelopmentPagePackage?.Invoke() == true
+        ? _registry.TryReleasePagePackage(_package.Manifest.Id) : CanReloadForDevelopment;
+    internal string? DevelopmentModuleFile { get; set; }
+    internal Action<Assembly, WeakReference>? Retiring { get; set; }
+#endif
     public WeakReference? UnloadReference => _assembly?.UnloadReference;
     public IServiceProvider Services => _provider ?? throw new InvalidOperationException("Plugin services are not ready.");
 
@@ -45,7 +54,22 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_assembly != null) throw new InvalidOperationException("Instance already started.");
-        _assembly = new PluginAssemblySession(_package, _shared, _compatiblePatchPrefixes, _compatibleAssemblyVersions, DeferredShared);
+        var package = _package;
+#if DEBUG
+        var file = DevelopmentModuleFile;
+        if (file != null && Path.GetDirectoryName(file) is { Length: > 0 } directory &&
+            directory.StartsWith(".hmr-", StringComparison.Ordinal))
+        {
+            package = PluginPackage.Read(_package.ResolveFile(Path.Combine(directory, "plugin.json")));
+            file = null;
+        }
+#endif
+        _assembly = new PluginAssemblySession(package, _shared, _compatiblePatchPrefixes, _compatibleAssemblyVersions, DeferredShared)
+        {
+#if DEBUG
+            DevelopmentModuleFile = file,
+#endif
+        };
         var services = new ServiceCollection();
         // Every plugin gets its own ILogger<T> wired into the same host-wide Serilog pipeline
         // (bounded file segments for the process session, see ClientLogging.Initialize in
@@ -159,6 +183,10 @@ public sealed class ClientPluginInstance : IPluginInstance, IClientPluginContext
             }
         }
         _provider = null;
+#if DEBUG
+        if (_assembly != null && _modules is [var module])
+            Retiring?.Invoke(module.GetType().Assembly, _assembly.UnloadReference);
+#endif
         _modules.Clear();
         _assembly?.Dispose();
         _assembly = null;

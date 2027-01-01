@@ -20,14 +20,37 @@ public partial class AutomationPageView : UserControl
     private bool _compactLayout;
     private bool _initialized;
     private string? _parameterTaskId;
-    public bool CanReleaseView => !GlobalSettingsDialog.IsOpen && !HistoryDialog.IsOpen &&
+    public bool CanReleaseView =>
+#if DEBUG
+        Content is AutomationPageView page ? page.CanReleaseView :
+#endif
+        !GlobalSettingsDialog.IsOpen && !HistoryDialog.IsOpen &&
         _viewModel is not ({ HasUnsavedChanges: true } or { IsScriptBusy: true });
 
-    public AutomationPageView()
+    public AutomationPageView() : this(watch: true) { }
+
+    private AutomationPageView(bool watch)
     {
+#if DEBUG
+        if (watch && System.Reflection.Metadata.MetadataUpdater.IsSupported && !Design.IsDesignMode)
+        {
+            // The host owns the outer view, its activity binding and its data context.
+            Content = new AutomationPageView(watch: false);
+            Heron.ClientControls.ViewHotReload.ObserveAssembly(this, RefreshPage, typeof(AutomationPageView).Assembly);
+            return;
+        }
+#endif
         InitializeComponent();
         _initialized = true;
         ActualThemeVariantChanged += (_, _) => _viewModel?.RefreshTheme();
+        DetachedFromVisualTree += (_, _) => ResetTaskDrag("view-detached");
+        AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
+        InitializeComponentState();
+    }
+
+    private void InitializeComponentState()
+    {
+        if (!_initialized) return;
         InitializeTaskReorder();
         RunDetailArea.PropertyChanged += (_, e) =>
         {
@@ -40,8 +63,55 @@ public partial class AutomationPageView : UserControl
             if (e.Property == ResponsivePage.SizeModeProperty || e.Property == BoundsProperty)
                 UpdateNarrowLayout();
         };
-        AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
+        if (_viewModel != null)
+        {
+            _compactLayout = false;
+            ResetTaskDrag();
+            UpdateNarrowLayout();
+            UpdateModalState();
+        }
     }
+
+#if DEBUG
+    private void RefreshPage()
+    {
+        if (Content is not AutomationPageView current) return;
+
+        // Host-provided panels can own an unsaved edit or be mounted only once.
+        var modal = current.GetVisualDescendants().OfType<Heron.ClientControls.Dialogs.ModalDialog>()
+            .FirstOrDefault(dialog => dialog.IsOpen);
+        if (modal != null)
+        {
+            modal.Closed -= RefreshAfterDialog;
+            modal.Closed += RefreshAfterDialog;
+            return;
+        }
+
+        var offset = current.SettingsScroll?.Offset;
+        var next = new AutomationPageView(watch: false);
+        Content = next;
+        // Disconnect the outgoing view's model event handlers without disposing the shared model.
+        current.DataContext = null;
+        if (offset is { } position)
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(Content, next) && next.SettingsScroll is { } scroll)
+                    scroll.Offset = position;
+            }, DispatcherPriority.Background);
+    }
+
+    private void RefreshAfterDialog(object? sender, EventArgs e)
+    {
+        if (sender is Heron.ClientControls.Dialogs.ModalDialog dialog)
+            dialog.Closed -= RefreshAfterDialog;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!this.IsAttachedToVisualTree()) return;
+            try { RefreshPage(); }
+            catch (Exception error) { Console.Error.WriteLine($"Deferred automation view refresh failed: {error}"); }
+        }, DispatcherPriority.Background);
+    }
+#endif
 
     protected override void OnDataContextChanged(EventArgs e)
     {

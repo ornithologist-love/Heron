@@ -22,6 +22,10 @@ public sealed record ClientPluginHostOptions
 {
     /// <summary>Directory holding one <c>&lt;id&gt;</c> directory per built-in plugin, <c>edition.json</c> and <c>host-api.json</c>.</summary>
     public required string BaseDirectory { get; init; }
+#if DEBUG
+    /// <summary>Use a temporary edition for development while resolving shared contracts from the host.</summary>
+    public string? DevelopmentEditionDirectory { get; init; }
+#endif
 
     /// <summary>Per-user root for installed versions and enablement choices, one subdirectory per edition.</summary>
     public required string PluginsRoot { get; init; }
@@ -60,7 +64,7 @@ public sealed record ClientPluginStartupSelection(PluginPackage[] Packages, Plug
 ///     locks, rollback and enablement choices, starts plugins in dependency order and stages updates.
 ///     Product capabilities reach plugins through the services factory; the host does not know their types.
 /// </summary>
-public sealed class ClientPluginHostCore : IAsyncDisposable
+public sealed partial class ClientPluginHostCore : IAsyncDisposable
 {
     private readonly ClientPluginHostOptions _options;
     private readonly ClientPluginRegistry _registry;
@@ -125,9 +129,13 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     {
         var discoverSw = System.Diagnostics.Stopwatch.StartNew();
         await progress.ReportAndYieldAsync("正在解析插件清单与版本策略…", 0.14);
-        var builtin = PluginPackage.BuiltinDirectories(_options.BaseDirectory)
+        var packageRoot = _options.BaseDirectory;
+#if DEBUG
+        packageRoot = _options.DevelopmentEditionDirectory ?? packageRoot;
+#endif
+        var builtin = PluginPackage.BuiltinDirectories(packageRoot)
             .Select(d => PluginPackage.Read(Path.Combine(d, "plugin.json"))).ToArray();
-        var editionPath = Path.Combine(_options.BaseDirectory, "edition.json");
+        var editionPath = Path.Combine(packageRoot, "edition.json");
         if (builtin.Length == 0 && !File.Exists(editionPath))
             throw new InvalidDataException(_options.Text.NotAssembled);
         var edition = File.Exists(editionPath)
@@ -161,6 +169,9 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
             selection = _localPlugins.SelectStartup();
         }
         var packages = selection.Packages;
+#if DEBUG
+        _developmentPackages = packages.Where(p => builtin.Any(b => b.Directory == p.Directory)).ToArray();
+#endif
         var resolution = selection.Resolution;
         RecoveryMessage = selection.RecoveryMessage;
         _resolution = resolution;
@@ -189,7 +200,14 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
 
         _createInstance = package => new ClientPluginInstance(package, shared, _registry,
             _services(package.Manifest), Log, policy.CompatiblePatchPrefixes, policy.CompatibleAssemblyVersions)
-            { DeferredShared = deferred };
+            {
+                DeferredShared = deferred,
+#if DEBUG
+                DevelopmentModuleFile = _watch?.ActiveFile(package),
+                IsDevelopmentPagePackage = () => _watch?.IsPagePackage(package) == true,
+                Retiring = (assembly, context) => _watch?.Retire(package, assembly, context),
+#endif
+            };
         _runtime = new PluginLifecycle(resolution, FactoryFor(packages), _disabled);
 
         var startupPlugins = resolution.LoadOrder
@@ -412,6 +430,9 @@ public sealed class ClientPluginHostCore : IAsyncDisposable
     /// <summary>Stops plugins in reverse dependency order. Product work that calls into plugins must stop first.</summary>
     public async ValueTask DisposeAsync()
     {
+#if DEBUG
+        await StopWatchingDevelopmentBuildsAsync();
+#endif
         if (_runtime == null) return;
         Log("shutdown begin");
         try

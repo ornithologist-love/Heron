@@ -55,6 +55,25 @@ public sealed partial class ClientPluginRegistry : IClientToolCatalog, IClientTa
     private readonly Dictionary<string, (Bitmap Atlas, ImageBrush Regular, ImageBrush Filled)> _navigationIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Owner, ClientPluginCommand Command)> _commands = new(StringComparer.OrdinalIgnoreCase);
     public event Action? Changed;
+#if DEBUG
+    internal Action? CapturePageState(string owner) =>
+        Shell.NativePageDeck.CaptureForDevelopment(id => _pages.TryGetValue(id, out var entry) &&
+            string.Equals(entry.Owner, owner, StringComparison.OrdinalIgnoreCase));
+
+    internal bool TryReleasePagePackage(string owner)
+    {
+        // This path is restricted to a single, explicitly releasable page. A service, tool or
+        // background feature requires the module's own development lifecycle check.
+        bool Owned(string id) => string.Equals(id, owner, StringComparison.OrdinalIgnoreCase);
+        if (_commands.Values.Any(c => Owned(c.Owner)) || _statuses.Values.Any(s => Owned(s.Owner)) ||
+            _exports.Keys.Any(key => Owned(key.Item1))) return false;
+        lock (_tools)
+            if (_tools.Values.Any(tool => Owned(tool.Owner))) return false;
+        var pages = _pages.Values.Where(p => Owned(p.Owner)).Select(p => p.Page).ToArray();
+        return pages is [{ TryReleaseView: not null, KeepMounted: false } page] &&
+            Shell.NativePageDeck.TryReleaseForDevelopment(page);
+    }
+#endif
     public ClientPluginPage? FirstVisiblePage(string owner) => !IsOwnerVisible(owner) ? null : _pages.Values
         .Where(p => string.Equals(p.Owner, owner, StringComparison.OrdinalIgnoreCase))
         .Select(p => p.Page).OrderBy(p => p.Order).ThenBy(p => p.Id).FirstOrDefault();

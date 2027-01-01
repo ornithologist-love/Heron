@@ -9,11 +9,17 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Heron.ClientControls.Icons;
 using Avalonia.Threading;
+#if DEBUG
+using Avalonia.VisualTree;
+#endif
 using Microsoft.Extensions.Logging;
 
 namespace HeronAI.Facade;
 
 public sealed partial class AIQuotaFooter : StackPanel
+#if DEBUG
+    , Heron.ClientControls.IViewHotReloadGuard
+#endif
 {
     private readonly AIRuntime _runtime;
     private readonly IImage? _brand;
@@ -57,11 +63,10 @@ public sealed partial class AIQuotaFooter : StackPanel
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         _brand = brand;
-        ActualThemeVariantChanged += (_, _) =>
-        {
-            RenderStrip();
-            if (_popup.IsOpen) RenderPopup();
-        };
+        ActualThemeVariantChanged += (_, _) => RefreshPresentation();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.ObserveWhenIdle(this, RefreshPresentation);
+#endif
         VerticalAlignment = VerticalAlignment.Center;
         _popup.PlacementTarget = this;
         _popup.Child = _frame;
@@ -85,6 +90,17 @@ public sealed partial class AIQuotaFooter : StackPanel
             _lifetime = null;
             _busy = false;
         };
+    }
+
+#if DEBUG
+    bool Heron.ClientControls.IViewHotReloadGuard.CanRefreshView => !_busy && (!_popup.IsOpen ||
+        !_frame.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsKeyboardFocusWithin || !string.IsNullOrEmpty(box.Text)));
+#endif
+
+    private void RefreshPresentation()
+    {
+        RenderStrip();
+        if (_popup.IsOpen) RenderPopup();
     }
 
     private void Open()

@@ -23,6 +23,9 @@ public sealed partial class GalleryView : UserControl
     public GalleryView(bool ownsTheme)
     {
         InitializeComponent();
+#if DEBUG
+        WatchScene(PreviewContent, () => GalleryCatalog.Create(_scene));
+#endif
         ThemePicker.IsVisible = ownsTheme;
         ScalePicker.IsVisible = ownsTheme;
         Groups.ItemsSource = GalleryCatalog.Scenes.Select(scene => scene.Group).Distinct()
@@ -100,9 +103,16 @@ public sealed partial class GalleryView : UserControl
 
     private void OpenPreviewWindow(object? sender, RoutedEventArgs args)
     {
-        var content = GalleryCatalog.Create(_scene);
-        var window = new Window { Title = "控件独立预览", Width = 900, Height = 700, Content = content };
-        window.Closed += (_, _) => DisposeContent(content);
+        var scene = _scene;
+        var window = new Window { Title = "控件独立预览", Width = 900, Height = 700, Content = GalleryCatalog.Create(scene) };
+#if DEBUG
+        WatchScene(window, () => GalleryCatalog.Create(scene));
+#if GALLERY_PLUGIN
+        Previews.Add(window);
+        window.Closed += (_, _) => Previews.Remove(window);
+#endif
+#endif
+        window.Closed += (_, _) => DisposeContent(window.Content);
         if (TopLevel.GetTopLevel(this) is Window owner) window.Show(owner);
         else window.Show();
     }

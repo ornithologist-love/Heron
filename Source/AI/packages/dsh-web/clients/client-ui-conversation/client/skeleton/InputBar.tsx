@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ChangeEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  focusWithoutRing, IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, isMobileDevice, Toast, Tooltip,
+  focusWithoutRing, IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, isBehindModal, isMobileDevice, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
 // composer reads a host-computed value; the domain owns the key).
@@ -270,7 +270,8 @@ const MessageBar = memo(function MessageBar({
   // scrolling the conversation.
   useEffect(() => {
     if (locked || editor === null) return
-    if (isMobileDevice()) return
+    // A renderer replacement can remount the composer below an already open settings dialog.
+    if (isMobileDevice() || isBehindModal(editor.getRootElement())) return
     focusDraftEditor(editor, revealSelection)
   }, [locked, sessionId, editor])
 

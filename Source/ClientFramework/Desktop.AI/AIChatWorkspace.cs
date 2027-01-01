@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Threading;
+using Heron.ClientFramework.Shell;
 using System.Text.Json;
 using Avalonia.Controls;
 using HeronAI.Facade;
@@ -8,14 +10,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Heron.ClientFramework.AI;
 
-/// <summary>Connects the product's two live views to the host's existing window state machine.</summary>
+/// <summary>Hosts the main workspace and its optional session panel in a single shell.</summary>
 public sealed class AIChatWorkspace : UserControl
 {
-    private sealed record WindowPreferences(bool? AIWorkspace = null, bool? OtherFeatures = null);
+    private sealed record PanelPreferences(bool? AIWorkspace = null, bool? OtherFeatures = null);
     private readonly AIRuntime _runtime;
-    private readonly IClientAppPresence _presence;
+    private ShellWindow? _panelHost;
     private readonly ILogger _logger;
-    private readonly IDisposable _faceRegistration;
     private AIView? _sessionPage;
     private readonly AIStartupSplash _loadingPanel;
     private readonly AINativeDock _dock;
@@ -23,14 +24,14 @@ public sealed class AIChatWorkspace : UserControl
     private bool _sessionSelectionPending;
     private bool _sessionInitialized;
     private Control? _panel;
-    private WindowPreferences _preferences = new();
+    private PanelPreferences _preferences = new();
     private bool _preferencesLoaded;
     private bool? _isAIWorkspace;
-    private bool _changingWindow;
+    private bool _changingPanel;
     private bool _stopping;
-    private (bool Open, bool Activate)? _pendingWindowRequest;
-    private int _windowRequestVersion;
-    private Task _windowTask = Task.CompletedTask;
+    private bool? _pendingPanelRequest;
+    private int _panelRequestVersion;
+    private Task _panelTask = Task.CompletedTask;
     private string? _preferenceError;
     private string? _status;
     private readonly string PreferenceFile;
@@ -40,18 +41,24 @@ public sealed class AIChatWorkspace : UserControl
     public AIView Page { get; }
     public void ConnectPluginTabs(IClientTabCatalog catalog) => _dock.ConnectPluginTabs(catalog);
     public void ConnectCommitDiff(Func<AICommitDiffInput, Control> factory) => _dock.ConnectCommitDiff(factory);
-    public event Action? WindowStateChanged;
-    public bool IsSideWindowOpen => _presence.IsAIChatOpen;
-    public string WindowStatus => string.Join("\n", new[] { _status, _preferenceError }.Where(s => !string.IsNullOrEmpty(s)));
+    public event Action? PanelStateChanged;
+    public bool IsSidePanelOpen => _panel != null && _panelHost?.IsSidePanelOpen(_panel) == true;
+#if DEBUG
+    public bool CanReloadForDevelopment => !_changingPanel && _pendingPanelRequest == null &&
+        _panelTask.IsCompleted && !IsSidePanelOpen && _dock.CanReloadForDevelopment &&
+        (Avalonia.Application.Current?.ApplicationLifetime is not
+            Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop ||
+            desktop.Windows.All(Heron.ClientControls.ViewHotReload.CanRefresh));
+#endif
+    public string PanelStatus => string.Join("\n", new[] { _status, _preferenceError }.Where(s => !string.IsNullOrEmpty(s)));
 
-    public AIChatWorkspace(AIRuntime runtime, IClientAppPresence presence, ILogger logger,
+    public AIChatWorkspace(AIRuntime runtime, ILogger logger,
         string stateRoot, Func<string> webStyle, string title = "AI", Avalonia.Media.IImage? logo = null)
     {
         PreferenceFile = Path.Combine(stateRoot, "AIChat", "window-mode.json");
         _webStyle = webStyle;
         _loadingPanel = new AIStartupSplash(title, logo) { IsHitTestVisible = false };
         _runtime = runtime;
-        _presence = presence;
         _logger = logger;
         Page = new AIView(runtime, "dock", manageBrowserVisibility: false);
         _dock = new AINativeDock(runtime, Page, _loadingPanel, logger);
@@ -63,7 +70,6 @@ public sealed class AIChatWorkspace : UserControl
         _ = Page.ApplyDesktopFontStyleAsync(_webStyle());
         Page.PresentationReady += OnPageReady;
         _runtime.EventReceived += OnRuntimeEvent;
-        _faceRegistration = presence.RegisterAIChatFace(CreateChatPanel);
         Page.LoadStateChanged += () =>
         {
             if (_stopping) return;
@@ -100,10 +106,23 @@ public sealed class AIChatWorkspace : UserControl
 
     private void OnPageReady()
     {
-        if (_changingWindow || _stopping) return;
+        if (_changingPanel || _stopping) return;
         _status = null;
-        WindowStateChanged?.Invoke();
-        if (_pendingWindowRequest != null) _windowTask = ProcessWindowRequestsAsync();
+        PanelStateChanged?.Invoke();
+        if (_pendingPanelRequest != null) _panelTask = ProcessPanelRequestsAsync();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_pendingPanelRequest != null && !_changingPanel && !_stopping)
+            _panelTask = ProcessPanelRequestsAsync();
+    }
+
+    private void HidePanel(bool release = false)
+    {
+        if (_panel != null) _panelHost?.HideSidePanel(_panel, release);
+        if (release) _panelHost = null;
     }
 
     private Control CreateChatPanel()
@@ -115,59 +134,66 @@ public sealed class AIChatWorkspace : UserControl
         _panel = WrapLoading(_sessionPage, _sessionLoadingPanel, session: true);
         _sessionPage.ClosePanelRequested += () =>
         {
-            RememberWindowChoice(false);
-            _ = RequestSideWindowAsync(false, true);
+            RememberPanelChoice(false);
+            _ = RequestSidePanelAsync(false);
         };
         return _panel;
     }
 
-    public Task ToggleSideWindowAsync()
+    public Task ToggleSidePanelAsync()
     {
-        var open = !(_pendingWindowRequest?.Open ?? _presence.IsAIChatOpen);
-        RememberWindowChoice(open);
-        return RequestSideWindowAsync(open, true);
+        var open = !(_pendingPanelRequest ?? IsSidePanelOpen);
+        RememberPanelChoice(open);
+        return RequestSidePanelAsync(open);
     }
 
-    public void ApplyPageContext(bool isAIWorkspace)
+    public void ApplyPageContext(bool? isAIWorkspace)
     {
+        if (isAIWorkspace == null)
+        {
+            _isAIWorkspace = null;
+            if (IsSidePanelOpen || _changingPanel || _pendingPanelRequest == true)
+                _ = RequestSidePanelAsync(false);
+            return;
+        }
         LoadPreferences();
         _isAIWorkspace = isAIWorkspace;
-        var open = (isAIWorkspace ? _preferences.AIWorkspace : _preferences.OtherFeatures) ?? !isAIWorkspace;
-        if (!_changingWindow && _pendingWindowRequest == null && _presence.IsAIChatOpen == open) return;
-        _ = RequestSideWindowAsync(open, false);
+        var open = (isAIWorkspace.Value ? _preferences.AIWorkspace : _preferences.OtherFeatures) ?? !isAIWorkspace.Value;
+        if (!_changingPanel && _pendingPanelRequest == null && IsSidePanelOpen == open) return;
+        _ = RequestSidePanelAsync(open);
     }
 
-    private Task RequestSideWindowAsync(bool open, bool activate)
+    private Task RequestSidePanelAsync(bool open)
     {
         if (_stopping) return Task.CompletedTask;
-        _pendingWindowRequest = (open, activate);
-        _windowRequestVersion++;
-        if (!open) _presence.Signal(AppSignal.CloseAIChat);
-        if (_changingWindow) return _windowTask;
+        _pendingPanelRequest = open;
+        _panelRequestVersion++;
+        if (!open) HidePanel();
+        if (_changingPanel || (open && TopLevel.GetTopLevel(this) == null)) return _panelTask;
         // Selection requests wait for initial readiness and wake a reclaimed main
         // view. Waiting for PresentationReady before making the request would
         // leave a first-ever side panel blocked while the main page is hidden.
-        return _windowTask = ProcessWindowRequestsAsync();
+        return _panelTask = ProcessPanelRequestsAsync();
     }
 
-    private async Task ProcessWindowRequestsAsync()
+    private async Task ProcessPanelRequestsAsync()
     {
-        _changingWindow = true;
+        _changingPanel = true;
         try
         {
-            while (!_stopping && _pendingWindowRequest is { } request)
+            while (!_stopping && _pendingPanelRequest is { } request)
             {
-                _pendingWindowRequest = null;
-                await SetSideWindowOpenAsync(request.Open, request.Activate, _windowRequestVersion);
+                _pendingPanelRequest = null;
+                await SetSidePanelOpenAsync(request, _panelRequestVersion);
             }
         }
-        finally { _changingWindow = false; WindowStateChanged?.Invoke(); }
+        finally { _changingPanel = false; PanelStateChanged?.Invoke(); }
     }
 
-    private async Task SetSideWindowOpenAsync(bool open, bool activate, int version)
+    private async Task SetSidePanelOpenAsync(bool open, int version)
     {
         _status = open ? "正在打开侧栏…" : "正在关闭侧栏…";
-        WindowStateChanged?.Invoke();
+        PanelStateChanged?.Invoke();
         try
         {
             if (open)
@@ -176,14 +202,15 @@ public sealed class AIChatWorkspace : UserControl
                 if (!_sessionInitialized)
                 {
                     selection = await Page.RequestPresentationAsync("selection");
-                    if (_stopping || version != _windowRequestVersion) return;
+                    if (_stopping || version != _panelRequestVersion) return;
                     _sessionSelectionPending = true;
                     CreateChatPanel();
                     NativeWebViewPageVisibility.SetContentReady(_sessionPage!.Browser, false);
                     _sessionLoadingPanel!.Start();
                 }
-                if (activate) _presence.Signal(AppSignal.ActivateApp);
-                if (!_presence.IsAIChatOpen) _presence.Signal(AppSignal.ToggleAIChat);
+                _panelHost = TopLevel.GetTopLevel(this) as ShellWindow
+                    ?? throw new InvalidOperationException("AI workspace requires a mounted shell.");
+                _panelHost.ShowSidePanel(CreateChatPanel());
                 if (!_sessionInitialized)
                 {
                     await _sessionPage!.RequestPresentationAsync("open", selection);
@@ -192,24 +219,23 @@ public sealed class AIChatWorkspace : UserControl
                     _sessionSelectionPending = false;
                     _sessionLoadingPanel!.Complete();
                 }
-                if (_stopping || version != _windowRequestVersion) return;
+                if (_stopping || version != _panelRequestVersion) return;
             }
-            else _presence.Signal(AppSignal.CloseAIChat);
             _logger.LogInformation("AI side panel changed open={Open}", open);
         }
         catch (Exception error)
         {
-            if (_stopping || version != _windowRequestVersion) return;
+            if (_stopping || version != _panelRequestVersion) return;
             _sessionSelectionPending = false;
             _sessionLoadingPanel?.Fail();
-            _presence.Signal(AppSignal.CloseAIChat);
+            HidePanel();
             _status = "打开侧栏失败：" + error.Message;
             _logger.LogWarning(error, "Could not open AI side panel");
         }
         finally
         {
             if (_status is "正在打开侧栏…" or "正在关闭侧栏…") _status = null;
-            WindowStateChanged?.Invoke();
+            PanelStateChanged?.Invoke();
         }
     }
 
@@ -220,7 +246,7 @@ public sealed class AIChatWorkspace : UserControl
         try
         {
             if (File.Exists(PreferenceFile))
-                _preferences = JsonSerializer.Deserialize<WindowPreferences>(File.ReadAllText(PreferenceFile), PreferenceJson) ?? new();
+                _preferences = JsonSerializer.Deserialize<PanelPreferences>(File.ReadAllText(PreferenceFile), PreferenceJson) ?? new();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -229,7 +255,7 @@ public sealed class AIChatWorkspace : UserControl
         }
     }
 
-    private void RememberWindowChoice(bool open)
+    private void RememberPanelChoice(bool open)
     {
         if (_stopping || _isAIWorkspace is not { } isAIWorkspace) return;
         LoadPreferences();
@@ -254,7 +280,7 @@ public sealed class AIChatWorkspace : UserControl
         _sessionInitialized = false;
         await _dock.ReloadAsync(token);
         if (_sessionPage != null) await _sessionPage.ReloadRuntimeAsync(token);
-        if (!_stopping && _presence.IsAIChatOpen) await RequestSideWindowAsync(true, false);
+        if (!_stopping && IsSidePanelOpen) await RequestSidePanelAsync(true);
     }
 
     public async Task RecreateWebViewAsync(CancellationToken token)
@@ -262,7 +288,7 @@ public sealed class AIChatWorkspace : UserControl
         _sessionInitialized = false;
         await _dock.RecreateAsync(token);
         if (_sessionPage != null) await _sessionPage.RecreateBrowserAsync(token);
-        if (!_stopping && _presence.IsAIChatOpen) await RequestSideWindowAsync(true, false);
+        if (!_stopping && IsSidePanelOpen) await RequestSidePanelAsync(true);
     }
 
     public async Task<string> CaptureInputDiagnosticsAsync(CancellationToken token)
@@ -278,7 +304,7 @@ public sealed class AIChatWorkspace : UserControl
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
         var main = IsShowingAsync(_dock.SplitPages.FirstOrDefault(page => page.DockSessionID == sessionId) ?? Page,
             sessionId, timeout.Token);
-        var side = _presence.IsAIChatOpen && _sessionPage is { } panel
+        var side = IsSidePanelOpen && _sessionPage is { } panel
             ? IsShowingAsync(panel, sessionId, timeout.Token) : Task.FromResult(false);
         var first = await Task.WhenAny(main, side);
         if (await first)
@@ -326,7 +352,7 @@ public sealed class AIChatWorkspace : UserControl
 
     public async Task OpenAutomationSessionAsync(AIChatTransferSession session, string draft, CancellationToken token)
     {
-        await _windowTask;
+        await _panelTask;
         await Page.OpenAutomationSessionAsync(session, draft, token);
     }
 
@@ -340,9 +366,8 @@ public sealed class AIChatWorkspace : UserControl
         _sessionPage?.Dispose();
         _dock.Dispose();
         Page.Dispose();
-        _presence.Signal(AppSignal.CloseAIChat);
-        _faceRegistration.Dispose();
-        await _windowTask;
+        HidePanel(release: true);
+        await _panelTask;
         Content = null;
     }
 

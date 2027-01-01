@@ -36,11 +36,21 @@ public partial class MarqueeTextBlock : Avalonia.Controls.UserControl
     private bool _isPointerOver;
     private bool _isAttached;
 
+    static MarqueeTextBlock()
+    {
+        TextProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) => view.Restart());
+        LabelFontWeightProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) => view.Restart());
+        LabelFontSizeProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) =>
+        {
+            view.UpdateViewportHeight();
+            view.Restart();
+        });
+    }
+
     public MarqueeTextBlock()
     {
         InitializeComponent();
-        UpdateViewportHeight();
-        Track.RenderTransform = _transform;
+        InitializeComponentState();
         PointerEntered += (_, _) =>
         {
             _isPointerOver = true;
@@ -51,22 +61,23 @@ public partial class MarqueeTextBlock : Avalonia.Controls.UserControl
             _isPointerOver = false;
             UpdateAnimationState();
         };
-        TextProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) => view.Restart());
-        LabelFontWeightProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) => view.Restart());
-        LabelFontSizeProperty.Changed.AddClassHandler<MarqueeTextBlock>((view, _) =>
-        {
-            view.UpdateViewportHeight();
-            view.Restart();
-        });
-        Viewport.SizeChanged += (_, args) =>
-        {
-            // Only a genuine container width change should restart the animation. Render
-            // transforms do not affect layout, but unrelated layout passes can still raise a
-            // size notification with the same effective width.
-            if (Math.Abs(args.NewSize.Width - _lastViewportWidth) < 0.5) return;
-            _lastViewportWidth = args.NewSize.Width;
-            Restart();
-        };
+    }
+
+    private void InitializeComponentState()
+    {
+        UpdateViewportHeight();
+        Track.RenderTransform = _transform;
+        Viewport.SizeChanged -= OnViewportSizeChanged;
+        Viewport.SizeChanged += OnViewportSizeChanged;
+        if (_isAttached) Restart();
+    }
+
+    private void OnViewportSizeChanged(object? sender, Avalonia.Controls.SizeChangedEventArgs args)
+    {
+        // Unrelated layout passes can repeat a notification with the same effective width.
+        if (Math.Abs(args.NewSize.Width - _lastViewportWidth) < 0.5) return;
+        _lastViewportWidth = args.NewSize.Width;
+        Restart();
     }
 
     private void Restart()

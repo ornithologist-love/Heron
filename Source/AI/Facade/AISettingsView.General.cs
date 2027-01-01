@@ -100,6 +100,9 @@ public partial class AISettingsView
         void Font(string title, string field, string description)
         {
             var box = new TextBox { Text = Text(data["values"]?[theme], field), Width = 150, PlaceholderText = "默认字体" };
+#if DEBUG
+            _pendingFontEdits.Add(() => (box.Text?.Trim() ?? "") != Text(data["values"]?[theme], field));
+#endif
             AutomationProperties.SetName(box, title);
             var button = SmallButton("应用");
             button.Click += async (_, _) => await Change(() => Store(theme, field,

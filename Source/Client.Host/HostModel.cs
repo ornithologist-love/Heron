@@ -19,7 +19,11 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
     private readonly HostEnvironment _environment = new();
     private readonly ClientPluginRegistry _registry = new();
     private readonly ClientPluginHostCore _core;
-    private readonly bool _pluginsAssembled = File.Exists(Path.Combine(AppContext.BaseDirectory, "edition.json"));
+    private readonly bool _pluginsAssembled =
+#if DEBUG
+        Program.Watching ? Program.WatchDirectory != null :
+#endif
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "edition.json"));
     private readonly AutomationHost _automation;
     private readonly Bitmap _userAvatar;
     private AutomationPageViewModel? _automationPage;
@@ -39,17 +43,21 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         _core = new ClientPluginHostCore(new ClientPluginHostOptions
         {
             BaseDirectory = AppContext.BaseDirectory,
+#if DEBUG
+            DevelopmentEditionDirectory = Program.WatchDirectory,
+            PluginsRoot = Path.Combine(Program.WatchDirectory ?? HostSettings.Root, "plugins"),
+#else
             PluginsRoot = Path.Combine(HostSettings.Root, "plugins"),
+#endif
             HostAssemblyPath = typeof(HostModel).Assembly.Location,
             Log = text => Console.WriteLine("[host] " + text),
         }, _registry, manifest =>
         {
-            var presentation = new PluginPresentation(manifest.Id, _registry, _environment, _environment);
+            var presentation = new PluginPresentation(manifest.Id, _registry, _environment);
             return new Dictionary<Type, object>
             {
                 [typeof(IClientEnvironment)] = _environment,
                 [typeof(IAutomationRegistry)] = _automation,
-                [typeof(IClientAppPresence)] = presentation,
                 [typeof(IClientPageNavigation)] = presentation,
             };
         });
@@ -93,8 +101,15 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
             await _automation.Scripts.OpenDirectoryAsync(Path.GetDirectoryName(script)!);
             await _automation.Scripts.LoadAsync(script);
         }
+#if DEBUG
+        await StartPluginWatchAsync();
+#endif
         Error = _core.Error;
         Refresh();
+#if DEBUG
+        if (Program.WatchDirectory != null && _registry.Pages is [var page])
+            SelectedNavigationItem = NavigationItems.FirstOrDefault(n => n.PageKey == page.Id);
+#endif
     }
 
     private List<string> _navigationOrder;
@@ -122,6 +137,14 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
         }
         // Kept-alive pages draw in the page host; others are shown as the current content.
         PageContent = automationActive ? _automationView : active is { KeepMounted: false } ? active.View : null;
+#if DEBUG
+        if (Program.WatchDirectory != null && !automationActive && PageContent != null)
+        {
+            _cachedViews.RemoveAll(reference => !reference.TryGetTarget(out _));
+            if (!_cachedViews.Any(reference => reference.TryGetTarget(out var view) && ReferenceEquals(view, PageContent)))
+                _cachedViews.Add(new(PageContent));
+        }
+#endif
         _environment.NotifyCurrentPage(value?.PageKey);
     }
 
@@ -175,6 +198,9 @@ internal sealed partial class HostModel : ObservableObject, IAsyncDisposable
 
     private async Task ShutdownAsync()
     {
+#if DEBUG
+        await _core.StopWatchingDevelopmentBuildsAsync();
+#endif
         _automationActivity?.Dispose();
         _automationPage?.Dispose();
         foreach (var page in _pages.Values) page.Dispose();

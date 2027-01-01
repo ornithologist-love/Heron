@@ -7,6 +7,31 @@
              xmlns:fi="using:FluentIcons.Avalonia"
              x:Class="Heron.ClientFramework.Shell.ShellLayout"
              x:CompileBindings="True">
+    <UserControl.Styles>
+        <!-- Plugin status with an icon: filled capsule in the footer. -->
+        <Style Selector="buttons|IconButton.statusCapsule">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontWeight" Value="{DynamicResource ButtonEmphasisLargeFontWeight}" />
+            <Setter Property="Background" Value="{DynamicResource StatusActionBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource StatusActionBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource StatusActionForeground}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="buttons|IconButton.statusCapsule:pointerover">
+            <Setter Property="Background" Value="{DynamicResource ButtonPrimaryHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonPrimaryHoverBrush}" />
+        </Style>
+        <Style Selector="buttons|IconButton.statusCapsule:pressed">
+            <Setter Property="Background" Value="{DynamicResource ButtonPrimaryPressedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonPrimaryPressedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource FgOnAccentBrush}" />
+        </Style>
+    </UserControl.Styles>
     <!-- DataContext stays the host's: slot content binds to the host model. Shell parts bind to the window.
          Slot presenters must inherit DataContext; binding it on them leaves bindings declared in XAML slot content
          without a source. -->

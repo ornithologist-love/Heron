@@ -25,6 +25,43 @@ internal static class HostAssembly
         Console.WriteLine($"[assemble] edition={locked.Edition} plugins=[{string.Join(", ", locked.Plugins.Select(p => p.Id + "@" + p.Version))}]");
     }
 
+#if DEBUG
+    // Called only after taking the single-instance lock. Never replace the normal Debug edition.
+    internal static string PrepareWatch(HostOptions options)
+    {
+        if (options.PluginDirectories is not [var source] || options.Edition != null ||
+            Environment.GetEnvironmentVariable("HeronPluginTarget") is not { Length: > 0 } target)
+            throw new InvalidDataException("Watch requires one plugin project.");
+        var package = PluginPackage.Read(Path.Combine(source, "plugin.json"));
+        var manifest = package.Manifest;
+        if (!manifest.Modules.Any(module => string.Equals(package.ResolveFile(module.Assembly), target,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+            throw new InvalidDataException("The plugin manifest does not declare the selected project output.");
+        if (Environment.GetEnvironmentVariable("HeronPluginL2") == "true" &&
+            (manifest.UpdateMode != "hot_reload" || manifest.Modules is not [{ Load: "startup" }]))
+            throw new InvalidDataException("Plugin L2 requires one hot_reload startup module.");
+
+        var host = AppContext.BaseDirectory;
+        var root = Path.Combine(host, "obj", "plugin-hmr");
+        Directory.CreateDirectory(root);
+        foreach (var previous in Directory.EnumerateDirectories(root))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(previous), "N", out _) ||
+                (File.GetAttributes(previous) & FileAttributes.ReparsePoint) != 0) continue;
+            try { Directory.Delete(previous, recursive: true); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Could not remove previous plugin stage {previous}: {error.Message}");
+            }
+        }
+
+        var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var hostAPI = PluginHostPolicy.Read(Path.Combine(host, "host-api.json")).HostAPI;
+        PluginEditionPackaging.Copy(new PluginEdition("watch", [manifest.Id]), [package], destination, hostAPI, host);
+        return destination;
+    }
+#endif
+
     private static IEnumerable<PluginPackage> Find(string directory)
     {
         if (!Directory.Exists(directory)) throw new DirectoryNotFoundException("Plugin directory not found: " + directory);

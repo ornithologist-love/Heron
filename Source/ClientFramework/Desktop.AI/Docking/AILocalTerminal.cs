@@ -47,6 +47,9 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
     private readonly Surface _surface = new() { Focusable = true, ClipToBounds = true };
     private string _cwd;
     private Run? _run;
+#if DEBUG
+    internal bool IsRunning => _run != null;
+#endif
     private bool _autoStartPending;
     private bool _suppressShellChange;
     private bool _disposed;
@@ -201,6 +204,12 @@ internal sealed class AILocalTerminal : DockPanel, IDisposable
                 Dispatcher.UIThread.Post(TryAutoStart, DispatcherPriority.Loaded);
         };
         AutomationProperties.SetName(_surface, "本机终端输出");
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (!_disposed) _surface.InvalidateVisual();
+        }, typeof(TerminalScreen));
+#endif
     }
 
     internal Shell? Profile => _shells.SelectedIndex is var index && index >= 0 && index < _profiles.Length ? _profiles[index] : null;

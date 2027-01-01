@@ -43,12 +43,22 @@ public sealed partial class AutomationFlowView : UserControl
     public AutomationFlowView()
     {
         InitializeComponent();
+        AddHandler(KeyDownEvent, HandleKeys, RoutingStrategies.Tunnel);
+        SizeChanged += (_, _) => UpdateToolbar();
+        InitializeComponentState();
+    }
+
+    private void InitializeComponentState()
+    {
         Canvas.ZoomChanged += factor => ZoomLabel.Content = factor.ToString("P0");
         Canvas.SelectionChanged += Inspect;
         Canvas.NodeActivated += Open;
-        AddHandler(KeyDownEvent, HandleKeys, RoutingStrategies.Tunnel);
-        SizeChanged += (_, _) => UpdateToolbar();
         Toolbar.SizeChanged += UpdateCanvasHeight;
+        if (_attached)
+        {
+            UpdateToolbar();
+            BindSteps();
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

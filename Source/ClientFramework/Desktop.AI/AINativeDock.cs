@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -28,7 +29,6 @@ public sealed partial class AINativeDock : UserControl, IDisposable
 {
     private const string ConversationKind = DockConversationTabs.Empty;
     private string ConversationTabId => _conversations.Current;
-    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly (string Type, string Title)[] ToolChoices =
     [
         ("editor", "文件"),
@@ -87,9 +87,36 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         };
         DetachedFromVisualTree += (_, _) => SaveLayout();
         _ = SyncTerminalsToWorkspaceAsync();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, RefreshDockChrome, typeof(AIDockPaneView), typeof(DockChrome));
+#endif
     }
 
+#if DEBUG
+    private void RefreshDockChrome()
+    {
+        if (_disposed) return;
+        // Render also reconciles floating windows and can reparent and reload the conversation WebView.
+        foreach (var leaf in _tree.AllLeaves())
+        {
+            if (!_panes.TryGetValue(leaf.Id, out var pane)) continue;
+            foreach (var tab in TabsFor(leaf)) pane.UpdateTabHeader(tab);
+        }
+        _root.InvalidateMeasure();
+        foreach (var panel in _floatLayouts.Values) panel.InvalidateMeasure();
+    }
+#endif
+
     public AIView Conversation => _conversation;
+#if DEBUG
+    // Hidden tabs can still own unsaved buffers, running imports or native processes.
+    internal bool CanReloadForDevelopment => _floats.Count == 0 &&
+        !_tabs.Values.Any(tab => tab.View is AILocalTerminal { IsRunning: true }
+            or AIWorkspaceDocument { CanReloadForDevelopment: false }
+            or AIWorkspaceFiles { CanReloadForDevelopment: false }
+            or AgentHistoryView { CanReloadForDevelopment: false }
+            or PluginDockTab { CanReloadForDevelopment: false });
+#endif
 
     public async Task ReloadAsync(CancellationToken token = default)
     {
@@ -914,7 +941,7 @@ public sealed partial class AINativeDock : UserControl, IDisposable
         if (raw == null) return;
         try
         {
-            var snapshot = JsonSerializer.Deserialize<LayoutSnapshot>(raw, Json);
+            var snapshot = JsonSerializer.Deserialize(raw, LayoutJson.Default.LayoutSnapshot);
             if (snapshot?.Tree == null || !Leaves(snapshot.Tree).Any()) return;
             _tree.Root = snapshot.Tree;
             _tree.Floats.Clear();
@@ -989,7 +1016,8 @@ public sealed partial class AINativeDock : UserControl, IDisposable
 
     private void SaveLayout()
     {
-        var payload = JsonSerializer.SerializeToElement(new LayoutSnapshot(_tree.Root, _tree.Floats.ToArray(), _saved.Values.ToArray(), _tree.Seq, ConversationTabId), Json);
+        var snapshot = new LayoutSnapshot(_tree.Root, _tree.Floats.ToArray(), _saved.Values.ToArray(), _tree.Seq, ConversationTabId);
+        var payload = JsonSerializer.SerializeToElement(snapshot, LayoutJson.Default.LayoutSnapshot);
         _runtime.SaveNativeDockLayout(payload);
     }
 
@@ -1065,6 +1093,12 @@ public sealed partial class AINativeDock : UserControl, IDisposable
     private sealed record SavedTab(string Id, string Title, string Type, string? Path, string? Url, string? SessionId, int? Line,
         string? TerminalProfile = null, string? TerminalDirectory = null, string? DocumentOwner = null);
     private sealed record LayoutSnapshot(DockNode? Tree, DockFloat[]? Floats, SavedTab[]? Tabs, int Seq, string? SelectedConversation = null);
+
+    // Saving during plugin shutdown must not reflect over constructors in a live-edited controls assembly.
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+        GenerationMode = JsonSourceGenerationMode.Metadata)]
+    [JsonSerializable(typeof(LayoutSnapshot))]
+    private sealed partial class LayoutJson : JsonSerializerContext;
 }
 
 internal static class PanelExtensions

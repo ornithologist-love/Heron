@@ -52,7 +52,13 @@ public sealed class RenderAsEditTests
             var input = Assert.Single(control.GetVisualDescendants().OfType<TextBox>());
             Assert.Equal(@"A\|B", input.Text);
             input.Text = @"A\|B|C";
+#if DEBUG
+            Assert.True(control.HasPendingEdit);
+#endif
             control.ShowSource = true;
+#if DEBUG
+            Assert.False(control.HasPendingEdit);
+#endif
             var edited = Markdown.Replace(@"A\|B", @"A\|B\|C", StringComparison.Ordinal);
             Assert.Equal(edited, model.Text);
             Assert.Same(document, editor.Document);

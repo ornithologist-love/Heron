@@ -12,6 +12,8 @@ import { removeOwnedStyles, tearDownEntryFiber } from './entry-lifecycle.ts'
 export interface ClientEntryState {
   /** True while a snapshot, retry or code replacement is being applied. */
   readonly syncing: boolean
+  /** The renderer must detach while a live service and its consumers are being replaced. */
+  readonly replacingServices?: boolean
   /** Package ids and errors from the latest reconciliation. */
   readonly failures: readonly { readonly id: string; readonly message: string }[]
 }
@@ -19,7 +21,7 @@ export interface ClientEntryState {
 /** Module-table capabilities used within serialized entry operations. */
 interface ModuleIndex {
   update(manifest: BootManifest, managed: Iterable<string>): void
-  invalidateForReplacement(id: string, rev: string): void
+  invalidateForReplacement(id: string, rev: string): (detached: boolean) => void
   prune(roots: Iterable<string>): void
 }
 
@@ -34,6 +36,8 @@ function entryTargets(manifest: BootManifest): string {
 
 /** Manages only entries created from the Host manifest; other Loader contributors retain ownership. */
 export class ClientEntries {
+  /** Survives replacement of the bridge that polls the development host. */
+  readonly developmentRevisions = new Map<string, string>()
   /** Stable observable consumed by page diagnostics through the renderer's injected hook. */
   readonly state: ObservableSnapshot<ClientEntryState> = {
     getSnapshot: () => this.snapshot,
@@ -150,9 +154,14 @@ export class ClientEntries {
         await this.reconcile(this.generation)
         return
       }
-      if (this.revisions.get(id) === rev) return
-      this.publish({ syncing: true, failures: this.snapshot.failures.filter(failure => failure.id !== id) })
+      const failures = this.snapshot.failures.filter(failure => failure.id !== id)
+      if (this.revisions.get(id) === rev && entry.fiber?.state === ACTIVE) {
+        if (failures.length !== this.snapshot.failures.length) this.publish({ syncing: false, failures })
+        return
+      }
+      this.publish({ syncing: true, failures })
       await this.replace(entry, id, rev, this.generation)
+      await this.loader?.await()
       this.publish({ syncing: false, failures: this.snapshot.failures })
     }, id)
   }
@@ -190,18 +199,44 @@ export class ClientEntries {
   }
 
   private async replace(entry: Entry, id: string, rev: string, generation: number): Promise<void> {
-    this.index.invalidateForReplacement(id, rev)
-    await this.modules.prefetch(id)
-    if (!this.current(generation)) return
-    await tearDownEntryFiber(entry)
-    removeOwnedStyles(id)
-    if (!this.current(generation)) return
+    const active = entry.fiber?.state === ACTIVE
+    const restore = this.index.invalidateForReplacement(id, rev)
+    let detached = false
+    try {
+      await this.modules.prefetch(id)
+      if (!this.current(generation)) return
+      if (entry.fiber && [...entry.fiber.provisions].some(service => service.dependents.size))
+        this.publish({ ...this.snapshot, replacingServices: true })
+      await tearDownEntryFiber(entry)
+      detached = true
+      removeOwnedStyles(id)
+      if (!this.current(generation)) return
+      await this.activate(entry, id, generation)
+      if (this.current(generation)) this.revisions.set(id, rev)
+    } catch (error) {
+      if (active && this.current(generation)) {
+        try {
+          if (detached) await tearDownEntryFiber(entry)
+          restore(detached)
+          if (detached) {
+            await this.activate(entry, id, generation)
+            await this.loader?.await()
+          }
+        } catch (rollback) {
+          this.revisions.delete(id)
+          throw new AggregateError([error, rollback], `client-modules: ${id} rollback failed`)
+        }
+      }
+      throw error
+    }
+  }
+
+  private async activate(entry: Entry, id: string, generation: number): Promise<void> {
     await this.modules.import(id, '', {})
     if (!this.current(generation)) return
     await entry.refresh()
     await entry.fiber?.await()
     if (entry.fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
-    this.revisions.set(id, rev)
   }
 
   private async reconcile(generation: number): Promise<void> {

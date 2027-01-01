@@ -21,22 +21,82 @@ public sealed partial class ShellSidecar : Border
 
     public ShellSidecar() => InitializeComponent();
 
-    internal void Attach(ShellWindow window)
+    private EventHandler<AvaloniaPropertyChangedEventArgs>? _itemsChanged;
+
+    internal void Attach(ShellWindow window, EventHandler<AvaloniaPropertyChangedEventArgs> itemsChanged)
     {
         _window = window;
-        UserMenuHeader.DataContext = window;
+        _itemsChanged = itemsChanged;
+        _window.UserMenuItems.CollectionChanged += MenuChanged;
+        InitializeComponentState();
+    }
+
+    private void MenuChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+        ComposeUserMenu();
+
+#if DEBUG
+    private Panel? _menu;
+    private ListBox? _boundNavigation;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property == ChildProperty) DisconnectNavigation();
+        base.OnPropertyChanged(change);
+    }
+
+    private void DisconnectNavigation()
+    {
+        if (_boundNavigation is not { } list) return;
+        list.PropertyChanged -= _itemsChanged;
+        list.SelectionChanged -= NavigationChanged;
+        _boundNavigation = null;
+    }
+
+    internal void Detach()
+    {
+        DisconnectNavigation();
+        UserMenuPopup.IsOpen = false;
+        DetachState();
+        _window.UserMenuItems.CollectionChanged -= MenuChanged;
+        _menu?.Children.Clear();
+        _menu = null;
+        _themeEntry = null;
+        _itemsChanged = null;
+        // HotAvalonia may still repopulate a detached sidecar until the next GC.
+        _window = null!;
+    }
+#endif
+
+    private void InitializeComponentState()
+    {
+        if (_window == null) return;
+#if DEBUG
+        _menu?.Children.Clear();
+        _menu = UserMenuEntries;
+        _boundNavigation = NavigationList;
+#endif
+        NavigationList.PropertyChanged += _itemsChanged;
+        NavigationList.SelectionChanged += NavigationChanged;
+        UserMenuHeader.DataContext = _window;
         UserMenuButton.Click += (_, _) => ToggleUserMenu();
         UserMenuPopup.Closed += (_, _) => _userMenuClosedAt = DateTime.UtcNow;
         UserMenuEntries.AddHandler(Button.ClickEvent, (_, e) =>
         {
             if (e.Source is MenuCardItem { ClosesMenu: true }) UserMenuPopup.IsOpen = false;
         }, RoutingStrategies.Bubble, handledEventsToo: true);
-        window.UserMenuItems.CollectionChanged += (_, _) => ComposeUserMenu();
         NavigationList.AddHandler(PointerPressedEvent, NavigationPressed, RoutingStrategies.Tunnel);
         NavigationList.AddHandler(PointerMovedEvent, NavigationMoved, RoutingStrategies.Tunnel);
         NavigationList.AddHandler(PointerReleasedEvent, NavigationReleased, RoutingStrategies.Tunnel);
         NavigationList.PointerCaptureLost += (_, _) => ResetDrag();
         ComposeUserMenu();
+    }
+
+    private void NavigationChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        // Detaching a list clears its selection. Only a positive selection navigates the host.
+        if (sender is ListBox { SelectedItem: { } item } && ReferenceEquals(sender, e.Source) &&
+            _window != null && !ReferenceEquals(_window.SelectedNavigationItem, item))
+            _window.SetCurrentValue(ShellWindow.SelectedNavigationItemProperty, item);
     }
 
     internal Control UserChipAnchor => UserChipPanel;

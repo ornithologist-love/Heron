@@ -38,6 +38,12 @@ public partial class AutomationLogsView : UserControl
             _navigateAfterSearch = false;
             RefreshSearch(navigate);
         };
+        AddHandler(KeyDownEvent, OnLogKeyDown, RoutingStrategies.Tunnel);
+        InitializeComponentState();
+    }
+
+    private void InitializeComponentState()
+    {
         LogEditor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
         {
             var direction = Math.Sign(LogEditor.VerticalOffset - _lastOffset);
@@ -50,7 +56,12 @@ public partial class AutomationLogsView : UserControl
             var direction = -Math.Sign(e.Delta.Y);
             Dispatcher.UIThread.Post(() => CheckScroll(direction), DispatcherPriority.Loaded);
         }, RoutingStrategies.Tunnel);
-        AddHandler(KeyDownEvent, OnLogKeyDown, RoutingStrategies.Tunnel);
+        if (_attached)
+        {
+            _offset = _lastOffset;
+            SearchBox.Text = _query;
+            AfterUpdate(false, null);
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)

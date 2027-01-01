@@ -77,13 +77,13 @@ export async function bundleCrepeTheme(importer: string): Promise<{ css: string;
  * tag stays idempotent across the core bundle and the lazy chunk.
  */
 export function crepeThemeModule(css: string): string {
-  const tagId = '@common/markdown-editor/crepe-theme.css'
+  const tagId = 'heron-ai-markdown-editor/crepe-theme.css'
   return [
     `const css = ${JSON.stringify(css)};`,
     `const tagId = ${JSON.stringify(tagId)};`,
     'if (typeof document !== \'undefined\' && document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\') === null) {',
     '  const tag = document.createElement(\'style\');',
-    '  tag.dataset.plugin = \'@common/markdown-editor\';',
+    '  tag.dataset.plugin = \'heron-ai-markdown-editor\';',
     '  tag.dataset.pluginCss = tagId;',
     '  tag.textContent = css;',
     '  document.head.appendChild(tag);',

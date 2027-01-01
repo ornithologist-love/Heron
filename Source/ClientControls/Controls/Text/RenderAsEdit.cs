@@ -263,6 +263,9 @@ public sealed class RenderAsEdit : UserControl
         }
     }
 
+#if DEBUG
+    public bool HasPendingEdit => commitPendingEdit != null;
+#endif
     public void CommitPendingEdit() => commitPendingEdit?.Invoke();
     public void Undo() { if (!IsReadOnly) { CommitPendingEdit(); if (editor.CanUndo) editor.Undo(); } }
     public void Redo() { if (!IsReadOnly) { CommitPendingEdit(); if (editor.CanRedo) editor.Redo(); } }

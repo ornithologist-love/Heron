@@ -34,7 +34,6 @@ public partial class SidebarTree
 
     private void SetupDrag()
     {
-        DragPreview.RenderTransform = _previewPosition;
         AddHandler(PointerPressedEvent, StartDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, EndDrag, RoutingStrategies.Tunnel);

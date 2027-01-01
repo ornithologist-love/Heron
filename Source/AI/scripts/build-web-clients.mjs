@@ -72,7 +72,12 @@ function assets(inputs) {
         // Native CSS module exports have no stable iteration order. Keep chunk revisions reproducible.
         const names = Object.fromEntries(Object.keys(result.exports).sort().map(key => [key, result.exports[key].name]))
         const css = result.code.toString().replace(/url\(\s*["']?(\.\.?\/[^)"']+\.png)["']?\s*\)/g,
-          (_, relative) => 'url(data:image/png;base64,' + readFileSync(path.resolve(path.dirname(args.path), relative)).toString('base64') + ')')
+          (_, relative) => {
+            const file = path.resolve(path.dirname(args.path), relative)
+            const bytes = readFileSync(file)
+            inputs[path.relative(root, file)] = { bytes: bytes.byteLength, imports: [] }
+            return 'url(data:image/png;base64,' + bytes.toString('base64') + ')'
+          })
         return { loader: 'js', contents: [
           'const element = document.createElement("style")',
           'element.textContent = ' + JSON.stringify(css),
@@ -97,28 +102,43 @@ async function factory(row, entry, inputs, chunk) {
   return result.outputFiles[0].text
 }
 
-export async function buildClients(add, inputs, rows = modules) {
-  for (const row of rows) {
-    const entry = path.resolve(clients, row.entry)
-    if (!entry.startsWith(clients + path.sep) || (row.format && row.format !== 'factory'))
-      throw Error('Invalid built-in Web entry: ' + row.id)
-    const code = row.format === 'factory' ? await fs.readFile(entry, 'utf8') : await factory(row, entry, inputs)
-    const folder = await add(row.id, code, row)
-    if (!folder) continue
-    if (row.id === 'dsh-better-sidebar') await buildDocking(path.dirname(entry), folder, inputs)
-    if (row.id === 'heron-ai-markdown-editor') await buildMarkdown(path.dirname(entry), folder, inputs)
-    if (row.id === '@deepseek-ai/dsh-client-ui-sidebar-documentpreview') {
-      for (const name of lazy) {
-        const chunk = 'client.' + path.basename(name) + '.js'
-        const code = await factory(row, path.join(path.dirname(entry), name + '.tsx'), inputs, chunk)
-        await fs.writeFile(path.join(folder, chunk), code)
-      }
+export async function readProductClient(file, id) {
+  const body = (await fs.readFile(file, 'utf8')).replace(/(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n')
+  if (!body.includes("id: '" + id + "'") && !body.includes('id: "' + id + '"'))
+    throw Error('Client factory ID does not match ' + id)
+  return body
+}
+
+// Packaging and live replacement must produce the same complete set of scripts.
+export async function buildClient(row, inputs = {}) {
+  const entry = path.resolve(clients, row.entry)
+  if (!entry.startsWith(clients + path.sep) || (row.format && row.format !== 'factory'))
+    throw Error('Invalid built-in Web entry: ' + row.id)
+  const files = { 'client.js': row.format === 'factory' ? await fs.readFile(entry, 'utf8') : await factory(row, entry, inputs) }
+  const dir = path.dirname(entry)
+  if (row.id === 'dsh-better-sidebar') await buildDocking(dir, files, inputs)
+  if (row.id === 'heron-ai-markdown-editor') await buildMarkdown(dir, files, inputs)
+  if (row.id === '@deepseek-ai/dsh-client-ui-sidebar-documentpreview') {
+    for (const name of lazy) {
+      const chunk = 'client.' + path.basename(name) + '.js'
+      files[chunk] = await factory(row, path.join(dir, name + '.tsx'), inputs, chunk)
     }
+  }
+  return files
+}
+
+export async function buildClients(add, inputs) {
+  for (const row of modules) {
+    const { 'client.js': code, ...chunks } = await buildClient(row, inputs)
+    const folder = await add(row.id, code, row)
+    if (row.id === 'dsh-better-sidebar')
+      await fs.copyFile(path.resolve(clients, path.dirname(row.entry), '../LICENSE'), path.join(folder, 'LICENSE.txt'))
+    for (const [name, content] of Object.entries(chunks))
+      await fs.writeFile(path.join(folder, name), content)
   }
 }
 
-async function buildDocking(docking, folder, inputs) {
-  await fs.copyFile(path.join(docking, '../LICENSE'), path.join(folder, 'LICENSE.txt'))
+async function buildDocking(docking, files, inputs) {
   for (const name of ['editor', 'mermaid', 'terminal']) {
     const result = await build({
       ...base, entryPoints: [path.join(docking, 'chunks', name + '.tsx')], format: 'cjs',
@@ -127,11 +147,11 @@ async function buildDocking(docking, folder, inputs) {
       footer: { js: 'return module.exports;}' },
     })
     Object.assign(inputs, result.metafile.inputs)
-    await fs.writeFile(path.join(folder, name + '.js'), result.outputFiles[0].contents)
+    files[name + '.js'] = result.outputFiles[0].text
   }
 }
 
-async function buildMarkdown(editor, folder, inputs) {
+async function buildMarkdown(editor, files, inputs) {
   const crepe = await build({
     ...base, entryPoints: [path.join(editor, 'crepe-chunk.tsx')], format: 'cjs',
     external: [...PLATFORM_MODULES], plugins: [assets(inputs)],
@@ -139,7 +159,7 @@ async function buildMarkdown(editor, folder, inputs) {
     footer: { js: 'return module.exports;}' }
   })
   Object.assign(inputs, crepe.metafile.inputs)
-  await fs.writeFile(path.join(folder, 'crepe.js'), crepe.outputFiles[0].contents)
+  files['crepe.js'] = crepe.outputFiles[0].text
 }
 
 export async function buildBridge(inputs) {

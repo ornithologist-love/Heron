@@ -17,13 +17,47 @@ public partial class SidebarTree : UserControl
     public SidebarTree()
     {
         InitializeComponent();
+        InitializeComponentState();
+        SetupDrag();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, RefreshRows, typeof(SidebarTree), typeof(SidebarSpinner));
+#endif
+    }
+
+    private void InitializeComponentState()
+    {
+        DragPreview.RenderTransform = _previewPosition;
         // Match the row before building it. Hidden toolbar buttons still subscribe to styles.
         AddTemplate("Heading", row => row.IsHeading);
         AddTemplate("Empty", row => row.IsEmpty);
         AddTemplate("LeaveArchive", row => row.LeaveArchived);
         AddTemplate("Overflow", row => row.IsOverflow);
-        SetupDrag();
     }
+
+#if DEBUG
+    private void RefreshRows()
+    {
+        // Snapshot realized slots before replacing icons. Keep row containers, focus and scroll position.
+        foreach (var visual in RowList.GetVisualDescendants().ToArray())
+        {
+            switch (visual)
+            {
+                case Button row when row.Classes.Contains("row") && !ToolTip.GetIsOpen(row):
+                    BindHover(row, EventArgs.Empty);
+                    break;
+                case ContentControl icon when icon.Classes.Contains("folder"):
+                    IconChanged(icon, EventArgs.Empty);
+                    break;
+                case ContentControl detail when detail.Classes.Contains("workspaceIcon"):
+                    WorkspaceIconChanged(detail, EventArgs.Empty);
+                    break;
+                case SidebarSpinner spinner:
+                    spinner.InvalidateVisual();
+                    break;
+            }
+        }
+    }
+#endif
 
     private void AddTemplate(string key, Func<ISidebarItem, bool> matches)
     {

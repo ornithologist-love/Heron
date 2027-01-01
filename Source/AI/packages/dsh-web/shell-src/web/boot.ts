@@ -13,6 +13,7 @@ import { bootClient } from './boot-client.ts'
 import { BootPage } from './boot-page.ts'
 import { mountClient } from './mount.ts'
 import { getStaticModules } from './seed.ts'
+import { bindSharedViews } from './shared-views.ts'
 import { installWindowDragRecall } from './window-drag/recall.ts'
 import './base.css'
 
@@ -70,9 +71,11 @@ export class AppWebEntry {
       const transport = (globalThis as {
         __DSH_TRANSPORT__?: Pick<ClientModuleCreateOptions, 'loadBundle' | 'resolveAsset'>
       }).__DSH_TRANSPORT__
+      const staticModules = getStaticModules()
+      const loadViews = document.documentElement.hasAttribute('data-heron-hmr') ? bindSharedViews(staticModules) : undefined
       this.modules = moduleLoader.create({
         boot: win.__DSH_BOOT__,
-        staticModules: getStaticModules(),
+        staticModules,
         ...transport?.loadBundle === undefined ? {} : { loadBundle: transport.loadBundle },
         ...transport?.resolveAsset === undefined ? {} : { resolveAsset: transport.resolveAsset },
         ...this.seams,
@@ -98,7 +101,7 @@ export class AppWebEntry {
       // know that trap. It installs before the first mount, so the surface the
       // renderer draws is the one the first frame measures.
       this.stopDragRecall = installWindowDragRecall({ document: this.container.ownerDocument })
-      await mountClient(ctx, this.container)
+      await mountClient(ctx, this.container, loadViews)
     } catch (reason) {
       console.error(reason)
       if (onFailure !== undefined) onFailure(reason)

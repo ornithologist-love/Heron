@@ -29,11 +29,6 @@ public sealed partial class ShellLayout : UserControl
     {
         _window = window;
         InitializeComponent();
-        SidebarPanel.Attach(window);
-        SidebarPanel.NavigationList.PropertyChanged += ItemsChanged;
-        LeftStatusList.PropertyChanged += ItemsChanged;
-        StatusList.PropertyChanged += ItemsChanged;
-        ThemeButton.Flyout = _themeMenu;
         _themeMenu.ModeSelected += (_, mode) => _window.State.SelectTheme(mode);
         window.PropertyChanged += (_, e) =>
         {
@@ -43,8 +38,73 @@ public sealed partial class ShellLayout : UserControl
                 e.Property == ShellWindow.UserProperty || e.Property == ShellWindow.FooterContentProperty ||
                 e.Property == ShellWindow.FooterTrailingContentProperty) UpdateChrome();
         };
+        InitializeComponentState();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, RefreshChrome,
+            typeof(ShellState), typeof(ShellWindow), typeof(ShellSidecar), typeof(ShellThemeMenuItem));
+#endif
+    }
+
+#if DEBUG
+    private Action? _detachMarkup;
+    private (int Capacity, TimeSpan Timeout)? _cachePolicy;
+    private (Control Content, double? Width)? _savedPanel;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property == ContentProperty && _detachMarkup != null)
+        {
+            _detachMarkup();
+            _detachMarkup = null;
+        }
+        base.OnPropertyChanged(change);
+    }
+#endif
+
+    private void InitializeComponentState()
+    {
+        SidebarPanel.Attach(_window, ItemsChanged);
+        LeftStatusList.PropertyChanged += ItemsChanged;
+        StatusList.PropertyChanged += ItemsChanged;
+        ThemeButton.Flyout = _themeMenu;
         AttachState();
         if (OperatingSystem.IsMacOS()) UseMacTitleBar();
+#if DEBUG
+        if (_cachePolicy is { } policy) ConfigureNativePageCache(policy.Capacity, policy.Timeout);
+        if (_savedPanel is { } saved)
+        {
+            _savedPanel = null;
+            SideHost.Child = saved.Content;
+            if (saved.Width is { } width) ShowPanel(width);
+        }
+        // Capture the current controls: generated name fields point at the next tree during reload.
+        var side = SideHost;
+        var workspace = WorkspaceColumns;
+        var sidebar = SidebarPanel;
+        var deck = NativePageHost;
+        var left = LeftStatusList;
+        var right = StatusList;
+        var button = ThemeButton;
+        _detachMarkup = () =>
+        {
+            // A hidden panel is still mounted. Move it without opening or resizing the window.
+            if (side.Child is { } content)
+            {
+                var column = workspace.ColumnDefinitions[2];
+                var width = column.ActualWidth > 0 ? column.ActualWidth : column.Width.Value;
+                _savedPanel = (content, side.IsVisible ? width : null);
+                workspace.SizeChanged -= OnWorkspaceResized;
+                side.Child = null;
+            }
+            sidebar.Detach();
+            left.PropertyChanged -= ItemsChanged;
+            right.PropertyChanged -= ItemsChanged;
+            button.Flyout = null;
+            deck.Clear();
+            if (_attached != null) _attached.PropertyChanged -= StateChanged;
+            _attached = null;
+        };
+#endif
     }
 
     internal Control UserChipAnchor => SidebarPanel.UserChipAnchor;
@@ -54,6 +114,9 @@ public sealed partial class ShellLayout : UserControl
     internal int ReleaseHiddenPages(object? protectedPage) => NativePageHost.ReleaseHiddenPages(protectedPage);
     internal void ConfigureNativePageCache(int capacity, TimeSpan timeout)
     {
+#if DEBUG
+        _cachePolicy = (capacity, timeout);
+#endif
         NativePageHost.CacheCapacity = capacity;
         NativePageHost.IdleTimeout = timeout;
     }
@@ -98,14 +161,31 @@ public sealed partial class ShellLayout : UserControl
         DetachState();
         _attached = state;
         _attached.PropertyChanged += StateChanged;
-        _themeMenu.SystemLabel = _attached.Text.ThemeSystem;
-        _themeMenu.LightLabel = _attached.Text.ThemeLight;
-        _themeMenu.DarkLabel = _attached.Text.ThemeDark;
-        _themeMenu.Mode = _attached.ThemeMode;
-        Avalonia.Automation.AutomationProperties.SetName(ThemeButton, _attached.Text.ThemeMenuName);
+        ApplyTheme(state);
         SidebarPanel.AttachState();
         UpdateChrome();
     }
+
+    private void ApplyTheme(ShellState state)
+    {
+        _themeMenu.SystemLabel = state.Text.ThemeSystem;
+        _themeMenu.LightLabel = state.Text.ThemeLight;
+        _themeMenu.DarkLabel = state.Text.ThemeDark;
+        _themeMenu.Mode = state.ThemeMode;
+        Avalonia.Automation.AutomationProperties.SetName(ThemeButton, state.Text.ThemeMenuName);
+    }
+
+#if DEBUG
+    private void RefreshChrome()
+    {
+        if (_attached is not { } state) return;
+        // Reevaluate the current state without rewiring handlers or reparenting host slots.
+        state.RefreshBindings();
+        ApplyTheme(state);
+        UpdateChrome();
+        if (IsPanelOpen) LimitPanelWidth(WorkspaceColumns.Bounds.Width);
+    }
+#endif
 
     internal void DetachState()
     {

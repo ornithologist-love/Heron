@@ -32,10 +32,11 @@ public sealed class WorkspaceFileTree : UserControl
         _list = new ListBox
         {
             Classes = { "workspaceFileTree" },
-            // VirtualizingStackPanel can measure a recycled container before it is rebound.
-            ItemTemplate = new FuncDataTemplate(value => value is WorkspaceFileRow,
-                (value, _) => value is WorkspaceFileRow row ? CreateRow(row) : null),
+            ItemTemplate = RowTemplate(),
         };
+#if DEBUG
+        ViewHotReload.Observe(this, () => _list.ItemTemplate = RowTemplate());
+#endif
         AutomationProperties.SetName(_list, ControlText.Get("files.tree"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         Content = new DockPanel { Children = { _status, _list } };
@@ -112,6 +113,10 @@ public sealed class WorkspaceFileTree : UserControl
         if (!_expanded.Remove(row.Entry.FullPath)) _expanded.Add(row.Entry.FullPath);
         return RefreshAsync();
     }
+
+    // VirtualizingStackPanel can measure a recycled container before it is rebound.
+    private FuncDataTemplate RowTemplate() => new(value => value is WorkspaceFileRow,
+        (value, _) => value is WorkspaceFileRow row ? CreateRow(row) : null);
 
     private Control CreateRow(WorkspaceFileRow row)
     {

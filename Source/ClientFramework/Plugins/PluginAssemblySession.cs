@@ -29,11 +29,20 @@ public sealed class PluginAssemblySession : IDisposable
     /// <summary>Diagnostic observation only. A live reference after Dispose means collection has not completed.</summary>
     public WeakReference UnloadReference { get; }
 
+#if DEBUG
+    // The original .deps.json and package root still own dependency and asset resolution.
+    public string? DevelopmentModuleFile { get; init; }
+#endif
+
     public T Create<T>(string moduleName) where T : class
     {
         var context = _context ?? throw new ObjectDisposedException(nameof(PluginAssemblySession));
         var module = _package.Manifest.Modules.Single(m => m.Name == moduleName);
-        var assembly = context.LoadFromAssemblyPath(_package.ResolveFile(module.Assembly));
+        var file = module.Assembly;
+#if DEBUG
+        if (DevelopmentModuleFile != null && _package.Manifest.Modules.Length == 1) file = DevelopmentModuleFile;
+#endif
+        var assembly = context.LoadFromAssemblyPath(_package.ResolveFile(file));
         var type = assembly.GetType(module.EntryType, throwOnError: true)!;
         if (!typeof(T).IsAssignableFrom(type))
             throw new InvalidCastException($"{module.EntryType} does not implement the shared contract {typeof(T).FullName}.");

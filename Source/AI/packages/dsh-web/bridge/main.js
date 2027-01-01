@@ -240,15 +240,27 @@ export async function apply(ctx) {
   }, 'Host model discovery')
   if (!remoteHost && host.info.hmr) ctx.inject(['modules'], scope => {
     const controller = new AbortController()
-    const seen = new Map()
+    const entries = scope.modules.entries
+    // Mark the revision before applying it. Replacing the bridge starts another poll.
+    const seen = entries.developmentRevisions
     let timer
     async function poll() {
       try {
         for (const { id, rev } of await api('dev/hmr', undefined, 'GET', controller.signal)) {
+          if (controller.signal.aborted) return
           if (seen.get(id) === rev) continue
-          await scope.modules.entries.reload(id, rev)
           seen.set(id, rev)
-          console.info('[HMR] updated', id, rev)
+          try {
+            if (id === '@heron-ai/shell-views') {
+              if (!await scope.serial('web/reload-views', rev)) {
+                seen.delete(id)
+                continue
+              }
+            } else await entries.reload(id, rev)
+            console.info('[HMR] updated', id, rev)
+          } catch (error) {
+            console.warn('[HMR]', id, error)
+          }
         }
       } catch (error) {
         if (!controller.signal.aborted) console.warn('[HMR]', error)

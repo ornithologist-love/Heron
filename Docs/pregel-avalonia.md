@@ -17,6 +17,8 @@ covers: [Source/Pregel/Avalonia/**, Source/Client.Host/HostModel.cs, Tests/Heron
 
 宿主用 `NativePageActivity` 传递页面激活状态。`SetPageActive(false)` 暂停刷新、取消脚本检查和表单选项加载，忽略迟到结果。正在执行的任务和定时触发器继续运行。`SetPageActive(true)` 重新读取脚本目录、任务进度与运行记录。销毁视图模型只释放页面资源，后台服务由宿主关闭。
 
+Debug [桌面监听](client-framework.md#desktop-hot-reload)中，自动化 UI 程序集或共享控件的 C# 更新只替换内层页面。外层保留宿主的页面活动绑定和视图模型，旧页面解除事件订阅。参数设置区域恢复滚动位置，已打开的模态对话框关闭后再刷新。
+
 ## 阶段与节点图
 
 编排、运行记录的执行流程及其子图共享当前页面的视图选择，默认按阶段显示。切到节点图时，[图画布](client-controls.md#图画布)直接使用原步骤视图模型，保留勾选、日志、审核和子图导航的对象身份。普通进度和状态更新只刷新卡片，保留选择和视口。依赖、阶段成员等结构变化才重新排布。

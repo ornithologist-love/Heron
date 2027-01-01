@@ -37,8 +37,15 @@ public partial class WorkspaceIconDialog : UserControl
     {
         var view = new WorkspaceIconDialog(title, form, render, presetIcon);
         view._modal.Title = heading;
-        view.IconHeading.Text = title;
-        view.Workspace.IsVisible = false;
+        BindPicker();
+#if DEBUG
+        view._restoreMode = BindPicker;
+#endif
+        void BindPicker()
+        {
+            view.IconHeading.Text = title;
+            view.Workspace.IsVisible = false;
+        }
         JsonElement? result = null;
         view._accept = () => result = JsonSerializer.SerializeToElement(new
         {
@@ -52,38 +59,48 @@ public partial class WorkspaceIconDialog : UserControl
         Func<string, Task> rename, Func<Task> delete, Func<string?, Task<JsonElement>> folders)
     {
         var view = new WorkspaceIconDialog(name, form, save);
-        view.WorkspaceSettings.IsVisible = true;
-        view.WorkspaceName.Text = name;
-        view.RenameButton.IsVisible = form.TryGetProperty("renamable", out var canRename) && canRename.GetBoolean();
-        view.WorkspaceName.IsReadOnly = !view.RenameButton.IsVisible;
-        view.DangerZone.IsVisible = form.TryGetProperty("removable", out var canRemove) && canRemove.GetBoolean();
-        view.DangerMessage.Text = RemovalNotice(form);
-        view.RenameButton.Click += async (_, _) => await Run(async () =>
-        {
-            var title = view.WorkspaceName.Text?.Trim();
-            if (string.IsNullOrEmpty(title)) throw new InvalidOperationException("请输入工作区名称");
-            if (title == view.Workspace.Text) return;
-            await rename(title);
-            view.Workspace.Text = view.WorkspaceName.Text = title;
-        });
-        view.AddFolder.Click += async (_, _) => await Folders(null);
-        view.DeleteButton.Click += (_, _) =>
-        {
-            view.DeleteButton.IsVisible = false;
-            view.DeleteConfirm.IsVisible = true;
-        };
-        view.CancelDelete.Click += (_, _) =>
-        {
-            view.DeleteConfirm.IsVisible = false;
-            view.DeleteButton.IsVisible = true;
-        };
-        view.ConfirmDelete.Click += async (_, _) => await Run(async () =>
-        {
-            await delete();
-            view._modal.Close();
-        });
-        RenderFolders(form);
+        var directories = form;
+        BindSettings();
+#if DEBUG
+        view._restoreMode = BindSettings;
+#endif
         return view;
+
+        void BindSettings()
+        {
+            view.WorkspaceSettings.IsVisible = true;
+            view.WorkspaceName.Text = view.Workspace.Text;
+            view.RenameButton.IsVisible = form.TryGetProperty("renamable", out var canRename) && canRename.GetBoolean();
+            view.WorkspaceName.IsReadOnly = !view.RenameButton.IsVisible;
+            view.DangerZone.IsVisible = form.TryGetProperty("removable", out var canRemove) && canRemove.GetBoolean();
+            view.DangerMessage.Text = RemovalNotice(form);
+            view.RenameButton.Click += async (_, _) => await Run(async () =>
+            {
+                var title = view.WorkspaceName.Text?.Trim();
+                if (string.IsNullOrEmpty(title)) throw new InvalidOperationException("请输入工作区名称");
+                if (title == view.Workspace.Text) return;
+                await rename(title);
+                view.Workspace.Text = view.WorkspaceName.Text = title;
+            });
+            view.AddFolder.Click += async (_, _) => await Folders(null);
+            view.DeleteButton.Click += (_, _) =>
+            {
+                view.DeleteButton.IsVisible = false;
+                view.DeleteConfirm.IsVisible = true;
+            };
+            view.CancelDelete.Click += (_, _) =>
+            {
+                view.DeleteConfirm.IsVisible = false;
+                view.DeleteButton.IsVisible = true;
+            };
+            view.ConfirmDelete.Click += async (_, _) => await Run(async () =>
+            {
+                await delete();
+                view._modal.Close();
+            });
+            RenderFolders(directories);
+        }
+
 
         async Task Run(Func<Task> action)
         {
@@ -97,7 +114,7 @@ public partial class WorkspaceIconDialog : UserControl
         Task Folders(string? remove) => Run(async () =>
         {
             var result = await folders(remove);
-            RenderFolders(result);
+            RenderFolders(directories = result);
         });
 
         void RenderFolders(JsonElement data)
@@ -132,6 +149,41 @@ public partial class WorkspaceIconDialog : UserControl
         _presetIcon = presetIcon;
         _save = save;
         Workspace.Text = title;
+        _color = string.Empty;
+        BuildPicker(title, form, presetIcon);
+#if DEBUG
+        _restorePicker = () => BuildPicker(title, form, presetIcon);
+        RememberFields();
+#endif
+    }
+
+#if DEBUG
+    private readonly Action _restorePicker;
+    private Action? _restoreMode;
+    private (TextBlock Title, TextBox Name, TextBox Label) _fields;
+    private string? _tab;
+
+    private void RememberFields() => _fields = (Workspace, WorkspaceName, LabelInput);
+
+    private void InitializeComponentState()
+    {
+        // Restore the latest draft without replaying any save, rename or delete operation.
+        var (title, name, label) = _fields;
+        var (icon, color, tab) = (_currentIcon, _color, _tab);
+        Workspace.Text = title.Text;
+        _restorePicker();
+        _restoreMode?.Invoke();
+        WorkspaceName.Text = name.Text;
+        LabelInput.Text = label.Text;
+        _color = color;
+        RenderPreview(icon);
+        if (tab != null) ShowTab(tab);
+        RememberFields();
+    }
+#endif
+
+    private void BuildPicker(string title, JsonElement form, Func<string, Icon>? presetIcon)
+    {
         var icon = form.TryGetProperty("icon", out var stored) ? stored : default;
         string? Field(string name) => icon.ValueKind == JsonValueKind.Object && icon.TryGetProperty(name, out var value)
             ? value.GetString() : null;
@@ -212,6 +264,9 @@ public partial class WorkspaceIconDialog : UserControl
 
     private void ShowTab(string tab)
     {
+#if DEBUG
+        _tab = tab;
+#endif
         foreach (var button in Tabs.Children.OfType<Button>()) button.Classes.Set("current", Equals(button.Tag, tab));
         DropArea.IsVisible = tab == "image";
         Presets.IsVisible = tab == "preset";
@@ -222,6 +277,11 @@ public partial class WorkspaceIconDialog : UserControl
     private void RenderIcon(JsonElement result)
     {
         result.TryGetProperty("icon", out var icon);
+        RenderPreview(icon);
+    }
+
+    private void RenderPreview(JsonElement icon)
+    {
         var hasIcon = icon.ValueKind == JsonValueKind.Object;
         var key = hasIcon && icon.TryGetProperty("key", out var preset) ? preset.GetString() : null;
         if (_presetIcon != null) Folder.Icon = _presetIcon(key ?? "");

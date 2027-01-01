@@ -1,7 +1,4 @@
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Heron.ClientFramework.Abstractions;
 
@@ -45,7 +42,8 @@ public sealed class ShellDiagnosticsWindow : Window
         ExtendClientAreaTitleBarHeightHint = 40;
         WindowDecorationsTheme = ShellWindow.CreateDecorationsTheme();
 
-        Content = BuildLayout(source.Title, _panel.View, titleIcon ?? ShellBranding.TitleIcon);
+        Content = ShellWindow.CreateSecondaryLayout(this, source.Title,
+            new ContentControl { Content = _panel.View }, titleIcon ?? ShellBranding.TitleIcon);
         Opened += (_, _) => Serilog.Log.ForContext("SourceContext", "Window").Information("Diagnostics window opened title={Title}", source.Title);
     }
 
@@ -93,57 +91,5 @@ public sealed class ShellDiagnosticsWindow : Window
         {
             Serilog.Log.ForContext("SourceContext", "Window").Warning(error, "Diagnostics panel release failed");
         }
-    }
-
-    private Control BuildLayout(string title, Control panelView, IImage? titleIcon)
-    {
-        var root = new Grid { RowDefinitions = RowDefinitions.Parse("40,*") };
-        root.Bind(Layoutable.MarginProperty, this.GetObservable(OffScreenMarginProperty));
-
-        var header = new Border { BorderThickness = new Thickness(0, 0, 0, 1) };
-        header.Bind(Border.BackgroundProperty, new DynamicResourceExtension("NavBgBrush"));
-        header.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("BrandDividerBrush"));
-        Win32Properties.SetNonClientHitTestResult(header, Win32Properties.Win32HitTestValue.Caption);
-
-        var headerRow = new Grid
-        {
-            ColumnDefinitions = ColumnDefinitions.Parse("Auto,*"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 150, 0),
-        };
-        if (titleIcon != null)
-        {
-            var icon = new Image
-            {
-                Source = titleIcon,
-                Width = 20,
-                Height = 20,
-                Stretch = Stretch.Uniform,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-            };
-            Grid.SetColumn(icon, 0);
-            headerRow.Children.Add(icon);
-        }
-
-        var titleText = new TextBlock
-        {
-            Text = title,
-            Classes = { "textBody" },
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-        };
-        Grid.SetColumn(titleText, 1);
-        headerRow.Children.Add(titleText);
-
-        header.Child = headerRow;
-        Grid.SetRow(header, 0);
-        root.Children.Add(header);
-
-        var host = new ContentControl { Content = panelView };
-        Grid.SetRow(host, 1);
-        root.Children.Add(host);
-        return root;
     }
 }

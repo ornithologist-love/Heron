@@ -57,7 +57,15 @@ internal sealed partial class AIGitView
         AutomationProperties.SetName(_list, Tr("git.commits"));
         AutomationProperties.SetName(_branches, Tr("git.branchFilter"));
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
-        _list.ItemTemplate = new FuncDataTemplate(x => x is Row, (x, _) => x is Row row ? Render(row) : null);
+        _list.ItemTemplate = HistoryTemplate();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (_disposed) return;
+            _list.ItemTemplate = HistoryTemplate();
+            ApplyHistoryLayout();
+        }, typeof(DockChrome));
+#endif
         _list.SelectionChanged += async (_, _) => await LoadDetailsAsync();
         _search.TextChanged += (_, _) => RenderRows();
         _branches.SelectionChanged += async (_, _) => { if (!_updatingBranches) await LoadAsync(); };
@@ -67,6 +75,8 @@ internal sealed partial class AIGitView
 
     private void ApplyHistoryLayout() =>
         _history.ShowDetails(_list.SelectedItem != null, stacked: _history.Bounds.Width < GitHistoryPanel.WideWidth);
+
+    private FuncDataTemplate HistoryTemplate() => new(x => x is Row, (x, _) => x is Row row ? Render(row) : null);
 
     private Control Render(Row row)
     {

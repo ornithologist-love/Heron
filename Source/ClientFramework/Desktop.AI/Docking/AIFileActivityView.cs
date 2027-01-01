@@ -78,7 +78,15 @@ internal sealed class AIFileActivityView : DockPanel, IDisposable
         _divider.IsVisible = false;
         AutomationProperties.SetName(_list, "本轮文件操作");
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
-        _list.ItemTemplate = new FuncDataTemplate(x => x is Row, (x, _) => x is Row row ? RenderRow(row) : null);
+        _list.ItemTemplate = RowTemplate();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (_disposed) return;
+            _list.ItemTemplate = RowTemplate();
+            RenderRows();
+        }, typeof(DockChrome));
+#endif
         _list.SelectionChanged += (_, _) => { if (!_updatingList) Select(_list.SelectedItem as Row); };
         IsVisible = false;
         _timer.Tick += async (_, _) => { if (IsEffectivelyVisible) await LoadAsync(); else StopPolling(); };
@@ -248,6 +256,8 @@ internal sealed class AIFileActivityView : DockPanel, IDisposable
         if (start < 0 || end < start + 9) return value;
         return Regex.Replace(value[(start + 9)..end], @"(?m)^[ \t]*\d+: ", "").Trim('\r', '\n');
     }
+
+    private static FuncDataTemplate RowTemplate() => new(x => x is Row, (x, _) => x is Row row ? RenderRow(row) : null);
 
     private static Control RenderRow(Row row)
     {

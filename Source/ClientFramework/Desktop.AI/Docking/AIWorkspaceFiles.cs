@@ -24,6 +24,10 @@ internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
     private Scope? _scope;
     private CancellationTokenSource? _loading;
     private bool _disposed;
+#if DEBUG
+    private int _activeCommands;
+    internal bool CanReloadForDevelopment => _activeCommands == 0;
+#endif
 
     public AIWorkspaceFiles(AIRuntime runtime, AIView conversation, string? sessionID,
         Func<AIDockOpenRequest, Task> open, Func<Task> showConversation)
@@ -35,6 +39,17 @@ internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
         _sessionID = conversation.DockSessionID ?? sessionID;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("BgSurfaceBrush"));
         _tree = new WorkspaceFileTree { ListChildren = ChildrenAsync, OpenFile = OpenFileAsync, MenuItems = MenuFor };
+        Children.Add(CreateToolbar());
+        Children.Add(_tree);
+        conversation.DockSessionChanged += OnSessionChanged;
+        AttachedToVisualTree += (_, _) => { if (_scope == null) _ = RefreshScopeAsync(); };
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () => Children[0] = CreateToolbar(), typeof(DockChrome));
+#endif
+    }
+
+    private Control CreateToolbar()
+    {
         var refresh = WorkspaceHeaderTab.Tool(Icon.ArrowClockwise, "刷新");
         var collapse = WorkspaceHeaderTab.Tool(Icon.ArrowCollapseAll, "折叠全部");
         refresh.Click += async (_, _) => await RefreshScopeAsync();
@@ -51,10 +66,7 @@ internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
         SetDock(tools, Dock.Right);
         var toolbar = DockChrome.Toolbar(row, new Thickness(10, 4, 6, 4));
         SetDock(toolbar, Dock.Top);
-        Children.Add(toolbar);
-        Children.Add(_tree);
-        conversation.DockSessionChanged += OnSessionChanged;
-        AttachedToVisualTree += (_, _) => { if (_scope == null) _ = RefreshScopeAsync(); };
+        return toolbar;
     }
 
     private void OnSessionChanged(string? id)
@@ -146,9 +158,15 @@ internal sealed class AIWorkspaceFiles : DockPanel, IDisposable
         var item = new MenuItem { Header = title };
         item.Click += async (_, _) =>
         {
+#if DEBUG
+            _activeCommands++;
+#endif
             try { await action(); }
             catch (Exception error) when (error is IOException or InvalidOperationException or HttpRequestException or UnauthorizedAccessException)
             { _tree.SetStatus(error.Message); }
+#if DEBUG
+            finally { _activeCommands--; }
+#endif
         };
         return item;
     }

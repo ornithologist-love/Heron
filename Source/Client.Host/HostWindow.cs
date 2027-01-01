@@ -35,6 +35,9 @@ internal sealed class HostWindow : ShellWindow
         _exitItem = new MenuCardItem { Icon = FluentIcons.Common.Icon.ArrowExit, Text = "退出" };
         _exitItem.Click += (_, _) => Close();
         model.DiagnosticsChanged += RefreshUserMenu;
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, RefreshUserMenu, typeof(HostModel));
+#endif
         RefreshUserMenu();
     }
 

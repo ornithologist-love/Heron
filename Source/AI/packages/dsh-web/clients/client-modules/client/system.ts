@@ -129,7 +129,21 @@ export class ClientModuleSystem implements ClientModuleLoader {
       update: (manifest, managed) => { this.updateManifest(manifest, managed) },
       invalidateForReplacement: (id, rev) => {
         if (this.bootstrapIds.has(id)) throw new Error(`client-modules: replacing bootstrap module ${id} requires a page reload`)
+        // The server may already have advanced past both revisions. Retain the running factory
+        // and its chunks until activation commits, so recovery does not need a network request.
+        const owned = ([key]: [string, unknown]) => key === id || key.startsWith(id + '/client.')
+        const factories = [...this.factories].filter(owned)
+        const records = [...this.loadCache].filter(owned)
         this.invalidate(id, rev)
+        return detached => {
+          this.invalidate(id)
+          this.reloadTargets.delete(id)
+          for (const [key, factory] of factories) this.factories.set(key, factory)
+          // A failed prefetch never stopped the old instance. After teardown, run its factory
+          // again to re-create the styles and effects removed by the replacement.
+          if (detached) removeOwnedStyles(id)
+          else for (const [key, record] of records) this.loadCache.set(key, record)
+        }
       },
       prune: (roots) => { this.prune(roots) },
     })

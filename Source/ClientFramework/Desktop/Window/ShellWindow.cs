@@ -102,15 +102,30 @@ public partial class ShellWindow : Window
         WindowDecorations = WindowDecorations.Full;
         ExtendClientAreaTitleBarHeightHint = 40;
         WindowDecorationsTheme = CreateDecorationsTheme();
-        Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Heron.ClientFramework.Infrastructure/"))
-        {
-            Source = new Uri("avares://Heron.ClientFramework.Infrastructure/Themes/ShellStyles.axaml"),
-        });
         _layout = new ShellLayout(this);
         Content = _layout;
+#if DEBUG
+        // Respect a host-provided replacement or binding. The existing page deck stays mounted.
+        var theme = WindowDecorationsTheme;
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (ReferenceEquals(WindowDecorationsTheme, theme))
+                SetCurrentValue(WindowDecorationsThemeProperty, theme = CreateDecorationsTheme());
+        }, typeof(ShellWindow));
+#endif
     }
 
     protected override Type StyleKeyOverride => typeof(Window);
+
+#if DEBUG
+    /// <summary>Reattach the constructor-owned layout when a host AXAML reload clears its presenter.</summary>
+    protected void RestoreShellLayout()
+    {
+        if (!ReferenceEquals(Content, _layout) || _layout.Parent != null) return;
+        SetCurrentValue(ContentProperty, null);
+        SetCurrentValue(ContentProperty, _layout);
+    }
+#endif
 
     /// <summary>
     ///     Sidebar and theme state; replace it to supply host text and pin persistence. A supplied state belongs to

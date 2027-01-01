@@ -89,5 +89,9 @@ public sealed partial class ShellState : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ThemeIcon));
     }
 
+#if DEBUG
+    internal void RefreshBindings() => OnPropertyChanged(string.Empty);
+#endif
+
     public void Dispose() => ThemeService.ThemeChanged -= OnThemeChanged;
 }

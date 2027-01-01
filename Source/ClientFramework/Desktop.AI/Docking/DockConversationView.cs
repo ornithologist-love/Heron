@@ -27,6 +27,9 @@ internal sealed class DockConversationView : Grid, IDisposable
         Page.DockSessionChanged += OnSessionChanged;
         Children.Add(Page);
         DetachedFromVisualTree += (_, _) => ResetSelection();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, UpdateSurface);
+#endif
         AttachedToVisualTree += (_, _) =>
         {
             // AIView navigates on first attach only. Reparenting can destroy its native adapter.

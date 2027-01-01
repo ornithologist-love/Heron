@@ -20,6 +20,9 @@ public sealed class GalleryModule : IClientPluginModule
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
+#if DEBUG
+        GalleryView.ClosePreviews();
+#endif
         _page?.Dispose();
         _page = null;
         return Task.CompletedTask;

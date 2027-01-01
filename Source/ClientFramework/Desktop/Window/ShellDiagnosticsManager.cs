@@ -18,6 +18,26 @@ public sealed class ShellDiagnosticsManager
 
     public IReadOnlyCollection<string> OpenKeys => _windows.Keys;
 
+#if DEBUG
+    public Action? CaptureForDevelopment(string key, Func<IClientDiagnosticsWindow?> source, Window owner)
+    {
+        if (!_windows.TryGetValue(key, out var previous)) return null;
+        var visible = previous.IsVisible;
+        return () =>
+        {
+            if (!_windows.TryGetValue(key, out var current) || current != previous) return;
+            var next = source();
+            if (ReferenceEquals(next, previous.Source)) return;
+            // Hidden windows also hold the old service, panel and assembly. Drop them lazily
+            // on replacement, and only reopen panels the user was actually looking at.
+            _windows.Remove(key);
+            previous.CloseForExit();
+            _ = ReleaseAsync(previous);
+            if (visible && next != null) OpenOrShow(key, next, owner);
+        };
+    }
+#endif
+
     public ShellDiagnosticsWindow OpenOrShow(
         string key,
         IClientDiagnosticsWindow source,

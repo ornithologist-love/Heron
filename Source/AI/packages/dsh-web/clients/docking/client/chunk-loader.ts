@@ -43,10 +43,8 @@
  * HMR: each plugin activation calls {@link revalidateChunksOnReactivate},
  * which HEADs every loaded chunk against the bundle route and keeps the
  * in-memory cache for the ones whose ETag is unchanged (a hot-reloaded core
- * bundle therefore does not re-execute multi-MB chunk scripts). Chunk-only
- * source edits still need a manual page refresh (the HMR poll watches only
- * client.js); an edit that does land while a core HMR happens is caught by
- * the ETag comparison on the next activation.
+ * bundle therefore does not re-execute multi-MB chunk scripts). The managed
+ * HMR revision also covers chunk-only edits.
  */
 import { hostRouteUrl } from './host-route-url.ts'
 
@@ -303,8 +301,6 @@ export function resetChunks(): void {
  * Fail-open: an unreachable, ETag-less, or timed-out chunk is dropped
  * (re-fetch on next open). Test-registry entries are always cleared
  * (per-test fixtures).
- * A page refresh remains the authoritative reset (the HMR poll watches only
- * client.js; chunk-only edits surface here on the next core re-activation).
  *
  * The returned promise is also a BARRIER for {@link loadChunk}: while a
  * revalidation is pending, every chunk load awaits it before serving cache,

@@ -66,17 +66,7 @@ internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _markdownModes, _modeSeparator, _previous, _next, _mode, _find, _save, _reload },
         };
-        var icon = DockChrome.Glyph(DockChrome.FileIcon(path), 16);
-        var label = GitHistoryLayout.Label(Path.GetFileName(path), "FgPrimaryBrush", 12.5, true);
-        var heading = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { icon, label },
-        };
-        ToolTip.SetTip(heading, path);
-        var barRow = new DockPanel { Children = { tools, heading } };
+        var barRow = new DockPanel { Children = { tools, CreateHeading() } };
         SetDock(tools, Dock.Right);
         var bar = DockChrome.Toolbar(barRow, new Thickness(10, 4, 6, 4));
         SetDock(bar, Dock.Top);
@@ -88,6 +78,14 @@ internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
         Children.Add(_statusBar);
         Children.Add(_body);
         UpdateButtons();
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, () =>
+        {
+            if (_disposed) return;
+            barRow.Children[1] = CreateHeading();
+            UpdateButtons();
+        }, typeof(DockChrome));
+#endif
         AttachedToVisualTree += (_, _) => { if (!_loaded && !_busy && !_disposed) _ = LoadAsync(); };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
@@ -96,6 +94,25 @@ internal sealed class AIWorkspaceDocument : DockPanel, IDisposable
             await SaveAsync();
         }, RoutingStrategies.Tunnel);
     }
+
+    private Control CreateHeading()
+    {
+        var icon = DockChrome.Glyph(DockChrome.FileIcon(_path), 16);
+        var label = GitHistoryLayout.Label(Path.GetFileName(_path), "FgPrimaryBrush", 12.5, true);
+        var heading = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { icon, label },
+        };
+        ToolTip.SetTip(heading, _path);
+        return heading;
+    }
+
+#if DEBUG
+    internal bool CanReloadForDevelopment => !_busy && !_confirming && _markdown?.HasPendingEdit != true && !Dirty;
+#endif
 
     private void SetMarkdownMode(bool source)
     {

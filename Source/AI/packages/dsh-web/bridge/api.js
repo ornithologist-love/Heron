@@ -9,9 +9,11 @@ if (remoteHost !== null && (!localPath(embedded.apiBase) || !embedded.apiBase.en
 const base = mounted ? './api/' : remoteHost !== null ? embedded.apiBase : '/api/'
 const key = !mounted && (url.searchParams.get('auth') || sessionStorage.getItem('heron-key'))
 if (key) sessionStorage.setItem('heron-key', key)
-url.searchParams.delete('auth')
+if (url.searchParams.has('auth')) {
+  url.searchParams.delete('auth')
+  history.replaceState(null, '', url)
+}
 document.documentElement.toggleAttribute('data-mobile', url.searchParams.has('mobile') || (mounted && matchMedia('(max-width: 760px)').matches))
-history.replaceState(null, '', url)
 const headers = { 'Content-Type': 'application/json' }
 if (mounted || remoteHost) headers['X-Heron-Tab'] = crypto.randomUUID()
 if (key) headers.Authorization = 'Bearer ' + key

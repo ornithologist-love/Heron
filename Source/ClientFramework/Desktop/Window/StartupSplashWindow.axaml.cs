@@ -18,6 +18,18 @@ public sealed partial class StartupSplashWindow : Window, IStartupProgress
     private readonly DispatcherTimer _elapsedTimer;
     private readonly List<StartupTimingEntry> _timings = [];
     private double _currentProgress;
+#if DEBUG
+    private Action? _applyBrand;
+    private string? _lastStatus;
+
+    private void InitializeComponentState()
+    {
+        Icon = ShellBranding.WindowIcon;
+        BrandIconImage.Source = ShellBranding.TitleIcon;
+        _applyBrand?.Invoke();
+        if (_lastStatus != null) Report(_lastStatus, _currentProgress);
+    }
+#endif
 
     public StartupSplashWindow()
     {
@@ -42,6 +54,15 @@ public sealed partial class StartupSplashWindow : Window, IStartupProgress
         string? editionBadge = null,
         IImage? brandIcon = null)
         : this()
+    {
+#if DEBUG
+        _applyBrand = Apply;
+#endif
+        Apply();
+        void Apply() => ApplyBrand(productTitle, subtitle, version, editionBadge, brandIcon);
+    }
+
+    private void ApplyBrand(string productTitle, string? subtitle, string? version, string? editionBadge, IImage? brandIcon)
     {
         Title = productTitle;
         ProductTitleText.Text = productTitle;
@@ -69,6 +90,9 @@ public sealed partial class StartupSplashWindow : Window, IStartupProgress
         {
             _currentProgress = Math.Max(_currentProgress, clamped);
             StatusText.Text = string.IsNullOrWhiteSpace(detail) ? status : $"{status} ({detail})";
+#if DEBUG
+            _lastStatus = StatusText.Text;
+#endif
             StartupProgressBar.Value = _currentProgress * 100d;
             PercentText.Text = $"{(int)Math.Round(_currentProgress * 100d)}%";
             if (_currentProgress >= 1d) _elapsedTimer.Stop();

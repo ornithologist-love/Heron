@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { bootInjections, orderByModuleGraph } from '../packages/dsh-web/graph.mjs'
 import { buildWebShell, writeNotices } from './build-web-shell.mjs'
-import { buildBridge, buildClients } from './build-web-clients.mjs'
+import { buildBridge, buildClients, readProductClient } from './build-web-clients.mjs'
 import { createHash } from 'node:crypto'
 
 const bridge = 'heron-maf-bridge'
@@ -13,7 +13,6 @@ const gateway = '@deepseek-ai/dsh-api-gateway'
 const replaced = new Set([gateway, '@deepseek-ai/dsh-client-connection', '@deepseek-ai/dsh-client-file-upload'])
 const read = async file => JSON.parse(await fs.readFile(file, 'utf8'))
 const revision = text => createHash('sha256').update(text).digest('hex').slice(0, 16)
-const browserScript = async file => (await fs.readFile(file, 'utf8')).replace(/(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n')
 
 // The upstream module system uses the single-resource combo spelling when
 // computing a lazy chunk URL. Map that spelling to the static entry on retry.
@@ -65,9 +64,7 @@ export async function packDshWeb(www, webClients, profile, icons) {
     const client = manifest.dsh?.client
     if (client?.platform !== 'web' || manifest.exports?.['./client'] !== './client.js')
       throw Error('Expected a DSH Web client: ' + dir)
-    const body = await browserScript(path.join(dir, 'client.js'))
-    if (!body.includes("id: '" + manifest.name + "'") && !body.includes('id: "' + manifest.name + '"'))
-      throw Error('Client factory ID does not match ' + manifest.name)
+    const body = await readProductClient(path.join(dir, 'client.js'), manifest.name)
     const folder = await add(manifest.name, body, client)
     if (client.head) {
       if (client.head !== './head.js' || !include('head.js') || !(await fs.lstat(path.join(dir, 'head.js'))).isFile())

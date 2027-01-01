@@ -8,6 +8,19 @@ public sealed partial class ClientPluginRegistry
 {
     private sealed record Entry(string Owner, ClientAgentTool Tool, Guid ID, CancellationTokenSource Lifetime);
     private readonly Dictionary<string, Entry> _tools = new(StringComparer.OrdinalIgnoreCase);
+#if DEBUG
+    private readonly Dictionary<string, int> _invocations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _replacing = new(StringComparer.OrdinalIgnoreCase);
+
+    internal IDisposable? TryReserveToolReload(string owner)
+    {
+        lock (_tools)
+        {
+            if (_invocations.ContainsKey(owner) || !_replacing.Add(owner)) return null;
+            return new Registration(() => { lock (_tools) _replacing.Remove(owner); });
+        }
+    }
+#endif
 
     public IDisposable RegisterTool(string owner, ClientAgentTool tool)
     {
@@ -53,8 +66,19 @@ public sealed partial class ClientPluginRegistry
                 !_tools.TryGetValue(request.GetProperty("name").GetString()!, out entry!) ||
                 (remote && !entry.Tool.AllowRemote) || !IsOwnerVisible(entry.Owner) || entry.ID != request.GetProperty("id").GetGuid())
                 throw new UnauthorizedAccessException();
+#if DEBUG
+            if (_replacing.Contains(entry.Owner)) throw new InvalidOperationException("Plugin reloading.");
+            _invocations[entry.Owner] = _invocations.GetValueOrDefault(entry.Owner) + 1;
+#endif
             linked = CancellationTokenSource.CreateLinkedTokenSource(token, entry.Lifetime.Token);
         }
+#if DEBUG
+        using var invocation = new Registration(() =>
+        {
+            lock (_tools)
+                if (--_invocations[entry.Owner] == 0) _invocations.Remove(entry.Owner);
+        });
+#endif
         using (linked)
         {
             var result = await entry.Tool.InvokeAsync(workspace, request.GetProperty("arguments"), linked.Token);

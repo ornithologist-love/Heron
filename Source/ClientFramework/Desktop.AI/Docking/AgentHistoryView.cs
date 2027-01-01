@@ -36,6 +36,9 @@ internal sealed class AgentHistoryView : DockPanel, IDisposable
     private string? _source;
     private bool _choosing, _importing;
     private bool Busy => _load != null || _importing;
+#if DEBUG
+    internal bool CanReloadForDevelopment => !_importing && (!_choosing || _marked.Count == 0);
+#endif
 
     public AgentHistoryView(AIRuntime runtime, AIView conversation)
     {
@@ -69,6 +72,9 @@ internal sealed class AgentHistoryView : DockPanel, IDisposable
             if (!Busy && !_choosing) await RefreshAsync(false);
         };
         runtime.WorkspacesChanged += Changed;
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.Observe(this, RenderRows, typeof(DockChrome));
+#endif
     }
 
     private void Changed() => Dispatcher.UIThread.Post(async () =>

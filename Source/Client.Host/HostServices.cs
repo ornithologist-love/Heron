@@ -1,10 +1,9 @@
 using Heron.ClientFramework.Abstractions;
-using Heron.ClientFramework.Infrastructure;
 
 namespace Heron.ClientHost;
 
 /// <summary>Host endpoints for plugins. The launcher has no server, sign-in or product edition.</summary>
-internal sealed class HostEnvironment : IClientEnvironment, IClientPageNavigation, IClientAppPresence
+internal sealed class HostEnvironment : IClientEnvironment, IClientPageNavigation
 {
     public string ServerUrl => "";
     public string Username => Environment.UserName;
@@ -21,12 +20,4 @@ internal sealed class HostEnvironment : IClientEnvironment, IClientPageNavigatio
         CurrentPageId = pageId;
         CurrentPageChanged?.Invoke(pageId);
     }
-
-    // The launcher shows only the workbench; it has no AI chat surface.
-    public AppPresence Presence => AppPresence.WorkBenchOnly;
-    public bool IsAIChatOpen => false;
-    public void Signal(AppSignal signal) { }
-    public IDisposable RegisterAIChatFace(Func<Avalonia.Controls.Control> factory) => new Nothing();
-
-    private sealed class Nothing : IDisposable { public void Dispose() { } }
 }

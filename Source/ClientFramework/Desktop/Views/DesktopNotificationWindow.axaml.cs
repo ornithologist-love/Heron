@@ -16,10 +16,15 @@ public partial class DesktopNotificationWindow : Window
     public DesktopNotificationWindow()
     {
         InitializeComponent();
+        InitializeComponentState();
+        _toastManager.ToastDismissed += OnToastDismissed;
+    }
+
+    private void InitializeComponentState()
+    {
         Title = ClientHostProfile.DisplayName + "通知";
         ShowInTaskbar = _isAutomationTest;
         Toasts.Manager = _toastManager;
-        _toastManager.ToastDismissed += OnToastDismissed;
     }
 
     public DesktopNotificationWindow(

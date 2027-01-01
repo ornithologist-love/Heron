@@ -6,6 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+#if DEBUG
+using Avalonia.VisualTree;
+#endif
 
 namespace HeronAI.Facade;
 
@@ -39,6 +42,9 @@ public sealed partial class AIRuntime
 }
 
 public partial class AISettingsView : Grid
+#if DEBUG
+    , Heron.ClientControls.IViewHotReloadGuard
+#endif
 {
     public bool UseHostTextFonts { get; init; }
     /// <summary>Host product name used in appearance copy. Empty falls back to a generic host label.</summary>
@@ -68,12 +74,14 @@ public partial class AISettingsView : Grid
         _openSession = openSession;
         _notify = notify;
         _createRefreshButton = createRefreshButton;
+#if DEBUG
+        Heron.ClientControls.ViewHotReload.ObserveWhenIdle(this, RefreshForDevelopment, typeof(AISettingsView));
+#endif
         RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
         if (id == "agent-presets")
         {
             Children.Add(_rows);
-            Row("单体模式", "由当前 Agent 独立完成任务。");
-            Row("编排模式", "允许当前 Agent 委派子任务、并行执行和交接。");
+            RenderPresets();
             return;
         }
         _actions.HorizontalAlignment = HorizontalAlignment.Right;
@@ -100,6 +108,33 @@ public partial class AISettingsView : Grid
         AttachedToVisualTree += (_, _) => { if (IsEffectivelyVisible && _load == null) _ = Run(Refresh); };
         DetachedFromVisualTree += (_, _) => { _connection?.Cancel(); _load?.Cancel(); _load?.Dispose(); _load = null; _rows.Children.Clear(); };
     }
+
+    private void RenderPresets()
+    {
+        Row("单体模式", "由当前 Agent 独立完成任务。");
+        Row("编排模式", "允许当前 Agent 委派子任务、并行执行和交接。");
+    }
+
+#if DEBUG
+    private readonly List<Func<bool>> _pendingFontEdits = [];
+
+    bool Heron.ClientControls.IViewHotReloadGuard.CanRefreshView =>
+        !_busy && _connection == null && _pending.Children.Count == 0 && _actions.IsVisible &&
+        !_pendingFontEdits.Any(changed => changed()) && !_rows.GetVisualDescendants().OfType<TextBox>().Any(box =>
+            box.IsKeyboardFocusWithin || box.PasswordChar != '\0' && !string.IsNullOrEmpty(box.Text) ||
+            _id is "plugins" or "models" && box.GetVisualAncestors().OfType<Control>()
+                .TakeWhile(parent => parent != _rows).All(parent => parent.IsVisible) && box.IsVisible);
+
+    private void RefreshForDevelopment()
+    {
+        if (_id == "agent-presets")
+        {
+            _rows.Children.Clear();
+            RenderPresets();
+        }
+        else if (_load != null) _ = Run(Refresh);
+    }
+#endif
 
     protected async Task Run(Func<Task> work)
     {
@@ -209,6 +244,9 @@ public partial class AISettingsView : Grid
         _load?.Dispose();
         _load = new CancellationTokenSource();
         _rows.Children.Clear();
+#if DEBUG
+        _pendingFontEdits.Clear();
+#endif
         await LoadSection(Token);
     }
 

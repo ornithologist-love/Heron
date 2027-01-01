@@ -9,6 +9,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { HTMLAttributes, ReactNode } from 'react'
 import type { LexicalEditor } from 'lexical'
+import { isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /** Host props: the editor binding plus the div passthroughs the bar owns. */
 export interface ComposerContentEditableProps extends HTMLAttributes<HTMLDivElement> {
@@ -28,6 +29,9 @@ export function ComposerContentEditable({ editor, editable, ...rest }: ComposerC
   useLayoutEffect(() => {
     const el = ref.current
     if (editor === null || el === null) return
+    // setRootElement restores the Lexical selection synchronously. Defer editability to the
+    // layout effect below so a remount cannot steal focus from a retained modal.
+    if (isBehindModal(el)) editor.setEditable(false)
     editor.setRootElement(el)
     return () => { editor.setRootElement(null) }
   }, [editor])
