@@ -155,8 +155,39 @@
         <Style Selector="Panel.entry:pointerover ContentPresenter.actions, Panel.entry.menuOpen ContentPresenter.actions">
             <Setter Property="Content" Value="{Binding $parent[Grid].DataContext}" />
         </Style>
-        <Style Selector="Panel.entry.hasChildren ContentPresenter.childToggle">
+        <Style Selector="Panel.entry.hasChildren:not(.group) ContentPresenter.childToggle">
             <Setter Property="Content" Value="{Binding $parent[Grid].DataContext}" />
+        </Style>
+        <Style Selector="Panel.entry.group Panel.sideStatusHost, Panel.entry:not(.group) Panel.groupRingHost">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Panel.entry.group Panel.iconHost">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+        </Style>
+        <Style Selector="Button.groupToggle">
+            <Setter Property="IsVisible" Value="False" />
+            <Setter Property="Background" Value="{DynamicResource BgSurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource FgPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Panel.entry.group.hasChildren:pointerover Button.groupToggle">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Panel.entry.group.hasChildren:pointerover ContentControl.folder">
+            <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="Panel.entry:not(:pointerover) Panel.arrow, Panel.entry:pointerover Button.workspace ContentControl.folder,
                          Panel.entry:pointerover StackPanel.resting, Panel.entry.menuOpen StackPanel.resting">
@@ -257,6 +288,7 @@
         </Style>
         <Style Selector="Button.row.group">
             <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="5,0,0,0" />
         </Style>
         <Style Selector="TextBlock.sessionDetail">
             <Setter Property="FontSize" Value="11" />
@@ -330,7 +362,7 @@
                         </Grid>
                     </DataTemplate>
                     <DataTemplate DataType="{x:Type services:ISidebarItem}">
-                        <Panel Classes="entry" Classes.hasChildren="{Binding HasChildren}">
+                        <Panel Classes="entry" Classes.hasChildren="{Binding HasChildren}" Classes.group="{Binding IsGroup}">
                             <Panel.Transitions>
                                 <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.10" /></Transitions>
                             </Panel.Transitions>
@@ -341,17 +373,31 @@
                                             AutomationProperties.Name="{Binding Title}" ToolTip.ShowDelay="800" ToolTip.Placement="Right" DataContextChanged="BindHover"
                                             ContextRequested="RowContextRequested" Click="RowClicked">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                                            <Panel MinWidth="16" MinHeight="16" VerticalAlignment="Center">
-                                                <Panel Width="16" Height="16" Margin="-16,0,16,0" IsVisible="{Binding HasStatus}"
-                                                       ToolTip.Tip="{Binding StatusTitle}" AutomationProperties.Name="{Binding StatusTitle}">
-                                                    <fi:FluentIcon Icon="Clock" FontSize="14" Foreground="{DynamicResource FgMetaBrush}" IsVisible="{Binding Scheduled}" />
-                                                    <views:SidebarSpinner Width="14" Height="14" IsVisible="{Binding Running}"
-                                                                          Foreground="{DynamicResource FgMetaBrush}" />
-                                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningIconBrush}" IsVisible="{Binding Waiting}" />
-                                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessIconBrush}" IsVisible="{Binding Done}" />
+                                            <Panel Classes="iconHost" MinWidth="16" MinHeight="16" VerticalAlignment="Center">
+                                                <Panel Classes="sideStatusHost">
+                                                    <Panel Width="16" Height="16" Margin="-16,0,16,0" IsVisible="{Binding HasStatus}"
+                                                           ToolTip.Tip="{Binding StatusTitle}" AutomationProperties.Name="{Binding StatusTitle}">
+                                                        <fi:FluentIcon Icon="Clock" FontSize="14" Foreground="{DynamicResource FgMetaBrush}" IsVisible="{Binding Scheduled}" />
+                                                        <views:SidebarSpinner Width="14" Height="14" IsVisible="{Binding Running}"
+                                                                              Foreground="{DynamicResource FgMetaBrush}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource WarningIconBrush}" IsVisible="{Binding Waiting}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource SuccessIconBrush}" IsVisible="{Binding Done}" />
+                                                    </Panel>
+                                                </Panel>
+                                                <Panel Classes="groupRingHost" IsHitTestVisible="False">
+                                                    <views:SidebarSpinner Width="30" Height="30" IsVisible="{Binding Running}"
+                                                                          Foreground="{DynamicResource AccentBrush}" />
                                                 </Panel>
                                                 <ContentControl Classes="folder" MinWidth="16" MinHeight="16" DataContextChanged="IconChanged"
                                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                                                <Button Classes="groupToggle" Width="22" Height="22" CornerRadius="11"
+                                                        ToolTip.Tip="{Binding ToggleTitle}" AutomationProperties.Name="{Binding ToggleTitle}"
+                                                        Click="ToggleChildren" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Panel>
+                                                        <fi:FluentIcon Icon="ChevronDown" FontSize="13" IsVisible="{Binding Expanded}" />
+                                                        <fi:FluentIcon Icon="ChevronRight" FontSize="13" IsVisible="{Binding !Expanded}" />
+                                                    </Panel>
+                                                </Button>
                                                 <Panel Classes="arrow">
                                                     <Panel IsVisible="{Binding IsWorkspace}">
                                                         <fi:FluentIcon Icon="CaretDown" IconVariant="Filled" Foreground="{DynamicResource FgSecondaryBrush}" FontSize="12" IsVisible="{Binding Expanded}" />

@@ -34,15 +34,18 @@ public sealed class SidebarSpinner : TemplatedControl
         base.Render(context);
         var phase = _animate ? Clock.Elapsed.TotalSeconds % 1.5 / 1.5 : 0;
         var pulse = _animate ? Ease.GetSplineProgress(1 - Math.Abs(2 * phase - 1)) : 0.5;
-        const double scale = 14d / 24;
-        var center = new Point(7, 7);
-        const double radius = 9.5 * scale;
+        var size = Math.Min(Bounds.Width, Bounds.Height);
+        if (size <= 0) size = 14;
+        var scale = size / 24d;
+        var stroke = Math.Clamp(2 * scale, 1.2, 2.0);
+        var center = new Point(Bounds.Width / 2, Bounds.Height / 2);
+        var radius = Math.Max(1, size / 2 - stroke);
         using (context.PushOpacity(0.25))
-            context.DrawEllipse(null, new Pen(Foreground, 2 * scale), center, radius, radius);
+            context.DrawEllipse(null, new Pen(Foreground, stroke), center, radius, radius);
         // Avalonia measures dash lengths in stroke widths, SVG in viewBox units.
         var dash = new ImmutableDashStyle([6 + 6 * pulse, 75], -3 * pulse);
         using (context.PushTransform(Matrix.CreateRotation(phase * Math.Tau, center)))
-            context.DrawEllipse(null, new Pen(Foreground, 2 * scale, dash, PenLineCap.Round), center, radius, radius);
+            context.DrawEllipse(null, new Pen(Foreground, stroke, dash, PenLineCap.Round), center, radius, radius);
 
         if (!_animate || _framePending || TopLevel.GetTopLevel(this) is not { } root) return;
         _framePending = true;

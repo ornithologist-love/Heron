@@ -86,7 +86,7 @@ public sealed class WorkspaceSidebarView : SidebarTree
     internal static Control FleetIcon(AISidebarRow row)
     {
         var color = row.FleetBrush;
-        var badge = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), ClipToBounds = true };
+        var badge = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), ClipToBounds = true };
         if (color != null) badge.Background = color;
         else badge.Bind(Border.BackgroundProperty, new DynamicResourceExtension("BorderDefaultBrush"));
 
@@ -94,8 +94,13 @@ public sealed class WorkspaceSidebarView : SidebarTree
         {
             try
             {
-                badge.Padding = new Thickness(color == null ? 0 : 2);
-                badge.Child = new Image { Source = WorkspaceIconDialog.Decode(row.Icon) };
+                var image = new Image { Source = WorkspaceIconDialog.Decode(row.Icon), Stretch = Stretch.UniformToFill };
+                if (color != null)
+                {
+                    badge.Padding = new Thickness(2);
+                    badge.Child = new Border { CornerRadius = new CornerRadius(9), ClipToBounds = true, Child = image };
+                }
+                else badge.Child = image;
                 return badge;
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }

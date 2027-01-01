@@ -113,7 +113,7 @@ public sealed partial class AISidebar
                         rows.Add(Select(child.Row) with
                         {
                             FleetID = group.Id, FleetColor = group.Color, Depth = 1, Nested = true, PinTitle = null, Pinned = false,
-                            MoreTitle = child.Row.MoreTitle ?? Tr("fleet.manage"), ArchiveTitle = null
+                            MoreTitle = child.Row.MoreTitle ?? Tr("fleet.manage")
                         });
             }
         }

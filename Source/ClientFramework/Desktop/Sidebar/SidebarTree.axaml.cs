@@ -283,6 +283,7 @@ public partial class SidebarTree : UserControl
 
     private async void ToggleChildren(object? sender, RoutedEventArgs e)
     {
+        e.Handled = true;
         if (sender is Button { DataContext: ISidebarItem row })
             await Dispatch(SidebarActionKind.ToggleChildren, row);
     }
